@@ -214,12 +214,25 @@ fn malformed_http_requests_get_400_and_the_server_keeps_serving() {
         }
         String::new()
     };
-    assert!(send(b"garbage\r\n\r\n").starts_with("HTTP/1.1 400 Bad Request"));
-    assert!(
-        send(b"POST / HTTP/1.1\r\nContent-Length: 999\r\n\r\nx")
-            .starts_with("HTTP/1.1 400 Bad Request")
+    let bad_request = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    assert_eq!(send(b"garbage\r\n\r\n"), bad_request);
+    assert_eq!(
+        send(b"POST / HTTP/1.1\r\nContent-Length: 999\r\n\r\nx"),
+        bad_request
     );
-    assert!(send(b"GET / HTTP/1.1\r\nNoColon\r\n\r\n").starts_with("HTTP/1.1 400 Bad Request"));
+    assert_eq!(send(b"GET / HTTP/1.1\r\nNoColon\r\n\r\n"), bad_request);
+    assert_eq!(
+        send(b"GET / HTTP/1.1\r\nX-Name : value\r\n\r\n"),
+        bad_request
+    );
+    assert_eq!(
+        send(b"GET / HTTP/1.1\r\n X-Name: value\r\n\r\n"),
+        bad_request
+    );
+    assert_eq!(
+        send(b"GET / HTTP/1.1\r\n\tX-Name: value\r\n\r\n"),
+        bad_request
+    );
     let good = send(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert!(good.starts_with("HTTP/1.1 200 OK"), "{good}");
     assert!(good.ends_with("ok"), "{good}");

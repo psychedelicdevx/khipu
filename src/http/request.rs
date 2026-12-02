@@ -113,7 +113,7 @@ pub(super) fn parse_request(buf: &[u8], limits: &Limits) -> Parsed {
         let Some((name, value)) = line.split_once(':') else {
             return Parsed::Bad;
         };
-        let (name, value) = (name.trim(), value.trim());
+        let (name, value) = (name, value.trim());
         if !valid_header_name(name) {
             return Parsed::Bad;
         }
@@ -421,6 +421,31 @@ mod tests {
         raw.push(0xff);
         raw.extend_from_slice(b"\r\n\r\n");
         assert!(read_request_bytes(&raw).is_none());
+    }
+
+    #[test]
+    fn header_names_with_surrounding_whitespace_are_rejected() {
+        let limits = Limits::default();
+        let plain = b"GET / HTTP/1.1\r\nX-Name:   value  \r\n\r\n";
+        let Parsed::Request(head, _, _) = parse_request(plain, &limits) else {
+            panic!("the plain header name was rejected");
+        };
+        let raw = Raw {
+            buf: plain.to_vec(),
+            head,
+        };
+        assert_eq!(raw.headers(), [("X-Name", "value")]);
+        for bad in [
+            &b"GET / HTTP/1.1\r\nX-Name : value\r\n\r\n"[..],
+            b"GET / HTTP/1.1\r\nX-Name\t: value\r\n\r\n",
+            b"GET / HTTP/1.1\r\n X-Name: value\r\n\r\n",
+            b"GET / HTTP/1.1\r\n\tX-Name: value\r\n\r\n",
+        ] {
+            assert!(
+                matches!(parse_request(bad, &limits), Parsed::Bad),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
