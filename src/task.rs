@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 use crate::compiler::{Capture, Code, PatternTest, Proto, StructInfo};
@@ -56,7 +56,6 @@ pub fn pending(channel: &Channel) -> usize {
 }
 
 pub fn seal(channel: &Channel) {
-    let mut world = world();
     let woken: Vec<Waiter> = {
         let mut state = lock(&channel.state);
         state.closed = true;
@@ -64,13 +63,7 @@ pub fn seal(channel: &Channel) {
     };
     for waiter in woken {
         if waiter.armed.swap(false, Ordering::AcqRel) {
-            if waiter.counted {
-                world.blocked -= 1;
-            }
-            match waiter.worker {
-                Some(worker) => wake(worker, waiter.task),
-                None => WAKE.notify_all(),
-            }
+            waiter.woken();
         }
     }
 }
@@ -88,6 +81,19 @@ struct Waiter {
     worker: Option<usize>,
     task: u64,
     counted: bool,
+    program: Program,
+}
+
+impl Waiter {
+    fn woken(&self) {
+        if self.counted {
+            lock(&self.program.world).blocked -= 1;
+        }
+        match self.worker {
+            Some(worker) => wake(worker, self.task),
+            None => self.program.wake.notify_all(),
+        }
+    }
 }
 
 pub enum Slot {
@@ -597,19 +603,39 @@ pub const YIELDED: &str = "\u{0}yielded";
 struct World {
     live: usize,
     blocked: usize,
-    next: u64,
 }
 
-static WORLD: Mutex<World> = Mutex::new(World {
-    live: 1,
-    blocked: 0,
-    next: 0,
-});
-static WAKE: Condvar = Condvar::new();
+struct Bookkeeping {
+    world: Mutex<World>,
+    wake: Condvar,
+}
+
+type Program = Arc<Bookkeeping>;
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
 static PROGRAM: OnceLock<(String, String)> = OnceLock::new();
 
 thread_local! {
     static CURRENT: std::cell::Cell<Option<(usize, u64)>> = const { std::cell::Cell::new(None) };
+    static RUNNING: RefCell<Option<Program>> = const { RefCell::new(None) };
+}
+
+fn program() -> Program {
+    RUNNING.with(|running| {
+        Arc::clone(running.borrow_mut().get_or_insert_with(|| {
+            Arc::new(Bookkeeping {
+                world: Mutex::new(World {
+                    live: 1,
+                    blocked: 0,
+                }),
+                wake: Condvar::new(),
+            })
+        }))
+    })
+}
+
+fn next_id() -> u64 {
+    NEXT.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 pub fn set_program(path: &str, source: &str) {
@@ -622,16 +648,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn world() -> std::sync::MutexGuard<'static, World> {
-    lock(&WORLD)
-}
-
 fn take_or_wait(
     channels: &[Arc<Channel>],
     armed: &Arc<AtomicBool>,
     worker: Option<usize>,
     task: u64,
     counted: bool,
+    program: &Program,
 ) -> Option<(usize, Result<Graph, String>)> {
     for (index, channel) in channels.iter().enumerate() {
         let mut state = lock(&channel.state);
@@ -658,6 +681,7 @@ fn take_or_wait(
             worker,
             task,
             counted,
+            program: Arc::clone(program),
         });
     }
     None
@@ -670,11 +694,14 @@ fn received(index: usize, graph: Result<Graph, String>) -> Result<(usize, Value)
 pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
     let counted = channels.iter().all(|channel| channel.port.is_none());
     let count = usize::from(counted);
+    let program = program();
     if let Some((worker, task)) = CURRENT.get() {
         let armed = Arc::new(AtomicBool::new(true));
-        let mut world = world();
+        let mut world = lock(&program.world);
         world.blocked += count;
-        if let Some((index, value)) = take_or_wait(channels, &armed, Some(worker), task, counted) {
+        if let Some((index, value)) =
+            take_or_wait(channels, &armed, Some(worker), task, counted, &program)
+        {
             if armed.swap(false, Ordering::AcqRel) {
                 world.blocked -= count;
             }
@@ -682,17 +709,16 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
             return received(index, value);
         }
         if counted && world.blocked >= world.live {
-            WAKE.notify_all();
+            program.wake.notify_all();
         }
         return Err(BLOCKED.to_string());
     }
     loop {
-        let mut world = world();
-        world.next += 1;
-        let me = world.next;
+        let me = next_id();
         let armed = Arc::new(AtomicBool::new(true));
+        let mut world = lock(&program.world);
         world.blocked += count;
-        if let Some((index, value)) = take_or_wait(channels, &armed, None, me, counted) {
+        if let Some((index, value)) = take_or_wait(channels, &armed, None, me, counted, &program) {
             if armed.swap(false, Ordering::AcqRel) {
                 world.blocked -= count;
             }
@@ -700,7 +726,8 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
             return received(index, value);
         }
         while armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
-            world = WAKE
+            world = program
+                .wake
                 .wait(world)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
@@ -742,7 +769,6 @@ pub fn send(args: &[Value]) -> Result<Value, String> {
 }
 
 fn push(channel: &Channel, packed: Graph) -> Result<(), ()> {
-    let mut world = world();
     let woken = {
         let mut state = lock(&channel.state);
         if state.closed {
@@ -758,14 +784,7 @@ fn push(channel: &Channel, packed: Graph) -> Result<(), ()> {
         }
     };
     if let Some(waiter) = woken {
-        if waiter.counted {
-            world.blocked -= 1;
-        }
-        drop(world);
-        match waiter.worker {
-            Some(worker) => wake(worker, waiter.task),
-            None => WAKE.notify_all(),
-        }
+        waiter.woken();
     }
     Ok(())
 }
@@ -871,6 +890,7 @@ struct Job {
     values: Graph,
     dir: PathBuf,
     done: Option<Done>,
+    program: Program,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -951,12 +971,9 @@ pub fn spawn_with(values: &[Value], done: Done) {
 #[cfg(not(target_arch = "wasm32"))]
 fn enqueue(values: Graph, done: Option<Done>) {
     let dir = program_dir();
-    let task = {
-        let mut world = world();
-        world.live += 1;
-        world.next += 1;
-        world.next
-    };
+    let program = program();
+    lock(&program.world).live += 1;
+    let task = next_id();
     let workers = workers();
     let idle = {
         let mut pool = lock(&POOL);
@@ -965,6 +982,7 @@ fn enqueue(values: Graph, done: Option<Done>) {
             values,
             dir,
             done,
+            program,
         });
         pool.idle.pop()
     };
@@ -975,7 +993,7 @@ fn enqueue(values: Graph, done: Option<Done>) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type Running = HashMap<u64, (crate::vm::Vm, Option<Done>)>;
+type Running = HashMap<u64, (crate::vm::Vm, Option<Done>, Program)>;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
@@ -983,15 +1001,15 @@ fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
     let function = values.remove(0);
     let mut vm = crate::vm::Vm::task(&job.dir);
     if let Err(error) = vm.prepare(function, values) {
-        finish(Err(error), job.done);
+        finish(Err(error), job.done, &job.program);
         return;
     }
-    tasks.insert(job.task, (vm, job.done));
+    tasks.insert(job.task, (vm, job.done, job.program));
     ready.push_back(job.task);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn finish(result: Result<(), Error>, done: Option<Done>) {
+fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program) {
     match (result, done) {
         (Err(error), None) => report(error),
         (Err(error), Some(done)) => {
@@ -1001,8 +1019,8 @@ fn finish(result: Result<(), Error>, done: Option<Done>) {
         (Ok(()), Some(done)) => done(true),
         (Ok(()), None) => {}
     }
-    world().live -= 1;
-    WAKE.notify_all();
+    lock(&program.world).live -= 1;
+    program.wake.notify_all();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1045,11 +1063,13 @@ fn run_worker(index: usize) {
         let Some(task) = ready.pop_front() else {
             continue;
         };
-        let Some((vm, _)) = tasks.get_mut(&task) else {
+        let Some((vm, _, program)) = tasks.get_mut(&task) else {
             continue;
         };
         CURRENT.set(Some((index, task)));
+        RUNNING.with(|running| *running.borrow_mut() = Some(Arc::clone(program)));
         let result = vm.resume();
+        RUNNING.with(|running| *running.borrow_mut() = None);
         CURRENT.set(None);
         match result {
             Err(error) if error.message == BLOCKED => {
@@ -1057,8 +1077,8 @@ fn run_worker(index: usize) {
             }
             Err(error) if error.message == YIELDED => ready.push_back(task),
             result => {
-                if let Some((_, done)) = tasks.remove(&task) {
-                    finish(result.map(drop), done);
+                if let Some((_, done, program)) = tasks.remove(&task) {
+                    finish(result.map(drop), done, &program);
                 }
             }
         }
