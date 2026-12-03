@@ -1,0 +1,9 @@
+Running 60m test @ http://127.0.0.1:18080/hello
+  4 threads and 100 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   717.06us    0.93ms 150.87ms   99.59%
+    Req/Sec    34.14k     5.00k   85.97k    85.60%
+  488871351 requests in 71.97m, 49.17GB read
+  Socket errors: connect 0, read 0, write 0, timeout 394
+Requests/sec: 113219.09
+Transfer/sec:     11.66MB
