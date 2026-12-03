@@ -27,6 +27,22 @@ enum Live {
 }
 
 const MIN_THRESHOLD: usize = 32_768;
+const PRUNE_EVERY: usize = 4_096;
+
+impl Tracked {
+    fn alive(&self) -> bool {
+        match self {
+            Tracked::List(weak) => weak.strong_count() > 0,
+            Tracked::Record(weak) => weak.strong_count() > 0,
+            Tracked::Instance(weak) => weak.strong_count() > 0,
+            Tracked::Closure(weak) => weak.strong_count() > 0,
+            Tracked::Enum(weak) => weak.strong_count() > 0,
+            Tracked::Struct(weak) => weak.strong_count() > 0,
+            Tracked::Cell(weak) => weak.strong_count() > 0,
+            Tracked::Globals(weak) => weak.strong_count() > 0,
+        }
+    }
+}
 
 #[derive(Default)]
 struct Heap {
@@ -50,6 +66,9 @@ pub fn track(object: Tracked) {
         let mut heap = heap.borrow_mut();
         heap.objects.push(object);
         heap.since += 1;
+        if heap.since % PRUNE_EVERY == 0 {
+            heap.objects.retain(Tracked::alive);
+        }
         heap.since >= heap.threshold
     });
     if due {
