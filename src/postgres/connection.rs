@@ -21,10 +21,14 @@ impl Config {
             .strip_prefix("postgres://")
             .or_else(|| url.strip_prefix("postgresql://"))
         else {
-            let scheme = url.split("://").next().unwrap_or(url);
-            return Err(format!(
-                "a database URL should start with postgres://, got '{scheme}'"
-            ));
+            return Err(match url.split_once("://") {
+                Some((scheme, _)) => {
+                    format!("a database URL should start with postgres://, got '{scheme}'")
+                }
+                None => {
+                    "the database URL has no scheme; it should start with postgres://".to_string()
+                }
+            });
         };
         let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
         let Some((userinfo, rest)) = rest.rsplit_once('@') else {

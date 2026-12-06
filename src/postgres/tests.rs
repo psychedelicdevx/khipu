@@ -295,6 +295,10 @@ fn a_bad_url_is_an_error_that_does_not_show_the_password() {
             "mysql://ada:secret@h/db",
             "a database URL should start with postgres://, got 'mysql'",
         ),
+        (
+            "ada:secret@h/db",
+            "the database URL has no scheme; it should start with postgres://",
+        ),
         ("postgres://h/db", "the database URL has no user name"),
         (
             "postgres://:secret@h/db",
