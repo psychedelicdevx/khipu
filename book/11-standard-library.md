@@ -290,6 +290,35 @@ Connections come from a pool, one per URL for the whole process and shared by ev
 
 Connections use TLS unless the URL ends in `?sslmode=disable`, and the server's certificate must be signed by a well-known authority or by the one named in `sslrootcert=/path/to/root.crt`. Khipu signs in with SCRAM-SHA-256, the default since Postgres 14, and refuses servers that ask for no password, a password in clear text, or MD5, with an error that says which.
 
+## Sqlite
+
+`Sqlite.connect(path)` opens the database in a file, creating the file if it is not there, and gives the same `Database` that `Postgres.connect` gives, so `query`, `execute`, `one` and `transaction` behave the same and a program moves from one to the other by changing the line that connects. The path `":memory:"` gives a database that lives in memory, a new and empty one for each call, which suits tests and small tools. This is the program from the Postgres section with only that line changed, and a table made first:
+
+```js
+fn add_note(db: Database, body: string) -> number {
+    return db.execute("insert into notes (body) values ($1)", [body])
+}
+
+fn recent(db: Database, count: number) -> list<record> {
+    return db.query("select id, body from notes order by id desc limit $1", [count])
+}
+
+let db = Sqlite.connect(":memory:")
+db.execute("create table notes (id integer primary key, body text)", [])
+add_note(db, "it's a note")
+for note in recent(db, 10) {
+    print(note.id, note.body)
+}
+```
+
+Parameters are written `$1`, `$2` and so on, as for Postgres, and `$1` is always the first item of the list wherever it appears in the SQL, so `select $2, $1` swaps them and a number may be used twice. SQLite's own `?` and `:name` are refused with an error that says how parameters are written, so SQL written here runs on Postgres too, and a list with more or fewer items than the SQL has parameters is an error rather than a `NULL`.
+
+Columns arrive as Khipu values: integers and reals both as numbers, so an integer past 2^53 comes back rounded; text as strings; blobs as bytes; and `NULL` as `none`. SQLite has no boolean type, so a bool parameter is stored as 1 or 0 and comes back as a number, unless the column was declared `boolean` or `bool`, in which case 1 and 0 come back as `true` and `false` and any other number stops the program with an error naming the column. A list or a record parameter is stored as JSON text, which SQLite's `json_extract` can read, and comes back as that text for `Json.parse`; dates and times are the text that was stored. A function or a channel as a parameter is an error naming the parameter, as it is for Postgres.
+
+`transaction` works as it does for Postgres: it commits when `body` returns, and rolls back if anything in `body` stops with an error, a failed statement included, with that error carrying on. It begins with `begin immediate`, so the transaction takes the right to write when it starts and two transactions never find out halfway through that one of them has to give way.
+
+A file database has a pool of connections like a Postgres URL, up to 20 per path, shared by every worker of `Http.serve`. Only one connection writes to a file at a time; another that wants to write waits up to five seconds for it and then stops with `sqlite error: database is locked`. A memory database has a single connection, because a second one would be a second, empty database, so a query on `db` from inside one of its own transactions stops with an error saying the connection is in use; use the `Database` the transaction hands to `body`. `close()` closes the idle connections, which for a memory database ends it: a later call starts on an empty one.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.
