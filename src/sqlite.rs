@@ -119,7 +119,9 @@ pub fn finish(connection: &Connection, commit: bool) -> Result<(), String> {
         return connection.execute_batch("rollback").map_err(failed);
     }
     if connection.is_autocommit() {
-        return Err("the transaction was rolled back because a statement in it failed".to_string());
+        return Err(
+            "the transaction had already ended, by a commit or rollback run inside it".to_string(),
+        );
     }
     connection.execute_batch("commit").map_err(|error| {
         let _ = connection.execute_batch("rollback");

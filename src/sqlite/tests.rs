@@ -360,3 +360,33 @@ fn a_memory_database_is_reclaimed_when_nothing_holds_it() {
         "this database handle was not made by connect"
     );
 }
+
+#[test]
+fn a_commit_or_rollback_run_inside_a_transaction_is_reported_as_ending_it() {
+    let mut interpreter = Interpreter::new();
+    run_in(
+        &mut interpreter,
+        "let db = Sqlite.connect(\":memory:\")\ndb.execute(\"create table t (n integer)\", [])",
+    )
+    .unwrap();
+    let id = pool_of(&mut interpreter);
+    for ending in ["commit", "rollback"] {
+        let error = run_in(
+            &mut interpreter,
+            &format!(
+                "db.transaction(fn(inside: Database) -> any {{\n    inside.execute(\"insert into t values (1)\", [])\n    return inside.execute(\"{ending}\", [])\n}})"
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.message,
+            "the transaction had already ended, by a commit or rollback run inside it"
+        );
+        assert_eq!(pool::counts(id), (1, 1));
+        run_in(
+            &mut interpreter,
+            "assert_eq(db.one(\"select count(*) as n from t\", []).n, 1)",
+        )
+        .unwrap();
+    }
+}
