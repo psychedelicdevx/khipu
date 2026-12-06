@@ -162,7 +162,9 @@ impl Connection {
         };
         use ring::rand::SecureRandom;
         let mut random = [0u8; 18];
-        let _ = ring::rand::SystemRandom::new().fill(&mut random);
+        ring::rand::SystemRandom::new()
+            .fill(&mut random)
+            .map_err(|_| "cannot make a random nonce to sign in with".to_string())?;
         Connection::over(stream, config, &crate::encoding::base64(&random))
     }
 

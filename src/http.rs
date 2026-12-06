@@ -79,7 +79,7 @@ fn headers(value: &Value) -> Vec<(String, String)> {
     }
 }
 
-fn to_json(value: &Value) -> Result<Json, String> {
+pub(crate) fn to_json(value: &Value) -> Result<Json, String> {
     let Some(_guard) = crate::value::Nesting::enter() else {
         return Err(format!(
             "cannot write values nested more than {} levels deep as JSON, does one contain itself?",
@@ -121,7 +121,7 @@ fn to_json(value: &Value) -> Result<Json, String> {
     })
 }
 
-fn from_json(json: Json) -> Value {
+pub(crate) fn from_json(json: Json) -> Value {
     match json {
         Json::Null => Value::None,
         Json::Bool(b) => Value::Bool(b),

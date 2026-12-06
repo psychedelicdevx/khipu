@@ -1,8 +1,11 @@
 use std::io::{Cursor, Read, Write};
 use std::sync::{Arc, Mutex};
 
+use super::connection::Outcome;
 use super::connection::{Config, Connection, affected, scram};
-use super::messages::{self, Backend};
+use super::messages::{self, Backend, Column};
+use super::types;
+use crate::value::Value;
 
 struct Script {
     input: Cursor<Vec<u8>>,
@@ -493,5 +496,176 @@ fn an_unreachable_server_is_named_in_the_error() {
             "cannot reach the database at 127.0.0.1:{port}/app: "
         )),
         "{error}"
+    );
+}
+
+fn outcome(columns: &[(&str, u32)], rows: &[&[Option<&str>]]) -> Outcome {
+    Outcome {
+        columns: columns
+            .iter()
+            .map(|(name, oid)| Column {
+                name: (*name).to_string(),
+                oid: *oid,
+            })
+            .collect(),
+        rows: rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|v| v.map(|t| t.as_bytes().to_vec()))
+                    .collect()
+            })
+            .collect(),
+        tag: String::new(),
+    }
+}
+
+fn read_one(oid: u32, text: &str) -> Result<String, String> {
+    let rows = types::rows(&outcome(&[("c", oid)], &[&[Some(text)]]))?;
+    let Value::Record(record) = &rows[0] else {
+        panic!("a row should be a record");
+    };
+    let value = record.borrow().iter().next().unwrap().1.clone();
+    Ok(format!("{} {value}", value.type_name()))
+}
+
+#[test]
+fn column_types_map_to_khipu_values() {
+    let cases = [
+        (25, "hello", "string hello"),
+        (1043, "short", "string short"),
+        (19, "pg_class", "string pg_class"),
+        (1042, "ab  ", "string ab  "),
+        (23, "42", "number 42"),
+        (21, "-7", "number -7"),
+        (20, "9007199254740993", "number 9007199254740992"),
+        (700, "1.5", "number 1.5"),
+        (701, "Infinity", "number inf"),
+        (1700, "12345.678", "number 12345.678"),
+        (1700, "NaN", "number NaN"),
+        (16, "t", "bool true"),
+        (16, "f", "bool false"),
+        (17, "\\x6869", "bytes <2 bytes>"),
+        (
+            1114,
+            "2026-12-06 19:22:33.186",
+            "string 2026-12-06 19:22:33.186",
+        ),
+        (
+            1184,
+            "2026-12-06 19:22:33+01",
+            "string 2026-12-06 19:22:33+01",
+        ),
+        (1082, "2026-12-06", "string 2026-12-06"),
+        (
+            2950,
+            "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            "string a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+        ),
+        (3802, "{\"a\": [1, null]}", "record {a: [1, none]}"),
+        (114, "[true]", "list [true]"),
+        (1007, "{1,2,NULL}", "list [1, 2, none]"),
+        (
+            1009,
+            "{a,\"b c\",\"d\\\"e\",NULL}",
+            "list [\"a\", \"b c\", \"d\\\"e\", none]",
+        ),
+        (1007, "{{1,2},{3,4}}", "list [[1, 2], [3, 4]]"),
+        (1000, "{}", "list []"),
+        (1001, "{\"\\\\x00ff\"}", "list [<2 bytes>]"),
+        (3807, "{\"{\\\"a\\\": 1}\"}", "list [{a: 1}]"),
+    ];
+    for (oid, text, expected) in cases {
+        assert_eq!(
+            read_one(oid, text).unwrap(),
+            expected,
+            "oid {oid} text {text}"
+        );
+    }
+}
+
+#[test]
+fn a_row_is_a_record_keyed_by_column_name_and_null_is_none() {
+    let rows = types::rows(&outcome(
+        &[("id", 23), ("name", 25)],
+        &[&[Some("1"), Some("Ada")], &[Some("2"), None]],
+    ))
+    .unwrap();
+    let shown: Vec<String> = rows.iter().map(ToString::to_string).collect();
+    assert_eq!(shown, ["{id: 1, name: \"Ada\"}", "{id: 2, name: none}"]);
+}
+
+#[test]
+fn an_unknown_type_or_unreadable_text_is_an_error_naming_the_column() {
+    assert_eq!(
+        types::rows(&outcome(&[("starts", 1083)], &[])).unwrap_err(),
+        "column 'starts' has type OID 1083, which khipu does not read; cast it to text in the query, as in starts::text"
+    );
+    assert_eq!(
+        read_one(23, "lots").unwrap_err(),
+        "column 'c' has 'lots', which is not a number"
+    );
+    assert_eq!(
+        read_one(16, "maybe").unwrap_err(),
+        "column 'c' has 'maybe', which is not a bool"
+    );
+    assert_eq!(
+        read_one(17, "\\x6").unwrap_err(),
+        "column 'c' has '\\x6', which is not bytea"
+    );
+    assert_eq!(
+        read_one(3802, "{").unwrap_err(),
+        "column 'c' has '{', which is not JSON"
+    );
+    assert_eq!(
+        read_one(1007, "{1,2").unwrap_err(),
+        "column 'c' has '{1,2', which is not an array"
+    );
+}
+
+#[test]
+fn parameters_are_sent_as_text_the_server_parses() {
+    let record = Value::record(vec![(std::rc::Rc::from("a"), Value::Number(1.0))]);
+    let values = [
+        Value::None,
+        Value::Number(42.0),
+        Value::Number(0.5),
+        Value::Number(f64::NAN),
+        Value::Number(f64::NEG_INFINITY),
+        Value::Bool(true),
+        Value::str("it's \"quoted\""),
+        Value::Bytes(std::rc::Rc::new(vec![0, 255])),
+        Value::list(vec![
+            Value::Number(1.0),
+            Value::None,
+            Value::str("a,b"),
+            Value::list(vec![Value::Bool(false)]),
+        ]),
+        record.clone(),
+        Value::list(vec![record]),
+    ];
+    let sent = types::params(&values).unwrap();
+    let expected = [
+        None,
+        Some("42"),
+        Some("0.5"),
+        Some("NaN"),
+        Some("-Infinity"),
+        Some("true"),
+        Some("it's \"quoted\""),
+        Some("\\x00ff"),
+        Some("{1,NULL,\"a,b\",{false}}"),
+        Some("{\"a\":1}"),
+        Some("{\"{\\\"a\\\":1}\"}"),
+    ];
+    assert_eq!(sent, expected.map(|v| v.map(ToString::to_string)).to_vec());
+}
+
+#[test]
+fn a_value_that_has_no_database_form_is_an_error_naming_the_parameter() {
+    let function = Value::Native(&crate::value::NATIVES[0]);
+    assert_eq!(
+        types::params(&[Value::None, function]).unwrap_err(),
+        "parameter $2 is a function, which cannot be sent to the database"
     );
 }
