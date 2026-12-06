@@ -609,6 +609,44 @@ struct Json {
     }
 }
 
+struct Database {
+    pool: number,
+    lease: number?,
+    guard: channel?,
+
+    fn query(self, sql: string, params: list) -> list<record>
+        example fn(db: Database) -> list<record> { return db.query("select $1 as n", [1]) } != none
+    {
+        return db_run#(self.pool, self.lease, sql, params, "rows")
+    }
+
+    fn execute(self, sql: string, params: list) -> number
+        example fn(db: Database) -> number { return db.execute("delete from t where id = $1", [1]) } != none
+    {
+        return db_run#(self.pool, self.lease, sql, params, "count")
+    }
+
+    fn one(self, sql: string, params: list) -> record
+        example fn(db: Database) -> record { return db.one("select $1 as n", [1]) } != none
+    {
+        return db_run#(self.pool, self.lease, sql, params, "one")
+    }
+
+    fn close(self)
+        example fn(db: Database) { db.close() } != none
+    {
+        db_close#(self.pool)
+    }
+}
+
+struct Postgres {
+    fn connect(url: string) -> Database
+        example Postgres.connect != none
+    {
+        return Database { pool: db_connect#(url) }
+    }
+}
+
 struct Response {
     status: number,
     body: any,

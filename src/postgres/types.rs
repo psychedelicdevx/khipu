@@ -102,7 +102,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 fn parse_array(text: &str, kind: Kind, column: &str) -> Result<Value, String> {
     let malformed = || format!("column '{column}' has '{text}', which is not an array");
     let mut chars = text.chars().peekable();
-    let list = array_items(&mut chars, kind, column).ok_or_else(malformed)??;
+    let list = array_items(&mut chars, kind, column, 0).ok_or_else(malformed)??;
     if chars.next().is_some() {
         return Err(malformed());
     }
@@ -113,8 +113,9 @@ fn array_items(
     chars: &mut Peekable<Chars>,
     kind: Kind,
     column: &str,
+    depth: usize,
 ) -> Option<Result<Value, String>> {
-    if chars.next()? != '{' {
+    if depth > 6 || chars.next()? != '{' {
         return None;
     }
     let mut items = Vec::new();
@@ -124,7 +125,7 @@ fn array_items(
     }
     loop {
         let item = match chars.peek()? {
-            '{' => match array_items(chars, kind, column)? {
+            '{' => match array_items(chars, kind, column, depth + 1)? {
                 Ok(list) => list,
                 failed => return Some(failed),
             },
@@ -183,6 +184,9 @@ pub fn params(values: &[Value]) -> Result<Vec<Option<String>>, String> {
 }
 
 fn param(value: &Value) -> Result<Option<String>, &'static str> {
+    let Some(_guard) = crate::value::Nesting::enter() else {
+        return Err("list nested too deeply");
+    };
     Ok(Some(match value {
         Value::None => return Ok(None),
         Value::Number(n) => number(*n),

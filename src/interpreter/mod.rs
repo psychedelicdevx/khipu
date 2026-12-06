@@ -43,6 +43,7 @@ impl Interpreter {
             .iter()
             .chain(stdlib::NATIVES.iter())
             .chain(crate::http::NATIVES.iter())
+            .chain(crate::postgres::NATIVES.iter())
         {
             let slot = globals.slot(native.name) as usize;
             vm.sync_globals(&globals.names);

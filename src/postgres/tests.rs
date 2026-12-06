@@ -669,3 +669,103 @@ fn a_value_that_has_no_database_form_is_an_error_naming_the_parameter() {
         "parameter $2 is a function, which cannot be sent to the database"
     );
 }
+
+#[test]
+fn an_array_nested_deeper_than_postgres_allows_is_refused() {
+    let deep = format!("{}1{}", "{".repeat(8), "}".repeat(8));
+    assert_eq!(
+        read_one(1007, &deep).unwrap_err(),
+        format!("column 'c' has '{deep}', which is not an array")
+    );
+    assert_eq!(
+        read_one(1007, "{{{{{{1}}}}}}").unwrap(),
+        "list [[[[[[1]]]]]]"
+    );
+}
+
+#[test]
+fn a_list_parameter_that_contains_itself_is_refused() {
+    let list = Value::list(Vec::new());
+    if let Value::List(items) = &list {
+        items.borrow_mut().push(list.clone());
+    }
+    assert_eq!(
+        types::params(std::slice::from_ref(&list)).unwrap_err(),
+        "parameter $1 is a list nested too deeply, which cannot be sent to the database"
+    );
+    if let Value::List(items) = &list {
+        items.borrow_mut().pop();
+    }
+}
+
+#[test]
+fn one_wants_exactly_one_row_and_execute_counts_rows() {
+    let one = Value::str("one");
+    let none = outcome(&[("n", 23)], &[]);
+    assert_eq!(
+        super::shape(&none, &one).unwrap_err(),
+        "one expected exactly one row, got 0"
+    );
+    let two = outcome(&[("n", 23)], &[&[Some("1")], &[Some("2")]]);
+    assert_eq!(
+        super::shape(&two, &one).unwrap_err(),
+        "one expected exactly one row, got 2"
+    );
+    let single = outcome(&[("n", 23)], &[&[Some("1")]]);
+    assert_eq!(super::shape(&single, &one).unwrap().to_string(), "{n: 1}");
+    let mut deleted = outcome(&[], &[]);
+    deleted.tag = "DELETE 4".to_string();
+    assert_eq!(
+        super::shape(&deleted, &Value::str("count"))
+            .unwrap()
+            .to_string(),
+        "4"
+    );
+}
+
+#[test]
+fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() {
+    let bad =
+        crate::testing::error("let x = 1\nlet db = Postgres.connect(\"mysql://ada:secret@h/db\")");
+    assert_eq!(bad.line, 2);
+    assert_eq!(
+        bad.message,
+        "a database URL should start with postgres://, got 'mysql'"
+    );
+    assert_eq!(
+        crate::testing::error("Database { pool: 999 }.query(\"select 1\", [])").message,
+        "this database handle was not made by connect"
+    );
+    assert_eq!(
+        crate::testing::error("Database { pool: 999 }.close()").message,
+        "this database handle was not made by connect"
+    );
+    let rows = Value::str("rows");
+    let select = Value::str("select 1");
+    assert_eq!(
+        super::run(&[
+            Value::str("x"),
+            Value::None,
+            select.clone(),
+            Value::list(Vec::new()),
+            rows.clone()
+        ])
+        .unwrap_err(),
+        "a database handle should be a number, got string"
+    );
+    assert_eq!(
+        super::run(&[
+            Value::Number(999.0),
+            Value::None,
+            select,
+            Value::str("oops"),
+            rows
+        ])
+        .unwrap_err(),
+        "'params' should be a list, got string"
+    );
+    assert_eq!(
+        crate::testing::error("Database { pool: 999 }.query(\"select $1\", [print])").message,
+        "parameter $1 is a function, which cannot be sent to the database"
+    );
+}
