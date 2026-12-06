@@ -657,6 +657,14 @@ struct Postgres {
     }
 }
 
+struct Sqlite {
+    fn connect(path: string) -> Database
+        example Sqlite.connect(":memory:").one("select $1 + $2 as n", [1, 2]).n == 3
+    {
+        return Database { pool: db_connect#("sqlite", path) }
+    }
+}
+
 struct Response {
     status: number,
     body: any,

@@ -31,3 +31,4 @@ ureq = "3.5.2"
 libc = "0.2.191"
 flate2 = "1.1.11"
 webpki-roots = "1.0.12"
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache", "column_decltype"] }

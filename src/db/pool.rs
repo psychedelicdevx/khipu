@@ -38,13 +38,15 @@ fn with<T>(f: impl FnOnce(&mut Pools) -> T) -> T {
 
 pub fn connect(kind: &str, target: &str) -> Result<usize, String> {
     let config = Config::parse(kind, target)?;
-    let key = format!("{kind} {target}");
+    let key = config.shared().then(|| format!("{kind} {target}"));
     let id = with(|pools| {
-        if let Some(id) = pools.by_target.get(&key) {
+        if let Some(id) = key.as_ref().and_then(|key| pools.by_target.get(key)) {
             return *id;
         }
         let id = add(pools, config, 0);
-        pools.by_target.insert(key, id);
+        if let Some(key) = key {
+            pools.by_target.insert(key, id);
+        }
         id
     });
     give(id, take(id)?);
@@ -67,12 +69,7 @@ pub fn take(id: usize) -> Result<Connection, String> {
         let pool = pools.pools.get_mut(id).ok_or(UNKNOWN.to_string())?;
         Ok(match pool.idle.pop() {
             Some(connection) => Ok(connection),
-            None if pool.open >= CAP => {
-                return Err(format!(
-                    "the pool for {} already has {CAP} connections open and all are in use",
-                    pool.config.place()
-                ));
-            }
+            None if pool.open >= pool.config.cap() => return Err(pool.config.full()),
             None => {
                 pool.open += 1;
                 Err(pool.config.clone())

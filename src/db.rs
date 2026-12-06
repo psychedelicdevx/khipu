@@ -40,22 +40,25 @@ use unavailable as begin;
 use unavailable as commit;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::postgres;
+use crate::{postgres, sqlite};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub enum Config {
     Postgres(postgres::connection::Config),
+    Sqlite(String),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub enum Connection {
     Postgres(postgres::connection::Connection),
+    Sqlite(rusqlite::Connection),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub enum Outcome {
     Postgres(postgres::connection::Outcome),
+    Sqlite(Vec<Value>, f64),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -63,6 +66,10 @@ impl Config {
     pub fn parse(kind: &str, target: &str) -> Result<Config, String> {
         match kind {
             "postgres" => postgres::connection::Config::parse(target).map(Config::Postgres),
+            "sqlite" if target.is_empty() => {
+                Err("'path' should be a file path or :memory:, got ''".to_string())
+            }
+            "sqlite" => Ok(Config::Sqlite(target.to_string())),
             other => Err(format!("there is no database called '{other}'")),
         }
     }
@@ -70,6 +77,28 @@ impl Config {
     pub fn place(&self) -> String {
         match self {
             Config::Postgres(config) => config.place(),
+            Config::Sqlite(path) => path.clone(),
+        }
+    }
+
+    pub fn shared(&self) -> bool {
+        !matches!(self, Config::Sqlite(path) if path == sqlite::MEMORY)
+    }
+
+    pub fn cap(&self) -> usize {
+        if self.shared() { pool::CAP } else { 1 }
+    }
+
+    pub fn full(&self) -> String {
+        if self.shared() {
+            format!(
+                "the pool for {} already has {} connections open and all are in use",
+                self.place(),
+                pool::CAP
+            )
+        } else {
+            "a memory database has one connection and a transaction or another task is using it"
+                .to_string()
         }
     }
 }
@@ -81,6 +110,7 @@ impl Connection {
             Config::Postgres(config) => {
                 postgres::connection::Connection::open(config).map(Connection::Postgres)
             }
+            Config::Sqlite(path) => sqlite::open(path).map(Connection::Sqlite),
         }
     }
 
@@ -90,12 +120,19 @@ impl Connection {
                 let params = postgres::types::params(params)?;
                 connection.run(sql, &params).map(Outcome::Postgres)
             }
+            Connection::Sqlite(connection) => {
+                let (rows, count) = sqlite::run(connection, sql, params)?;
+                Ok(Outcome::Sqlite(rows, count))
+            }
         }
     }
 
     pub fn begin(&mut self) -> Result<(), String> {
         match self {
             Connection::Postgres(connection) => connection.run("begin", &[]).map(|_| ()),
+            Connection::Sqlite(connection) => connection
+                .execute_batch("begin immediate")
+                .map_err(sqlite::failed),
         }
     }
 
@@ -111,18 +148,21 @@ impl Connection {
                 }
                 Ok(())
             }
+            Connection::Sqlite(connection) => sqlite::finish(connection, commit),
         }
     }
 
     pub fn reusable(&self) -> bool {
         match self {
             Connection::Postgres(connection) => !connection.broken && connection.status == b'I',
+            Connection::Sqlite(connection) => connection.is_autocommit(),
         }
     }
 
     pub fn close(self) {
         match self {
             Connection::Postgres(connection) => connection.close(),
+            Connection::Sqlite(connection) => drop(connection),
         }
     }
 }
@@ -132,12 +172,14 @@ impl Outcome {
     fn count(&self) -> f64 {
         match self {
             Outcome::Postgres(outcome) => postgres::connection::affected(&outcome.tag),
+            Outcome::Sqlite(_, count) => *count,
         }
     }
 
     fn rows(self) -> Result<Vec<Value>, String> {
         match self {
             Outcome::Postgres(outcome) => postgres::types::rows(&outcome),
+            Outcome::Sqlite(rows, _) => Ok(rows),
         }
     }
 }
