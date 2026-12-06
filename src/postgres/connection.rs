@@ -125,13 +125,21 @@ impl Connection {
         let place = config.place();
         let unreachable =
             |error: std::io::Error| format!("cannot reach the database at {place}: {error}");
-        let address = (config.host.as_str(), config.port)
+        let mut failure = std::io::Error::other("no address found");
+        let mut tcp = None;
+        for address in (config.host.as_str(), config.port)
             .to_socket_addrs()
             .map_err(unreachable)?
-            .next()
-            .ok_or_else(|| format!("cannot reach the database at {place}: no address found"))?;
-        let mut tcp =
-            TcpStream::connect_timeout(&address, Duration::from_secs(10)).map_err(unreachable)?;
+        {
+            match TcpStream::connect_timeout(&address, Duration::from_secs(10)) {
+                Ok(stream) => {
+                    tcp = Some(stream);
+                    break;
+                }
+                Err(error) => failure = error,
+            }
+        }
+        let mut tcp = tcp.ok_or_else(|| unreachable(failure))?;
         let _ = tcp.set_nodelay(true);
         let stream: Box<dyn Duplex> = if config.tls {
             tcp.write_all(&messages::SSL_REQUEST).map_err(unreachable)?;
@@ -142,22 +150,34 @@ impl Connection {
                     "the database at {place} does not accept TLS; add sslmode=disable to the URL to connect without it"
                 ));
             }
-            let tls = crate::http::tls::client_tls(&config.host, config.root.clone())?;
+            let mut tls = crate::http::tls::client_tls(&config.host, config.root.clone())?;
+            while tls.is_handshaking() {
+                tls.complete_io(&mut tcp).map_err(|error| {
+                    format!("cannot start TLS with the database at {place}: {error}")
+                })?;
+            }
             Box::new(rustls::StreamOwned::new(tls, tcp))
         } else {
             Box::new(tcp)
         };
-        Connection::over(stream, config)
+        use ring::rand::SecureRandom;
+        let mut random = [0u8; 18];
+        let _ = ring::rand::SystemRandom::new().fill(&mut random);
+        Connection::over(stream, config, &crate::encoding::base64(&random))
     }
 
-    pub fn over(stream: Box<dyn Duplex>, config: &Config) -> Result<Connection, String> {
+    pub fn over(
+        stream: Box<dyn Duplex>,
+        config: &Config,
+        nonce: &str,
+    ) -> Result<Connection, String> {
         let mut connection = Connection {
             stream: BufReader::new(stream),
             broken: false,
             status: b'I',
         };
         connection.send(&messages::startup(&config.user, &config.database))?;
-        connection.authenticate(config)?;
+        connection.authenticate(config, nonce)?;
         loop {
             match connection.receive()? {
                 Backend::Ready(status) => {
@@ -170,15 +190,69 @@ impl Connection {
         }
     }
 
-    fn authenticate(&mut self, config: &Config) -> Result<(), String> {
-        let _ = config;
+    fn authenticate(&mut self, config: &Config, nonce: &str) -> Result<(), String> {
+        const ONLY: &str = "khipu signs in only with SCRAM-SHA-256";
+        let mechanisms = match self.receive()? {
+            Backend::Authentication(10, data) => data,
+            Backend::Error(message) => return Err(message),
+            Backend::Authentication(0, _) => {
+                return Err(format!(
+                    "the server let khipu in without a password; {ONLY}"
+                ));
+            }
+            Backend::Authentication(3, _) => {
+                return Err(format!(
+                    "the server asked for the password in clear text; {ONLY}"
+                ));
+            }
+            Backend::Authentication(5, _) => {
+                return Err(format!(
+                    "the server asked for an MD5 password; set password_encryption to scram-sha-256 and set the password again, since {ONLY}"
+                ));
+            }
+            Backend::Authentication(code, _) => {
+                return Err(format!(
+                    "the server asked for authentication method {code}, but {ONLY}"
+                ));
+            }
+            _ => return Err("the server did not start authentication".to_string()),
+        };
+        if !mechanisms
+            .split(|byte| *byte == 0)
+            .any(|name| name == b"SCRAM-SHA-256")
+        {
+            let offered = String::from_utf8_lossy(&mechanisms).replace('\0', " ");
+            return Err(format!("the server offered {}, but {ONLY}", offered.trim()));
+        }
+        let first = format!("n=,r={nonce}");
+        self.send(&messages::sasl_initial(
+            "SCRAM-SHA-256",
+            format!("n,,{first}").as_bytes(),
+        ))?;
+        let server_first = self.sasl(11)?;
+        let (last, signature) = scram(&config.password, &first, &server_first)?;
+        self.send(&messages::sasl_response(last.as_bytes()))?;
+        let server_last = self.sasl(12)?;
+        if server_last != format!("v={}", crate::encoding::base64(&signature)) {
+            return Err(
+                "the server's SCRAM signature does not match, so it may not be the server it claims to be"
+                    .to_string(),
+            );
+        }
         match self.receive()? {
             Backend::Authentication(0, _) => Ok(()),
             Backend::Error(message) => Err(message),
-            Backend::Authentication(code, _) => Err(format!(
-                "the server asked for authentication method {code}, but khipu signs in only with SCRAM-SHA-256"
-            )),
-            _ => Err("the server did not start authentication".to_string()),
+            _ => Err("the server did not finish authentication".to_string()),
+        }
+    }
+
+    fn sasl(&mut self, step: u32) -> Result<String, String> {
+        match self.receive()? {
+            Backend::Authentication(code, data) if code == step => {
+                Ok(String::from_utf8_lossy(&data).into_owned())
+            }
+            Backend::Error(message) => Err(message),
+            _ => Err("the server broke off the SCRAM exchange".to_string()),
         }
     }
 
@@ -230,4 +304,58 @@ pub fn affected(tag: &str) -> f64 {
         .next()
         .and_then(|count| count.parse().ok())
         .unwrap_or(0.0)
+}
+
+pub fn scram(password: &str, first: &str, server_first: &str) -> Result<(String, Vec<u8>), String> {
+    use ring::{digest, hmac, pbkdf2};
+    let malformed = || format!("the server sent a malformed SCRAM message '{server_first}'");
+    let field = |key: &str| {
+        server_first
+            .split(',')
+            .find_map(|part| part.strip_prefix(key))
+            .ok_or_else(malformed)
+    };
+    let nonce = field("r=")?;
+    let salt = crate::encoding::base64_decode(field("s=")?).ok_or_else(malformed)?;
+    let rounds = field("i=")?
+        .parse::<u32>()
+        .ok()
+        .and_then(std::num::NonZeroU32::new)
+        .ok_or_else(malformed)?;
+    let ours = first.split("r=").nth(1).unwrap_or_default();
+    if !nonce.starts_with(ours) || nonce.len() == ours.len() {
+        return Err("the server's SCRAM nonce does not extend ours".to_string());
+    }
+    let mut salted = [0u8; 32];
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        rounds,
+        &salt,
+        password.as_bytes(),
+        &mut salted,
+    );
+    let salted = hmac::Key::new(hmac::HMAC_SHA256, &salted);
+    let client_key = hmac::sign(&salted, b"Client Key");
+    let stored = digest::digest(&digest::SHA256, client_key.as_ref());
+    let without_proof = format!("c=biws,r={nonce}");
+    let message = format!("{first},{server_first},{without_proof}");
+    let signature = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, stored.as_ref()),
+        message.as_bytes(),
+    );
+    let proof: Vec<u8> = client_key
+        .as_ref()
+        .iter()
+        .zip(signature.as_ref())
+        .map(|(a, b)| a ^ b)
+        .collect();
+    let server_key = hmac::sign(&salted, b"Server Key");
+    let server_signature = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, server_key.as_ref()),
+        message.as_bytes(),
+    );
+    Ok((
+        format!("{without_proof},p={}", crate::encoding::base64(&proof)),
+        server_signature.as_ref().to_vec(),
+    ))
 }

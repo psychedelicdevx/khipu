@@ -15,6 +15,28 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     out
 }
 
+pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut count) = (0u32, 0);
+    for byte in text.trim_end_matches('=').bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    Some(out)
+}
+
 pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -56,7 +78,7 @@ pub(crate) fn percent_decode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64, percent_decode};
+    use super::{base64, base64_decode, percent_decode};
 
     #[test]
     fn encodes_base64() {
@@ -65,6 +87,14 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar!"), "Zm9vYmFyIQ==");
+    }
+
+    #[test]
+    fn decodes_base64() {
+        for text in [&b""[..], b"f", b"fo", b"foo", b"foobar!"] {
+            assert_eq!(base64_decode(&base64(text)).unwrap(), text);
+        }
+        assert_eq!(base64_decode("Zm9v!"), None);
     }
 
     #[test]

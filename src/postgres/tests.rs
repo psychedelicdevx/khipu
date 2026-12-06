@@ -1,7 +1,7 @@
 use std::io::{Cursor, Read, Write};
 use std::sync::{Arc, Mutex};
 
-use super::connection::{Config, Connection, affected};
+use super::connection::{Config, Connection, affected, scram};
 use super::messages::{self, Backend};
 
 struct Script {
@@ -83,7 +83,22 @@ fn scripted(replies: &[Vec<u8>]) -> (Result<Connection, String>, Arc<Mutex<Vec<u
         input: Cursor::new(replies.concat()),
         output: output.clone(),
     };
-    (Connection::over(Box::new(script), &local()), output)
+    (Connection::over(Box::new(script), &local(), "abc"), output)
+}
+
+fn signed_in() -> Vec<u8> {
+    let server_first = "r=abcdef,s=c2FsdA==,i=16";
+    let (_, signature) = scram("secret", "n=,r=abc", server_first).unwrap();
+    [
+        authentication(10, b"SCRAM-SHA-256\0\0"),
+        authentication(11, server_first.as_bytes()),
+        authentication(
+            12,
+            format!("v={}", crate::encoding::base64(&signature)).as_bytes(),
+        ),
+        authentication(0, &[]),
+    ]
+    .concat()
 }
 
 #[test]
@@ -173,7 +188,7 @@ fn a_truncated_or_oversized_message_is_an_error() {
 #[test]
 fn a_connection_starts_up_and_runs_a_query_through_the_extended_protocol() {
     let (connection, output) = scripted(&[
-        authentication(0, &[]),
+        signed_in(),
         message(b'S', b"server_version\x0018\0"),
         message(b'K', &[0, 0, 0, 1, 0, 0, 0, 2]),
         ready(),
@@ -191,13 +206,16 @@ fn a_connection_starts_up_and_runs_a_query_through_the_extended_protocol() {
     assert_eq!(affected(&outcome.tag), 1.0);
     let sent = output.lock().unwrap();
     assert!(sent.starts_with(&messages::startup("ada", "app")));
+    let text = String::from_utf8_lossy(&sent);
+    assert!(text.contains("n,,n=,r=abc"));
+    assert!(text.contains("c=biws,r=abcdef,p="));
     assert!(sent.ends_with(&messages::extended("select 1", &[])));
 }
 
 #[test]
 fn a_server_error_is_reported_and_the_connection_stays_usable() {
     let (connection, _) = scripted(&[
-        authentication(0, &[]),
+        signed_in(),
         ready(),
         error_response("42601", "syntax error at or near \"selec\""),
         ready(),
@@ -212,7 +230,7 @@ fn a_server_error_is_reported_and_the_connection_stays_usable() {
 
 #[test]
 fn a_closed_socket_marks_the_connection_broken() {
-    let (connection, _) = scripted(&[authentication(0, &[]), ready()]);
+    let (connection, _) = scripted(&[signed_in(), ready()]);
     let mut connection = connection.unwrap();
     assert_eq!(
         connection.run("select 1", &[]).err().unwrap(),
@@ -307,8 +325,173 @@ fn select_one_against_a_real_server() {
         return;
     };
     let mut connection = Connection::open(&Config::parse(&url).unwrap()).unwrap();
-    let outcome = connection.run("select 1 as one", &[]).unwrap();
+    let outcome = connection
+        .run(
+            "select 1 as one, ssl from pg_stat_ssl where pid = pg_backend_pid()",
+            &[],
+        )
+        .unwrap();
     assert_eq!(outcome.columns[0].name, "one");
-    assert_eq!(outcome.rows, [[Some(b"1".to_vec())]]);
+    assert_eq!(outcome.rows[0][0], Some(b"1".to_vec()));
+    let tls = !url.contains("sslmode=disable");
+    assert_eq!(
+        outcome.rows[0][1],
+        Some(if tls { b"t" } else { b"f" }.to_vec())
+    );
     connection.close();
+}
+
+#[test]
+fn scram_matches_the_rfc_7677_exchange() {
+    let first = "n=user,r=rOprNGfwEbeRWgbNEkqO";
+    let server_first =
+        "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
+    let (last, signature) = scram("pencil", first, server_first).unwrap();
+    assert_eq!(
+        last,
+        "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="
+    );
+    assert_eq!(
+        crate::encoding::base64(&signature),
+        "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+    );
+}
+
+#[test]
+fn scram_refuses_a_nonce_it_did_not_start_or_a_malformed_message() {
+    assert_eq!(
+        scram("pencil", "n=,r=abc", "r=xyz123,s=AAAA,i=4096").unwrap_err(),
+        "the server's SCRAM nonce does not extend ours"
+    );
+    assert_eq!(
+        scram("pencil", "n=,r=abc", "r=abc123,s=AAAA,i=0").unwrap_err(),
+        "the server sent a malformed SCRAM message 'r=abc123,s=AAAA,i=0'"
+    );
+    assert_eq!(
+        scram("pencil", "n=,r=abc", "r=abc123,i=4096").unwrap_err(),
+        "the server sent a malformed SCRAM message 'r=abc123,i=4096'"
+    );
+}
+
+#[test]
+fn only_scram_sha_256_is_accepted_to_sign_in() {
+    let cases = [
+        (
+            authentication(0, &[]),
+            "the server let khipu in without a password; khipu signs in only with SCRAM-SHA-256",
+        ),
+        (
+            authentication(3, &[]),
+            "the server asked for the password in clear text; khipu signs in only with SCRAM-SHA-256",
+        ),
+        (
+            authentication(5, &[1, 2, 3, 4]),
+            "the server asked for an MD5 password; set password_encryption to scram-sha-256 and set the password again, since khipu signs in only with SCRAM-SHA-256",
+        ),
+        (
+            authentication(7, &[]),
+            "the server asked for authentication method 7, but khipu signs in only with SCRAM-SHA-256",
+        ),
+        (
+            authentication(10, b"SCRAM-SHA-1\0\0"),
+            "the server offered SCRAM-SHA-1, but khipu signs in only with SCRAM-SHA-256",
+        ),
+        (
+            error_response("28P01", "password authentication failed for user \"ada\""),
+            "postgres error 28P01: password authentication failed for user \"ada\"",
+        ),
+    ];
+    for (reply, expected) in cases {
+        assert_eq!(scripted(&[reply]).0.err().unwrap(), expected);
+    }
+}
+
+#[test]
+fn a_server_that_does_not_extend_the_nonce_is_refused() {
+    let (connection, output) = scripted(&[
+        authentication(10, b"SCRAM-SHA-256-PLUS\0SCRAM-SHA-256\0\0"),
+        authentication(11, b"r=someone-else,s=AAAA,i=4096"),
+    ]);
+    assert_eq!(
+        connection.err().unwrap(),
+        "the server's SCRAM nonce does not extend ours"
+    );
+    let sent = output.lock().unwrap();
+    let text = String::from_utf8_lossy(&sent);
+    assert!(text.contains("SCRAM-SHA-256\0"));
+    assert!(text.contains("n,,n=,r="));
+}
+
+#[test]
+fn a_server_signature_that_does_not_match_is_refused() {
+    let (connection, _) = scripted(&[
+        authentication(10, b"SCRAM-SHA-256\0\0"),
+        authentication(11, b"r=abcdef,s=c2FsdA==,i=16"),
+        authentication(12, b"v=AAAA"),
+    ]);
+    assert_eq!(
+        connection.err().unwrap(),
+        "the server's SCRAM signature does not match, so it may not be the server it claims to be"
+    );
+}
+
+#[test]
+fn a_server_that_will_not_speak_tls_is_refused_with_the_way_out() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = [0u8; 8];
+        socket.read_exact(&mut request).unwrap();
+        assert_eq!(request, messages::SSL_REQUEST);
+        socket.write_all(b"N").unwrap();
+    });
+    let config = Config::parse(&format!("postgres://ada:secret@127.0.0.1:{port}/app")).unwrap();
+    assert_eq!(
+        Connection::open(&config).err().unwrap(),
+        format!(
+            "the database at 127.0.0.1:{port}/app does not accept TLS; add sslmode=disable to the URL to connect without it"
+        )
+    );
+}
+
+#[test]
+fn a_tls_handshake_that_fails_is_named_in_the_error() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = [0u8; 8];
+        socket.read_exact(&mut request).unwrap();
+        socket
+            .write_all(b"SHTTP/1.1 400 Bad Request\r\n\r\n")
+            .unwrap();
+    });
+    let config = Config::parse(&format!("postgres://ada:secret@localhost:{port}/app")).unwrap();
+    let error = Connection::open(&config).err().unwrap();
+    assert!(
+        error.starts_with(&format!(
+            "cannot start TLS with the database at localhost:{port}/app: "
+        )),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_unreachable_server_is_named_in_the_error() {
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let config = Config::parse(&format!(
+        "postgres://ada:secret@127.0.0.1:{port}/app?sslmode=disable"
+    ))
+    .unwrap();
+    let error = Connection::open(&config).err().unwrap();
+    assert!(
+        error.starts_with(&format!(
+            "cannot reach the database at 127.0.0.1:{port}/app: "
+        )),
+        "{error}"
+    );
 }
