@@ -58,6 +58,7 @@ pub fn run(
             (Rc::from(column.name()), boolean)
         })
         .collect();
+    let before = connection.total_changes();
     let mut found = Vec::new();
     let mut rows = statement.raw_query();
     while let Some(row) = rows.next().map_err(failed)? {
@@ -71,10 +72,12 @@ pub fn run(
             .collect::<Result<_, String>>()?;
         found.push(Value::record(fields));
     }
-    let count = if columns.is_empty() {
-        connection.changes() as f64
-    } else {
+    let count = if !columns.is_empty() {
         found.len() as f64
+    } else if connection.total_changes() == before {
+        0.0
+    } else {
+        connection.changes() as f64
     };
     Ok((found, count))
 }

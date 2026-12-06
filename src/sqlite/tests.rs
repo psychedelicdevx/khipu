@@ -35,6 +35,14 @@ assert_eq(db.execute("create table t (n integer)", []), 0)
 assert_eq(db.execute("insert into t values (1), (2), (3)", []), 3)
 assert_eq(db.execute("delete from t where n > $1", [1]), 2)
 assert_eq(db.execute("select n from t", []), 1)
+assert_eq(db.execute("create table u (n integer)", []), 0)
+assert_eq(db.execute("pragma user_version = 3", []), 0)
+db.execute("insert into u values (1)", [])
+assert_eq(db.execute("drop table u", []), 0)
+db.execute("create table log (n integer)", [])
+db.execute("create trigger logged after insert on t begin insert into log values (new.n); insert into log values (new.n); end", [])
+assert_eq(db.execute("insert into t values ($1)", [5]), 1)
+assert_eq(db.one("select count(*) as n from log", []).n, 2)
 "#,
     );
 }
