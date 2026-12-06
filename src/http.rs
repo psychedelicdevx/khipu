@@ -202,7 +202,7 @@ mod tests;
 mod client;
 
 #[cfg(not(target_arch = "wasm32"))]
-mod tls;
+pub(crate) mod tls;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod request;

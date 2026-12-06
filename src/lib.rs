@@ -36,6 +36,8 @@ pub mod package;
 pub mod parser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod poll;
+#[allow(dead_code)]
+pub mod postgres;
 pub mod stdlib;
 pub mod task;
 #[cfg(test)]

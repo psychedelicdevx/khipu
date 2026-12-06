@@ -78,7 +78,7 @@ impl Stream for rustls::StreamOwned<rustls::ClientConnection, Patient> {
         self.sock.wait = wait;
     }
 }
-pub(super) fn client_tls(
+pub(crate) fn client_tls(
     host: &str,
     certificate: Option<String>,
 ) -> Result<rustls::ClientConnection, String> {
