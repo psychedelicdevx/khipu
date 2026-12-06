@@ -66,9 +66,9 @@ impl Config {
     pub fn parse(kind: &str, target: &str) -> Result<Config, String> {
         match kind {
             "postgres" => postgres::connection::Config::parse(target).map(Config::Postgres),
-            "sqlite" if target.is_empty() => {
-                Err("'path' should be a file path or :memory:, got ''".to_string())
-            }
+            "sqlite" if target.is_empty() || target.starts_with("file:") => Err(format!(
+                "'path' should be a file path or :memory:, got '{target}'"
+            )),
             "sqlite" => Ok(Config::Sqlite(target.to_string())),
             other => Err(format!("there is no database called '{other}'")),
         }

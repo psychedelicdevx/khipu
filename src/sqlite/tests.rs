@@ -259,6 +259,10 @@ fn bad_paths_parameters_and_columns_are_errors_in_the_usual_voice() {
             "'path' should be a file path or :memory:, got ''",
         ),
         (
+            "Sqlite.connect(\"file:shared?mode=memory\")",
+            "'path' should be a file path or :memory:, got 'file:shared?mode=memory'",
+        ),
+        (
             "Sqlite.connect(\"/khipu-missing-dir/x.db\")",
             "could not open the database at /khipu-missing-dir/x.db: unable to open database file",
         ),

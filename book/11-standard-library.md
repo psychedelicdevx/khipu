@@ -292,7 +292,7 @@ Connections use TLS unless the URL ends in `?sslmode=disable`, and the server's 
 
 ## Sqlite
 
-`Sqlite.connect(path)` opens the database in a file, creating the file if it is not there, and gives the same `Database` that `Postgres.connect` gives, so `query`, `execute`, `one` and `transaction` behave the same and a program moves from one to the other by changing the line that connects. The path `":memory:"` gives a database that lives in memory, a new and empty one for each call, which suits tests and small tools. This is the program from the Postgres section with only that line changed, and a table made first:
+`Sqlite.connect(path)` opens the database in a file, creating the file if it is not there, and gives the same `Database` that `Postgres.connect` gives, so `query`, `execute`, `one` and `transaction` behave the same and a program moves from one to the other by changing the line that connects. The path `":memory:"` gives a database that lives in memory, a new and empty one for each call, which suits tests and small tools. SQLite's `file:` URIs are refused, so the path is always a plain path or `":memory:"`. This is the program from the Postgres section with only that line changed, and a table made first:
 
 ```js
 fn add_note(db: Database, body: string) -> number {
