@@ -914,3 +914,21 @@ fn committing_a_transaction_the_server_rolled_back_is_an_error() {
     );
     assert_eq!(super::pool::counts(id), (1, 1));
 }
+
+#[test]
+fn a_fatal_error_before_the_server_hangs_up_is_the_error_reported() {
+    let (connection, _) = scripted(&[
+        signed_in(),
+        ready(),
+        error_response(
+            "57P01",
+            "terminating connection due to administrator command",
+        ),
+    ]);
+    let mut connection = connection.unwrap();
+    assert_eq!(
+        connection.run("select 1", &[]).err().unwrap(),
+        "postgres error 57P01: terminating connection due to administrator command"
+    );
+    assert!(connection.broken);
+}

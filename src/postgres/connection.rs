@@ -271,7 +271,11 @@ impl Connection {
         };
         let mut failure = None;
         loop {
-            match self.receive()? {
+            let received = match self.receive() {
+                Ok(received) => received,
+                Err(lost) => return Err(failure.unwrap_or(lost)),
+            };
+            match received {
                 Backend::RowDescription(columns) => outcome.columns = columns,
                 Backend::DataRow(row) => outcome.rows.push(row),
                 Backend::CommandComplete(tag) => outcome.tag = tag,
