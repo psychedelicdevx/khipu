@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::compiler::Proto;
 use crate::native::Tier;
 
 use crate::parser::{Block, Expr as Ast, Op, Stmt as AstStmt, Type};
@@ -12,6 +13,7 @@ pub enum Kind {
     Bool,
     Struct(u32),
     List(Elem),
+    Closure,
     None,
 }
 
@@ -52,11 +54,34 @@ pub type GlobalKinds<'a> = dyn Fn(&str) -> Option<Kind> + 'a;
 
 pub type Layout = (String, Vec<(String, Kind)>);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Slot {
+    Global(String),
+    Captured(u32, u32),
+}
+
+pub struct ClosureVar {
+    pub name: String,
+    pub var: u32,
+    pub source: Rc<Source>,
+    pub kinds: Vec<Option<Kind>>,
+}
+
+#[derive(Clone)]
+pub struct Guard(pub Rc<Proto>);
+
+impl std::fmt::Debug for Guard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Guard({})", self.0.name)
+    }
+}
+
 pub struct Outer<'a> {
     builtins: Builtins,
     kind: &'a GlobalKinds<'a>,
-    used: RefCell<Vec<(String, Kind)>>,
+    used: RefCell<Vec<(Slot, Kind)>>,
     layouts: RefCell<Vec<Layout>>,
+    closures: &'a [ClosureVar],
 }
 
 impl<'a> Outer<'a> {
@@ -66,7 +91,14 @@ impl<'a> Outer<'a> {
             kind,
             used: RefCell::new(Vec::new()),
             layouts: RefCell::new(structs.to_vec()),
+            closures: &[],
         }
+    }
+
+    fn closure(&self, source: &Source) -> Option<&ClosureVar> {
+        self.closures
+            .iter()
+            .find(|closure| std::ptr::eq(&*closure.source, source))
     }
 
     fn layout(&self, layout: Layout) -> u32 {
@@ -171,8 +203,9 @@ pub struct Kernel {
     pub structs: Vec<StructDef>,
     pub layouts: Vec<(String, Vec<(String, Kind)>)>,
     pub param_bases: Vec<u32>,
-    pub globals: Vec<(String, Kind)>,
+    pub globals: Vec<(Slot, Kind)>,
     pub slots: Vec<u32>,
+    pub closures: Vec<(u32, Guard)>,
 }
 
 impl Kernel {
@@ -198,6 +231,7 @@ impl Kernel {
                     out.extend(self.layouts[index as usize].1.iter().map(|(_, kind)| *kind));
                 }
                 Kind::List(elem) => out.extend([Kind::List(elem), Kind::List(elem), Kind::Num]),
+                Kind::Closure => {}
                 kind => out.push(kind),
             }
         }
@@ -213,6 +247,7 @@ impl Kernel {
                 .map(|(_, kind)| *kind)
                 .collect(),
             Kind::List(_) => unreachable!("a list cannot be returned from a kernel"),
+            Kind::Closure => unreachable!("a closure cannot be returned from a kernel"),
             kind => vec![kind],
         }
     }
@@ -226,6 +261,7 @@ impl Kernel {
             offset += match *kind {
                 Kind::Struct(index) => self.layouts[index as usize].1.len(),
                 Kind::List(_) => 3,
+                Kind::Closure => 0,
                 _ => 1,
             };
         }
@@ -398,6 +434,7 @@ pub struct Source {
     pub returns: Option<Type>,
     pub body: Rc<Block>,
     pub looping: bool,
+    pub captures: Vec<String>,
 }
 
 #[must_use]
@@ -538,9 +575,10 @@ fn valid_signature(
             .get(index as usize)
             .map_or(usize::MAX, |(_, fields)| fields.len()),
         Kind::List(_) => 3,
+        Kind::Closure => 0,
         _ => 1,
     };
-    if matches!(signature.returns, Kind::List(_)) {
+    if matches!(signature.returns, Kind::List(_) | Kind::Closure) {
         return Err(Rejected::Unsupported("returning a list from a kernel"));
     }
     let params: usize = signature.params.iter().map(width).sum();
@@ -568,6 +606,8 @@ struct Lowering<'a> {
     kernel_structs: Vec<StructDef>,
     param_bases: Vec<u32>,
     line: u32,
+    captures: Option<&'a ClosureVar>,
+    loop_root: bool,
 }
 
 type Lowered<T> = Result<T, Rejected>;
@@ -602,6 +642,8 @@ pub fn lower(
         kernel_structs: Vec::new(),
         param_bases: Vec::new(),
         line: 0,
+        captures: outer.closure(source),
+        loop_root: false,
     };
     for (index, (name, fields)) in structs.iter().enumerate() {
         lowering.struct_index.insert(name.clone(), index);
@@ -643,6 +685,7 @@ pub fn lower(
         param_bases: lowering.param_bases,
         globals: Vec::new(),
         slots: Vec::new(),
+        closures: Vec::new(),
     })
 }
 
@@ -675,6 +718,8 @@ pub fn lower_loop(
         kernel_structs: Vec::new(),
         param_bases: Vec::new(),
         line: source.line as u32,
+        captures: None,
+        loop_root: true,
     };
     for (index, (name, fields)) in structs.iter().enumerate() {
         lowering.struct_index.insert(name.clone(), index);
@@ -697,6 +742,7 @@ pub fn lower_loop(
                 base
             }
             Kind::Struct(index) => lowering.declare_struct(name, index as usize),
+            Kind::Closure => u32::MAX,
             kind => lowering.declare(name, kind),
         };
         lowering.param_bases.push(base);
@@ -714,6 +760,7 @@ pub fn lower_loop(
         param_bases: lowering.param_bases,
         globals: Vec::new(),
         slots: Vec::new(),
+        closures: Vec::new(),
     })
 }
 
@@ -749,14 +796,29 @@ impl Lowering<'_> {
     }
 
     fn global(&self, name: &str) -> Lowered<Option<(u32, Kind)>> {
-        let Some(kind) = (self.outer.kind)(name) else {
-            return Ok(None);
+        let captured = self.captures.and_then(|closure| {
+            let at = closure
+                .source
+                .captures
+                .iter()
+                .position(|known| known == name)?;
+            Some((closure, at))
+        });
+        let (slot, kind) = match captured {
+            Some((closure, at)) => match closure.kinds[at] {
+                Some(kind) => (Slot::Captured(closure.var, at as u32), kind),
+                None => return unsupported("a captured variable that is not a number or bool"),
+            },
+            None => match (self.outer.kind)(name) {
+                Some(kind) => (Slot::Global(name.to_string()), kind),
+                None => return Ok(None),
+            },
         };
         let mut used = self.outer.used.borrow_mut();
-        let at = match used.iter().position(|(known, _)| known == name) {
+        let at = match used.iter().position(|(known, _)| *known == slot) {
             Some(at) => at,
             None if used.len() < 16 => {
-                used.push((name.to_string(), kind));
+                used.push((slot, kind));
                 used.len() - 1
             }
             None => return unsupported("more than 16 global variables"),
@@ -1269,6 +1331,15 @@ impl Lowering<'_> {
                 if self.resolve(name).is_some() {
                     return unsupported("calling a local variable");
                 }
+                if self
+                    .captures
+                    .is_some_and(|closure| closure.source.captures.contains(name))
+                {
+                    return unsupported("calling a captured variable");
+                }
+                if !self.loop_root && self.outer.closures.iter().any(|c| c.name == *name) {
+                    return unsupported("a call to a name the loop holds a closure under");
+                }
                 if name == "len" && self.builtins.len && self.resolve("len").is_none() {
                     if args.len() != 1 {
                         return unsupported("a call to len with the wrong number of arguments");
@@ -1468,18 +1539,26 @@ pub fn group_loop(
     structs: &[(String, Vec<(String, Kind)>)],
     builtins: Builtins,
     globals: &GlobalKinds,
+    closures: &[ClosureVar],
 ) -> Lowered<Vec<Kernel>> {
-    let outer = Outer::new(builtins, globals, structs);
+    let mut outer = Outer::new(builtins, globals, structs);
+    outer.closures = closures;
+    let find = |name: &str| {
+        closures
+            .iter()
+            .find(|closure| closure.name == name)
+            .map(|closure| Rc::clone(&closure.source))
+            .or_else(|| find(name))
+    };
     let kernels = resolve_group(
         &|callees| lower_loop(source, kinds, callees, &outer),
         None,
-        find,
+        &find,
         &outer,
     )?;
-    let shared = kernels[0]
-        .globals
-        .iter()
-        .any(|(name, _)| source.vars.iter().any(|(var, _)| var == name));
+    let shared = kernels[0].globals.iter().any(|(slot, _)| {
+        matches!(slot, Slot::Global(name) if source.vars.iter().any(|(var, _)| var == name))
+    });
     if shared {
         return unsupported("a loop variable that a called function uses as a global");
     }
@@ -1575,6 +1654,7 @@ pub fn top_level(program: &Block) -> Vec<Rc<Source>> {
                 returns: returns.clone(),
                 looping: has_loop(body),
                 body: Rc::clone(body),
+                captures: Vec::new(),
             })),
             _ => None,
         })

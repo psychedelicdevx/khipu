@@ -64,6 +64,7 @@ fn ty(kind: Kind) -> types::Type {
         Kind::Num | Kind::None => types::F64,
         Kind::Bool => types::I8,
         Kind::Struct(_) => unreachable!("struct values are passed as their fields"),
+        Kind::Closure => unreachable!("a closure takes no value in a kernel"),
         Kind::List(_) => types::I64,
     }
 }
@@ -237,7 +238,7 @@ fn define_entry(
                 let zero = b.ins().f64const(0.0);
                 b.ins().fcmp(FloatCC::NotEqual, raw, zero)
             }
-            Kind::Struct(_) => unreachable!("struct params are flattened"),
+            Kind::Struct(_) | Kind::Closure => unreachable!("struct params are flattened"),
             Kind::List(_) => {
                 let mut flags = MemFlagsData::new();
                 flags.set_endianness(cranelift_codegen::ir::Endianness::Little);
@@ -256,7 +257,7 @@ fn define_entry(
                 b.ins().fcvt_from_uint(types::F64, wide)
             }
             Kind::Struct(_) => unreachable!("struct returns are flattened"),
-            Kind::List(_) => unreachable!("a list cannot be returned from a kernel"),
+            Kind::List(_) | Kind::Closure => unreachable!("only values are returned"),
         };
         if at == 0 {
             first = raw;
@@ -328,7 +329,7 @@ fn define_kernel(
         let initial = match kind {
             Kind::Num | Kind::None => b.ins().f64const(0.0),
             Kind::Bool => b.ins().iconst(types::I8, 0),
-            Kind::Struct(_) => unreachable!("struct locals are split into fields"),
+            Kind::Struct(_) | Kind::Closure => unreachable!("never a local"),
             Kind::List(_) => b.ins().iconst(types::I64, 0),
         };
         b.def_var(variable, initial);
@@ -350,6 +351,7 @@ fn define_kernel(
                     b.def_var(locals[*base as usize + part], params[at + part]);
                 }
             }
+            Kind::Closure => {}
             _ => b.def_var(locals[*base as usize], params[shift + offsets[logical]]),
         }
     }
@@ -400,14 +402,17 @@ fn define_kernel(
     let result = lowering.b.block_params(exit).to_vec();
     if let Some(pointer) = pointer {
         for (logical, base) in kernel.param_bases.iter().enumerate() {
+            let kind = kernel.signature.params[logical];
+            if !matches!(kind, Kind::Num | Kind::Bool | Kind::None) {
+                continue;
+            }
             let value = lowering.b.use_var(lowering.locals[*base as usize]);
-            let raw = match kernel.signature.params[logical] {
-                Kind::Num | Kind::None => value,
+            let raw = match kind {
                 Kind::Bool => {
                     let wide = lowering.b.ins().uextend(types::I32, value);
                     lowering.b.ins().fcvt_from_uint(types::F64, wide)
                 }
-                Kind::Struct(_) | Kind::List(_) => continue,
+                _ => value,
             };
             lowering.b.ins().store(
                 MemFlagsData::trusted(),
@@ -443,7 +448,7 @@ fn failure_values(b: &mut FunctionBuilder, kinds: &[Kind]) -> Vec<Value> {
             Kind::Num | Kind::None => b.ins().f64const(f64::NAN),
             Kind::Bool => b.ins().iconst(types::I8, 0),
             Kind::Struct(_) => unreachable!("struct returns are flattened"),
-            Kind::List(_) => unreachable!("a list cannot be returned from a kernel"),
+            Kind::List(_) | Kind::Closure => unreachable!("only values are returned"),
         })
         .collect()
 }
@@ -935,7 +940,12 @@ impl Lowering<'_, '_> {
                 };
                 self.b.ins().icmp(cc, left, right)
             }
-            Expr::Compare(_, Kind::Struct(_) | Kind::List(_) | Kind::None, _, _) => {
+            Expr::Compare(
+                _,
+                Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::None,
+                _,
+                _,
+            ) => {
                 unreachable!("struct and list comparison is not lowered")
             }
             Expr::And(left, right) | Expr::Or(left, right) => {
@@ -1014,6 +1024,7 @@ mod tests {
                     returns,
                     looping: crate::kernel::has_loop(&body),
                     body,
+                    captures: Vec::new(),
                 })),
                 _ => None,
             })
@@ -1352,6 +1363,7 @@ mod tests {
             &[],
             crate::kernel::Builtins::ALL,
             &|_| None,
+            &[],
         )
     }
 

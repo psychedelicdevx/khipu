@@ -923,9 +923,11 @@ impl Compiler<'_> {
     fn native_loop(&mut self, stmt: &Stmt) -> Option<usize> {
         let mut vars = Vec::new();
         let (used, called) = crate::kernel::loop_names(stmt);
-        for name in &called {
-            if !matches!(self.resolve(name).ok()?, Var::Global(_)) {
-                return None;
+        for name in called {
+            match self.resolve(&name).ok()? {
+                Var::Global(_) => {}
+                Var::Local(slot) => vars.push((name, Place::Local(slot))),
+                Var::Cell(_) | Var::Captured(_) => return None,
             }
         }
         for name in used {
@@ -1344,6 +1346,7 @@ impl Compiler<'_> {
             returns: returns.cloned(),
             looping: crate::kernel::has_loop(body),
             body: Rc::clone(body),
+            captures: finished.capture_names.clone(),
         }));
         self.line = line;
         let protos = &mut self.current().proto.protos;

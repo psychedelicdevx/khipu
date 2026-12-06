@@ -1,7 +1,9 @@
 use std::process::Command;
 
 use khipu::interpreter::{Interpreter, Value};
-use khipu::kernel::{Elem, Kind, LoopSource, Place, group, group_all, group_loop, top_level};
+use khipu::kernel::{
+    ClosureVar, Elem, Kind, LoopSource, Place, Source, group, group_all, group_loop, top_level,
+};
 use khipu::lexer::lex;
 use khipu::parser::Parser;
 use khipu::wasmgen::module;
@@ -181,10 +183,68 @@ fn a_loop_over_a_list_of_lists_is_refused_rather_than_emitted() {
         &[],
         khipu::kernel::Builtins::ALL,
         &|_| None,
+        &[],
     )
     .unwrap();
     assert!(
         module(&kernels).is_err(),
         "a list of lists must be refused by the WebAssembly backend"
+    );
+}
+
+#[test]
+fn a_loop_that_calls_a_closure_is_refused_rather_than_emitted() {
+    let maker = "let tick = fn() {\n    count = count + 1\n    return count\n}";
+    let block = Parser::new(lex(maker).unwrap()).parse_program().unwrap();
+    let khipu::parser::Stmt::Let(_, _, khipu::parser::Expr::Function { body, .. }) = &block[0].1
+    else {
+        unreachable!()
+    };
+    let closure = ClosureVar {
+        name: "tick".to_string(),
+        var: 1,
+        source: std::rc::Rc::new(Source {
+            name: "tick".to_string(),
+            params: Vec::new(),
+            param_types: Vec::new(),
+            returns: None,
+            body: std::rc::Rc::clone(body),
+            looping: false,
+            captures: vec!["count".to_string()],
+        }),
+        kinds: vec![Some(Kind::Num)],
+    };
+    let program = "for i in range(10) {\n    last = tick()\n}";
+    let block = Parser::new(lex(program).unwrap()).parse_program().unwrap();
+    let (line, stmt) = block[0].clone();
+    let source = LoopSource {
+        owner: "main".to_string(),
+        line,
+        index: 0,
+        stmt,
+        vars: vec![
+            ("last".to_string(), Place::Local(0)),
+            ("tick".to_string(), Place::Local(1)),
+        ],
+        tier: std::cell::Cell::new(khipu::native::Tier::default()),
+    };
+    let kernels = group_loop(
+        &source,
+        &[Kind::Num, Kind::Closure],
+        &|_| None,
+        &[],
+        khipu::kernel::Builtins::ALL,
+        &|_| None,
+        &[closure],
+    )
+    .unwrap();
+    assert_eq!(
+        kernels.len(),
+        2,
+        "the closure is a kernel of the loop's group"
+    );
+    assert!(
+        module(&kernels).is_err(),
+        "a loop that calls a closure must be refused by the WebAssembly backend"
     );
 }

@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::compiler::Proto;
-use crate::kernel::{self, Builtins, Elem, Kernel, Kind, LoopSource, Source};
+use crate::kernel::{
+    self, Builtins, ClosureVar, Elem, Guard, Kernel, Kind, LoopSource, Slot, Source,
+};
 use crate::value::{Closure, GlobalStore, Instance, List, Value};
 
 const CALLS_BEFORE_COMPILING: u32 = 64;
@@ -113,9 +115,12 @@ impl Lookup<'_> {
             kernel.slots = kernel
                 .globals
                 .iter()
-                .map(|(name, _)| {
-                    let slot = self.globals.names.iter().position(|n| n == name)?;
-                    Some(slot as u32)
+                .map(|(slot, _)| match slot {
+                    Slot::Global(name) => {
+                        let slot = self.globals.names.iter().position(|n| n == name)?;
+                        Some(slot as u32)
+                    }
+                    Slot::Captured(_, at) => Some(*at),
                 })
                 .collect::<Option<_>>()?;
         }
@@ -167,8 +172,13 @@ fn install(
             returns: kernel.signature.returns,
             generation,
         };
+        let captured = kernel
+            .globals
+            .iter()
+            .any(|(slot, _)| matches!(slot, Slot::Captured(..)));
         if let Some(proto) = protos.get(&kernel.name)
             && !natives.is_empty()
+            && !captured
         {
             proto.tier.set(Tier::Native(native));
         }
@@ -210,6 +220,40 @@ fn attempt(closure: &Closure, generation: u32) -> Option<Native> {
     install(&kernels, &protos, generation)?.into_iter().next()
 }
 
+fn closure_var(
+    closure: &Closure,
+    var: usize,
+    name: &str,
+    value: &Value,
+) -> Option<(ClosureVar, Guard)> {
+    let Value::Function(callee) = value else {
+        return None;
+    };
+    if !Rc::ptr_eq(&callee.globals, &closure.globals) {
+        return None;
+    }
+    let source = callee.proto.source.clone()?;
+    if source.captures.len() != callee.captures.len() {
+        return None;
+    }
+    let kinds = callee
+        .captures
+        .iter()
+        .map(|cell| match &*cell.try_borrow().ok()? {
+            Value::Number(_) => Some(Kind::Num),
+            Value::Bool(_) => Some(Kind::Bool),
+            _ => None,
+        })
+        .collect();
+    let var = ClosureVar {
+        name: name.to_string(),
+        var: var as u32,
+        source,
+        kinds,
+    };
+    Some((var, Guard(Rc::clone(&callee.proto))))
+}
+
 pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> Option<Native> {
     let generation = GENERATION.get();
     match source.tier.get() {
@@ -218,9 +262,24 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
         Tier::Native(_) | Tier::Rejected(_) | Tier::Counting(_) => {}
     }
     let mut layouts = closure.proto.kernel_struct_layouts.clone();
+    let mut closures = Vec::new();
+    let mut guards = Vec::new();
     let kinds: Option<Vec<Kind>> = values
         .iter()
-        .map(|value| match value {
+        .enumerate()
+        .map(|(at, value)| match value {
+            Value::Function(_) => {
+                let (var, guard) = closure_var(closure, at, &source.vars[at].0, value)?;
+                if guards
+                    .iter()
+                    .any(|(_, known): &(u32, Guard)| Rc::ptr_eq(&known.0, &guard.0))
+                {
+                    return None;
+                }
+                closures.push(var);
+                guards.push((at as u32, guard));
+                Some(Kind::Closure)
+            }
             Value::Number(_) => Some(Kind::Num),
             Value::Bool(_) => Some(Kind::Bool),
             Value::List(items) => match &*items.try_borrow().ok()? {
@@ -271,9 +330,11 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
             &layouts,
             builtins,
             &|name| lookup.kind(name),
+            &closures,
         )
         .ok()?;
         lookup.slots(&mut kernels)?;
+        kernels[0].closures = guards.clone();
         let protos = lookup.protos.into_inner();
         install(&kernels, &protos, generation)?.into_iter().next()
     };
@@ -334,37 +395,72 @@ pub struct Fault {
     pub message: String,
 }
 
-fn load_globals(native: &Native, store: &GlobalStore, buffer: &mut [f64; 16]) -> Option<()> {
+fn cell<'a>(values: &'a [Value], slot: &Slot) -> Option<&'a crate::value::Cell> {
+    let Slot::Captured(var, at) = slot else {
+        return None;
+    };
+    match values.get(*var as usize)? {
+        Value::Function(closure) => closure.captures.get(*at as usize),
+        _ => None,
+    }
+}
+
+fn load_globals(
+    native: &Native,
+    store: &GlobalStore,
+    values: &[Value],
+    buffer: &mut [f64; 16],
+) -> Option<()> {
     let globals = store.borrow();
-    for ((slot, (_, kind)), value) in native
+    let mut cells: Vec<&crate::value::Cell> = Vec::new();
+    for ((slot, (place, kind)), value) in native
         .kernel
         .slots
         .iter()
         .zip(&native.kernel.globals)
         .zip(buffer.iter_mut())
     {
-        *value = match (globals.values.get(*slot as usize)?, kind) {
-            (Some(Value::Number(n)), Kind::Num) => *n,
-            (Some(Value::Bool(b)), Kind::Bool) => f64::from(*b),
+        let current = match place {
+            Slot::Global(_) => globals.values.get(*slot as usize)?.clone(),
+            Slot::Captured(..) => {
+                let captured = cell(values, place)?;
+                if cells.iter().any(|seen| Rc::ptr_eq(seen, captured)) {
+                    return None;
+                }
+                cells.push(captured);
+                Some(captured.try_borrow().ok()?.clone())
+            }
+        };
+        *value = match (current, kind) {
+            (Some(Value::Number(n)), Kind::Num) => n,
+            (Some(Value::Bool(b)), Kind::Bool) => f64::from(b),
             _ => return None,
         };
     }
     Some(())
 }
 
-fn store_globals(native: &Native, store: &GlobalStore, buffer: &[f64; 16]) {
+fn store_globals(native: &Native, store: &GlobalStore, values: &[Value], buffer: &[f64; 16]) {
     let mut globals = store.borrow_mut();
-    for ((slot, (_, kind)), value) in native
+    for ((slot, (place, kind)), value) in native
         .kernel
         .slots
         .iter()
         .zip(&native.kernel.globals)
         .zip(buffer)
     {
-        globals.values[*slot as usize] = Some(match kind {
+        let value = match kind {
             Kind::Bool => Value::Bool(*value != 0.0),
             _ => Value::Number(*value),
-        });
+        };
+        match place {
+            Slot::Global(_) => globals.values[*slot as usize] = Some(value),
+            Slot::Captured(..) => {
+                if let Some(captured) = cell(values, place) {
+                    *captured.borrow_mut() = value;
+                }
+            }
+        }
     }
 }
 
@@ -373,18 +469,19 @@ fn run_with_globals(
     raw: &mut [f64; 16],
     out: Option<&mut [f64; 16]>,
     globals: &GlobalStore,
+    values: &[Value],
     depth: u32,
 ) -> Result<Option<f64>, Fault> {
     if native.kernel.globals.is_empty() {
         return run(native, raw, out, None, depth);
     }
     let mut buffer = [0.0; 16];
-    if load_globals(native, globals, &mut buffer).is_none() {
+    if load_globals(native, globals, values, &mut buffer).is_none() {
         return Ok(None);
     }
     let outcome = run(native, raw, out, Some(&mut buffer), depth);
     if !matches!(outcome, Ok(None)) {
-        store_globals(native, globals, &buffer);
+        store_globals(native, globals, values, &buffer);
     }
     outcome
 }
@@ -395,13 +492,20 @@ pub fn run_loop(
     globals: &GlobalStore,
     depth: u32,
 ) -> Result<Option<()>, Fault> {
+    let guarded = native.kernel.closures.iter().all(|(var, guard)| {
+        matches!(values.get(*var as usize), Some(Value::Function(closure))
+            if Rc::ptr_eq(&closure.proto, &guard.0) && Rc::ptr_eq(&closure.globals, globals))
+    });
+    if !guarded {
+        return Ok(None);
+    }
     let rows = inner_lists(native, values);
     let mut held = Held::default();
     let Some(mut raw) = arguments(native, values, &rows, &mut held) else {
         return Ok(None);
     };
     let mut out = [0.0; 16];
-    let outcome = run_with_globals(native, &mut raw, Some(&mut out), globals, depth);
+    let outcome = run_with_globals(native, &mut raw, Some(&mut out), globals, values, depth);
     if matches!(outcome, Ok(None)) {
         return Ok(None);
     }
@@ -415,7 +519,7 @@ pub fn run_loop(
         match kind {
             Kind::Num => *value = Value::Number(raw[slot]),
             Kind::Bool => *value = Value::Bool(raw[slot] != 0.0),
-            Kind::List(_) | Kind::Struct(_) | Kind::None => {}
+            Kind::List(_) | Kind::Struct(_) | Kind::Closure | Kind::None => {}
         }
     }
     outcome.map(|_| Some(()))
@@ -433,7 +537,7 @@ pub fn call(
     let Some(mut raw) = arguments(native, args, &rows, &mut held) else {
         return Ok(None);
     };
-    let Some(value) = run_with_globals(native, &mut raw, None, globals, depth)? else {
+    let Some(value) = run_with_globals(native, &mut raw, None, globals, &[], depth)? else {
         return Ok(None);
     };
     raw[0] = value;
@@ -466,6 +570,7 @@ pub fn arguments<'a>(
     let mut cursor = 0;
     for (arg, kind) in args.iter().zip(&native.kernel.signature.params) {
         match (arg, kind) {
+            (Value::Function(_), Kind::Closure) => {}
             (Value::List(items), Kind::List(Elem::List)) => {
                 if at + 3 > raw.len() {
                     return None;
@@ -592,7 +697,7 @@ fn result(
         Kind::Num => Some(Value::Number(raw[0])),
         Kind::None => Some(Value::None),
         Kind::Bool => Some(Value::Bool(raw[0] != 0.0)),
-        Kind::List(_) => unreachable!("a list cannot be returned from a kernel"),
+        Kind::List(_) | Kind::Closure => unreachable!("only values are returned"),
         Kind::Struct(index) => {
             let (name, layout) = &native.kernel.layouts[index as usize];
             if kernel::is_record(name) {
@@ -630,7 +735,7 @@ fn result(
                 fields.push(match kind {
                     Kind::Num => Value::Number(raw[at]),
                     Kind::Bool => Value::Bool(raw[at] != 0.0),
-                    Kind::Struct(_) | Kind::List(_) | Kind::None => return None,
+                    Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::None => return None,
                 });
             }
             Some(Value::instance(Instance::new(def, fields)))

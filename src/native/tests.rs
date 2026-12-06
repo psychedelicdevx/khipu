@@ -289,3 +289,61 @@ fn native_loops_read_lists_of_lists_like_the_interpreter() {
         "let rows = [[1], [\"a\"]]\nlet t = 0\nfor i in range(1) {\n    t = t + rows[0][0]\n}\nt";
     assert_eq!(number(mixed), 1.0);
 }
+
+#[test]
+fn native_loops_call_escaping_closures_like_the_interpreter() {
+    let counter = "fn counter() {\n    let count = 0\n    return fn() {\n        count = count + 1\n        return count\n    }\n}\n";
+    let shape = format!(
+        "{counter}let next = counter()\nlet last = 0\nfor i in range(1000) {{\n    last = next()\n}}\n\"${{last}} ${{next()}}\""
+    );
+    assert_eq!(string(&shape), "1000 1001");
+
+    let swapped = format!(
+        "{counter}let a = counter()\nlet b = counter()\nlet pick = a\nlet total = 0\nfor i in range(100) {{\n    if i == 50 {{\n        pick = b\n    }}\n    total = total + pick()\n}}\n\"${{total}} ${{a()}} ${{b()}}\""
+    );
+    assert_eq!(string(&swapped), "2550 51 51");
+
+    let twins = format!(
+        "{counter}let a = counter()\nlet b = counter()\nlet total = 0\nfor i in range(10) {{\n    total = total + a() * 100 + b()\n}}\n\"${{total}} ${{a()}} ${{b()}}\""
+    );
+    assert_eq!(string(&twins), "5555 11 11");
+
+    let shadowing = format!(
+        "{counter}fn next() {{\n    return 1000\n}}\nfn helper() {{\n    return next()\n}}\nfn run() {{\n    let next = counter()\n    let total = 0\n    for i in range(10) {{\n        total = total + next() + helper()\n    }}\n    return total\n}}\nrun()"
+    );
+    assert_eq!(number(&shadowing), 10055.0);
+
+    let between = format!(
+        "{counter}fn doubler() {{\n    let n = 0\n    return fn() {{\n        n = n + 2\n        return n\n    }}\n}}\nlet step = counter()\nlet total = 0\nfor round in range(4) {{\n    let label = \"r\"\n    if round == 1 {{\n        step = counter()\n    }}\n    if round == 2 {{\n        step = doubler()\n    }}\n    for i in range(10) {{\n        total = total + step()\n    }}\n}}\ntotal"
+    );
+    assert_eq!(number(&between), 530.0);
+
+    let shared = "fn make() {\n    let count = 0\n    return { bump: fn() {\n        count = count + 1\n        return count\n    }, read: fn() {\n        return count * 10\n    } }\n}\nlet m = make()\nlet bump = m.bump\nlet read = m.read\nlet again = bump\nfor i in range(100) {\n    bump()\n}\nlet after = read()\nlet total = 0\nfor i in range(10) {\n    bump()\n    total = total + read()\n}\nfor i in range(10) {\n    bump()\n    again()\n}\n\"${after} ${total} ${read()}\"";
+    assert_eq!(string(shared), "1000 10550 1300");
+
+    let redefined = "fn step(n: number) -> number {\n    return n + 1\n}\nfn maker() {\n    let c = 0\n    return fn() {\n        c = step(c)\n        return c\n    }\n}\nlet f = maker()\nlet last = 0\nfor i in range(10) {\n    last = f()\n}\nstep = fn(n: number) -> number {\n    return n + 10\n}\nfor i in range(10) {\n    last = f()\n}\nlast";
+    assert_eq!(number(redefined), 110.0);
+
+    let worded = "fn maker() {\n    let name = \"n\"\n    let count = 0\n    return fn() {\n        count = count + len(name)\n        return count\n    }\n}\nlet f = maker()\nlet last = 0\nfor i in range(10) {\n    last = f()\n}\nlast";
+    assert_eq!(number(worded), 10.0);
+
+    let mut interpreter = Interpreter::new();
+    run_in(
+        &mut interpreter,
+        "fn maker() {\n    let n = 0\n    return fn(x) {\n        n = n + 1\n        for k in range(x) {\n            n = n + 0\n        }\n        return n\n    }\n}\nlet f = maker()\nlet t = 0",
+    )
+    .unwrap();
+    let error = run_in(
+        &mut interpreter,
+        "for i in range(10) {\n    t = t + f(i / 4)\n}",
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (5, "range needs whole numbers")
+    );
+    match run_in(&mut interpreter, "\"${t} ${f(0)}\"").unwrap() {
+        Some(Value::Str(text)) => assert_eq!(text.as_str(), "1 3"),
+        other => panic!("expected a string, got {other:?}"),
+    }
+}
