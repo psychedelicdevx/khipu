@@ -154,5 +154,69 @@ parallel       base   232.8 ms  head   236.8 ms    1.0x   base 206-243  head 200
 records        base     7.5 ms  head     7.3 ms    1.0x   base 6-8  head 6-8
 ```
 
-None is slower beyond its range. The single 173 ms run of `closures` was the first launch after the binary was copied, which macOS checks before running; the other six were 20 ms. Kept.
+None is slower beyond its range. The single 173 ms run of `closures` was the first launch of a freshly copied binary, most likely macOS checking it before the first run, as seen earlier in this slice; the other six were 20 ms. Kept.
+
+## After
+
+`python3 scripts/bench.py --no-write` on bfbb3ad, the last code change of the branch. Full output:
+
+```
+fib             cold      Khipu 5.5 ms  Python 24 ms  Node 23 ms  C 2.5 ms  Rust 2.7 ms
+fib             sustained Khipu 21 ms  Python 140 ms  Node 34 ms  C 5.8 ms  Rust 5.8 ms
+fib_iterative   cold      Khipu 5.7 ms  Python 53 ms  Node 24 ms  C 2.9 ms  Rust 3.2 ms
+fib_iterative   sustained Khipu 17 ms  Python 417 ms  Node 42 ms  C 9.2 ms  Rust 11 ms
+loop            cold      Khipu 6.2 ms  Python 228 ms  Node 33 ms  C 2.1 ms  Rust 2.5 ms
+loop            sustained Khipu 25 ms  Python 2079 ms  Node 144 ms  C 2.3 ms  Rust 2.7 ms
+nested_loops    cold      Khipu 4.2 ms  Python 17 ms  Node 21 ms  C 2.1 ms  Rust 2.3 ms
+nested_loops    sustained Khipu 9.1 ms  Python 219 ms  Node 24 ms  C 3.8 ms  Rust 3.8 ms
+sieve           cold      Khipu 4.8 ms  Python 25 ms  Node 23 ms  C 2.0 ms  Rust 2.2 ms
+sieve           sustained Khipu 19 ms  Python 514 ms  Node 50 ms  C 5.0 ms  Rust 5.0 ms
+matrix          cold      Khipu 4.8 ms  Python 18 ms  Node 23 ms  C 2.3 ms  Rust 2.4 ms
+matrix          sustained Khipu 9.0 ms  Python 244 ms  Node 27 ms  C 2.9 ms  Rust 4.5 ms
+mandelbrot      cold      Khipu 4.4 ms  Python 26 ms  Node 22 ms  C 2.3 ms  Rust 2.5 ms
+mandelbrot      sustained Khipu 6.9 ms  Python 232 ms  Node 25 ms  C 4.4 ms  Rust 4.2 ms
+lists           cold      Khipu 5.6 ms  Python 39 ms  Node 27 ms  C 2.8 ms  Rust 3.0 ms
+lists           sustained Khipu 14 ms  Python 265 ms  Node 75 ms  C 4.8 ms  Rust 5.5 ms
+list_index      cold      Khipu 5.3 ms  Python 19 ms  Node 22 ms  C 2.1 ms  Rust 2.4 ms
+list_index      sustained Khipu 14 ms  Python 76 ms  Node 23 ms  C 2.9 ms  Rust 2.6 ms
+records         cold      Khipu 4.5 ms  Python 43 ms  Node 23 ms  C 2.1 ms  Rust 2.3 ms
+records         sustained Khipu 8.2 ms  Python 326 ms  Node 31 ms  C 2.5 ms  Rust 2.5 ms
+strings         cold      Khipu 23 ms  Python 41 ms  Node 26 ms  C 10 ms  Rust 11 ms
+strings         sustained Khipu 191 ms  Python 280 ms  Node 39 ms  C 81 ms  Rust 114 ms
+calls           cold      Khipu 5.8 ms  Python 31 ms  Node 23 ms  C 2.2 ms  Rust 2.5 ms
+calls           sustained Khipu 19 ms  Python 184 ms  Node 33 ms  C 2.0 ms  Rust 2.5 ms
+closures        cold      Khipu 5.8 ms  Python 34 ms  Node 22 ms  C 2.4 ms  Rust 2.4 ms
+closures        sustained Khipu 20 ms  Python 232 ms  Node 28 ms  C 4.8 ms  Rust 3.9 ms
+locals          cold      Khipu 4.7 ms  Python 38 ms  Node 26 ms  C 2.2 ms  Rust 2.4 ms
+locals          sustained Khipu 11 ms  Python 268 ms  Node 62 ms  C 2.0 ms  Rust 2.6 ms
+globals         cold      Khipu 5.2 ms  Python 74 ms  Node 22 ms  C 2.6 ms  Rust 3.9 ms
+globals         sustained Khipu 9.7 ms  Python 313 ms  Node 26 ms  C 4.3 ms  Rust 10 ms
+record_access   cold      Khipu 4.7 ms  Python 94 ms  Node 22 ms  C 2.3 ms  Rust 3.2 ms
+record_access   sustained Khipu 11 ms  Python 814 ms  Node 26 ms  C 5.1 ms  Rust 10 ms
+struct_access   cold      Khipu 4.7 ms  Python 31 ms  Node 22 ms  C 2.5 ms  Rust 3.3 ms
+struct_access   sustained Khipu 11 ms  Python 189 ms  Node 25 ms  C 4.7 ms  Rust 11 ms
+parallel        cold      Khipu 10 ms  Python 106 ms  Node 40 ms  C 2.7 ms  Rust 3.0 ms
+parallel        sustained Khipu 227 ms  Python 329 ms  Node 62 ms  C 20 ms  Rust 21 ms
+empty           cold      Khipu 3.5 ms  Python 12 ms  Node 21 ms  C 2.0 ms  Rust 2.2 ms
+```
+
+Against Node, sustained: faster on 16 of 18 (was 14), the two left being `strings` and `parallel`, neither part of this experiment. Start-up for an empty program 3.5 ms against 3.7 ms Before, under the 5 ms target.
+
+## What was kept
+
+Slices 1a and 2: `matrix` 13× faster (111 → 8.6 ms interleaved) and `closures` 5.7× faster (114 → 20 ms interleaved), nothing slower beyond its spread. Tests: `native::tests::native_loops_read_lists_of_lists_like_the_interpreter` and `native_loops_call_escaping_closures_like_the_interpreter`, `jit::tests::lists_of_lists_lower_for_reading_and_refuse_every_write`, `tests/wasm_kernels.rs` `a_loop_over_a_list_of_lists_is_refused_rather_than_emitted` and `a_loop_that_calls_a_closure_is_refused_rather_than_emitted`, and the list-of-lists crossing in `tests/native_memory.rs`. No new `unsafe`: the row table is plain memory the boundary owns and the kernel only reads, and captured cells are read and written by the boundary through `RefCell`, so CONTRIBUTING.md's count stays at 23.
+
+## What was rejected, and why
+
+- Lists built inside a kernel (1b): designed, measured, not built; the code it would make native costs 0.42 ms of a 9 ms run whose spread is 0.6 ms.
+- Two locals holding closures of one `Proto` called in one loop, and a group function calling a name the loop holds a closure under: refused rather than supported, each found by a test that gave the wrong answer before the refusal.
+- Inlining the closure body into the loop: one call per iteration saved, a second lowering path for function bodies paid; not tried, since the separate kernel was already ahead of Node.
+
+## What is left
+
+- Lists built inside a kernel, with the arena design above, when a benchmark spends its time building lists.
+- Lists of lists as function parameters, `for row in rows`, and writes into a list of lists; each needs the table kept in step with the lists it points into.
+- Closures called from a function kernel rather than a loop, and closures that capture lists or records.
+- Strings, if allocation is first made cheaper in the interpreter, and records as `record` parameters, both carried over from Experiment 2.
+- `parallel`, which is the scheduler's.
 

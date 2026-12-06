@@ -7,5 +7,6 @@ Each file is the write-up of one item from the [Experimental section of the road
 | [1-flat-structs.md](1-flat-structs.md) | Flat typed structs, first slice: structs inside a kernel | 20× on struct-heavy loops; merged |
 | [1b-structs-across-calls-and-lists.md](1b-structs-across-calls-and-lists.md) | Flat typed structs, second slice: structs across calls, lists of numbers | `list_index` 5.6× faster than Python, 1.8× than Node; merged |
 | [2-typed-aot.md](2-typed-aot.md) | Whole-program typed AOT, first pass: lists, globals and records in native code | 4 to 22× on `calls`, `lists`, `sieve`, `globals`, `records`, `record_access`; faster than Node on 14 of 18; strings and typed-first-call measured and not kept |
+| [3-matrix-and-closures.md](3-matrix-and-closures.md) | Whole-program typed AOT, second pass: lists of lists and escaping closures in native code | `matrix` 13× and `closures` 5.7× faster; faster than Node on 16 of 18; lists built inside a kernel measured and not built |
 
 A new experiment gets the next number, a file here, and a box in the roadmap it will tick or leave open.
