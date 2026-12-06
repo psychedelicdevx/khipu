@@ -932,3 +932,24 @@ fn a_fatal_error_before_the_server_hangs_up_is_the_error_reported() {
     );
     assert!(connection.broken);
 }
+
+#[test]
+fn a_server_that_strays_from_the_sign_in_steps_is_refused() {
+    assert_eq!(
+        scripted(&[ready()]).0.err().unwrap(),
+        "the server did not start authentication"
+    );
+    assert_eq!(
+        scripted(&[authentication(10, b"SCRAM-SHA-256\0\0"), ready()])
+            .0
+            .err()
+            .unwrap(),
+        "the server broke off the SCRAM exchange"
+    );
+    let mut stray = signed_in();
+    stray.truncate(stray.len() - authentication(0, &[]).len());
+    assert_eq!(
+        scripted(&[stray, ready()]).0.err().unwrap(),
+        "the server did not finish authentication"
+    );
+}
