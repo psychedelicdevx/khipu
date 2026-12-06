@@ -747,11 +747,11 @@ fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() 
         "a database URL should start with postgres://, got 'mysql'"
     );
     assert_eq!(
-        crate::testing::error("Database { pool: 999 }.query(\"select 1\", [])").message,
+        crate::testing::error("Database { pool: 999999999 }.query(\"select 1\", [])").message,
         "this database handle was not made by connect"
     );
     assert_eq!(
-        crate::testing::error("Database { pool: 999 }.close()").message,
+        crate::testing::error("Database { pool: 999999999 }.close()").message,
         "this database handle was not made by connect"
     );
     let rows = Value::str("rows");
@@ -769,7 +769,7 @@ fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() 
     );
     assert_eq!(
         db::run(&[
-            Value::Number(999.0),
+            Value::Number(999999999.0),
             Value::None,
             select,
             Value::str("oops"),
@@ -838,7 +838,7 @@ fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
     .unwrap();
     run(ROUND_TRIP).unwrap();
 
-    let id = db::pool::connect("postgres", &url).unwrap();
+    let id = db::pool::connect("postgres", &url).unwrap().0;
     let before = db::pool::counts(id);
     let error = run("db.transaction(fn(inside: Database) -> any {\n    inside.execute(\"insert into khipu_rollback values ($1)\", [1])\n    return inside.execute(\"insert into khipu_missing values (1)\", [])\n})")
         .unwrap_err();

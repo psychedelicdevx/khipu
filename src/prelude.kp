@@ -613,6 +613,7 @@ struct Database {
     pool: number,
     lease: number?,
     guard: channel?,
+    owner: channel?,
 
     fn query(self, sql: string, params: list) -> list<record>
         example fn(db: Database) -> list<record> { return db.query("select $1 as n", [1]) } != none
@@ -636,7 +637,7 @@ struct Database {
         example fn(db: Database) -> any { return db.transaction(fn(inside: Database) -> any { return inside.execute("delete from t", []) }) } != none
     {
         let lease = db_begin#(self.pool, self.lease)
-        let inside = Database { pool: self.pool, lease: lease[0], guard: lease[1] }
+        let inside = Database { pool: self.pool, lease: lease[0], guard: lease[1], owner: self.owner }
         let result = body(inside)
         db_commit#(lease[0])
         return result
@@ -653,7 +654,8 @@ struct Postgres {
     fn connect(url: string) -> Database
         example Postgres.connect != none
     {
-        return Database { pool: db_connect#("postgres", url) }
+        let opened = db_connect#("postgres", url)
+        return Database { pool: opened[0], owner: opened[1] }
     }
 }
 
@@ -661,7 +663,8 @@ struct Sqlite {
     fn connect(path: string) -> Database
         example Sqlite.connect(":memory:").one("select $1 + $2 as n", [1, 2]).n == 3
     {
-        return Database { pool: db_connect#("sqlite", path) }
+        let opened = db_connect#("sqlite", path)
+        return Database { pool: opened[0], owner: opened[1] }
     }
 }
 

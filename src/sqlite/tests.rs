@@ -320,3 +320,35 @@ fn a_file_database_keeps_its_rows_after_close() {
     ));
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn a_memory_database_is_reclaimed_when_nothing_holds_it() {
+    let mut interpreter = Interpreter::new();
+    run_in(
+        &mut interpreter,
+        "let db = Sqlite.connect(\":memory:\")\ndb.execute(\"create table t (n integer)\", [])\nfn churn(n: number) {\n    for i in range(n) {\n        assert_eq(Sqlite.connect(\":memory:\").one(\"select $1 as n\", [i]).n, i)\n    }\n}",
+    )
+    .unwrap();
+    let id = pool_of(&mut interpreter);
+    run_in(&mut interpreter, "churn(500)").unwrap();
+    assert_eq!(pool::counts(id), (1, 1));
+    assert!(
+        pool::live() < 100,
+        "{} pools after 500 connects",
+        pool::live()
+    );
+    let Some(crate::interpreter::Value::Number(gone)) = run_in(
+        &mut interpreter,
+        "fn scoped() -> number {\n    let held = Sqlite.connect(\":memory:\")\n    held.execute(\"create table t (n integer)\", [])\n    return held.pool\n}\nscoped()",
+    )
+    .unwrap() else {
+        panic!("scoped should give the pool number");
+    };
+    assert_eq!(
+        crate::testing::error(&format!(
+            "Database {{ pool: {gone} }}.query(\"select 1\", [])"
+        ))
+        .message,
+        "this database handle was not made by connect"
+    );
+}

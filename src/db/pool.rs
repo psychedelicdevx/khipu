@@ -17,7 +17,8 @@ struct Lease {
 #[derive(Default)]
 struct Pools {
     by_target: HashMap<String, usize>,
-    pools: Vec<Pool>,
+    pools: HashMap<usize, Pool>,
+    next_pool: usize,
     leases: HashMap<u64, Lease>,
     next_lease: u64,
 }
@@ -36,9 +37,10 @@ fn with<T>(f: impl FnOnce(&mut Pools) -> T) -> T {
     f(pools().get_or_insert_with(Pools::default))
 }
 
-pub fn connect(kind: &str, target: &str) -> Result<usize, String> {
+pub fn connect(kind: &str, target: &str) -> Result<(usize, bool), String> {
     let config = Config::parse(kind, target)?;
-    let key = config.shared().then(|| format!("{kind} {target}"));
+    let shared = config.shared();
+    let key = shared.then(|| format!("{kind} {target}"));
     let id = with(|pools| {
         if let Some(id) = key.as_ref().and_then(|key| pools.by_target.get(key)) {
             return *id;
@@ -49,24 +51,42 @@ pub fn connect(kind: &str, target: &str) -> Result<usize, String> {
         }
         id
     });
-    give(id, take(id)?);
-    Ok(id)
+    match take(id) {
+        Ok(connection) => give(id, connection),
+        Err(error) if shared => return Err(error),
+        Err(error) => {
+            release(id);
+            return Err(error);
+        }
+    }
+    Ok((id, !shared))
 }
 
 fn add(pools: &mut Pools, config: Config, open: usize) -> usize {
-    pools.pools.push(Pool {
-        config,
-        idle: Vec::new(),
-        open,
-    });
-    pools.pools.len() - 1
+    pools.next_pool += 1;
+    pools.pools.insert(
+        pools.next_pool,
+        Pool {
+            config,
+            idle: Vec::new(),
+            open,
+        },
+    );
+    pools.next_pool
+}
+
+pub fn release(id: usize) {
+    let pool = with(|pools| pools.pools.remove(&id));
+    for connection in pool.into_iter().flat_map(|pool| pool.idle) {
+        connection.close();
+    }
 }
 
 const UNKNOWN: &str = "this database handle was not made by connect";
 
 pub fn take(id: usize) -> Result<Connection, String> {
     let config = with(|pools| {
-        let pool = pools.pools.get_mut(id).ok_or(UNKNOWN.to_string())?;
+        let pool = pools.pools.get_mut(&id).ok_or(UNKNOWN.to_string())?;
         Ok(match pool.idle.pop() {
             Some(connection) => Ok(connection),
             None if pool.open >= pool.config.cap() => return Err(pool.config.full()),
@@ -79,19 +99,19 @@ pub fn take(id: usize) -> Result<Connection, String> {
     match config {
         Ok(connection) => Ok(connection),
         Err(config) => Connection::open(&config).inspect_err(|_| {
-            with(|pools| pools.pools[id].open -= 1);
+            with(|pools| shrink(pools, id));
         }),
     }
 }
 
 pub fn give(id: usize, connection: Connection) {
-    let dropped = with(|pools| {
-        let pool = &mut pools.pools[id];
-        if connection.reusable() {
+    let dropped = with(|pools| match pools.pools.get_mut(&id) {
+        Some(pool) if connection.reusable() => {
             pool.idle.push(connection);
             None
-        } else {
-            pool.open -= 1;
+        }
+        _ => {
+            shrink(pools, id);
             Some(connection)
         }
     });
@@ -100,9 +120,15 @@ pub fn give(id: usize, connection: Connection) {
     }
 }
 
+fn shrink(pools: &mut Pools, id: usize) {
+    if let Some(pool) = pools.pools.get_mut(&id) {
+        pool.open -= 1;
+    }
+}
+
 pub fn close(id: usize) -> Result<(), String> {
     let idle = with(|pools| {
-        let pool = pools.pools.get_mut(id).ok_or(UNKNOWN)?;
+        let pool = pools.pools.get_mut(&id).ok_or(UNKNOWN)?;
         pool.open -= pool.idle.len();
         Ok::<_, &str>(std::mem::take(&mut pool.idle))
     })?;
@@ -164,7 +190,7 @@ pub fn finish(lease: u64, commit: bool) -> Result<(), String> {
         Ok::<_, &str>((held.pool, held.connection))
     })?;
     let Some(mut connection) = connection else {
-        with(|pools| pools.pools[id].open -= 1);
+        with(|pools| shrink(pools, id));
         return Err("this transaction is in use by another task".to_string());
     };
     let result = connection.finish(commit);
@@ -184,6 +210,24 @@ impl crate::task::Endpoint for Guard {
     }
 }
 
+pub struct Owner(pub usize);
+
+impl crate::task::Endpoint for Owner {
+    fn send(&self, _: &crate::value::Value) -> Result<(), String> {
+        Err("a database cannot be sent values".to_string())
+    }
+    fn close(&self, _: u16, _: &str) {}
+    fn protocol(&self) -> Option<String> {
+        None
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        release(self.0);
+    }
+}
+
 impl Drop for Guard {
     fn drop(&mut self) {
         let _ = finish(self.0, false);
@@ -192,7 +236,12 @@ impl Drop for Guard {
 
 #[cfg(test)]
 pub fn counts(id: usize) -> (usize, usize) {
-    with(|pools| (pools.pools[id].open, pools.pools[id].idle.len()))
+    with(|pools| (pools.pools[&id].open, pools.pools[&id].idle.len()))
+}
+
+#[cfg(test)]
+pub fn live() -> usize {
+    with(|pools| pools.pools.len())
 }
 
 #[cfg(test)]

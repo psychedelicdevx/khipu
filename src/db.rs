@@ -199,7 +199,15 @@ fn pool_id(value: &Value) -> Result<usize, String> {
 fn connect(args: &[Value]) -> Result<Value, String> {
     let kind = crate::value::expect_text(&args[0], "connect")?;
     let target = crate::value::expect_text(&args[1], "connect")?;
-    Ok(Value::Number(pool::connect(&kind, &target)? as f64))
+    let (id, owned) = pool::connect(&kind, &target)?;
+    let owner = if owned {
+        Value::Channel(crate::task::endpoint(|_| {
+            std::sync::Arc::new(pool::Owner(id))
+        }))
+    } else {
+        Value::None
+    };
+    Ok(Value::list(vec![Value::Number(id as f64), owner]))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
