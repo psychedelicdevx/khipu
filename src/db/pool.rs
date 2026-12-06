@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
-use super::connection::{Config, Connection};
+use super::{Config, Connection};
 
 struct Pool {
     config: Config,
@@ -16,7 +16,7 @@ struct Lease {
 
 #[derive(Default)]
 struct Pools {
-    by_url: HashMap<String, usize>,
+    by_target: HashMap<String, usize>,
     pools: Vec<Pool>,
     leases: HashMap<u64, Lease>,
     next_lease: u64,
@@ -36,23 +36,28 @@ fn with<T>(f: impl FnOnce(&mut Pools) -> T) -> T {
     f(pools().get_or_insert_with(Pools::default))
 }
 
-pub fn connect(url: &str) -> Result<usize, String> {
-    let config = Config::parse(url)?;
+pub fn connect(kind: &str, target: &str) -> Result<usize, String> {
+    let config = Config::parse(kind, target)?;
+    let key = format!("{kind} {target}");
     let id = with(|pools| {
-        if let Some(id) = pools.by_url.get(url) {
+        if let Some(id) = pools.by_target.get(&key) {
             return *id;
         }
-        pools.pools.push(Pool {
-            config,
-            idle: Vec::new(),
-            open: 0,
-        });
-        let id = pools.pools.len() - 1;
-        pools.by_url.insert(url.to_string(), id);
+        let id = add(pools, config, 0);
+        pools.by_target.insert(key, id);
         id
     });
     give(id, take(id)?);
     Ok(id)
+}
+
+fn add(pools: &mut Pools, config: Config, open: usize) -> usize {
+    pools.pools.push(Pool {
+        config,
+        idle: Vec::new(),
+        open,
+    });
+    pools.pools.len() - 1
 }
 
 const UNKNOWN: &str = "this database handle was not made by connect";
@@ -85,12 +90,12 @@ pub fn take(id: usize) -> Result<Connection, String> {
 pub fn give(id: usize, connection: Connection) {
     let dropped = with(|pools| {
         let pool = &mut pools.pools[id];
-        if connection.broken || connection.status != b'I' {
-            pool.open -= 1;
-            Some(connection)
-        } else {
+        if connection.reusable() {
             pool.idle.push(connection);
             None
+        } else {
+            pool.open -= 1;
+            Some(connection)
         }
     });
     if let Some(connection) = dropped {
@@ -112,22 +117,23 @@ pub fn close(id: usize) -> Result<(), String> {
 
 pub fn begin(id: usize) -> Result<u64, String> {
     let mut connection = take(id)?;
-    if let Err(error) = connection.run("begin", &[]) {
+    if let Err(error) = connection.begin() {
         give(id, connection);
         return Err(error);
     }
-    Ok(with(|pools| {
-        pools.next_lease += 1;
-        let lease = pools.next_lease;
-        pools.leases.insert(
-            lease,
-            Lease {
-                pool: id,
-                connection: Some(connection),
-            },
-        );
-        lease
-    }))
+    Ok(with(|pools| hold(pools, id, Some(connection))))
+}
+
+fn hold(pools: &mut Pools, id: usize, connection: Option<Connection>) -> u64 {
+    pools.next_lease += 1;
+    pools.leases.insert(
+        pools.next_lease,
+        Lease {
+            pool: id,
+            connection,
+        },
+    );
+    pools.next_lease
 }
 
 const FINISHED: &str = "this transaction has already finished";
@@ -149,14 +155,13 @@ pub fn leased<T>(lease: u64, f: impl FnOnce(&mut Connection) -> T) -> Result<T, 
         None => Some(connection),
     });
     if let Some(mut connection) = orphan {
-        let _ = connection.run("rollback", &[]);
-        connection.broken = true;
+        let _ = connection.finish(false);
         connection.close();
     }
     Ok(result)
 }
 
-pub fn finish(lease: u64, sql: &str) -> Result<(), String> {
+pub fn finish(lease: u64, commit: bool) -> Result<(), String> {
     let (id, connection) = with(|pools| {
         let held = pools.leases.remove(&lease).ok_or(FINISHED)?;
         Ok::<_, &str>((held.pool, held.connection))
@@ -165,14 +170,9 @@ pub fn finish(lease: u64, sql: &str) -> Result<(), String> {
         with(|pools| pools.pools[id].open -= 1);
         return Err("this transaction is in use by another task".to_string());
     };
-    let result = connection.run(sql, &[]);
+    let result = connection.finish(commit);
     give(id, connection);
-    match result {
-        Ok(outcome) if sql == "commit" && outcome.tag != "COMMIT" => {
-            Err("the transaction was rolled back because a statement in it failed".to_string())
-        }
-        result => result.map(|_| ()),
-    }
+    result
 }
 
 pub struct Guard(pub u64);
@@ -189,7 +189,7 @@ impl crate::task::Endpoint for Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        let _ = finish(self.0, "rollback");
+        let _ = finish(self.0, false);
     }
 }
 
@@ -199,45 +199,17 @@ pub fn counts(id: usize) -> (usize, usize) {
 }
 
 #[cfg(test)]
-pub fn full(url: &str) -> (usize, u64) {
-    let config = Config::parse(url).unwrap();
+pub fn full(config: Config) -> (usize, u64) {
     with(|pools| {
-        pools.pools.push(Pool {
-            config,
-            idle: Vec::new(),
-            open: CAP,
-        });
-        let id = pools.pools.len() - 1;
-        pools.next_lease += 1;
-        pools.leases.insert(
-            pools.next_lease,
-            Lease {
-                pool: id,
-                connection: None,
-            },
-        );
-        (id, pools.next_lease)
+        let id = add(pools, config, CAP);
+        (id, hold(pools, id, None))
     })
 }
 
 #[cfg(test)]
-pub fn lease(url: &str, connection: Connection) -> (usize, u64) {
-    let config = Config::parse(url).unwrap();
+pub fn lease(config: Config, connection: Connection) -> (usize, u64) {
     with(|pools| {
-        pools.pools.push(Pool {
-            config,
-            idle: Vec::new(),
-            open: 1,
-        });
-        let id = pools.pools.len() - 1;
-        pools.next_lease += 1;
-        pools.leases.insert(
-            pools.next_lease,
-            Lease {
-                pool: id,
-                connection: Some(connection),
-            },
-        );
-        (id, pools.next_lease)
+        let id = add(pools, config, 1);
+        (id, hold(pools, id, Some(connection)))
     })
 }

@@ -5,6 +5,7 @@ use super::connection::Outcome;
 use super::connection::{Config, Connection, affected, scram};
 use super::messages::{self, Backend, Column};
 use super::types;
+use crate::db;
 use crate::value::Value;
 
 struct Script {
@@ -74,6 +75,10 @@ fn data_row(values: &[Option<&str>]) -> Vec<u8> {
 fn error_response(code: &str, text: &str) -> Vec<u8> {
     let body = format!("SERROR\0C{code}\0M{text}\0\0");
     message(b'E', body.as_bytes())
+}
+
+fn pg(url: &str) -> db::Config {
+    db::Config::Postgres(Config::parse(url).unwrap())
 }
 
 fn local() -> Config {
@@ -707,20 +712,25 @@ fn one_wants_exactly_one_row_and_execute_counts_rows() {
     let one = Value::str("one");
     let none = outcome(&[("n", 23)], &[]);
     assert_eq!(
-        super::shape(&none, &one).unwrap_err(),
+        db::shape(db::Outcome::Postgres(none), &one).unwrap_err(),
         "one expected exactly one row, got 0"
     );
     let two = outcome(&[("n", 23)], &[&[Some("1")], &[Some("2")]]);
     assert_eq!(
-        super::shape(&two, &one).unwrap_err(),
+        db::shape(db::Outcome::Postgres(two), &one).unwrap_err(),
         "one expected exactly one row, got 2"
     );
     let single = outcome(&[("n", 23)], &[&[Some("1")]]);
-    assert_eq!(super::shape(&single, &one).unwrap().to_string(), "{n: 1}");
+    assert_eq!(
+        db::shape(db::Outcome::Postgres(single), &one)
+            .unwrap()
+            .to_string(),
+        "{n: 1}"
+    );
     let mut deleted = outcome(&[], &[]);
     deleted.tag = "DELETE 4".to_string();
     assert_eq!(
-        super::shape(&deleted, &Value::str("count"))
+        db::shape(db::Outcome::Postgres(deleted), &Value::str("count"))
             .unwrap()
             .to_string(),
         "4"
@@ -747,7 +757,7 @@ fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() 
     let rows = Value::str("rows");
     let select = Value::str("select 1");
     assert_eq!(
-        super::run(&[
+        db::run(&[
             Value::str("x"),
             Value::None,
             select.clone(),
@@ -758,7 +768,7 @@ fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() 
         "a database handle should be a number, got string"
     );
     assert_eq!(
-        super::run(&[
+        db::run(&[
             Value::Number(999.0),
             Value::None,
             select,
@@ -768,8 +778,16 @@ fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() 
         .unwrap_err(),
         "'params' should be a list, got string"
     );
+    let (connection, _) = scripted(&[signed_in(), ready()]);
+    let (id, lease) = db::pool::lease(
+        pg("postgres://ada:secret@localhost/app"),
+        db::Connection::Postgres(connection.unwrap()),
+    );
     assert_eq!(
-        crate::testing::error("Database { pool: 999 }.query(\"select $1\", [print])").message,
+        crate::testing::error(&format!(
+            "Database {{ pool: {id}, lease: {lease} }}.query(\"select $1\", [print])"
+        ))
+        .message,
         "parameter $1 is a function, which cannot be sent to the database"
     );
 }
@@ -820,8 +838,8 @@ fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
     .unwrap();
     run(ROUND_TRIP).unwrap();
 
-    let id = super::pool::connect(&url).unwrap();
-    let before = super::pool::counts(id);
+    let id = db::pool::connect("postgres", &url).unwrap();
+    let before = db::pool::counts(id);
     let error = run("db.transaction(fn(inside: Database) -> any {\n    inside.execute(\"insert into khipu_rollback values ($1)\", [1])\n    return inside.execute(\"insert into khipu_missing values (1)\", [])\n})")
         .unwrap_err();
     assert_eq!(
@@ -829,7 +847,7 @@ fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
         "postgres error 42P01: relation \"khipu_missing\" does not exist"
     );
     assert_eq!(error.line, 3);
-    assert_eq!(super::pool::counts(id), before);
+    assert_eq!(db::pool::counts(id), before);
     run("db.transaction(fn(inside: Database) -> any {\n    return inside.execute(\"insert into khipu_rollback values ($1)\", [2])\n})").unwrap();
     let Some(Value::List(rows)) = run("db.query(\"select n from khipu_rollback\", [])").unwrap()
     else {
@@ -839,7 +857,7 @@ fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
 
     run("for i in range(200) {\n    assert_eq(db.one(\"select $1::int as n\", [i]).n, i)\n}")
         .unwrap();
-    let (open, idle) = super::pool::counts(id);
+    let (open, idle) = db::pool::counts(id);
     assert_eq!(open, idle, "every connection went back to the pool");
     assert!(open <= before.0.max(1), "{open} connections for one caller");
     assert_eq!(
@@ -850,15 +868,15 @@ fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
         run("db.transaction(fn(inside: Database) -> any {\n    return inside.transaction(fn(deeper: Database) -> any { return none })\n})").unwrap_err().message,
         "a transaction cannot start inside another"
     );
-    assert_eq!(super::pool::counts(id).0, super::pool::counts(id).1);
+    assert_eq!(db::pool::counts(id).0, db::pool::counts(id).1);
     run("db.execute(\"drop table khipu_rollback\", [])\ndb.close()").unwrap();
-    assert_eq!(super::pool::counts(id), (0, 0));
+    assert_eq!(db::pool::counts(id), (0, 0));
 }
 
 #[test]
 fn a_full_pool_and_a_finished_or_busy_transaction_are_errors() {
-    use super::pool;
-    let (id, busy) = pool::full("postgres://ada:secret@nowhere.invalid/app");
+    use crate::db::pool;
+    let (id, busy) = pool::full(pg("postgres://ada:secret@nowhere.invalid/app"));
     assert_eq!(
         pool::take(id).err().unwrap(),
         format!(
@@ -871,7 +889,7 @@ fn a_full_pool_and_a_finished_or_busy_transaction_are_errors() {
         "this transaction is in use by another task"
     );
     assert_eq!(
-        pool::finish(busy, "commit").unwrap_err(),
+        pool::finish(busy, true).unwrap_err(),
         "this transaction is in use by another task"
     );
     assert_eq!(pool::counts(id), (pool::CAP - 1, 0));
@@ -880,7 +898,7 @@ fn a_full_pool_and_a_finished_or_busy_transaction_are_errors() {
         "this transaction has already finished"
     );
     assert_eq!(
-        pool::finish(busy, "commit").unwrap_err(),
+        pool::finish(busy, true).unwrap_err(),
         "this transaction has already finished"
     );
     use crate::task::Endpoint;
@@ -888,7 +906,7 @@ fn a_full_pool_and_a_finished_or_busy_transaction_are_errors() {
         pool::Guard(busy).send(&Value::None).unwrap_err(),
         "a transaction cannot be sent values"
     );
-    let nested = super::begin(&[Value::Number(id as f64), Value::Number(busy as f64)]);
+    let nested = db::begin(&[Value::Number(id as f64), Value::Number(busy as f64)]);
     assert_eq!(
         nested.unwrap_err(),
         "a transaction cannot start inside another"
@@ -907,12 +925,15 @@ fn committing_a_transaction_the_server_rolled_back_is_an_error() {
     ]);
     let mut connection = connection.unwrap();
     connection.run("begin", &[]).unwrap();
-    let (id, lease) = super::pool::lease("postgres://ada:secret@localhost/app", connection);
+    let (id, lease) = db::pool::lease(
+        pg("postgres://ada:secret@localhost/app"),
+        db::Connection::Postgres(connection),
+    );
     assert_eq!(
-        super::pool::finish(lease, "commit").unwrap_err(),
+        db::pool::finish(lease, true).unwrap_err(),
         "the transaction was rolled back because a statement in it failed"
     );
-    assert_eq!(super::pool::counts(id), (1, 1));
+    assert_eq!(db::pool::counts(id), (1, 1));
 }
 
 #[test]

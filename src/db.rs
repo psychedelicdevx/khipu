@@ -1,0 +1,230 @@
+use crate::value::{Native, Value};
+
+pub static NATIVES: [Native; 5] = [
+    Native {
+        name: "db_connect#",
+        function: connect,
+    },
+    Native {
+        name: "db_run#",
+        function: run,
+    },
+    Native {
+        name: "db_close#",
+        function: close,
+    },
+    Native {
+        name: "db_begin#",
+        function: begin,
+    },
+    Native {
+        name: "db_commit#",
+        function: commit,
+    },
+];
+
+#[cfg(target_arch = "wasm32")]
+fn unavailable(_: &[Value]) -> Result<Value, String> {
+    Err("Postgres and Sqlite are not available in the playground".to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+use unavailable as connect;
+#[cfg(target_arch = "wasm32")]
+use unavailable as run;
+#[cfg(target_arch = "wasm32")]
+use unavailable as close;
+#[cfg(target_arch = "wasm32")]
+use unavailable as begin;
+#[cfg(target_arch = "wasm32")]
+use unavailable as commit;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::postgres;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub enum Config {
+    Postgres(postgres::connection::Config),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub enum Connection {
+    Postgres(postgres::connection::Connection),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub enum Outcome {
+    Postgres(postgres::connection::Outcome),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Config {
+    pub fn parse(kind: &str, target: &str) -> Result<Config, String> {
+        match kind {
+            "postgres" => postgres::connection::Config::parse(target).map(Config::Postgres),
+            other => Err(format!("there is no database called '{other}'")),
+        }
+    }
+
+    pub fn place(&self) -> String {
+        match self {
+            Config::Postgres(config) => config.place(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Connection {
+    pub fn open(config: &Config) -> Result<Connection, String> {
+        match config {
+            Config::Postgres(config) => {
+                postgres::connection::Connection::open(config).map(Connection::Postgres)
+            }
+        }
+    }
+
+    pub fn run(&mut self, sql: &str, params: &[Value]) -> Result<Outcome, String> {
+        match self {
+            Connection::Postgres(connection) => {
+                let params = postgres::types::params(params)?;
+                connection.run(sql, &params).map(Outcome::Postgres)
+            }
+        }
+    }
+
+    pub fn begin(&mut self) -> Result<(), String> {
+        match self {
+            Connection::Postgres(connection) => connection.run("begin", &[]).map(|_| ()),
+        }
+    }
+
+    pub fn finish(&mut self, commit: bool) -> Result<(), String> {
+        match self {
+            Connection::Postgres(connection) => {
+                let outcome = connection.run(if commit { "commit" } else { "rollback" }, &[])?;
+                if commit && outcome.tag != "COMMIT" {
+                    return Err(
+                        "the transaction was rolled back because a statement in it failed"
+                            .to_string(),
+                    );
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn reusable(&self) -> bool {
+        match self {
+            Connection::Postgres(connection) => !connection.broken && connection.status == b'I',
+        }
+    }
+
+    pub fn close(self) {
+        match self {
+            Connection::Postgres(connection) => connection.close(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Outcome {
+    fn count(&self) -> f64 {
+        match self {
+            Outcome::Postgres(outcome) => postgres::connection::affected(&outcome.tag),
+        }
+    }
+
+    fn rows(self) -> Result<Vec<Value>, String> {
+        match self {
+            Outcome::Postgres(outcome) => postgres::types::rows(&outcome),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pool_id(value: &Value) -> Result<usize, String> {
+    match value {
+        Value::Number(n) if n.fract() == 0.0 && *n >= 0.0 => Ok(*n as usize),
+        other => Err(format!(
+            "a database handle should be a number, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn connect(args: &[Value]) -> Result<Value, String> {
+    let kind = crate::value::expect_text(&args[0], "connect")?;
+    let target = crate::value::expect_text(&args[1], "connect")?;
+    Ok(Value::Number(pool::connect(&kind, &target)? as f64))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn run(args: &[Value]) -> Result<Value, String> {
+    let id = pool_id(&args[0])?;
+    let sql = crate::value::expect_text(&args[2], "query")?;
+    let params = match &args[3] {
+        Value::List(items) => items.borrow().to_vec(),
+        other => {
+            return Err(format!(
+                "'params' should be a list, got {}",
+                other.type_name()
+            ));
+        }
+    };
+    let outcome = match &args[1] {
+        Value::Number(lease) => pool::leased(*lease as u64, |held| held.run(&sql, &params))?,
+        _ => {
+            let mut connection = pool::take(id)?;
+            let outcome = connection.run(&sql, &params);
+            pool::give(id, connection);
+            outcome
+        }
+    };
+    shape(outcome?, &args[4])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn begin(args: &[Value]) -> Result<Value, String> {
+    if !matches!(args[1], Value::None) {
+        return Err("a transaction cannot start inside another".to_string());
+    }
+    let lease = pool::begin(pool_id(&args[0])?)?;
+    let guard = crate::task::endpoint(|_| std::sync::Arc::new(pool::Guard(lease)));
+    Ok(Value::list(vec![
+        Value::Number(lease as f64),
+        Value::Channel(guard),
+    ]))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn commit(args: &[Value]) -> Result<Value, String> {
+    let lease = crate::value::expect_number(&args[0], "transaction")?;
+    pool::finish(lease as u64, true)?;
+    Ok(Value::None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn shape(outcome: Outcome, mode: &Value) -> Result<Value, String> {
+    match mode {
+        Value::Str(mode) if mode.as_str() == "count" => Ok(Value::Number(outcome.count())),
+        Value::Str(mode) if mode.as_str() == "one" => {
+            let mut rows = outcome.rows()?;
+            if rows.len() != 1 {
+                return Err(format!("one expected exactly one row, got {}", rows.len()));
+            }
+            Ok(rows.remove(0))
+        }
+        _ => Ok(Value::list(outcome.rows()?)),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn close(args: &[Value]) -> Result<Value, String> {
+    pool::close(pool_id(&args[0])?)?;
+    Ok(Value::None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod pool;

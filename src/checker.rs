@@ -90,7 +90,7 @@ impl Checker {
         for native in crate::stdlib::NATIVES
             .iter()
             .chain(crate::http::NATIVES.iter())
-            .chain(crate::postgres::NATIVES.iter())
+            .chain(crate::db::NATIVES.iter())
         {
             globals.insert(native.name.to_string(), Type::Any);
         }

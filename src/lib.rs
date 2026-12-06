@@ -20,6 +20,8 @@
 
 pub mod checker;
 pub mod compiler;
+pub mod db;
+#[cfg(not(target_arch = "wasm32"))]
 mod encoding;
 pub mod error;
 pub mod format;
@@ -36,6 +38,7 @@ pub mod package;
 pub mod parser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod poll;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
 pub mod stdlib;
 pub mod task;

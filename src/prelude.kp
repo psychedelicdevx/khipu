@@ -653,7 +653,7 @@ struct Postgres {
     fn connect(url: string) -> Database
         example Postgres.connect != none
     {
-        return Database { pool: db_connect#(url) }
+        return Database { pool: db_connect#("postgres", url) }
     }
 }
 
