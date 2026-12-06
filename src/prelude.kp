@@ -632,6 +632,16 @@ struct Database {
         return db_run#(self.pool, self.lease, sql, params, "one")
     }
 
+    fn transaction(self, body: fn(Database) -> any) -> any
+        example fn(db: Database) -> any { return db.transaction(fn(inside: Database) -> any { return inside.execute("delete from t", []) }) } != none
+    {
+        let lease = db_begin#(self.pool, self.lease)
+        let inside = Database { pool: self.pool, lease: lease[0], guard: lease[1] }
+        let result = body(inside)
+        db_commit#(lease[0])
+        return result
+    }
+
     fn close(self)
         example fn(db: Database) { db.close() } != none
     {

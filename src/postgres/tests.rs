@@ -769,3 +769,73 @@ fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() 
         "parameter $1 is a function, which cannot be sent to the database"
     );
 }
+
+#[test]
+fn a_transaction_rolls_back_and_returns_its_connection_when_the_body_raises() {
+    let Ok(url) = std::env::var("KHIPU_POSTGRES_URL") else {
+        println!("skipped: set KHIPU_POSTGRES_URL to run against a real Postgres");
+        return;
+    };
+    let mut interpreter = crate::interpreter::Interpreter::new();
+    let mut run = |source: &str| crate::testing::run_in(&mut interpreter, source);
+    run(&format!(
+        "let db = Postgres.connect(\"{url}\")\ndb.execute(\"create table if not exists khipu_rollback (n int)\", [])\ndb.execute(\"truncate khipu_rollback\", [])"
+    ))
+    .unwrap();
+    let id = super::pool::connect(&url).unwrap();
+    let before = super::pool::counts(id);
+    let error = run("db.transaction(fn(inside: Database) -> any {\n    inside.execute(\"insert into khipu_rollback values ($1)\", [1])\n    return inside.execute(\"insert into khipu_missing values (1)\", [])\n})")
+        .unwrap_err();
+    assert_eq!(
+        error.message,
+        "postgres error 42P01: relation \"khipu_missing\" does not exist"
+    );
+    assert_eq!(super::pool::counts(id), before);
+    let Some(Value::Number(left)) =
+        run("db.one(\"select count(*) as n from khipu_rollback\", []).n").unwrap()
+    else {
+        panic!("count should be a number");
+    };
+    assert_eq!(left, 0.0);
+    run("db.execute(\"drop table khipu_rollback\", [])").unwrap();
+}
+
+#[test]
+fn a_full_pool_and_a_finished_or_busy_transaction_are_errors() {
+    use super::pool;
+    let (id, busy) = pool::full("postgres://ada:secret@nowhere.invalid/app");
+    assert_eq!(
+        pool::take(id).err().unwrap(),
+        format!(
+            "the pool for nowhere.invalid:5432/app already has {} connections open and all are in use",
+            pool::CAP
+        )
+    );
+    assert_eq!(
+        pool::leased(busy, |_| ()).unwrap_err(),
+        "this transaction is in use by another task"
+    );
+    assert_eq!(
+        pool::finish(busy, "commit").unwrap_err(),
+        "this transaction is in use by another task"
+    );
+    assert_eq!(pool::counts(id), (pool::CAP - 1, 0));
+    assert_eq!(
+        pool::leased(busy, |_| ()).unwrap_err(),
+        "this transaction has already finished"
+    );
+    assert_eq!(
+        pool::finish(busy, "commit").unwrap_err(),
+        "this transaction has already finished"
+    );
+    use crate::task::Endpoint;
+    assert_eq!(
+        pool::Guard(busy).send(&Value::None).unwrap_err(),
+        "a transaction cannot be sent values"
+    );
+    let nested = super::begin(&[Value::Number(id as f64), Value::Number(busy as f64)]);
+    assert_eq!(
+        nested.unwrap_err(),
+        "a transaction cannot start inside another"
+    );
+}

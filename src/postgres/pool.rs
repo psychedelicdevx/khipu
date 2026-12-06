@@ -9,11 +9,20 @@ struct Pool {
     open: usize,
 }
 
+struct Lease {
+    pool: usize,
+    connection: Option<Connection>,
+}
+
 #[derive(Default)]
 struct Pools {
     by_url: HashMap<String, usize>,
     pools: Vec<Pool>,
+    leases: HashMap<u64, Lease>,
+    next_lease: u64,
 }
+
+pub const CAP: usize = 20;
 
 static POOLS: Mutex<Option<Pools>> = Mutex::new(None);
 
@@ -50,16 +59,21 @@ const UNKNOWN: &str = "this database handle was not made by connect";
 
 pub fn take(id: usize) -> Result<Connection, String> {
     let config = with(|pools| {
-        let pool = pools.pools.get_mut(id).ok_or(UNKNOWN)?;
+        let pool = pools.pools.get_mut(id).ok_or(UNKNOWN.to_string())?;
         Ok(match pool.idle.pop() {
             Some(connection) => Ok(connection),
+            None if pool.open >= CAP => {
+                return Err(format!(
+                    "the pool for {} already has {CAP} connections open and all are in use",
+                    pool.config.place()
+                ));
+            }
             None => {
                 pool.open += 1;
                 Err(pool.config.clone())
             }
         })
-    })
-    .map_err(str::to_string)?;
+    })?;
     match config {
         Ok(connection) => Ok(connection),
         Err(config) => Connection::open(&config).inspect_err(|_| {
@@ -94,4 +108,109 @@ pub fn close(id: usize) -> Result<(), String> {
         connection.close();
     }
     Ok(())
+}
+
+pub fn begin(id: usize) -> Result<u64, String> {
+    let mut connection = take(id)?;
+    if let Err(error) = connection.run("begin", &[]) {
+        give(id, connection);
+        return Err(error);
+    }
+    Ok(with(|pools| {
+        pools.next_lease += 1;
+        let lease = pools.next_lease;
+        pools.leases.insert(
+            lease,
+            Lease {
+                pool: id,
+                connection: Some(connection),
+            },
+        );
+        lease
+    }))
+}
+
+const FINISHED: &str = "this transaction has already finished";
+
+pub fn leased<T>(lease: u64, f: impl FnOnce(&mut Connection) -> T) -> Result<T, String> {
+    let mut connection = with(|pools| match pools.leases.get_mut(&lease) {
+        None => Err(FINISHED),
+        Some(held) => held
+            .connection
+            .take()
+            .ok_or("this transaction is in use by another task"),
+    })?;
+    let result = f(&mut connection);
+    let orphan = with(|pools| match pools.leases.get_mut(&lease) {
+        Some(held) => {
+            held.connection = Some(connection);
+            None
+        }
+        None => Some(connection),
+    });
+    if let Some(mut connection) = orphan {
+        let _ = connection.run("rollback", &[]);
+        connection.broken = true;
+        connection.close();
+    }
+    Ok(result)
+}
+
+pub fn finish(lease: u64, sql: &str) -> Result<(), String> {
+    let (id, connection) = with(|pools| {
+        let held = pools.leases.remove(&lease).ok_or(FINISHED)?;
+        Ok::<_, &str>((held.pool, held.connection))
+    })?;
+    let Some(mut connection) = connection else {
+        with(|pools| pools.pools[id].open -= 1);
+        return Err("this transaction is in use by another task".to_string());
+    };
+    let result = connection.run(sql, &[]);
+    give(id, connection);
+    result.map(|_| ())
+}
+
+pub struct Guard(pub u64);
+
+impl crate::task::Endpoint for Guard {
+    fn send(&self, _: &crate::value::Value) -> Result<(), String> {
+        Err("a transaction cannot be sent values".to_string())
+    }
+    fn close(&self, _: u16, _: &str) {}
+    fn protocol(&self) -> Option<String> {
+        None
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = finish(self.0, "rollback");
+    }
+}
+
+#[cfg(test)]
+pub fn counts(id: usize) -> (usize, usize) {
+    with(|pools| (pools.pools[id].open, pools.pools[id].idle.len()))
+}
+
+#[cfg(test)]
+pub fn full(url: &str) -> (usize, u64) {
+    let config = Config::parse(url).unwrap();
+    with(|pools| {
+        pools.pools.push(Pool {
+            config,
+            idle: Vec::new(),
+            open: CAP,
+        });
+        let id = pools.pools.len() - 1;
+        pools.next_lease += 1;
+        pools.leases.insert(
+            pools.next_lease,
+            Lease {
+                pool: id,
+                connection: None,
+            },
+        );
+        (id, pools.next_lease)
+    })
 }

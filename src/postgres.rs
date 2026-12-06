@@ -1,6 +1,6 @@
 use crate::value::{Native, Value};
 
-pub static NATIVES: [Native; 3] = [
+pub static NATIVES: [Native; 5] = [
     Native {
         name: "db_connect#",
         function: connect,
@@ -12,6 +12,14 @@ pub static NATIVES: [Native; 3] = [
     Native {
         name: "db_close#",
         function: close,
+    },
+    Native {
+        name: "db_begin#",
+        function: begin,
+    },
+    Native {
+        name: "db_commit#",
+        function: commit,
     },
 ];
 
@@ -26,6 +34,10 @@ use unavailable as connect;
 use unavailable as run;
 #[cfg(target_arch = "wasm32")]
 use unavailable as close;
+#[cfg(target_arch = "wasm32")]
+use unavailable as begin;
+#[cfg(target_arch = "wasm32")]
+use unavailable as commit;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn pool_id(value: &Value) -> Result<usize, String> {
@@ -57,10 +69,36 @@ fn run(args: &[Value]) -> Result<Value, String> {
             ));
         }
     };
-    let mut connection = pool::take(id)?;
-    let outcome = connection.run(&sql, &params);
-    pool::give(id, connection);
+    let outcome = match &args[1] {
+        Value::Number(lease) => pool::leased(*lease as u64, |held| held.run(&sql, &params))?,
+        _ => {
+            let mut connection = pool::take(id)?;
+            let outcome = connection.run(&sql, &params);
+            pool::give(id, connection);
+            outcome
+        }
+    };
     shape(&outcome?, &args[4])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn begin(args: &[Value]) -> Result<Value, String> {
+    if !matches!(args[1], Value::None) {
+        return Err("a transaction cannot start inside another".to_string());
+    }
+    let lease = pool::begin(pool_id(&args[0])?)?;
+    let guard = crate::task::endpoint(|_| std::sync::Arc::new(pool::Guard(lease)));
+    Ok(Value::list(vec![
+        Value::Number(lease as f64),
+        Value::Channel(guard),
+    ]))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn commit(args: &[Value]) -> Result<Value, String> {
+    let lease = crate::value::expect_number(&args[0], "transaction")?;
+    pool::finish(lease as u64, "commit")?;
+    Ok(Value::None)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
