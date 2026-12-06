@@ -16,7 +16,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `██░░░░░░░░` 1 / 5 |
-| 12. Batteries for a backend | `█░░░░░░░░░` 1 / 9 |
+| 12. Batteries for a backend | `██░░░░░░░░` 2 / 9 |
 
 **Next up:** Competitive with Node on the benchmark suite (as of 2026-11-28: faster on 14 of 18, 3.6–5× slower on matrix, strings, closures and parallel; see docs/audit.md and experiments/2-typed-aot.md)
 
@@ -211,7 +211,7 @@ Written once the language has settled and the code is clean.
 Khipu has no package ecosystem and will not have one for years, so a backend can only be built in it if the standard library already holds the pieces. The line is the one Go drew: protocols and primitives that every backend needs, nothing that is an opinion. A wire protocol yes, an ORM no; password hashing and signed cookies yes, an identity provider no. Each item ships as a module of the standard library with an `example` on every function, a page in the reference, and a test against the real thing in CI.
 
 - [x] `Postgres`: the wire protocol, connect with TLS, parameterised queries with rows as records and the column types mapped to Khipu's, transactions, a connection pool shared by the server's workers; tested in CI against a Postgres service
-- [ ] `Sqlite`: open a file or memory database, the same query and transaction API as `Postgres` so a program can start on one and move to the other; the dependency justified in CONTRIBUTING.md like every other
+- [x] `Sqlite`: open a file or memory database, the same query and transaction API as `Postgres` so a program can start on one and move to the other; the dependency justified in CONTRIBUTING.md like every other
 - [ ] `Redis`: the RESP protocol, strings, hashes, lists, expiry and publish-subscribe, over the same pooled connection type; tested in CI against a Redis service
 - [ ] `Log`: structured logging as one JSON object per line on stderr with a level, a timestamp and fields, a request id minted by the server and carried through every log line of that request, and the server's own diagnostics moved onto it
 - [ ] `Metrics`: counters, gauges and histograms that are safe across workers, request count, latency and in-flight per route recorded by the server on its own, and a `/metrics` endpoint in the Prometheus text format from one call
