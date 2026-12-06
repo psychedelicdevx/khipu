@@ -72,6 +72,7 @@ fn size(elem: Elem) -> (types::Type, i64) {
     match elem {
         Elem::Num => (types::F64, 8),
         Elem::Bool => (types::I8, 1),
+        Elem::List => (types::I64, 16),
     }
 }
 
@@ -466,7 +467,9 @@ impl Lowering<'_, '_> {
 
     fn assign(&mut self, slot: u32, expr: &Expr) {
         let values = self.expression(expr);
-        if self.kernel.struct_fields(slot).is_some() {
+        if self.kernel.struct_fields(slot).is_some()
+            || matches!(self.kernel.locals[slot as usize], Kind::List(_))
+        {
             for (at, value) in values.into_iter().enumerate() {
                 self.b.def_var(self.locals[slot as usize + at], value);
             }
@@ -517,6 +520,7 @@ impl Lowering<'_, '_> {
                 let (helper, value) = match elem {
                     Elem::Num => (self.push[0], value),
                     Elem::Bool => (self.push[1], self.b.ins().uextend(types::I64, value)),
+                    Elem::List => unreachable!("a list of lists is never pushed onto"),
                 };
                 let handle = self.b.use_var(self.locals[*base as usize]);
                 let call = self.b.ins().call(helper, &[handle, value]);
@@ -731,7 +735,32 @@ impl Lowering<'_, '_> {
     }
 
     fn list_address(&mut self, base: u32, elem: Elem, index: Value, line: u32) -> Value {
+        let data = self.b.use_var(self.locals[base as usize + 1]);
         let len = self.b.use_var(self.locals[base as usize + 2]);
+        self.checked_address(data, len, elem, index, line)
+    }
+
+    fn row(&mut self, base: u32, index: Value, line: u32) -> [Value; 2] {
+        let address = self.list_address(base, Elem::List, index, line);
+        let data = self
+            .b
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), address, 0);
+        let len = self
+            .b
+            .ins()
+            .load(types::F64, MemFlagsData::trusted(), address, 8);
+        [data, len]
+    }
+
+    fn checked_address(
+        &mut self,
+        data: Value,
+        len: Value,
+        elem: Elem,
+        index: Value,
+        line: u32,
+    ) -> Value {
         let zero = self.b.ins().f64const(0.0);
         let truncated = self.b.ins().trunc(index);
         let whole = self.b.ins().fcmp(FloatCC::Equal, index, truncated);
@@ -757,8 +786,7 @@ impl Lowering<'_, '_> {
         self.b.seal_block(good);
         let whole = self.b.ins().fcvt_to_sint_sat(types::I64, index);
         let bytes = self.b.ins().imul_imm_s(whole, size(elem).1);
-        let pointer = self.b.use_var(self.locals[base as usize + 1]);
-        self.b.ins().iadd(pointer, bytes)
+        self.b.ins().iadd(data, bytes)
     }
 
     fn remainder(&mut self, left: Value, right: Value) -> Value {
@@ -840,6 +868,21 @@ impl Lowering<'_, '_> {
                 .b
                 .use_var(self.locals[*base as usize + *offset as usize]),
             Expr::ListLen(base) => self.b.use_var(self.locals[*base as usize + 2]),
+            Expr::IndexList(base, Elem::List, index, line) => {
+                let index = self.scalar(index);
+                let [data, len] = self.row(*base, index, *line);
+                let handle = self.b.ins().iconst(types::I64, 0);
+                return vec![handle, data, len];
+            }
+            Expr::IndexRow(base, row, column, line) => {
+                let row = self.scalar(row);
+                let [data, len] = self.row(*base, row, *line);
+                let column = self.scalar(column);
+                let address = self.checked_address(data, len, Elem::Num, column, *line);
+                self.b
+                    .ins()
+                    .load(types::F64, MemFlagsData::trusted(), address, 0)
+            }
             Expr::IndexList(base, elem, index, line) => {
                 let index = self.scalar(index);
                 let address = self.list_address(*base, *elem, index, *line);
@@ -1276,6 +1319,67 @@ mod tests {
             ..crate::kernel::Builtins::ALL
         };
         assert!(group("inner", &find, &structs, no_push, &|_| None).is_err());
+    }
+
+    fn loop_kernels(
+        program: &str,
+        vars: &[(&str, Kind)],
+    ) -> Result<Vec<Kernel>, crate::kernel::Rejected> {
+        let block = Parser::new(lex(program).unwrap()).parse_program().unwrap();
+        let sources = sources(program);
+        let (line, stmt) = block
+            .iter()
+            .find(|(_, stmt)| matches!(stmt, AstStmt::For(..) | AstStmt::While(..)))
+            .unwrap()
+            .clone();
+        let source = crate::kernel::LoopSource {
+            owner: "main".to_string(),
+            line,
+            index: 0,
+            stmt,
+            vars: vars
+                .iter()
+                .enumerate()
+                .map(|(at, (name, _))| (name.to_string(), crate::kernel::Place::Local(at as u32)))
+                .collect(),
+            tier: std::cell::Cell::new(crate::native::Tier::default()),
+        };
+        let kinds: Vec<Kind> = vars.iter().map(|(_, kind)| *kind).collect();
+        crate::kernel::group_loop(
+            &source,
+            &kinds,
+            &|name| sources.iter().find(|s| s.name == name).cloned(),
+            &[],
+            crate::kernel::Builtins::ALL,
+            &|_| None,
+        )
+    }
+
+    #[test]
+    fn lists_of_lists_lower_for_reading_and_refuse_every_write() {
+        let rows = ("rows", Kind::List(Elem::List));
+        let total = ("total", Kind::Num);
+        let n = ("n", Kind::Num);
+        let read = "for i in range(len(rows)) {\n    let row = rows[i]\n    for x in row {\n        total = total + x + row[0] + rows[i][len(row) - 1]\n    }\n}";
+        assert!(loop_kernels(read, &[rows, total]).is_ok());
+        let helpers = "fn first(xs: list<number>) -> number {\n    return xs[0]\n}\n";
+        for body in [
+            "push(rows, n)",
+            "rows[0] = n",
+            "let row = rows[0]\n    row[0] = n",
+            "let row = rows[0]\n    push(row, n)",
+            "rows[0][0] = n",
+            "for row in rows {\n        total = total + 1\n    }",
+            "let row = rows[0]\n    total = total + first(row)",
+            "total = total + first(rows[0])",
+            "let row = rows[0]\n    row = rows[1]",
+        ] {
+            let program = format!("{helpers}for i in range(n) {{\n    {body}\n}}");
+            assert!(
+                loop_kernels(&program, &[rows, total, n]).is_err(),
+                "{body} must be refused"
+            );
+        }
     }
 
     #[test]

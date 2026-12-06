@@ -1,7 +1,7 @@
 use std::process::Command;
 
 use khipu::interpreter::{Interpreter, Value};
-use khipu::kernel::{group, group_all, top_level};
+use khipu::kernel::{Elem, Kind, LoopSource, Place, group, group_all, group_loop, top_level};
 use khipu::lexer::lex;
 use khipu::parser::Parser;
 use khipu::wasmgen::module;
@@ -155,4 +155,36 @@ fn list_global_and_none_kernels_are_refused_rather_than_emitted() {
             "{root} must be refused by the WebAssembly backend"
         );
     }
+}
+
+#[test]
+fn a_loop_over_a_list_of_lists_is_refused_rather_than_emitted() {
+    let program = "for i in range(2) {\n    total = total + rows[i][i]\n}";
+    let block = Parser::new(lex(program).unwrap()).parse_program().unwrap();
+    let (line, stmt) = block[0].clone();
+    let source = LoopSource {
+        owner: "main".to_string(),
+        line,
+        index: 0,
+        stmt,
+        vars: vec![
+            ("rows".to_string(), Place::Local(0)),
+            ("total".to_string(), Place::Local(1)),
+        ],
+        tier: std::cell::Cell::new(khipu::native::Tier::default()),
+    };
+    let kinds = [Kind::List(Elem::List), Kind::Num];
+    let kernels = group_loop(
+        &source,
+        &kinds,
+        &|_| None,
+        &[],
+        khipu::kernel::Builtins::ALL,
+        &|_| None,
+    )
+    .unwrap();
+    assert!(
+        module(&kernels).is_err(),
+        "a list of lists must be refused by the WebAssembly backend"
+    );
 }

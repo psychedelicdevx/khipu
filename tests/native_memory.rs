@@ -33,4 +33,18 @@ fn crossing_into_native_code_does_not_grow_memory() {
         after < before + 8 * 1024,
         "resident memory grew from {before} KB to {after} KB over 500 000 rounds"
     );
+
+    let grid = |rounds: usize| {
+        format!(
+            "let grid = [[1, 2], [3, 4]]\nlet seen = 0\nlet r = 0\nwhile r < {rounds} {{\n    let label = \"round\"\n    for k in range(2) {{\n        let row = grid[k]\n        seen = seen + row[1 - k] + grid[1 - k][k]\n    }}\n    r = r + 1\n}}"
+        )
+    };
+    run(&mut interpreter, &grid(50_000));
+    let before = resident_kb();
+    run(&mut interpreter, &grid(500_000));
+    let after = resident_kb();
+    assert!(
+        after < before + 8 * 1024,
+        "resident memory grew from {before} KB to {after} KB over 500 000 loops over a list of lists"
+    );
 }

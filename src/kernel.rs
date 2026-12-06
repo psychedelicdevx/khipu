@@ -19,6 +19,7 @@ pub enum Kind {
 pub enum Elem {
     Num,
     Bool,
+    List,
 }
 
 impl Elem {
@@ -27,6 +28,7 @@ impl Elem {
         match self {
             Elem::Num => Kind::Num,
             Elem::Bool => Kind::Bool,
+            Elem::List => Kind::List(Elem::Num),
         }
     }
 }
@@ -106,6 +108,7 @@ pub enum Expr {
     GetField(u32, u32),
     ListLen(u32),
     IndexList(u32, Elem, Box<Expr>, u32),
+    IndexRow(u32, Box<Expr>, Box<Expr>, u32),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Arith(Arith, Box<Expr>, Box<Expr>),
@@ -557,6 +560,7 @@ struct Lowering<'a> {
     builtins: Builtins,
     outer: &'a Outer<'a>,
     owned: Vec<u32>,
+    readonly: Vec<u32>,
     fresh: Vec<u32>,
     struct_index: HashMap<String, usize>,
     struct_layouts: Vec<(Vec<String>, Vec<Kind>)>,
@@ -590,6 +594,7 @@ pub fn lower(
         builtins: outer.builtins,
         outer,
         owned: Vec::new(),
+        readonly: Vec::new(),
         fresh: Vec::new(),
         struct_index: HashMap::new(),
         struct_layouts: Vec::new(),
@@ -662,6 +667,7 @@ pub fn lower_loop(
         builtins: outer.builtins,
         outer,
         owned: Vec::new(),
+        readonly: Vec::new(),
         fresh: Vec::new(),
         struct_index: HashMap::new(),
         struct_layouts: Vec::new(),
@@ -680,6 +686,11 @@ pub fn lower_loop(
     }
     for ((name, _), kind) in source.vars.iter().zip(kinds) {
         let base = match *kind {
+            Kind::List(Elem::List) => {
+                let base = lowering.declare_list(name, Elem::List);
+                lowering.readonly.push(base);
+                base
+            }
             Kind::List(elem) => {
                 let base = lowering.declare_list(name, elem);
                 lowering.owned.push(base);
@@ -948,6 +959,11 @@ impl Lowering<'_> {
                         self.fresh.push(base);
                         base
                     }
+                    Kind::List(_) if matches!(value, Expr::IndexList(_, Elem::List, ..)) => {
+                        let base = self.declare_list(name, Elem::Num);
+                        self.readonly.push(base);
+                        base
+                    }
                     Kind::List(_) => return unsupported("copying a list variable"),
                     Kind::None => return unsupported("keeping the none a function returns"),
                     kind => self.declare(name, kind),
@@ -1047,6 +1063,9 @@ impl Lowering<'_> {
                 let Some((list, elem)) = self.list_base(list) else {
                     return unsupported("a for loop over something other than a list variable");
                 };
+                if elem == Elem::List {
+                    return unsupported("a for loop over a list of lists");
+                }
                 let counter = self.declare("", Kind::Num);
                 self.scopes.push(HashMap::new());
                 let var = self.declare(name, elem.kind());
@@ -1113,6 +1132,9 @@ impl Lowering<'_> {
                 let Some((base, elem)) = self.list_base(name) else {
                     return unsupported("assigning to the index of something other than a list");
                 };
+                if elem == Elem::List || self.readonly.contains(&base) {
+                    return unsupported("writing into a list of lists or one of its lists");
+                }
                 let index = self.operand(index, Kind::Num, "a list index that is not a number")?;
                 let value = self.operand(
                     value,
@@ -1269,6 +1291,16 @@ impl Lowering<'_> {
                 for (arg, kind) in args.iter().zip(&signature.params) {
                     lowered.push(self.operand(arg, *kind, "an argument of another type")?);
                 }
+                let passes_row = lowered.iter().any(|arg| match arg {
+                    Expr::Local(slot) => self.readonly.contains(slot),
+                    Expr::IndexList(_, Elem::List, ..) => true,
+                    _ => false,
+                });
+                if passes_row {
+                    return unsupported(
+                        "passing a list of lists or one of its lists to a function",
+                    );
+                }
                 let passes_list = lowered.iter().any(|arg| {
                     matches!(arg, Expr::Local(slot) if matches!(self.locals[*slot as usize], Kind::List(_)))
                 });
@@ -1279,6 +1311,24 @@ impl Lowering<'_> {
             }
             Ast::Str(_) | Ast::Template(_) => return unsupported("a string"),
             Ast::List(_) => return unsupported("creating a list inside a kernel"),
+            Ast::Index(target, column) if matches!(target.as_ref(), Ast::Index(..)) => {
+                let Ast::Index(rows, row) = target.as_ref() else {
+                    unreachable!("matched above")
+                };
+                let Ast::Variable(name) = rows.as_ref() else {
+                    return unsupported("indexing something other than a list variable");
+                };
+                let Some((base, Elem::List)) = self.list_base(name) else {
+                    return unsupported("indexing an item that is not a list");
+                };
+                let row = self.operand(row, Kind::Num, "a list index that is not a number")?;
+                let column =
+                    self.operand(column, Kind::Num, "a list index that is not a number")?;
+                (
+                    Expr::IndexRow(base, Box::new(row), Box::new(column), self.line),
+                    Kind::Num,
+                )
+            }
             Ast::Index(target, index) => {
                 let Ast::Variable(name) = target.as_ref() else {
                     return unsupported("indexing something other than a list variable");

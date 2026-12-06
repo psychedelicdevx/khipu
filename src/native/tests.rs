@@ -235,3 +235,57 @@ fn native_code_uses_the_globals_of_the_module_that_defined_the_function() {
         other => panic!("expected a string, got {other:?}"),
     }
 }
+
+#[test]
+fn native_loops_read_lists_of_lists_like_the_interpreter() {
+    let program = "let a = [[1, 2, 3], [4, 5, 6]]\nlet b = [[7, 8], [9, 10], [11, 12]]\nlet total = 0\nlet cells = 0\nfor i in range(len(a)) {\n    let row = a[i]\n    for j in range(2) {\n        let sum = 0\n        for k in range(len(row)) {\n            sum = sum + row[k] * b[k][j]\n        }\n        total = total + sum\n    }\n    for x in row {\n        cells = cells + x\n    }\n}\n\"${total} ${cells}\"";
+    assert_eq!(string(program), "415 21");
+
+    let mut interpreter = Interpreter::new();
+    run_in(
+        &mut interpreter,
+        "let rows = [[1, 2], [3, 4, 5]]\nlet total = 0",
+    )
+    .unwrap();
+    let error = run_in(
+        &mut interpreter,
+        "for i in range(2) {\n    for j in range(3) {\n        total = total + rows[i][j]\n    }\n}",
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (3, "index 2 is out of range, the length is 2")
+    );
+    let error = run_in(
+        &mut interpreter,
+        "total = 0\nfor i in range(3) {\n    total = total + rows[i][0]\n}",
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (3, "index 2 is out of range, the length is 2")
+    );
+    let error = run_in(
+        &mut interpreter,
+        "for i in range(2) {\n    total = total + rows[0][i / 2]\n}",
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (2, "index must be a whole number, got 0.5")
+    );
+    match run_in(&mut interpreter, "total").unwrap() {
+        Some(Value::Number(n)) => assert_eq!(n, 5.0),
+        other => panic!("expected a number, got {other:?}"),
+    }
+
+    let aliased = "let first = [1]\nlet rows = [first, [2]]\nlet total = 0\nfor i in range(3) {\n    push(first, i)\n    total = total + rows[0][len(first) - 1]\n}\n\"${total} ${len(first)}\"";
+    assert_eq!(string(aliased), "3 4");
+
+    let changed = "let grid = [[1, 2], [3, 4]]\nlet sums = 0\nfor round in range(3) {\n    let label = \"r\"\n    grid[1] = [round, round]\n    for k in range(2) {\n        sums = sums + grid[k][k]\n    }\n}\nsums";
+    assert_eq!(number(changed), 6.0);
+
+    let mixed =
+        "let rows = [[1], [\"a\"]]\nlet t = 0\nfor i in range(1) {\n    t = t + rows[0][0]\n}\nt";
+    assert_eq!(number(mixed), 1.0);
+}

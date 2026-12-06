@@ -702,6 +702,7 @@ impl Emitter<'_> {
             | Expr::GetField(..)
             | Expr::ListLen(..)
             | Expr::IndexList(..)
+            | Expr::IndexRow(..)
             | Expr::Global(..) => {
                 unreachable!()
             }

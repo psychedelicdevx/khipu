@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -226,6 +226,9 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
             Value::List(items) => match &*items.try_borrow().ok()? {
                 List::Numbers(_) => Some(Kind::List(Elem::Num)),
                 List::Bools(_) => Some(Kind::List(Elem::Bool)),
+                List::Values(rows) if !rows.is_empty() && rows.iter().all(numbers) => {
+                    Some(Kind::List(Elem::List))
+                }
                 _ => None,
             },
             Value::Record(record) => {
@@ -295,6 +298,37 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
     native
 }
 
+fn numbers(value: &Value) -> bool {
+    matches!(value, Value::List(row) if row.try_borrow().is_ok_and(|row| matches!(&*row, List::Numbers(_))))
+}
+
+#[derive(Default)]
+pub struct Held<'a> {
+    lists: Vec<RefMut<'a, List>>,
+    rows: Vec<Ref<'a, List>>,
+    tables: Vec<Vec<[u64; 2]>>,
+}
+
+#[must_use]
+pub fn inner_lists(native: &Native, args: &[Value]) -> Vec<Rc<RefCell<List>>> {
+    let mut out = Vec::new();
+    if native.plain {
+        return out;
+    }
+    for (arg, kind) in args.iter().zip(&native.kernel.signature.params) {
+        if let (Value::List(items), Kind::List(Elem::List)) = (arg, kind)
+            && let Ok(items) = items.try_borrow()
+            && let List::Values(items) = &*items
+        {
+            out.extend(items.iter().filter_map(|item| match item {
+                Value::List(row) => Some(Rc::clone(row)),
+                _ => None,
+            }));
+        }
+    }
+    out
+}
+
 pub struct Fault {
     pub line: Option<usize>,
     pub message: String,
@@ -361,8 +395,9 @@ pub fn run_loop(
     globals: &GlobalStore,
     depth: u32,
 ) -> Result<Option<()>, Fault> {
-    let mut lists = Vec::new();
-    let Some(mut raw) = arguments(native, values, &mut lists) else {
+    let rows = inner_lists(native, values);
+    let mut held = Held::default();
+    let Some(mut raw) = arguments(native, values, &rows, &mut held) else {
         return Ok(None);
     };
     let mut out = [0.0; 16];
@@ -370,7 +405,7 @@ pub fn run_loop(
     if matches!(outcome, Ok(None)) {
         return Ok(None);
     }
-    drop(lists);
+    drop(held);
     let offsets = native.kernel.param_offsets();
     for ((value, kind), slot) in values
         .iter_mut()
@@ -393,8 +428,9 @@ pub fn call(
     globals: &GlobalStore,
     depth: u32,
 ) -> Result<Option<Value>, Fault> {
-    let mut lists = Vec::new();
-    let Some(mut raw) = arguments(native, args, &mut lists) else {
+    let rows = inner_lists(native, args);
+    let mut held = Held::default();
+    let Some(mut raw) = arguments(native, args, &rows, &mut held) else {
         return Ok(None);
     };
     let Some(value) = run_with_globals(native, &mut raw, None, globals, depth)? else {
@@ -408,7 +444,8 @@ pub fn call(
 pub fn arguments<'a>(
     native: &Native,
     args: &'a [Value],
-    lists: &mut Vec<RefMut<'a, List>>,
+    rows: &'a [Rc<RefCell<List>>],
+    held: &mut Held<'a>,
 ) -> Option<[f64; 16]> {
     if args.len() != native.arity as usize {
         return None;
@@ -426,8 +463,38 @@ pub fn arguments<'a>(
         return Some(raw);
     }
     let mut at = 0;
+    let mut cursor = 0;
     for (arg, kind) in args.iter().zip(&native.kernel.signature.params) {
         match (arg, kind) {
+            (Value::List(items), Kind::List(Elem::List)) => {
+                if at + 3 > raw.len() {
+                    return None;
+                }
+                let list = items.try_borrow().ok()?;
+                let List::Values(values) = &*list else {
+                    return None;
+                };
+                let mut table = Vec::with_capacity(values.len());
+                for value in values {
+                    let held_row = rows.get(cursor)?;
+                    cursor += 1;
+                    if !matches!(value, Value::List(row) if Rc::ptr_eq(row, held_row)) {
+                        return None;
+                    }
+                    let row = held_row.try_borrow().ok()?;
+                    let List::Numbers(numbers) = &*row else {
+                        return None;
+                    };
+                    table.push([numbers.as_ptr() as u64, (numbers.len() as f64).to_bits()]);
+                    held.rows.push(row);
+                }
+                raw[at] = 0.0;
+                raw[at + 1] = f64::from_bits(table.as_ptr() as u64);
+                raw[at + 2] = values.len() as f64;
+                at += 3;
+                held.tables.push(table);
+                held.rows.push(list);
+            }
             (Value::Number(n), Kind::Num) => {
                 raw[at] = *n;
                 at += 1;
@@ -504,7 +571,7 @@ pub fn arguments<'a>(
                 raw[at + 1] = f64::from_bits(data);
                 raw[at + 2] = len as f64;
                 at += 3;
-                lists.push(list);
+                held.lists.push(list);
             }
             _ => return None,
         }
