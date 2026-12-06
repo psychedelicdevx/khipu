@@ -27,6 +27,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --quiet --all-targets -- -D warnings
+      - name: start Postgres with TLS for the integration tests
+        if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir certs
+          openssl req -new -x509 -days 2 -nodes -subj "/CN=khipu test root" -keyout certs/root.key -out certs/root.crt
+          openssl req -new -nodes -subj "/CN=localhost" -keyout certs/server.key -out certs/server.csr
+          printf "subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n" > certs/ext
+          openssl x509 -req -in certs/server.csr -CA certs/root.crt -CAkey certs/root.key -CAcreateserial -days 2 -extfile certs/ext -out certs/server.crt
+          docker run -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=khipu -v "$PWD/certs:/certs:ro" --entrypoint bash postgres:17 \
+            -c 'cp /certs/server.crt /certs/server.key /tmp/ && chown postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key'
+          for attempt in $(seq 60); do docker exec postgres pg_isready -U postgres -h localhost && break; sleep 1; done
+          echo "KHIPU_POSTGRES_URL=postgres://postgres:khipu@localhost:5432/postgres?sslrootcert=$PWD/certs/root.crt" >> "$GITHUB_ENV"
       - run: cargo test --quiet
       - run: cargo build --quiet --release
       - uses: rustsec/audit-check@v2

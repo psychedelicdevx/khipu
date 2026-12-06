@@ -770,8 +770,40 @@ fn the_module_reports_bad_urls_handles_and_parameters_at_the_line_of_the_call() 
     );
 }
 
+const ROUND_TRIP: &str = r#"
+let row = db.transaction(fn(inside: Database) -> any {
+    inside.execute("set local timezone to 'UTC'", [])
+    inside.execute("create temporary table khipu_kinds (t text, v varchar(10), nm name, i2 int2, i4 int4, i8 int8, f4 float4, f8 float8, num numeric, b bool, by bytea, ts timestamp, tz timestamptz, d date, u uuid, j json, jb jsonb, ints int4[], texts text[], grid int8[][], nothing text) on commit drop", [])
+    let added = inside.execute("insert into khipu_kinds values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)", ["héllo", "short", "pg", -7, 2147483647, 9007199254740991, 1.5, 0.1, 12345.678, true, bytes([0, 104, 255]), "2026-12-06 19:22:33.5", "2026-12-06 19:22:33+01", "2026-12-06", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", { a: [1, none] }, { lang: "en" }, [1, none, 3], ["a,b", "say \"hi\"", none], [[1, 2], [3, 4]], none])
+    assert_eq(added, 1)
+    return inside.one("select * from khipu_kinds", [])
+})
+assert_eq(row.t, "héllo")
+assert_eq(row.v, "short")
+assert_eq(row.nm, "pg")
+assert_eq(row.i2, -7)
+assert_eq(row.i4, 2147483647)
+assert_eq(row.i8, 9007199254740991)
+assert_eq(row.f4, 1.5)
+assert_eq(row.f8, 0.1)
+assert_eq(row.num, 12345.678)
+assert_eq(row.b, true)
+assert_eq(row.by, bytes([0, 104, 255]))
+assert_eq(row.ts, "2026-12-06 19:22:33.5")
+assert_eq(row.tz, "2026-12-06 18:22:33+00")
+assert_eq(row.d, "2026-12-06")
+assert_eq(row.u, "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
+assert_eq(row.j.a, [1, none])
+assert_eq(row.jb.lang, "en")
+assert_eq(row.ints, [1, none, 3])
+assert_eq(row.texts, ["a,b", "say \"hi\"", none])
+assert_eq(row.grid, [[1, 2], [3, 4]])
+assert_eq(row.nothing, none)
+assert_eq(db.one("select $1::text as echoed", ["it's; drop table x --"]).echoed, "it's; drop table x --")
+"#;
+
 #[test]
-fn a_transaction_rolls_back_and_returns_its_connection_when_the_body_raises() {
+fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
     let Ok(url) = std::env::var("KHIPU_POSTGRES_URL") else {
         println!("skipped: set KHIPU_POSTGRES_URL to run against a real Postgres");
         return;
@@ -782,6 +814,8 @@ fn a_transaction_rolls_back_and_returns_its_connection_when_the_body_raises() {
         "let db = Postgres.connect(\"{url}\")\ndb.execute(\"create table if not exists khipu_rollback (n int)\", [])\ndb.execute(\"truncate khipu_rollback\", [])"
     ))
     .unwrap();
+    run(ROUND_TRIP).unwrap();
+
     let id = super::pool::connect(&url).unwrap();
     let before = super::pool::counts(id);
     let error = run("db.transaction(fn(inside: Database) -> any {\n    inside.execute(\"insert into khipu_rollback values ($1)\", [1])\n    return inside.execute(\"insert into khipu_missing values (1)\", [])\n})")
@@ -790,14 +824,31 @@ fn a_transaction_rolls_back_and_returns_its_connection_when_the_body_raises() {
         error.message,
         "postgres error 42P01: relation \"khipu_missing\" does not exist"
     );
+    assert_eq!(error.line, 3);
     assert_eq!(super::pool::counts(id), before);
-    let Some(Value::Number(left)) =
-        run("db.one(\"select count(*) as n from khipu_rollback\", []).n").unwrap()
+    run("db.transaction(fn(inside: Database) -> any {\n    return inside.execute(\"insert into khipu_rollback values ($1)\", [2])\n})").unwrap();
+    let Some(Value::List(rows)) = run("db.query(\"select n from khipu_rollback\", [])").unwrap()
     else {
-        panic!("count should be a number");
+        panic!("query should give a list");
     };
-    assert_eq!(left, 0.0);
-    run("db.execute(\"drop table khipu_rollback\", [])").unwrap();
+    assert_eq!(rows.borrow().len(), 1);
+
+    run("for i in range(200) {\n    assert_eq(db.one(\"select $1::int as n\", [i]).n, i)\n}")
+        .unwrap();
+    let (open, idle) = super::pool::counts(id);
+    assert_eq!(open, idle, "every connection went back to the pool");
+    assert!(open <= before.0.max(1), "{open} connections for one caller");
+    assert_eq!(
+        run("let kept = none\ndb.transaction(fn(inside: Database) -> any {\n    kept = inside\n    return none\n})\nkept.query(\"select 1\", [])").unwrap_err().message,
+        "this transaction has already finished"
+    );
+    assert_eq!(
+        run("db.transaction(fn(inside: Database) -> any {\n    return inside.transaction(fn(deeper: Database) -> any { return none })\n})").unwrap_err().message,
+        "a transaction cannot start inside another"
+    );
+    assert_eq!(super::pool::counts(id).0, super::pool::counts(id).1);
+    run("db.execute(\"drop table khipu_rollback\", [])\ndb.close()").unwrap();
+    assert_eq!(super::pool::counts(id), (0, 0));
 }
 
 #[test]
