@@ -71,7 +71,7 @@ pub fn rows(outcome: &Outcome) -> Result<Vec<Value>, String> {
 }
 
 fn scalar(text: &str, kind: Kind, column: &str) -> Result<Value, String> {
-    let wrong = |what: &str| format!("column '{column}' has '{text}', which is not {what}");
+    let wrong = |what: &str| format!("column '{column}' should be {what}, got '{text}'");
     Ok(match kind {
         Kind::Text => Value::str(text),
         Kind::Number => Value::Number(text.parse().map_err(|_| wrong("a number"))?),
@@ -100,7 +100,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 fn parse_array(text: &str, kind: Kind, column: &str) -> Result<Value, String> {
-    let malformed = || format!("column '{column}' has '{text}', which is not an array");
+    let malformed = || format!("column '{column}' should be an array, got '{text}'");
     let mut chars = text.chars().peekable();
     let list = array_items(&mut chars, kind, column, 0).ok_or_else(malformed)??;
     if chars.next().is_some() {

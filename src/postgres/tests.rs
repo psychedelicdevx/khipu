@@ -607,23 +607,23 @@ fn an_unknown_type_or_unreadable_text_is_an_error_naming_the_column() {
     );
     assert_eq!(
         read_one(23, "lots").unwrap_err(),
-        "column 'c' has 'lots', which is not a number"
+        "column 'c' should be a number, got 'lots'"
     );
     assert_eq!(
         read_one(16, "maybe").unwrap_err(),
-        "column 'c' has 'maybe', which is not a bool"
+        "column 'c' should be a bool, got 'maybe'"
     );
     assert_eq!(
         read_one(17, "\\x6").unwrap_err(),
-        "column 'c' has '\\x6', which is not bytea"
+        "column 'c' should be bytea, got '\\x6'"
     );
     assert_eq!(
         read_one(3802, "{").unwrap_err(),
-        "column 'c' has '{', which is not JSON"
+        "column 'c' should be JSON, got '{'"
     );
     assert_eq!(
         read_one(1007, "{1,2").unwrap_err(),
-        "column 'c' has '{1,2', which is not an array"
+        "column 'c' should be an array, got '{1,2'"
     );
 }
 
@@ -679,7 +679,7 @@ fn an_array_nested_deeper_than_postgres_allows_is_refused() {
     let deep = format!("{}1{}", "{".repeat(8), "}".repeat(8));
     assert_eq!(
         read_one(1007, &deep).unwrap_err(),
-        format!("column 'c' has '{deep}', which is not an array")
+        format!("column 'c' should be an array, got '{deep}'")
     );
     assert_eq!(
         read_one(1007, "{{{{{{1}}}}}}").unwrap(),
