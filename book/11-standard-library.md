@@ -250,6 +250,46 @@ echo: hello
 
 The client offers `permessage-deflate` and compresses messages of 64 bytes or more when the server accepts it, as Khipu's server does. It also watches the connection: after 30 seconds without hearing anything it sends a ping, and if 30 more pass with no answer, the socket is closed and the `receive` (or `select`) waiting on it stops the program with an error saying the server timed out, so a socket to a machine that has vanished does not wait forever. `ping_interval` and `ping_timeout` in the options change the two periods, in seconds: `Http.websocket_with(url, { ping_interval: 5, ping_timeout: 2 })`.
 
+## Postgres
+
+`Postgres.connect(url)` gives a `Database` for a URL like `postgres://user:password@host:5432/name`. A `Database` has four calls: `query(sql, params)` gives a list of rows, each a record keyed by column name; `execute(sql, params)` gives the number of rows the statement touched; `one(sql, params)` gives the single row and stops the program if there are none or several; and `transaction(body)` runs a function inside a transaction. Values go in as `$1`, `$2` and so on, never spliced into the SQL text, so a name with a quote in it is only a name:
+
+```js
+fn add_note(db: Database, body: string) -> number {
+    return db.execute("insert into notes (body) values ($1)", [body])
+}
+
+fn recent(db: Database, count: number) -> list<record> {
+    return db.query("select id, body from notes order by id desc limit $1", [count])
+}
+
+let url = Process.env("DATABASE_URL")
+if url != none {
+    let db = Postgres.connect(url ?? "")
+    add_note(db, "it's a note")
+    for note in recent(db, 10) {
+        print(note.id, note.body)
+    }
+}
+```
+
+Columns arrive as Khipu values: `text`, `varchar`, `char` and `name` as strings; `smallint`, `integer`, `bigint`, `real`, `double precision` and `numeric` as numbers, which are 64-bit floats, so a `bigint` past 2^53 or a `numeric` with more digits than a float holds comes back rounded; `boolean` as a bool; `bytea` as bytes; `timestamp`, `timestamptz`, `date` and `uuid` as their text, such as `2026-12-06 18:22:33+00`; `json` and `jsonb` already parsed; arrays of any of these as lists; and `NULL` as `none`. Parameters go the other way with the same mapping, and a record becomes JSON. Any other column type stops the program with an error that names the column and says to cast it, as in `select starts::text`, so a program never gets a string it did not expect.
+
+`transaction` begins, calls `body` with a `Database` that runs everything on one connection, and commits when `body` returns. If anything in `body` stops with an error, the transaction is rolled back and the error carries on as it would have without one:
+
+```js
+fn transfer(db: Database, payer: number, payee: number, amount: number) -> any {
+    return db.transaction(fn(inside: Database) -> any {
+        inside.execute("update accounts set balance = balance - $1 where id = $2", [amount, payer])
+        return inside.execute("update accounts set balance = balance + $1 where id = $2", [amount, payee])
+    })
+}
+```
+
+Connections come from a pool, one per URL for the whole process and shared by every worker of `Http.serve`. Each call borrows a connection, blocks its worker while the database answers, and gives it back; a connection whose socket fails is closed rather than given back, and a transaction keeps its connection until it ends. The pool opens at most 20 connections per URL, and a call that would need a 21st stops with an error saying so rather than waiting, so a handler that holds transactions open across slow work finds out at once. Since a connection is shared, something that lives on one, such as a temporary table or a `set` without `local`, belongs inside a `transaction`. `close()` closes the idle connections; a later call opens new ones.
+
+Connections use TLS unless the URL ends in `?sslmode=disable`, and the server's certificate must be signed by a well-known authority or by the one named in `sslrootcert=/path/to/root.crt`. Khipu signs in with SCRAM-SHA-256, the default since Postgres 14, and refuses servers that ask for no password, a password in clear text, or MD5, with an error that says which.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.

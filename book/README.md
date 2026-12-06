@@ -14,7 +14,7 @@ Every `js` code block in this book is a complete program. `python3 scripts/check
 8. [Modules](08-modules.md): splitting a program across files
 9. [Contracts](09-contracts.md): `requires`, `ensures`, `example`, `test`
 10. [Tasks and channels](10-tasks-and-channels.md): `spawn`, `send`, `receive`, `select`
-11. [The standard library tour](11-standard-library.md): `Math`, `File`, `Process`, `input`, `Json`, `Http`
+11. [The standard library tour](11-standard-library.md): `Math`, `File`, `Process`, `input`, `Json`, `Http`, `Postgres`
 12. [Packages](12-packages.md): `khipu init`, `khipu add`, `khipu.json`, `khipu.lock`
 13. [The web](13-the-web.md): `khipu web` and the playground
 14. [Performance](14-performance.md): what runs natively, and why
