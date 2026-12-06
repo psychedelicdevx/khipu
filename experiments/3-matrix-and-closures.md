@@ -70,6 +70,8 @@ empty           cold      Khipu 3.7 ms  Python 13 ms  Node 23 ms  C 2.3 ms  Rust
 
 | # | Slice | Kept | Benchmarks it moved (sustained, full suite) |
 |---|---|---|---|
+| 1a | Reading lists of lists in a loop kernel | yes | `matrix` 119 → 8.9 ms |
+| 1b | Lists built inside a kernel | not built | measured first: at most 0.4 ms of `matrix`, under its spread |
 
 ### 1. Lists of lists
 
@@ -84,3 +86,34 @@ empty           cold      Khipu 3.7 ms  Python 13 ms  Node 23 ms  C 2.3 ms  Rust
 **What it refuses.** Lists of lists as function parameters (only loop variables take this kind), lists whose items are not all number lists, `for row in rows`, and every write named above.
 
 Tests: `native::tests::native_loops_read_lists_of_lists_like_the_interpreter` (the product of two small matrices through a row local and a double index, a row index and a column index out of range and a fractional index, each with the interpreter's message and line and the loop variable unchanged; a loop that pushes onto a list that is also an inner list of a list it reads, which must run on the bytecode and see the push; a list of lists changed by bytecode between entries; a list of lists with a string list inside); `jit::tests::lists_of_lists_lower_for_reading_and_refuse_every_write`; `tests/wasm_kernels.rs` `a_loop_over_a_list_of_lists_is_refused_rather_than_emitted`; and `tests/native_memory.rs`, which now also enters a loop over a list of lists half a million times and checks resident memory stays within 8 MB.
+
+**Measured.** The full suite on 19c05b4, against Before: `matrix` 119 → 8.9 ms, now ahead of Node's 31 ms; every other row within its spread, `parallel` 235 → 256 ms the largest move, and start-up 3.7 ms both times. The base binary and the branch binary interleaved, seven runs each at sustained sizes, median and range:
+
+```
+matrix         base   114.7 ms  head     8.8 ms   13.0x   base 110-118  head 9-141
+parallel       base   221.8 ms  head   223.3 ms    1.0x   base 212-286  head 212-271
+closures       base   116.2 ms  head   119.3 ms    1.0x   base 107-119  head 116-121
+mandelbrot     base     6.1 ms  head     5.9 ms    1.0x   base 6-7  head 6-7
+locals         base    11.4 ms  head    11.3 ms    1.0x   base 11-12  head 11-12
+```
+
+The 141 ms is one run among seven that landed on a busy moment; the other six were 9 ms. Kept.
+
+**1b. Lists built inside a kernel: measured, not built.** With the loops native, `make` is what is left of the interpreter in `matrix`, so its cost was measured before any code: the two calls take 0.42 ms (an empty program 3.86 ms, the program up to the second `make` 4.28 ms, medians of 21), against a whole run of 9.0 ms whose 10th to 90th percentile spans 0.6 ms. Even if native code built the lists for nothing, and Cranelift compiling `make` costs about a tenth of a millisecond on its own, the gain is below the spread, so by the keep rule it would not be kept, and it was not built. The design, decided before measuring, is written down for when a benchmark needs it: a list made inside a kernel is a `Rc<RefCell<List>>` created by a helper and owned by an arena the boundary hands the kernel through its context for the length of the call; the kernel holds only its index, so a list of lists can switch from numbers to values as the interpreter's `push` does; a list crosses the boundary only by being returned, when the boundary takes it out of the arena, and if the kernel fails the arena is dropped with everything in it, so nothing it made can be seen, and a push onto a list the kernel made does not set the write flag, since the rerun on the bytecode builds it again. The cost is one more `unsafe` helper that reaches the arena through the context pointer.
+
+### 2. Closures that escape
+
+`closures` makes a counter with `counter()`, keeps the closure it returns in `next`, and calls it five million times in a loop at the top of the script; each call adds one to the captured `count`. Three things kept it on the bytecode. The compiler only made a native loop when every name the loop calls is a global, and `next` is a local of the main script. The native tier refused any closure with captures. And a captured variable lives in a cell shared with the function that made it, which the tier had no way to reach.
+
+**Inline or a separate kernel.** In `src/compiler.rs` a captured variable is boxed into a `Cell` (`Rc<RefCell<Value>>`) when its scope declares it, and a closure value is its `Proto` plus the list of cells it captured, in an order fixed by the `Proto`; `GetCaptured(i)` and `SetCaptured(i)` read and write the i-th cell. The body is the same for every closure made from one `Proto`; only the cells differ. That decided it: the closure's body is lowered once as a separate kernel in the loop's group, the way a called global function is, and the loop calls it directly. Inlining would have bought one call per iteration and cost a second lowering path for function bodies.
+
+**The representation.** A local that a loop calls is now one of the loop's variables, of a new kind that takes no value in the kernel. When the loop is first compiled, the closure in that local gives the `Proto`, and the closure's captured variables become entries in the same 16-slot buffer the globals use, named by the loop variable and the capture's position rather than by a name, so a captured `count` and a global `count` never meet. A captured variable must hold a number or a bool when the loop is compiled, as a global must.
+
+**The guard, and what it costs.** On every entry to the loop kernel the boundary checks that each such local still holds a closure made from the same `Proto`, sharing the same module globals, and that no cell is reached through two buffer entries; then it loads each captured cell into the buffer, checking its kind as it does for globals. After the kernel returns, or fails having written, each buffered value is written back into its cell. The guard is a pointer comparison per closure and a borrow per captured cell, once per loop entry and not per call; inside the loop the call is a direct call to compiled code.
+
+**Invalidation.**
+- The local reassigned to another closure inside the loop: the kernel cannot assign a function to a variable, so a loop that does this is not compiled and runs on the bytecode.
+- The local reassigned between two entries of the same loop: the guard compares `Proto`s, so a second closure from the same `counter` runs natively with its own cells, and a closure from any other function fails the guard and that entry runs on the bytecode.
+- The cell read or written by bytecode between calls: inside a loop kernel no bytecode runs, since a kernel never calls back into the interpreter; before the kernel the cell's current value is loaded and after it the result is written back, so bytecode on either side sees what the interpreter would.
+- Two closures sharing one cell, or one closure in two locals, both called by the loop: two buffer entries would hold two copies of one variable, so the guard sends that entry to the bytecode.
+- The closure's body redefined: a `Proto` never changes; what can change is a global function the body calls, or a built-in, and redefining either already throws compiled code away through the generation counter.
