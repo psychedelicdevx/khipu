@@ -167,7 +167,12 @@ pub fn finish(lease: u64, sql: &str) -> Result<(), String> {
     };
     let result = connection.run(sql, &[]);
     give(id, connection);
-    result.map(|_| ())
+    match result {
+        Ok(outcome) if sql == "commit" && outcome.tag != "COMMIT" => {
+            Err("the transaction was rolled back because a statement in it failed".to_string())
+        }
+        result => result.map(|_| ()),
+    }
 }
 
 pub struct Guard(pub u64);
@@ -209,6 +214,28 @@ pub fn full(url: &str) -> (usize, u64) {
             Lease {
                 pool: id,
                 connection: None,
+            },
+        );
+        (id, pools.next_lease)
+    })
+}
+
+#[cfg(test)]
+pub fn lease(url: &str, connection: Connection) -> (usize, u64) {
+    let config = Config::parse(url).unwrap();
+    with(|pools| {
+        pools.pools.push(Pool {
+            config,
+            idle: Vec::new(),
+            open: 1,
+        });
+        let id = pools.pools.len() - 1;
+        pools.next_lease += 1;
+        pools.leases.insert(
+            pools.next_lease,
+            Lease {
+                pool: id,
+                connection: Some(connection),
             },
         );
         (id, pools.next_lease)

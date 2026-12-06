@@ -894,3 +894,23 @@ fn a_full_pool_and_a_finished_or_busy_transaction_are_errors() {
         "a transaction cannot start inside another"
     );
 }
+
+#[test]
+fn committing_a_transaction_the_server_rolled_back_is_an_error() {
+    let (connection, _) = scripted(&[
+        signed_in(),
+        ready(),
+        message(b'C', b"BEGIN\0"),
+        message(b'Z', b"T"),
+        message(b'C', b"ROLLBACK\0"),
+        message(b'Z', b"I"),
+    ]);
+    let mut connection = connection.unwrap();
+    connection.run("begin", &[]).unwrap();
+    let (id, lease) = super::pool::lease("postgres://ada:secret@localhost/app", connection);
+    assert_eq!(
+        super::pool::finish(lease, "commit").unwrap_err(),
+        "the transaction was rolled back because a statement in it failed"
+    );
+    assert_eq!(super::pool::counts(id), (1, 1));
+}
