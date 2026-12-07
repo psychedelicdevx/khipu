@@ -668,6 +668,142 @@ struct Sqlite {
     }
 }
 
+struct Redis {
+    pool: number,
+
+    fn connect(url: string) -> Redis
+        example Redis.connect != none
+    {
+        return Redis { pool: db_connect#("redis", url)[0] }
+    }
+
+    fn get(self, key: string) -> string?
+        example fn(r: Redis) -> string? { return r.get("k") } != none
+    {
+        return redis_run#(self.pool, "GET", { key: key }, "value")
+    }
+
+    fn set(self, key: string, value: any)
+        example fn(r: Redis) { r.set("k", "v") } != none
+    {
+        redis_run#(self.pool, "SET", { key: key, value: value }, "value")
+    }
+
+    fn set_for(self, key: string, value: any, seconds: number)
+        example fn(r: Redis) { r.set_for("k", "v", 60) } != none
+    {
+        redis_run#(self.pool, "SET", { key: key, value: value, ex: "EX", seconds: seconds }, "value")
+    }
+
+    fn del(self, key: string) -> number
+        example fn(r: Redis) -> number { return r.del("k") } != none
+    {
+        return redis_run#(self.pool, "DEL", { key: key }, "value")
+    }
+
+    fn incr(self, key: string) -> number
+        example fn(r: Redis) -> number { return r.incr("hits") } != none
+    {
+        return redis_run#(self.pool, "INCR", { key: key }, "value")
+    }
+
+    fn expire(self, key: string, seconds: number) -> bool
+        example fn(r: Redis) -> bool { return r.expire("k", 60) } != none
+    {
+        return redis_run#(self.pool, "EXPIRE", { key: key, seconds: seconds }, "value") == 1
+    }
+
+    fn ttl(self, key: string) -> number
+        example fn(r: Redis) -> number { return r.ttl("k") } != none
+    {
+        return redis_run#(self.pool, "TTL", { key: key }, "value")
+    }
+
+    fn exists(self, key: string) -> bool
+        example fn(r: Redis) -> bool { return r.exists("k") } != none
+    {
+        return redis_run#(self.pool, "EXISTS", { key: key }, "value") == 1
+    }
+
+    fn hget(self, key: string, field: string) -> string?
+        example fn(r: Redis) -> string? { return r.hget("user:1", "name") } != none
+    {
+        return redis_run#(self.pool, "HGET", { key: key, field: field }, "value")
+    }
+
+    fn hset(self, key: string, field: string, value: any) -> number
+        example fn(r: Redis) -> number { return r.hset("user:1", "name", "Ada") } != none
+    {
+        return redis_run#(self.pool, "HSET", { key: key, field: field, value: value }, "value")
+    }
+
+    fn hgetall(self, key: string) -> record
+        example fn(r: Redis) -> record { return r.hgetall("user:1") } != none
+    {
+        return redis_run#(self.pool, "HGETALL", { key: key }, "record")
+    }
+
+    fn hdel(self, key: string, field: string) -> number
+        example fn(r: Redis) -> number { return r.hdel("user:1", "name") } != none
+    {
+        return redis_run#(self.pool, "HDEL", { key: key, field: field }, "value")
+    }
+
+    fn lpush(self, key: string, value: any) -> number
+        example fn(r: Redis) -> number { return r.lpush("jobs", "a") } != none
+    {
+        return redis_run#(self.pool, "LPUSH", { key: key, value: value }, "value")
+    }
+
+    fn rpush(self, key: string, value: any) -> number
+        example fn(r: Redis) -> number { return r.rpush("jobs", "a") } != none
+    {
+        return redis_run#(self.pool, "RPUSH", { key: key, value: value }, "value")
+    }
+
+    fn lpop(self, key: string) -> string?
+        example fn(r: Redis) -> string? { return r.lpop("jobs") } != none
+    {
+        return redis_run#(self.pool, "LPOP", { key: key }, "value")
+    }
+
+    fn rpop(self, key: string) -> string?
+        example fn(r: Redis) -> string? { return r.rpop("jobs") } != none
+    {
+        return redis_run#(self.pool, "RPOP", { key: key }, "value")
+    }
+
+    fn lrange(self, key: string, start: number, stop: number) -> list
+        example fn(r: Redis) -> list { return r.lrange("jobs", 0, -1) } != none
+    {
+        return redis_run#(self.pool, "LRANGE", { key: key, start: start, stop: stop }, "value")
+    }
+
+    fn llen(self, key: string) -> number
+        example fn(r: Redis) -> number { return r.llen("jobs") } != none
+    {
+        return redis_run#(self.pool, "LLEN", { key: key }, "value")
+    }
+
+    fn publish(self, channel: string, message: any) -> number
+        example fn(r: Redis) -> number { return r.publish("news", "hi") } != none
+    {
+        return redis_run#(self.pool, "PUBLISH", { channel: channel, message: message }, "value")
+    }
+
+    fn command(self, name: string, args: list) -> any
+        example fn(r: Redis) -> any { return r.command("PING", []) } != none
+    {
+        return redis_run#(self.pool, name, args, "value")
+    }
+
+    fn close(self)
+        example fn(r: Redis) { r.close() } != none
+    {
+        db_close#(self.pool)
+    }
+}
+
 struct Response {
     status: number,
     body: any,

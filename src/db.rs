@@ -1,6 +1,6 @@
 use crate::value::{Native, Value};
 
-pub static NATIVES: [Native; 5] = [
+pub static NATIVES: [Native; 6] = [
     Native {
         name: "db_connect#",
         function: connect,
@@ -21,11 +21,15 @@ pub static NATIVES: [Native; 5] = [
         name: "db_commit#",
         function: commit,
     },
+    Native {
+        name: "redis_run#",
+        function: redis_run,
+    },
 ];
 
 #[cfg(target_arch = "wasm32")]
 fn unavailable(_: &[Value]) -> Result<Value, String> {
-    Err("Postgres and Sqlite are not available in the playground".to_string())
+    Err("Postgres, Sqlite and Redis are not available in the playground".to_string())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -38,21 +42,25 @@ use unavailable as close;
 use unavailable as begin;
 #[cfg(target_arch = "wasm32")]
 use unavailable as commit;
+#[cfg(target_arch = "wasm32")]
+use unavailable as redis_run;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{postgres, sqlite};
+use crate::{postgres, redis, sqlite};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub enum Config {
     Postgres(postgres::connection::Config),
     Sqlite(String),
+    Redis(redis::Config),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub enum Connection {
     Postgres(postgres::connection::Connection),
     Sqlite(rusqlite::Connection),
+    Redis(redis::Connection),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -60,6 +68,12 @@ pub enum Outcome {
     Postgres(postgres::connection::Outcome),
     Sqlite(Vec<Value>, f64),
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+const NOT_SQL: &str = "this handle was made by Redis.connect, and Redis does not run SQL";
+
+#[cfg(not(target_arch = "wasm32"))]
+const NOT_REDIS: &str = "this handle was made for a database, not by Redis.connect";
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Config {
@@ -70,6 +84,7 @@ impl Config {
                 "'path' should be a file path or :memory:, got '{target}'"
             )),
             "sqlite" => Ok(Config::Sqlite(target.to_string())),
+            "redis" => redis::Config::parse(target).map(Config::Redis),
             other => Err(format!("there is no database called '{other}'")),
         }
     }
@@ -78,6 +93,7 @@ impl Config {
         match self {
             Config::Postgres(config) => config.place(),
             Config::Sqlite(path) => path.clone(),
+            Config::Redis(config) => config.place(),
         }
     }
 
@@ -111,6 +127,7 @@ impl Connection {
                 postgres::connection::Connection::open(config).map(Connection::Postgres)
             }
             Config::Sqlite(path) => sqlite::open(path).map(Connection::Sqlite),
+            Config::Redis(config) => redis::Connection::open(config).map(Connection::Redis),
         }
     }
 
@@ -124,6 +141,7 @@ impl Connection {
                 let (rows, count) = sqlite::run(connection, sql, params)?;
                 Ok(Outcome::Sqlite(rows, count))
             }
+            Connection::Redis(_) => Err(NOT_SQL.to_string()),
         }
     }
 
@@ -133,6 +151,7 @@ impl Connection {
             Connection::Sqlite(connection) => connection
                 .execute_batch("begin immediate")
                 .map_err(sqlite::failed),
+            Connection::Redis(_) => Err(NOT_SQL.to_string()),
         }
     }
 
@@ -149,6 +168,7 @@ impl Connection {
                 Ok(())
             }
             Connection::Sqlite(connection) => sqlite::finish(connection, commit),
+            Connection::Redis(_) => Err(NOT_SQL.to_string()),
         }
     }
 
@@ -156,6 +176,7 @@ impl Connection {
         match self {
             Connection::Postgres(connection) => !connection.broken && connection.status == b'I',
             Connection::Sqlite(connection) => connection.is_autocommit(),
+            Connection::Redis(connection) => !connection.broken,
         }
     }
 
@@ -163,6 +184,14 @@ impl Connection {
         match self {
             Connection::Postgres(connection) => connection.close(),
             Connection::Sqlite(connection) => drop(connection),
+            Connection::Redis(connection) => drop(connection),
+        }
+    }
+
+    pub fn command(&mut self, args: &[Vec<u8>]) -> Result<redis::Reply, String> {
+        match self {
+            Connection::Redis(connection) => connection.call(args),
+            _ => Err(NOT_REDIS.to_string()),
         }
     }
 }
@@ -267,6 +296,20 @@ pub(crate) fn shape(outcome: Outcome, mode: &Value) -> Result<Value, String> {
             Ok(rows.remove(0))
         }
         _ => Ok(Value::list(outcome.rows()?)),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn redis_run(args: &[Value]) -> Result<Value, String> {
+    let id = pool_id(&args[0])?;
+    let name = crate::value::expect_text(&args[1], "command")?;
+    let command = redis::arguments(&name, &args[2], "args")?;
+    let mut connection = pool::take(id)?;
+    let reply = connection.command(&command);
+    pool::give(id, connection);
+    match &args[3] {
+        Value::Str(mode) if mode.as_str() == "record" => redis::record(reply?),
+        _ => redis::value(reply?),
     }
 }
 
