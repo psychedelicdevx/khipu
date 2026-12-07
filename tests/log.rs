@@ -1,9 +1,9 @@
 #![allow(clippy::cast_possible_truncation)] // A process id folded into a port range fits in u16.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 
@@ -84,21 +84,37 @@ fn every_line_of_a_request_carries_the_id_sent_back_in_its_header() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    for _ in 0..200 {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            break;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (sender, written) = std::sync::mpsc::channel();
+    let stderr = std::io::BufReader::new(child.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        for line in stderr.lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
         }
+    });
+    while TcpStream::connect(("127.0.0.1", port)).is_err() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
     let minted = get(port, "/a", None);
     let kept = get(port, "/b", Some("trace-42"));
     let refused = get(port, "/fail", Some("not ok!"));
     let streamed = get(port, "/stream", None);
-    std::thread::sleep(Duration::from_millis(200));
+    let mut received = Vec::new();
+    let mut served = 0;
+    while served < 4 {
+        let Ok(line) = written.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        else {
+            break;
+        };
+        served += usize::from(line.contains("\"served a request\""));
+        received.push(line);
+    }
     let _ = child.kill();
-    let output = child.wait_with_output().unwrap();
+    let _ = child.wait();
     let _ = std::fs::remove_file(&path);
-    let lines = parsed(&String::from_utf8(output.stderr).unwrap());
+    let lines = parsed(&received.join("\n"));
 
     assert_eq!(minted.len(), 16);
     assert_eq!(kept, "trace-42");
