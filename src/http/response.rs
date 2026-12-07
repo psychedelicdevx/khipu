@@ -39,8 +39,10 @@ pub fn respond(args: &[Value]) -> Result<Value, String> {
         }
     };
     let body = text(&args[2], "Response")?;
-    write_response(&mut stream, status, body.as_bytes(), &args[3], false)?;
-    Ok(Value::None)
+    let request = crate::log::enter(None);
+    let written = write_response(&mut stream, status, body.as_bytes(), &args[3], false);
+    crate::log::enter(request);
+    written.map(|()| Value::None)
 }
 
 pub(super) fn write_response<S: Write + ?Sized>(
@@ -278,6 +280,16 @@ mod tests {
             "{text}"
         );
         assert!(text.ends_with("\r\n\r\nhi"), "{text}");
+    }
+
+    #[test]
+    fn a_connection_answered_by_hand_never_carries_the_id_of_the_request_running() {
+        crate::log::enter(Some(std::sync::Arc::from("running-request")));
+        let out = respond_once(200.0, "hi", Vec::new());
+        let still = crate::log::enter(None);
+        let text = String::from_utf8(out.unwrap()).unwrap();
+        assert!(!text.contains("x-request-id"), "{text}");
+        assert_eq!(still.as_deref(), Some("running-request"));
     }
 
     #[test]
