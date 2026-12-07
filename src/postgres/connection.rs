@@ -41,30 +41,11 @@ impl Config {
             return Err("the database URL has no user name".to_string());
         }
         let (address, database) = rest.split_once('/').unwrap_or((rest, ""));
-        let (host, port) = match address.strip_prefix('[') {
-            Some(v6) => {
-                let (host, after) = v6.split_once(']').unwrap_or((v6, ""));
-                (host, after.strip_prefix(':'))
-            }
-            None => match address.rsplit_once(':') {
-                Some((host, port)) => (host, Some(port)),
-                None => (address, None),
-            },
-        };
+        let (host, port) = host_port(address);
         if host.is_empty() {
             return Err("the database URL has no host".to_string());
         }
-        let port = match port {
-            None => 5432,
-            Some(text) => match text.parse::<u16>() {
-                Ok(port) if port > 0 => port,
-                _ => {
-                    return Err(format!(
-                        "'port' should be a number from 1 to 65535, got '{text}'"
-                    ));
-                }
-            },
-        };
+        let port = port_or(port, 5432)?;
         let mut config = Config {
             host: host.to_string(),
             port,
@@ -129,22 +110,7 @@ impl Connection {
         let place = config.place();
         let unreachable =
             |error: std::io::Error| format!("cannot reach the database at {place}: {error}");
-        let mut failure = std::io::Error::other("no address found");
-        let mut tcp = None;
-        for address in (config.host.as_str(), config.port)
-            .to_socket_addrs()
-            .map_err(unreachable)?
-        {
-            match TcpStream::connect_timeout(&address, Duration::from_secs(10)) {
-                Ok(stream) => {
-                    tcp = Some(stream);
-                    break;
-                }
-                Err(error) => failure = error,
-            }
-        }
-        let mut tcp = tcp.ok_or_else(|| unreachable(failure))?;
-        let _ = tcp.set_nodelay(true);
+        let mut tcp = dial(&config.host, config.port, unreachable)?;
         let stream: Box<dyn Duplex> = if config.tls {
             tcp.write_all(&messages::SSL_REQUEST).map_err(unreachable)?;
             let mut answer = [0u8; 1];
@@ -154,13 +120,9 @@ impl Connection {
                     "the database at {place} does not accept TLS; add sslmode=disable to the URL to connect without it"
                 ));
             }
-            let mut tls = crate::http::tls::client_tls(&config.host, config.root.clone())?;
-            while tls.is_handshaking() {
-                tls.complete_io(&mut tcp).map_err(|error| {
-                    format!("cannot start TLS with the database at {place}: {error}")
-                })?;
-            }
-            Box::new(rustls::StreamOwned::new(tls, tcp))
+            Box::new(secure(tcp, &config.host, config.root.clone(), |error| {
+                format!("cannot start TLS with the database at {place}: {error}")
+            })?)
         } else {
             Box::new(tcp)
         };
@@ -307,6 +269,62 @@ impl Connection {
         self.broken = true;
         format!("lost the connection to the database: {error}")
     }
+}
+
+pub fn host_port(address: &str) -> (&str, Option<&str>) {
+    match address.strip_prefix('[') {
+        Some(v6) => {
+            let (host, after) = v6.split_once(']').unwrap_or((v6, ""));
+            (host, after.strip_prefix(':'))
+        }
+        None => match address.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (address, None),
+        },
+    }
+}
+
+pub fn port_or(port: Option<&str>, default: u16) -> Result<u16, String> {
+    match port {
+        None => Ok(default),
+        Some(text) => match text.parse::<u16>() {
+            Ok(port) if port > 0 => Ok(port),
+            _ => Err(format!(
+                "'port' should be a number from 1 to 65535, got '{text}'"
+            )),
+        },
+    }
+}
+
+pub fn dial(
+    host: &str,
+    port: u16,
+    unreachable: impl Fn(std::io::Error) -> String,
+) -> Result<TcpStream, String> {
+    let mut failure = std::io::Error::other("no address found");
+    for address in (host, port).to_socket_addrs().map_err(&unreachable)? {
+        match TcpStream::connect_timeout(&address, Duration::from_secs(10)) {
+            Ok(stream) => {
+                let _ = stream.set_nodelay(true);
+                return Ok(stream);
+            }
+            Err(error) => failure = error,
+        }
+    }
+    Err(unreachable(failure))
+}
+
+pub fn secure(
+    mut tcp: TcpStream,
+    host: &str,
+    root: Option<String>,
+    failed: impl Fn(std::io::Error) -> String,
+) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>, String> {
+    let mut tls = crate::http::tls::client_tls(host, root)?;
+    while tls.is_handshaking() {
+        tls.complete_io(&mut tcp).map_err(&failed)?;
+    }
+    Ok(rustls::StreamOwned::new(tls, tcp))
 }
 
 pub fn affected(tag: &str) -> f64 {
