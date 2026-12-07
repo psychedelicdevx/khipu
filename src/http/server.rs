@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -62,6 +62,52 @@ fn secs(record: &crate::value::Record, name: &str, current: Duration) -> Duratio
         Some(Value::Number(n)) if n >= 0.0 && n.is_finite() => Duration::from_secs_f64(n),
         _ => current,
     }
+}
+
+pub(super) fn client(peer: IpAddr, headers: &[(&str, &str)], trusted: &[IpAddr]) -> IpAddr {
+    if !trusted.contains(&peer) {
+        return peer;
+    }
+    let hops: Vec<&str> = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("x-forwarded-for"))
+        .flat_map(|(_, value)| value.split(','))
+        .collect();
+    let mut nearest = peer;
+    for hop in hops.iter().rev() {
+        match hop.trim().parse::<IpAddr>() {
+            Ok(address) if trusted.contains(&address) => nearest = address,
+            Ok(address) => return address,
+            Err(_) => return nearest,
+        }
+    }
+    nearest
+}
+
+fn trusted_from(value: Option<&Value>) -> Result<Vec<IpAddr>, String> {
+    let Some(Value::Record(record)) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = record.borrow().get("trusted_proxies") else {
+        return Ok(Vec::new());
+    };
+    let Value::List(items) = list else {
+        return Err(format!(
+            "'trusted_proxies' should be a list of addresses such as [\"10.0.0.1\"], got {}",
+            list.type_name()
+        ));
+    };
+    let items = items.borrow();
+    items
+        .iter()
+        .map(|item| {
+            item.to_string().parse::<IpAddr>().map_err(|_| {
+                format!(
+                    "'trusted_proxies' should hold addresses such as 10.0.0.1 or ::1, got '{item}'"
+                )
+            })
+        })
+        .collect()
 }
 
 fn limits_from(value: Option<&Value>) -> Limits {
@@ -221,6 +267,7 @@ impl Drop for Ticket {
 
 pub(super) struct Conn {
     _ticket: Ticket,
+    peer: IpAddr,
     stream: SharedStream,
     fd: RawFd,
     buf: Vec<u8>,
@@ -433,8 +480,9 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
     ACTIVE.fetch_add(1, Ordering::SeqCst);
     lock(&conn.stream).wait(Some(limits.request_timeout));
     loop {
-        let (upgrade, id) = {
+        let (upgrade, id, ip) = {
             let found = incoming.headers();
+            let ip = Value::str(&client(conn.peer, &found, &hub.trusted).to_string());
             let id = crate::log::request_id(
                 found
                     .iter()
@@ -448,7 +496,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
                     protocols: offered(&found, "sec-websocket-protocol"),
                     deflate: offers_deflate(&offered(&found, "sec-websocket-extensions").join(",")),
                 });
-            (upgrade, id)
+            (upgrade, id, ip)
         };
         let access = crate::log::requests().then(|| {
             let target = incoming.text(&incoming.head.target);
@@ -475,7 +523,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         let status = if scrape {
             scraped(&conn, more)
         } else {
-            let request = build_request(request_def, incoming, &id);
+            let request = build_request(request_def, incoming, &id, ip);
             answer(vm, handler, request, &conn, more, upgrade, hub)
         };
         if let Some((method, started)) = metered {
@@ -590,6 +638,7 @@ pub(super) struct Hub {
     queued: std::sync::atomic::AtomicUsize,
     pub(super) open: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) limits: Limits,
+    pub(super) trusted: Vec<IpAddr>,
 }
 
 const LISTENER: u64 = 0;
@@ -605,6 +654,7 @@ impl Hub {
             queued: std::sync::atomic::AtomicUsize::new(0),
             open: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             limits,
+            trusted: Vec::new(),
         })
     }
 
@@ -712,8 +762,8 @@ impl Hub {
 
     fn accept(&self, listener: &TcpListener, tls: Option<&Arc<rustls::ServerConfig>>) {
         while !self.full() {
-            let tcp = match listener.accept() {
-                Ok((tcp, _)) => tcp,
+            let (tcp, peer) = match listener.accept() {
+                Ok((tcp, peer)) => (tcp, peer.ip()),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return,
                 Err(error) => {
                     crate::log::write(
@@ -746,6 +796,7 @@ impl Hub {
             };
             self.park(Entry::Http(Conn {
                 _ticket: Ticket::new(&self.open),
+                peer,
                 stream: Arc::new(Mutex::new(stream)),
                 fd,
                 buf: Vec::new(),
@@ -825,10 +876,11 @@ pub fn serve(args: &[Value]) -> Result<Value, String> {
         Value::Function(_) | Value::Native(_) => {}
         _ => return Err("Http.serve needs a function to handle requests".to_string()),
     }
+    let trusted = trusted_from(args.get(2))?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     let limits = limits_from(args.get(2));
-    start_pool(listener, handler, limits, None, port, "http")
+    start_pool(listener, handler, limits, trusted, None, port, "http")
 }
 
 pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
@@ -874,6 +926,7 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
         listener,
         handler,
         Limits::default(),
+        Vec::new(),
         Some(std::sync::Arc::new(config)),
         port,
         "https",
@@ -916,6 +969,7 @@ fn start_pool(
     listener: TcpListener,
     handler: Value,
     limits: Limits,
+    trusted: Vec<IpAddr>,
     tls: Option<Arc<rustls::ServerConfig>>,
     port: u16,
     scheme: &str,
@@ -923,7 +977,9 @@ fn start_pool(
     listener
         .set_nonblocking(true)
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
-    let hub = Arc::new(Hub::new(limits)?);
+    let mut hub = Hub::new(limits)?;
+    hub.trusted = trusted;
+    let hub = Arc::new(hub);
     let flag = shutdown_flag();
     let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, flag.clone());
     let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, flag.clone());

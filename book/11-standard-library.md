@@ -172,6 +172,8 @@ fn handle(request: Request) -> Response {
 Http.serve(8080, handle)
 ```
 
+`request.ip` is the address of the client that opened the connection, such as `127.0.0.1` or `2001:db8::1`, without the port. Behind a reverse proxy that address is the proxy's, and the client's is in the `x-forwarded-for` header the proxy adds; since any client can send that header too, the server reads it only from proxies it is told to trust, with `Http.serve_with(port, handler, { trusted_proxies: ["127.0.0.1"] })`. A request from one of them gets, as `request.ip`, the nearest address in `x-forwarded-for` that is not a trusted proxy, read from the right, so whatever a client wrote at the left is passed over. (`ip` is typed `string?` because a `Request` the program builds itself may leave it out.)
+
 ### WebSockets
 
 A handler that sees `request.is_websocket()` can return `Response.websocket(chat)`. The server answers the upgrade and runs `chat(socket)` as a task of its own, where `socket` is a channel: `send` writes a message, a string as text or `bytes` as binary, and `receive` waits for the next one and gives `none` once the other side has gone. `select` waits on sockets and channels together, and `close(socket, code, reason)` ends the conversation with a code and reason of the program's choosing (`close(socket)` sends 1000, a normal close). Returning from `chat` closes with 1000 too, and an error closes with 1011. On a plain channel `close(ch)` takes no code: it ends the channel the way chapter 10 describes, and `receive` gives `none` once the queue is empty, just as it does for a socket whose peer has gone:

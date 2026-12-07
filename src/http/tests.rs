@@ -1442,3 +1442,68 @@ fn https_serving_with_a_checked_in_self_signed_cert() {
     assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
     assert!(text.ends_with("secure"), "{text}");
 }
+
+#[test]
+fn request_ip_is_the_peer_address_and_forwarded_for_only_from_a_trusted_proxy() {
+    let port = 20000 + std::process::id() % 20000 + 43;
+    start_server(
+        port,
+        "fn handle(request: Request) -> Response {\n    return Response.text(\"ip=${request.ip ?? \"none\"}\")\n}",
+    );
+    let plain = raw_get(port, "/");
+    assert!(plain.ends_with("ip=127.0.0.1"), "{plain}");
+    let forwarded = http_exchange(
+        port,
+        b"GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.7\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(forwarded.1, b"ip=127.0.0.1", "{forwarded:?}");
+
+    let trusting = 20000 + std::process::id() % 20000 + 44;
+    let source = format!(
+        "fn handle(request: Request) -> Response {{\n    return Response.text(\"ip=${{request.ip ?? \"none\"}}\")\n}}\nHttp.serve_with({trusting}, handle, {{ trusted_proxies: [\"127.0.0.1\", \"10.0.0.2\"] }})"
+    );
+    std::thread::spawn(move || {
+        let _ = run(&source);
+    });
+    ready(trusting);
+    let forwarded = http_exchange(
+        trusting,
+        b"GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 6.6.6.6, 203.0.113.7\r\nX-Forwarded-For: 10.0.0.2\r\nConnection: close\r\n\r\n",
+    );
+    assert_eq!(forwarded.1, b"ip=203.0.113.7", "{forwarded:?}");
+}
+
+#[test]
+fn the_client_address_walks_forwarded_for_from_the_right_past_trusted_proxies() {
+    use super::server::client;
+    let local: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let proxy: std::net::IpAddr = "10.0.0.2".parse().unwrap();
+    let trusted = [local, proxy];
+    let header = |value| [("x-forwarded-for", value)];
+    assert_eq!(client(local, &header("1.2.3.4"), &[]), local);
+    assert_eq!(
+        client(local, &header("6.6.6.6, 1.2.3.4, 10.0.0.2"), &trusted).to_string(),
+        "1.2.3.4"
+    );
+    assert_eq!(client(local, &header("10.0.0.2"), &trusted), proxy);
+    assert_eq!(client(local, &header("junk, 10.0.0.2"), &trusted), proxy);
+    assert_eq!(client(local, &[], &trusted), local);
+    assert_eq!(
+        client(local, &header(" 2001:db8::1 "), &trusted).to_string(),
+        "2001:db8::1"
+    );
+}
+
+#[test]
+fn trusted_proxies_must_be_addresses() {
+    let message = error(
+        "fn handle(request: Request) -> Response {\n    return Response.text(\"\")\n}\nHttp.serve_with(20999, handle, { trusted_proxies: [\"proxy.local\"] })",
+    )
+    .message;
+    assert!(
+        message.contains(
+            "'trusted_proxies' should hold addresses such as 10.0.0.1 or ::1, got 'proxy.local'"
+        ),
+        "{message}"
+    );
+}

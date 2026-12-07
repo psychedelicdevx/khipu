@@ -240,6 +240,7 @@ pub(super) fn build_request(
     request_def: Option<&Rc<StructDef>>,
     raw: Raw,
     id: &std::sync::Arc<str>,
+    ip: Value,
 ) -> Value {
     let id = Value::str(id);
     match request_def {
@@ -247,6 +248,7 @@ pub(super) fn build_request(
             Rc::clone(def),
             Box::new(move |name| match name {
                 "id" => id.clone(),
+                "ip" => ip.clone(),
                 _ => request_field(&raw, name),
             }),
         )),
@@ -262,7 +264,7 @@ pub(super) fn build_request(
             ]
             .into_iter()
             .map(|name| (Rc::from(name), request_field(&raw, name)))
-            .chain([(Rc::from("id"), id)])
+            .chain([(Rc::from("id"), id), (Rc::from("ip"), ip)])
             .collect(),
         ),
     }
@@ -334,7 +336,12 @@ mod tests {
             optional: Rc::from([]),
             methods: Vec::new(),
         });
-        let request = build_request(Some(&def), raw, &std::sync::Arc::from("7"));
+        let request = build_request(
+            Some(&def),
+            raw,
+            &std::sync::Arc::from("7"),
+            Value::str("127.0.0.1"),
+        );
         let Value::Instance(instance) = &request else {
             panic!("not an instance");
         };
