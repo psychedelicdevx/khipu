@@ -47,7 +47,7 @@ pub(super) fn offered<S: AsRef<str>>(found: &[(S, S)], name: &str) -> Vec<String
 }
 
 pub fn websocket_protocols(args: &[Value]) -> Result<Value, String> {
-    let names = offered(&headers(&args[0]), "sec-websocket-protocol");
+    let names = offered(&headers(&args[0])?, "sec-websocket-protocol");
     Ok(Value::list(
         names.iter().map(|name| Value::str(name)).collect(),
     ))
@@ -56,7 +56,7 @@ pub fn websocket_protocols(args: &[Value]) -> Result<Value, String> {
 pub fn websocket_request(args: &[Value]) -> Result<Value, String> {
     let method = text(&args[0], "Request.is_websocket")?;
     Ok(Value::Bool(
-        upgrade_key(&method, &headers(&args[1])).is_some(),
+        upgrade_key(&method, &headers(&args[1])?).is_some(),
     ))
 }
 

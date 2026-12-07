@@ -68,15 +68,27 @@ fn record(pairs: Vec<(String, Value)>) -> Value {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn headers(value: &Value) -> Vec<(String, String)> {
-    match value {
-        Value::Record(record) => record
-            .borrow()
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect(),
-        _ => Vec::new(),
+fn headers(value: &Value) -> Result<Vec<(String, String)>, String> {
+    let Value::Record(record) = value else {
+        return Ok(Vec::new());
+    };
+    let mut lines = Vec::new();
+    for (name, value) in record.borrow().iter() {
+        let Value::List(items) = value else {
+            lines.push((name.to_string(), value.to_string()));
+            continue;
+        };
+        for item in items.borrow().iter() {
+            let Value::Str(text) = &item else {
+                return Err(format!(
+                    "header '{name}' is a list, so each item must be a string, got {}",
+                    item.type_name()
+                ));
+            };
+            lines.push((name.to_string(), text.to_string()));
+        }
     }
+    Ok(lines)
 }
 
 pub(crate) fn to_json(value: &Value) -> Result<Json, String> {

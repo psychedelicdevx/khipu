@@ -54,7 +54,7 @@ pub(super) fn write_response<S: Write + ?Sized>(
 ) -> Result<(), String> {
     let mut head = format!("HTTP/1.1 {status} {}\r\n", reason(status));
     let mut typed = false;
-    for (name, value) in headers(headers_value) {
+    for (name, value) in headers(headers_value)? {
         if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
             return Err(format!("header '{}' contains a line break", name.trim()));
         }
@@ -313,6 +313,34 @@ mod tests {
         assert_eq!(
             respond_once(200.0, "", vec![(Rc::from(""), Value::str("a"))]).unwrap_err(),
             "header '' is not a valid header name"
+        );
+    }
+
+    #[test]
+    fn a_header_holding_a_list_is_written_as_one_line_per_item() {
+        let cookies = Value::list(vec![Value::str("a=1"), Value::str("b=2")]);
+        let text = String::from_utf8(
+            respond_once(200.0, "", vec![(Rc::from("set-cookie"), cookies)]).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            text.contains("set-cookie: a=1\r\nset-cookie: b=2\r\n"),
+            "{text}"
+        );
+        let nested = Value::list(vec![Value::list(vec![Value::str("a=1")])]);
+        assert_eq!(
+            respond_once(200.0, "", vec![(Rc::from("set-cookie"), nested)]).unwrap_err(),
+            "header 'set-cookie' is a list, so each item must be a string, got list"
+        );
+        let number = Value::list(vec![Value::Number(1.0)]);
+        assert_eq!(
+            respond_once(200.0, "", vec![(Rc::from("x-n"), number)]).unwrap_err(),
+            "header 'x-n' is a list, so each item must be a string, got number"
+        );
+        let broken = Value::list(vec![Value::str("a=1\r\nx: y")]);
+        assert_eq!(
+            respond_once(200.0, "", vec![(Rc::from("set-cookie"), broken)]).unwrap_err(),
+            "header 'set-cookie' contains a line break"
         );
     }
 

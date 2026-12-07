@@ -14,14 +14,15 @@ pub fn fetch(args: &[Value]) -> Result<Value, String> {
         .build()
         .into();
     let failed = |error: ureq::Error| format!("cannot reach {url}: {error}");
+    let sent = headers(&args[3])?;
     let with_headers = |mut request: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
-        for (name, value) in headers(&args[3]) {
+        for (name, value) in &sent {
             request = request.header(name, value);
         }
         request
     };
     let with_body_headers = |mut request: ureq::RequestBuilder<ureq::typestate::WithBody>| {
-        for (name, value) in headers(&args[3]) {
+        for (name, value) in &sent {
             request = request.header(name, value);
         }
         request
