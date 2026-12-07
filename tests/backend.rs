@@ -118,14 +118,19 @@ fn the_example_backend_signs_up_signs_in_guards_its_routes_and_limits_guesses() 
         )
     );
 
-    let short = send(
-        &server,
-        "POST",
-        "/signup",
-        json,
-        r#"{"name": "x", "password": "short"}"#,
-    );
-    assert_eq!(short.status, 400);
+    for (headers, body) in [
+        (json, r#"{"name": "x", "password": "short"}"#),
+        (json, r#"[1]"#),
+        (json, r#"{"name": 5, "password": "longenough"}"#),
+        (json, r#"{"name": "ada", "password": null}"#),
+        ("", r#"{"name": "ada", "password": "open sesame"}"#),
+    ] {
+        assert_eq!(
+            send(&server, "POST", "/signup", headers, body).status,
+            400,
+            "{body}"
+        );
+    }
     let signup = send(&server, "POST", "/signup", json, &good);
     assert_eq!(signup.status, 201, "{}", signup.body);
     assert!(

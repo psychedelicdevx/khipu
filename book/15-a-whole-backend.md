@@ -77,7 +77,7 @@ Every protected route begins the same way, `let user = current_user(request)` an
 
 ## POST /signup
 
-The body is JSON with a `name` and a `password`. `credentials` checks that both fields are there and of a sensible length and gives `{}` otherwise, which the route turns into a 400 that says what it wanted:
+The body is JSON with a `name` and a `password`. `credentials` checks what can be checked before any field is touched: that the request says `content-type: application/json`, that what `request.json()` gave is a record and not a list or a number, that both fields are there, and that both are strings; then that each has a sensible length. It gives `{}` for anything else, which the route turns into a 400 that says what it wanted. Khipu has no way to ask a value its type yet, so the shape tests go through `Json.stringify`: a record's text starts with `{` and a string's with `"`. What cannot be guarded is a body that claims to be JSON and is not: `request.json()` stops the handler with an error, and since Khipu has no way to catch one, the server answers 500 and writes an `error` line. A route that must answer 400 there needs a JSON parser that gives `none` instead, which the standard library does not have:
 
 ```
 fn sign_up(request: Request, params: list<list<string>>) -> Response {
@@ -94,7 +94,7 @@ fn sign_up(request: Request, params: list<list<string>>) -> Response {
 }
 ```
 
-The password is stored only as `Auth.hash` gives it. The insert and the uniqueness check are one statement: `on conflict do nothing returning id` gives a row when the name was free and none when it was taken, so two sign-ups of the same name at the same moment cannot both succeed, and the route never has to read before it writes. A body that is not JSON at all stops the handler, which the server answers with a 500 and an `error` log line, so a real service would check the content type first.
+The password is stored only as `Auth.hash` gives it. The insert and the uniqueness check are one statement: `on conflict do nothing returning id` gives a row when the name was free and none when it was taken, so two sign-ups of the same name at the same moment cannot both succeed, and the route never has to read before it writes.
 
 ## POST /signin
 
@@ -210,8 +210,8 @@ Because the handler is an `Http.router`, the server's own metrics are labelled b
 With the example running, a sign-up, a sign-in that keeps the cookie in a jar, and the protected route both ways:
 
 ```bash
-curl -X POST localhost:8080/signup -d '{"name": "ada", "password": "open sesame"}'
-curl -c jar -X POST localhost:8080/signin -d '{"name": "ada", "password": "open sesame"}'
+curl -H 'content-type: application/json' -X POST localhost:8080/signup -d '{"name": "ada", "password": "open sesame"}'
+curl -H 'content-type: application/json' -c jar -X POST localhost:8080/signin -d '{"name": "ada", "password": "open sesame"}'
 curl -b jar localhost:8080/me
 curl -H 'authorization: Bearer eyJ...' localhost:8080/me
 ```

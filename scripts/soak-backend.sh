@@ -32,8 +32,8 @@ for _ in $(seq 1 100); do
 done
 
 NAME="soak$(date +%s)"
-curl -fsS -X POST "$URL/signup" -d "{\"name\": \"$NAME\", \"password\": \"open sesame\"}" >/dev/null
-TOKEN=$(curl -fsS -X POST "$URL/signin" -d "{\"name\": \"$NAME\", \"password\": \"open sesame\"}" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -fsS -H "content-type: application/json" -X POST "$URL/signup" -d "{\"name\": \"$NAME\", \"password\": \"open sesame\"}" >/dev/null
+TOKEN=$(curl -fsS -H "content-type: application/json" -X POST "$URL/signin" -d "{\"name\": \"$NAME\", \"password\": \"open sesame\"}" | sed 's/.*"token":"\([^"]*\)".*/\1/')
 export TOKEN
 curl -fsS -H "authorization: Bearer $TOKEN" -X POST "$URL/api/notes" -d "a note for the soak" >/dev/null
 

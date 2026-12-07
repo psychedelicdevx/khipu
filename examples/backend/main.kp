@@ -25,9 +25,20 @@ fn record_event(request: Request, event: string, user: string) {
     Log.info(event, { user: user })
 }
 
+fn is_text(value: any) -> bool {
+    return Json.stringify(value).starts_with("\"")
+}
+
 fn credentials(request: Request) -> record {
+    let headers = request.headers
+    if !keys(headers).contains("content-type") || !headers["content-type"].starts_with("application/json") {
+        return {}
+    }
     let form = request.json()
-    if !keys(form).contains("name") || !keys(form).contains("password") {
+    if !Json.stringify(form).starts_with("{") || !keys(form).contains("name") || !keys(form).contains("password") {
+        return {}
+    }
+    if !is_text(form.name) || !is_text(form.password) {
         return {}
     }
     let name = form.name
