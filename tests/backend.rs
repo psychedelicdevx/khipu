@@ -1,7 +1,5 @@
-#![allow(clippy::cast_possible_truncation)] // A process id folded into a port range fits in u16.
-
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -102,7 +100,11 @@ fn the_example_backend_signs_up_signs_in_guards_its_routes_and_limits_guesses() 
         &format!("Redis.connect(\"{redis}\").del(\"limit:signin:127.0.0.1\")\n"),
         "reset",
     );
-    let port: u16 = 27000 + (std::process::id() % 20000) as u16;
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let audit = std::env::temp_dir().join(format!("khipu-backend-{}.sqlite", std::process::id()));
     let server = start(port, &audit);
     let stamp = SystemTime::now()
