@@ -45,25 +45,12 @@ fn the_server_counts_requests_by_route_and_status_and_answers_the_metrics_path()
     assert!(send(port, "GET", "/users/2?full=1").contains("user"));
     assert!(send(port, "POST", "/orders").contains("made"));
     assert!(send(port, "GET", "/missing").starts_with("HTTP/1.1 404"));
-    let last = "http_requests_total{method=\"GET\",route=\"other\",status=\"404\"} 1\n";
-    let mut scraped = send(port, "GET", "/metrics");
-    while !scraped.contains(last) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-        scraped = send(port, "GET", "/metrics");
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    let _ = std::fs::remove_file(&path);
-
-    assert!(
-        scraped.contains("content-type: text/plain; version=0.0.4; charset=utf-8\r\n"),
-        "{scraped}"
-    );
-    for line in [
+    let expected = [
+        "content-type: text/plain; version=0.0.4; charset=utf-8\r\n",
         "# TYPE http_requests_total counter\n",
         "http_requests_total{method=\"GET\",route=\"/users/:id\",status=\"200\"} 2\n",
         "http_requests_total{method=\"POST\",route=\"/orders\",status=\"200\"} 1\n",
-        last,
+        "http_requests_total{method=\"GET\",route=\"other\",status=\"404\"} 1\n",
         "# TYPE http_requests_in_flight gauge\nhttp_requests_in_flight 0\n",
         "# TYPE http_request_duration_seconds histogram\n",
         "http_request_duration_seconds_bucket{method=\"GET\",route=\"/users/:id\",le=\"+Inf\"} 2\n",
@@ -71,7 +58,17 @@ fn the_server_counts_requests_by_route_and_status_and_answers_the_metrics_path()
         "http_request_duration_seconds_count{method=\"POST\",route=\"/orders\"} 1\n",
         "http_request_duration_seconds_count{method=\"GET\",route=\"other\"} 1\n",
         "# TYPE orders_total counter\norders_total{kind=\"new\"} 1\n",
-    ] {
+    ];
+    let mut scraped = send(port, "GET", "/metrics");
+    while !expected.iter().all(|line| scraped.contains(line)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        scraped = send(port, "GET", "/metrics");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(&path);
+
+    for line in expected {
         assert!(scraped.contains(line), "no {line:?} in {scraped}");
     }
     assert!(!scraped.contains("/users/1"), "{scraped}");
