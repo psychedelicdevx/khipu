@@ -31,6 +31,7 @@ pub const WARN: usize = 2;
 pub const ERROR: usize = 3;
 const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 const RESERVED: [&str; 4] = ["time", "level", "message", "request"];
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_ID: usize = 64;
 
 static LOWEST: AtomicUsize = AtomicUsize::new(INFO);
@@ -52,6 +53,7 @@ pub fn requests() -> bool {
     REQUESTS.load(Ordering::Relaxed)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn request_id(offered: Option<&str>) -> Arc<str> {
     match offered {
         Some(id)
@@ -61,7 +63,12 @@ pub fn request_id(offered: Option<&str>) -> Arc<str> {
         {
             Arc::from(id)
         }
-        _ => Arc::from(format!("{:016x}", crate::stdlib::random_bits()).as_str()),
+        _ => {
+            use ring::rand::SecureRandom;
+            let mut bits = [0u8; 8];
+            let _ = ring::rand::SystemRandom::new().fill(&mut bits);
+            Arc::from(format!("{:016x}", u64::from_be_bytes(bits)).as_str())
+        }
     }
 }
 
