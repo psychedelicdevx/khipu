@@ -26,7 +26,7 @@ error: divide requires b != 0 (a = 3, b = 0)
    |       ^^^^^^^^^^^^^^^^^^^^
 ```
 
-Contracts make intent part of the code, so a person or an AI changing a function finds out at once when the change breaks what callers rely on.
+Contracts make intent part of the code, so whoever changes a function finds out at once when the change breaks what callers rely on.
 
 ## Standard library
 

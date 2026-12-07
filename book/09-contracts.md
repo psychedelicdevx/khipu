@@ -38,7 +38,7 @@ error: divide requires b != 0 (a = 3, b = 0)
 
 A broken `ensures` blames the function, pointing at its body: `bad ensures result > 100, but it returned 1`.
 
-That makes a contract more useful than a comment: when someone changes a function, or an AI does, and the new version breaks what its callers rely on, the program stops at the exact call and says which promise failed.
+That makes a contract more useful than a comment: when someone changes a function and the new version breaks what its callers rely on, the program stops at the exact call and says which promise failed.
 
 ## example
 

@@ -107,7 +107,7 @@ The bets that may never land are in the [Experimental](#experimental) section at
 - [x] Standard library: math, strings, lists
 - [x] Files and the terminal
 - [x] HTTP: fetch and a small server
-- [x] Contracts: `requires`, `ensures`, `example` (LLM-proof code)
+- [x] Contracts: `requires`, `ensures`, `example`
 - [x] Package manager
 - [x] Compile Khipu to WASM for the web
 
