@@ -1005,6 +1005,18 @@ struct Limit {
         return Response { status: 429, body: "too many requests, try again in ${result.retry_after} seconds", headers: { "content-type": "text/plain; charset=utf-8", "retry-after": "${result.retry_after}", "x-ratelimit-limit": "${result.limit}", "x-ratelimit-remaining": "0" } }
     }
 
+    fn shared(redis: Redis)
+        example Limit.shared != none
+    {
+        limit_shared#(redis.pool, {})
+    }
+
+    fn shared_with(redis: Redis, options: record)
+        example Limit.shared_with != none
+    {
+        limit_shared#(redis.pool, options)
+    }
+
     fn headers(result: record) -> record
         example Limit.headers(Limit.allow("example_headers", "ada", 1, 5))["x-ratelimit-remaining"] == "4"
     {

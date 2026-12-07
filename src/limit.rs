@@ -1,9 +1,15 @@
 use crate::value::Native;
 
-pub static NATIVES: [Native; 1] = [Native {
-    name: "limit_allow#",
-    function: allow_native,
-}];
+pub static NATIVES: [Native; 2] = [
+    Native {
+        name: "limit_allow#",
+        function: allow_native,
+    },
+    Native {
+        name: "limit_shared#",
+        function: shared_native,
+    },
+];
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;
@@ -13,6 +19,7 @@ mod native {
     use std::collections::HashMap;
     use std::hash::{BuildHasher, RandomState};
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::time::Instant;
 
@@ -140,8 +147,167 @@ mod native {
         START.get_or_init(Instant::now).elapsed().as_secs_f64()
     }
 
+    static SHARED: AtomicUsize = AtomicUsize::new(0);
+    static FAIL_OPEN: AtomicBool = AtomicBool::new(false);
+    static DOWN: AtomicBool = AtomicBool::new(false);
+    static LOADED: AtomicBool = AtomicBool::new(false);
+
+    pub const SCRIPT: &str = r"local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local rate = tonumber(ARGV[1]) / 1000
+local burst = tonumber(ARGV[2])
+local saved = redis.call('HMGET', KEYS[1], 'tokens', 'at')
+local tokens = tonumber(saved[1]) or burst
+local at = tonumber(saved[2]) or now
+tokens = math.min(burst, tokens + math.max(0, now - at) * rate)
+local allowed = 0
+local wait = 0
+if tokens >= 1 then
+  tokens = tokens - 1
+  allowed = 1
+else
+  wait = math.ceil((1 - tokens) / rate)
+end
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'at', math.max(now, at))
+redis.call('PEXPIRE', KEYS[1], math.max(1, math.ceil((burst - tokens) / rate)))
+return { allowed, tostring(tokens), wait }
+";
+
+    pub fn script_sha() -> &'static str {
+        static SHA: OnceLock<String> = OnceLock::new();
+        SHA.get_or_init(|| {
+            ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, SCRIPT.as_bytes())
+                .as_ref()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        })
+    }
+
+    fn run_script(
+        pool: usize,
+        command: &str,
+        head: &str,
+        key: &str,
+        rate: f64,
+        burst: f64,
+    ) -> Result<Value, String> {
+        crate::db::redis_run(&[
+            Value::Number(pool as f64),
+            Value::str(command),
+            Value::list(vec![
+                Value::str(head),
+                Value::Number(1.0),
+                Value::str(key),
+                Value::Number(rate),
+                Value::Number(burst),
+            ]),
+            Value::str("value"),
+        ])
+    }
+
+    pub fn remote(
+        pool: usize,
+        name: &str,
+        key: &str,
+        rate: f64,
+        burst: f64,
+    ) -> Result<Outcome, String> {
+        let key = format!("limit:{name}:{key}");
+        let reply = if LOADED.load(Ordering::Relaxed) {
+            match run_script(pool, "EVALSHA", script_sha(), &key, rate, burst) {
+                Err(error) if error.starts_with("redis error NOSCRIPT") => {
+                    run_script(pool, "EVAL", SCRIPT, &key, rate, burst)
+                }
+                other => other,
+            }
+        } else {
+            run_script(pool, "EVAL", SCRIPT, &key, rate, burst)
+        }?;
+        LOADED.store(true, Ordering::Relaxed);
+        let Value::List(items) = &reply else {
+            return Err(format!("the limit script answered {reply}, not a list"));
+        };
+        let items = items.borrow();
+        let number = |at: usize| match items.get(at) {
+            Some(Value::Number(n)) => Some(n),
+            Some(Value::Str(text)) => text.parse().ok(),
+            _ => None,
+        };
+        match (number(0), number(1), number(2)) {
+            (Some(allowed), Some(tokens), Some(wait)) => Ok(if allowed == 1.0 {
+                Outcome {
+                    allowed: true,
+                    remaining: tokens.floor(),
+                    retry_after: 0.0,
+                }
+            } else {
+                Outcome {
+                    allowed: false,
+                    remaining: 0.0,
+                    retry_after: (wait / 1000.0).ceil().max(1.0),
+                }
+            }),
+            _ => Err(format!(
+                "the limit script answered {reply}, not [allowed, tokens, wait]"
+            )),
+        }
+    }
+
+    pub fn shared(pool: usize, fail_open: bool) {
+        FAIL_OPEN.store(fail_open, Ordering::Relaxed);
+        SHARED.store(pool, Ordering::Relaxed);
+        LOADED.store(false, Ordering::Relaxed);
+    }
+
     pub fn allow(name: &str, key: &str, rate: f64, burst: f64) -> Outcome {
-        registry().take(name, key, rate, burst, now())
+        match SHARED.load(Ordering::Relaxed) {
+            0 => registry().take(name, key, rate, burst, now()),
+            pool => shared_allow(
+                pool,
+                FAIL_OPEN.load(Ordering::Relaxed),
+                name,
+                key,
+                rate,
+                burst,
+            ),
+        }
+    }
+
+    pub fn shared_allow(
+        pool: usize,
+        fail_open: bool,
+        name: &str,
+        key: &str,
+        rate: f64,
+        burst: f64,
+    ) -> Outcome {
+        match remote(pool, name, key, rate, burst) {
+            Ok(outcome) => {
+                if DOWN.swap(false, Ordering::Relaxed) {
+                    crate::log::write(crate::log::INFO, "rate limits reach Redis again", &[]);
+                }
+                outcome
+            }
+            Err(reason) => {
+                if !DOWN.swap(true, Ordering::Relaxed) {
+                    crate::log::write(
+                        crate::log::ERROR,
+                        if fail_open {
+                            "rate limits cannot reach Redis, so every request is allowed until it answers"
+                        } else {
+                            "rate limits cannot reach Redis, so every request is refused until it answers"
+                        },
+                        &[crate::log::field("reason", reason)],
+                    );
+                }
+                Outcome {
+                    allowed: fail_open,
+                    remaining: 0.0,
+                    retry_after: if fail_open { 0.0 } else { 1.0 },
+                }
+            }
+        }
     }
 
     fn number(value: &Value, name: &str, least: f64, wanted: &str) -> Result<f64, String> {
@@ -168,6 +334,34 @@ mod native {
             (Rc::from("limit"), Value::Number(burst.floor())),
         ]))
     }
+
+    pub fn shared_native(args: &[Value]) -> Result<Value, String> {
+        let pool = match &args[0] {
+            Value::Number(n) if n.fract() == 0.0 && *n >= 1.0 => *n as usize,
+            other => {
+                return Err(format!(
+                    "'redis' should be a client made by Redis.connect, got {other}"
+                ));
+            }
+        };
+        let fail_open = match &args[1] {
+            Value::Record(options) => match options.borrow().get("fail_open") {
+                None | Some(Value::Bool(false)) => false,
+                Some(Value::Bool(true)) => true,
+                Some(other) => {
+                    return Err(format!("'fail_open' should be true or false, got {other}"));
+                }
+            },
+            other => {
+                return Err(format!(
+                    "'options' should be a record, got {}",
+                    other.type_name()
+                ));
+            }
+        };
+        shared(pool, fail_open);
+        Ok(Value::None)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -177,6 +371,8 @@ fn unavailable(_: &[crate::value::Value]) -> Result<crate::value::Value, String>
 
 #[cfg(target_arch = "wasm32")]
 use unavailable as allow_native;
+#[cfg(target_arch = "wasm32")]
+use unavailable as shared_native;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

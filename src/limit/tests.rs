@@ -147,3 +147,71 @@ fn a_rate_or_burst_that_cannot_refill_is_refused() {
             .contains("'burst' should be at least 1, got 0.5")
     );
 }
+
+fn redis_text(pool: usize, args: &[&str]) -> String {
+    let (name, rest) = args.split_first().unwrap();
+    crate::db::redis_run(&[
+        crate::value::Value::Number(pool as f64),
+        crate::value::Value::str(name),
+        crate::value::Value::list(
+            rest.iter()
+                .map(|arg| crate::value::Value::str(arg))
+                .collect(),
+        ),
+        crate::value::Value::str("value"),
+    ])
+    .unwrap()
+    .to_string()
+}
+
+#[test]
+fn redis_out_of_reach_refuses_by_default_and_allows_when_told_to() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepting = std::thread::spawn(move || drop(listener.accept()));
+    let (pool, _) =
+        crate::db::pool::connect("redis", &format!("redis://127.0.0.1:{port}")).unwrap();
+    accepting.join().unwrap();
+    assert_eq!(
+        super::shared_allow(pool, false, "unit_down", "ada", 1.0, 5.0),
+        refused(1.0)
+    );
+    assert_eq!(
+        super::shared_allow(pool, true, "unit_down", "ada", 1.0, 5.0),
+        allowed(0.0)
+    );
+    crate::db::pool::release(pool);
+}
+
+#[test]
+fn a_real_redis_keeps_the_bucket_in_one_script_with_a_ttl() {
+    let Ok(url) = std::env::var("KHIPU_REDIS_URL") else {
+        println!("skipped: set KHIPU_REDIS_URL to run against a real Redis");
+        return;
+    };
+    let (pool, _) = crate::db::pool::connect("redis", &url).unwrap();
+    let name = format!("unit{}", std::process::id());
+    let key = format!("limit:{name}:ada");
+    redis_text(pool, &["DEL", &key]);
+    let take = || super::remote(pool, &name, "ada", 0.5, 3.0).unwrap();
+    assert_eq!(take(), allowed(2.0));
+    assert_eq!(
+        redis_text(pool, &["SCRIPT", "EXISTS", super::script_sha()]),
+        "[1]"
+    );
+    assert_eq!(take(), allowed(1.0));
+    assert_eq!(take(), allowed(0.0));
+    assert_eq!(take(), refused(2.0));
+    let ttl: f64 = redis_text(pool, &["PTTL", &key]).parse().unwrap();
+    assert!(ttl > 5000.0 && ttl <= 6000.0, "{ttl}");
+    let tokens: f64 = redis_text(pool, &["HGET", &key, "tokens"]).parse().unwrap();
+    assert!(tokens < 1.0, "{tokens}");
+    redis_text(pool, &["SCRIPT", "FLUSH"]);
+    assert_eq!(take(), refused(2.0));
+    assert_eq!(
+        redis_text(pool, &["SCRIPT", "EXISTS", super::script_sha()]),
+        "[1]"
+    );
+    redis_text(pool, &["DEL", &key]);
+    crate::db::pool::release(pool);
+}
