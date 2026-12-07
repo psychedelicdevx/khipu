@@ -101,7 +101,10 @@ impl Waiter {
         }
         match self.worker {
             Some(worker) => wake(worker, self.task),
-            None => self.program.wake.notify_all(),
+            None => {
+                drop(lock(&self.program.world));
+                self.program.wake.notify_all();
+            }
         }
     }
 }
