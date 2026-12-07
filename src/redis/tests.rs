@@ -333,6 +333,21 @@ fn a_bad_url_is_an_error_that_does_not_show_the_password() {
         assert_eq!(error, expected, "for {url}");
         assert!(!error.contains("cret"));
     }
+    for url in [
+        "redis://:se/cret@h",
+        "redis://ada:se/cret@h/0",
+        "redis://ada:1/cret@h",
+        "redis://:se?c=re/t@h",
+        "redis://:se?cr/et@h?sslrootcert=/a@b.crt",
+        "redis:se@cret://h",
+    ] {
+        let error = Config::parse(url).unwrap_err();
+        assert_eq!(
+            error,
+            "the Redis URL has an @ outside the user name and password; write @, / and ? in a password as %40, %2F and %3F",
+            "for {url}"
+        );
+    }
 }
 
 #[test]

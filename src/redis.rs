@@ -16,6 +16,8 @@ const DEPTH: usize = 32;
 
 const QUOTED: usize = 64;
 
+const STRAY: &str = "the Redis URL has an @ outside the user name and password; write @, / and ? in a password as %40, %2F and %3F";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub host: String,
@@ -34,6 +36,7 @@ impl Config {
             (None, Some(rest)) => (false, rest),
             (None, None) => {
                 return Err(match url.split_once("://") {
+                    Some((scheme, _)) if scheme.contains('@') => STRAY.to_string(),
                     Some((scheme, _)) => format!(
                         "a Redis URL should start with redis:// or rediss://, got '{scheme}'"
                     ),
@@ -50,6 +53,13 @@ impl Config {
             None => ("", rest),
         };
         let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
+        if rest.contains('@')
+            || query
+                .split('&')
+                .any(|pair| pair.contains('@') && !pair.starts_with("sslrootcert="))
+        {
+            return Err(STRAY.to_string());
+        }
         let decode = |text: &str| crate::encoding::percent_decode(&text.replace('+', "%2B"));
         let (user, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
         let (address, database) = rest.split_once('/').unwrap_or((rest, ""));
