@@ -65,8 +65,27 @@ fn a_string_that_is_not_a_password_hash_is_an_error() {
             "$pbkdf2-sha256$i=1000$c2FsdHNhbHRzYWx0$Y2hlY2tjaGVja2NoZWNrY2hlY2tjaGVja2NoZWNrY2g"
         )
         .unwrap_err(),
-        "'hash' was made with pbkdf2-sha256, and Auth.verify checks only argon2id, argon2i and argon2d"
+        "'hash' was made with pbkdf2-sha256, and Auth.verify checks only argon2id"
     );
+    assert_eq!(
+        verify(
+            "pw",
+            &hash("pw").unwrap().replacen("argon2id", "argon2i", 1)
+        )
+        .unwrap_err(),
+        "'hash' was made with argon2i, and Auth.verify checks only argon2id"
+    );
+}
+
+#[test]
+fn a_hash_asking_for_more_than_the_limit_is_refused_before_any_work() {
+    let stored = hash("pw").unwrap();
+    assert_eq!(
+        verify("pw", &stored.replace("m=19456", "m=4194304")).unwrap_err(),
+        "'hash' asks for m=4194304,t=2,p=1, over the most Auth.verify will spend, m=262144,t=16,p=8"
+    );
+    assert!(verify("pw", &stored.replace("t=2", "t=4000000")).is_err());
+    assert!(verify("pw", &stored.replace("p=1", "p=64")).is_err());
 }
 
 #[test]

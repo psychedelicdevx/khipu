@@ -36,6 +36,9 @@ mod native {
     pub const MEMORY_KIB: u32 = 19 * 1024;
     pub const PASSES: u32 = 2;
     pub const LANES: u32 = 1;
+    const MAX_MEMORY_KIB: u32 = 256 * 1024;
+    const MAX_PASSES: u32 = 16;
+    const MAX_LANES: u32 = 8;
     const SALT_BYTES: usize = 16;
 
     pub fn random(bytes: &mut [u8]) -> Result<(), String> {
@@ -73,10 +76,22 @@ mod native {
         if parsed.salt.is_none() || parsed.hash.is_none() {
             return Err(not_a_hash());
         }
-        if !["argon2id", "argon2i", "argon2d"].contains(&parsed.algorithm.as_str()) {
+        if parsed.algorithm.as_str() != "argon2id" {
             return Err(format!(
-                "'hash' was made with {}, and Auth.verify checks only argon2id, argon2i and argon2d",
+                "'hash' was made with {}, and Auth.verify checks only argon2id",
                 parsed.algorithm
+            ));
+        }
+        let params = Params::try_from(&parsed).map_err(|_| not_a_hash())?;
+        if params.m_cost() > MAX_MEMORY_KIB
+            || params.t_cost() > MAX_PASSES
+            || params.p_cost() > MAX_LANES
+        {
+            return Err(format!(
+                "'hash' asks for m={},t={},p={}, over the most Auth.verify will spend, m={MAX_MEMORY_KIB},t={MAX_PASSES},p={MAX_LANES}",
+                params.m_cost(),
+                params.t_cost(),
+                params.p_cost()
             ));
         }
         match hasher(Params::default()).verify_password(password.as_bytes(), &parsed) {
