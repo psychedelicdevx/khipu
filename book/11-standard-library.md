@@ -383,7 +383,7 @@ A request to `/hello?user=ada` writes:
 {"time":"2026-12-07T09:30:45.007Z","level":"info","message":"served a request","request":"4aa18ed66b2bc3f7","method":"GET","path":"/hello","status":200,"ms":0.21}
 ```
 
-The second line is there because of `Log.requests(true)`, which adds one `info` line per request with its method, path, status and the milliseconds the handler took; it is off by default because it costs about five percent of a server's throughput. The server's own errors are lines too: a handler that stopped with an error is an `error` line whose message starts `in a request handler:` and whose `line` field says where, and the response is a 500. Lines from different workers never mix, since each is written whole.
+The second line is there because of `Log.requests(true)`, which adds one `info` line per request with its method, path, status and the milliseconds the handler took; it is off by default because it costs about five percent of a server's throughput. A streamed response whose producer stopped with an error is logged with status 500, though the client had already been sent the 200 and a body cut short, and a WebSocket upgrade is logged with status 101 when the handshake is done, so its `ms` is the handshake and not the life of the socket. The server's own errors are lines too: a handler that stopped with an error is an `error` line whose message starts `in a request handler:` and whose `line` field says where, and the response is a 500. Lines from different workers never mix, since each is written whole.
 
 ## Exercises
 

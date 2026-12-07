@@ -355,8 +355,11 @@ fn answer(
         };
     }
     if let Some(producer) = marker(&returned, "khipu_stream") {
-        stream_response(stream, vm, producer, keep_alive);
-        return 200;
+        return if stream_response(stream, vm, producer, keep_alive) {
+            200
+        } else {
+            500
+        };
     }
     let (status, response_body, response_headers) = match response_parts(&returned) {
         Ok(response) => response,

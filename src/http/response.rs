@@ -145,7 +145,7 @@ pub(super) fn stream_response(
     vm: &mut Vm,
     producer: Value,
     keep_alive: bool,
-) {
+) -> bool {
     stream_headers(
         &mut *stream
             .lock()
@@ -165,10 +165,12 @@ pub(super) fn stream_response(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .flush();
+            true
         }
         Err(error) => {
             super::server::raised(&error);
             lock(&stream).close();
+            false
         }
     }
 }

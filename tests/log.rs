@@ -61,7 +61,7 @@ fn get(port: u16, path: &str, offered: Option<&str>) -> String {
     )
     .unwrap();
     let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
+    let _ = stream.read_to_string(&mut response);
     response
         .lines()
         .find_map(|line| line.strip_prefix("x-request-id: "))
@@ -75,7 +75,7 @@ fn every_line_of_a_request_carries_the_id_sent_back_in_its_header() {
     let path = program(
         "http",
         &format!(
-            "fn deeper(n: number) {{\n    Log.warn(\"deeper\", {{ n: n }})\n}}\nfn handle(request: Request) -> Response {{\n    Log.info(\"handled\", {{ path: request.path, id: request.id }})\n    deeper(2)\n    if request.path == \"/fail\" {{\n        let x = [1][3]\n    }}\n    return Response.text(\"ok\")\n}}\nLog.requests(true)\nHttp.serve({port}, handle)\n"
+            "fn deeper(n: number) {{\n    Log.warn(\"deeper\", {{ n: n }})\n}}\nfn handle(request: Request) -> Response {{\n    Log.info(\"handled\", {{ path: request.path, id: request.id }})\n    deeper(2)\n    if request.path == \"/fail\" {{\n        let x = [1][3]\n    }}\n    if request.path == \"/stream\" {{\n        return Response.stream(fn(emit) {{\n            emit(\"part\")\n            let y = [1][4]\n        }})\n    }}\n    return Response.text(\"ok\")\n}}\nLog.requests(true)\nHttp.serve({port}, handle)\n"
         ),
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
@@ -93,6 +93,7 @@ fn every_line_of_a_request_carries_the_id_sent_back_in_its_header() {
     let minted = get(port, "/a", None);
     let kept = get(port, "/b", Some("trace-42"));
     let refused = get(port, "/fail", Some("not ok!"));
+    let streamed = get(port, "/stream", None);
     std::thread::sleep(Duration::from_millis(200));
     let _ = child.kill();
     let output = child.wait_with_output().unwrap();
@@ -102,12 +103,14 @@ fn every_line_of_a_request_carries_the_id_sent_back_in_its_header() {
     assert_eq!(minted.len(), 16);
     assert_eq!(kept, "trace-42");
     assert_eq!(refused.len(), 16);
+    assert_ne!(streamed, refused);
     let of =
         |id: &str| -> Vec<&Json> { lines.iter().filter(|line| line["request"] == id).collect() };
     for (id, path, status) in [
         (&minted, "/a", 200),
         (&kept, "/b", 200),
         (&refused, "/fail", 500),
+        (&streamed, "/stream", 500),
     ] {
         let mine = of(id);
         let messages: Vec<&str> = mine
@@ -115,8 +118,11 @@ fn every_line_of_a_request_carries_the_id_sent_back_in_its_header() {
             .map(|line| line["message"].as_str().unwrap())
             .collect();
         let mut expected = vec!["handled", "deeper"];
-        if status == 500 {
+        if path == "/fail" {
             expected.push("in a request handler: index 3 is out of range, the length is 1");
+        }
+        if path == "/stream" {
+            expected.push("in a request handler: index 4 is out of range, the length is 1");
         }
         expected.push("served a request");
         assert_eq!(messages, expected, "{lines:?}");
