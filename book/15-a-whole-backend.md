@@ -73,7 +73,7 @@ fn current_user(request: Request) -> record {
 }
 ```
 
-Every protected route begins the same way, `let user = current_user(request)` and `Response.unauthorized()` when it is `{}`. A missing field is an error in Khipu, which is why the test is `keys(session).contains("user")` and not `session.user != none`.
+When a client sends both, the cookie wins and the token is never looked at, so a browser that still holds a session cookie cannot act as another user by adding a header. Every protected route begins the same way, `let user = current_user(request)` and `Response.unauthorized()` when it is `{}`. A missing field is an error in Khipu, which is why the test is `keys(session).contains("user")` and not `session.user != none`.
 
 ## POST /signup
 
