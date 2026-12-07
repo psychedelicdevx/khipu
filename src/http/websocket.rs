@@ -276,6 +276,7 @@ pub(super) struct Socket {
     pub(super) stream: SharedStream,
     pub(super) fd: RawFd,
     writing: Mutex<()>,
+    farewell: Mutex<Option<(Vec<u8>, Duration)>>,
     pub(super) closed: AtomicBool,
     pub(super) channel: Weak<Channel>,
     pub(super) timeout: Duration,
@@ -287,42 +288,48 @@ pub(super) struct Socket {
 impl Socket {
     pub(super) fn write(&self, opcode: u8, payload: &[u8], patient: bool) -> std::io::Result<()> {
         let frame = frame_bytes(opcode, payload, self.client.then(random::<4>));
-        if patient {
+        let sent = if patient {
             let _turn = lock(&self.writing);
-            return send_all(&self.stream, &frame, self.timeout);
-        }
-        match self.writing.try_lock() {
-            Ok(_turn) => send_all(&self.stream, &frame, BUSY),
-            Err(_) => Err(std::io::ErrorKind::WouldBlock.into()),
-        }
+            send_all(&self.stream, &frame, self.timeout)
+        } else {
+            match self.writing.try_lock() {
+                Ok(_turn) => send_all(&self.stream, &frame, BUSY),
+                Err(_) => Err(std::io::ErrorKind::WouldBlock.into()),
+            }
+        };
+        self.hang_up();
+        sent
     }
 
     pub(super) fn shut(&self, farewell: Option<&[u8]>, patient: bool) {
-        if !self.closed.swap(true, Ordering::SeqCst)
-            && let Some(payload) = farewell
         {
-            let frame = frame_bytes(0x8, payload, self.client.then(random::<4>));
-            let wait = if patient { self.timeout } else { BUSY };
-            let deadline = Instant::now() + wait;
-            let turn = loop {
-                match self.writing.try_lock() {
-                    Ok(turn) => break Some(turn),
-                    Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                        break Some(poisoned.into_inner());
-                    }
-                    Err(std::sync::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    Err(_) => break None,
-                }
-            };
-            if turn.is_some() {
-                let _ = send_all(&self.stream, &frame, wait);
+            let mut last = lock(&self.farewell);
+            if !self.closed.swap(true, Ordering::SeqCst) {
+                let frame = farewell.map_or_else(Vec::new, |payload| {
+                    frame_bytes(0x8, payload, self.client.then(random::<4>))
+                });
+                *last = Some((frame, if patient { self.timeout } else { BUSY }));
             }
         }
-        lock(&self.stream).close();
+        self.hang_up();
         if let Some(channel) = self.channel.upgrade() {
             crate::task::seal(&channel);
+        }
+    }
+
+    fn hang_up(&self) {
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if !self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let _turn = match self.writing.try_lock() {
+            Ok(turn) => turn,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        if let Some((frame, wait)) = lock(&self.farewell).take() {
+            let _ = send_all(&self.stream, &frame, wait);
+            lock(&self.stream).close();
         }
     }
 }
@@ -492,6 +499,7 @@ pub(super) fn websocket(
             stream,
             fd,
             writing: Mutex::new(()),
+            farewell: Mutex::new(None),
             closed: AtomicBool::new(false),
             channel,
             timeout: hub.limits.request_timeout,
@@ -684,6 +692,7 @@ pub fn websocket_connect(args: &[Value]) -> Result<Value, String> {
             stream: Arc::new(Mutex::new(stream)),
             fd,
             writing: Mutex::new(()),
+            farewell: Mutex::new(None),
             closed: AtomicBool::new(false),
             channel,
             timeout: REQUEST_TIMEOUT,
@@ -968,6 +977,7 @@ mod tests {
                 }) as Box<dyn Stream>)),
                 fd,
                 writing: Mutex::new(()),
+                farewell: Mutex::new(None),
                 closed: AtomicBool::new(false),
                 channel,
                 timeout: Duration::from_secs(5),
@@ -1015,19 +1025,22 @@ mod tests {
     #[test]
     fn the_farewell_waits_for_a_writer_instead_of_being_dropped() {
         let (open, mut client) = socket(&[], MAX_BODY);
-        let socket = Arc::clone(&open.socket);
-        let writer = Arc::clone(&open.socket);
-        let busy = std::thread::spawn(move || {
-            let _turn = super::lock(&writer.writing);
-            std::thread::sleep(Duration::from_millis(30));
-        });
-        std::thread::sleep(Duration::from_millis(5));
-        socket.shut(Some(&1000u16.to_be_bytes()), false);
-        busy.join().unwrap();
+        let turn = super::lock(&open.socket.writing);
+        open.socket.shut(Some(&1000u16.to_be_bytes()), false);
+        client.set_nonblocking(true).unwrap();
+        let early = client.read(&mut [0u8; 4]).map_err(|error| error.kind());
+        assert_eq!(early, Err(std::io::ErrorKind::WouldBlock));
+        drop(turn);
+        open.socket.write(0xa, b"", true).unwrap();
+        client.set_nonblocking(false).unwrap();
+        assert_eq!(server_frame(&mut client), (0x8a, Vec::new()));
         assert_eq!(
             server_frame(&mut client),
             (0x88, 1000u16.to_be_bytes().to_vec())
         );
+        let mut rest = Vec::new();
+        client.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty());
     }
 
     fn received(value: Value) -> String {
