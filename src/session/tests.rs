@@ -208,3 +208,26 @@ fn the_cookie_options_still_apply_to_the_session_cookie() {
         "'max_age' should be a whole number of seconds from 0 up, got -1"
     );
 }
+
+#[test]
+fn a_cookie_sealed_under_the_same_key_for_another_purpose_does_not_open() {
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    let one = numbered(1);
+    let digest = ring::digest::digest(&ring::digest::SHA256, &[1; 32]);
+    let id: [u8; 4] = digest.as_ref()[..4].try_into().unwrap();
+    let raw = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[1; 32]).unwrap());
+    let mut data = (NOW + 60).to_be_bytes().to_vec();
+    data.extend_from_slice(b"{}");
+    raw.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key([4; 12]),
+        Aad::from(id),
+        &mut data,
+    )
+    .unwrap();
+    let forged = [&id[..], &[4; 12], &data].concat();
+    let text = base64(&forged)
+        .trim_end_matches('=')
+        .replace('+', "-")
+        .replace('/', "_");
+    assert_eq!(open(&[one], &text, NOW), None);
+}

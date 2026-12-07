@@ -39,6 +39,7 @@ mod sealed {
     const ID_BYTES: usize = 4;
     const EXPIRY_BYTES: usize = 8;
     const DAY: f64 = 86_400.0;
+    const PURPOSE: &[u8] = b"session/1";
 
     static KEYS: RwLock<Vec<Key>> = RwLock::new(Vec::new());
 
@@ -81,6 +82,10 @@ mod sealed {
         (url(&bytes) == text).then_some(bytes)
     }
 
+    fn bound(id: [u8; ID_BYTES]) -> Vec<u8> {
+        [PURPOSE, &id].concat()
+    }
+
     pub fn seal(
         key: &Key,
         plain: &[u8],
@@ -92,7 +97,7 @@ mod sealed {
         key.sealing
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce),
-                Aad::from(key.id),
+                Aad::from(bound(key.id)),
                 &mut data,
             )
             .map_err(|_| "cannot seal the session")?;
@@ -112,7 +117,7 @@ mod sealed {
             .sealing
             .open_in_place(
                 Nonce::try_assume_unique_for_key(nonce).ok()?,
-                Aad::from(key.id),
+                Aad::from(bound(key.id)),
                 &mut data,
             )
             .ok()?;
