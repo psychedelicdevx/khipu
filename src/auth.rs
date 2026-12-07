@@ -1,6 +1,6 @@
 use crate::value::Native;
 
-pub static NATIVES: [Native; 4] = [
+pub static NATIVES: [Native; 5] = [
     Native {
         name: "auth_hash#",
         function: hash_native,
@@ -16,6 +16,10 @@ pub static NATIVES: [Native; 4] = [
     Native {
         name: "auth_equal#",
         function: equal_native,
+    },
+    Native {
+        name: "auth_bearer#",
+        function: bearer_native,
     },
 ];
 
@@ -130,6 +134,30 @@ mod native {
             ) == 0
     }
 
+    fn header(headers: &Value, wanted: &str) -> Option<String> {
+        let Value::Record(record) = headers else {
+            return None;
+        };
+        record
+            .borrow()
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| value.to_string())
+    }
+
+    pub fn bearer(headers: &Value, key: &crate::jwt::Key, now: f64) -> Result<Value, String> {
+        let header =
+            header(headers, "authorization").ok_or("the request has no authorization header")?;
+        let (scheme, token) = header
+            .trim()
+            .split_once(' ')
+            .ok_or("the authorization header is not 'Bearer <token>'")?;
+        if !scheme.eq_ignore_ascii_case("bearer") {
+            return Err("the authorization header is not 'Bearer <token>'".to_string());
+        }
+        crate::jwt::verify(token.trim(), key, now)
+    }
+
     pub fn hash_native(args: &[Value]) -> Result<Value, String> {
         hash(&text(&args[0], "Auth.hash")?).map(|hash| Value::str(&hash))
     }
@@ -152,6 +180,21 @@ mod native {
             &text(&args[1], "Auth.equal")?,
         )))
     }
+
+    pub fn bearer_native(args: &[Value]) -> Result<Value, String> {
+        let key = crate::jwt::key(&args[1])?;
+        match bearer(&args[0], &key, crate::jwt::now()?) {
+            Ok(claims) => Ok(claims),
+            Err(reason) => {
+                crate::log::write(
+                    crate::log::DEBUG,
+                    "bearer token refused",
+                    &[crate::log::field("reason", reason)],
+                );
+                Ok(Value::record(Vec::new()))
+            }
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -167,6 +210,8 @@ use unavailable as verify_native;
 use unavailable as token_native;
 #[cfg(target_arch = "wasm32")]
 use unavailable as equal_native;
+#[cfg(target_arch = "wasm32")]
+use unavailable as bearer_native;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

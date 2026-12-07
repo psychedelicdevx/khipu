@@ -980,6 +980,12 @@ struct Auth {
     {
         return auth_equal#(a, b)
     }
+
+    fn bearer(request: Request, key: record) -> record
+        example Auth.bearer(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }, { hs256: "a secret of thirty-two bytes or more" }) == {}
+    {
+        return auth_bearer#(request.headers, key)
+    }
 }
 
 struct Jwt {
@@ -1060,6 +1066,12 @@ struct Response {
         example Response.websocket_with(fn(socket) {}, {}).khipu_options != none
     {
         return { khipu_websocket: handler, khipu_options: options }
+    }
+
+    fn unauthorized() -> Response
+        example Response.unauthorized().headers["www-authenticate"] == "Bearer"
+    {
+        return Response { status: 401, body: "unauthorized", headers: { "content-type": "text/plain; charset=utf-8", "www-authenticate": "Bearer" } }
     }
 
     fn error(status: number, message: string) -> Response

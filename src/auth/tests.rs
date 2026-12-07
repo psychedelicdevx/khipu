@@ -1,8 +1,13 @@
 use argon2::Params;
 
-use super::{equal, hash, hash_with, token, verify};
-use crate::testing::error;
+use std::rc::Rc;
+
+use super::{bearer, equal, hash, hash_with, token, verify};
+use crate::testing::{boolean, error};
 use crate::value::Value;
+
+const NOW: f64 = 1_796_635_845.0;
+const SECRET: &str = "a secret of thirty-two bytes or more";
 
 #[test]
 fn a_hashed_password_verifies_and_another_does_not() {
@@ -127,4 +132,107 @@ fn equal_is_true_only_for_the_same_string() {
     assert!(!equal("s3cret-token", "s3cret-tokeN"));
     assert!(!equal("s3cret-token", "s3cret-token-and-more"));
     assert!(!equal("", "a"));
+}
+
+fn record(pairs: Vec<(&str, Value)>) -> Value {
+    Value::record(
+        pairs
+            .into_iter()
+            .map(|(name, value)| (Rc::from(name), value))
+            .collect(),
+    )
+}
+
+fn authorization(value: &str) -> Value {
+    record(vec![("authorization", Value::str(value))])
+}
+
+fn signed(exp: f64) -> String {
+    let claims = record(vec![
+        ("sub", Value::str("ada")),
+        ("exp", Value::Number(exp)),
+    ]);
+    crate::jwt::sign(&claims, &key()).unwrap()
+}
+
+fn key() -> crate::jwt::Key {
+    crate::jwt::key(&record(vec![("hs256", Value::str(SECRET))])).unwrap()
+}
+
+#[test]
+fn a_bearer_header_with_a_good_token_gives_its_claims() {
+    let token = signed(NOW + 60.0);
+    for header in [
+        format!("Bearer {token}"),
+        format!("bearer {token}"),
+        format!("  Bearer   {token}  "),
+    ] {
+        let Value::Record(claims) = bearer(&authorization(&header), &key(), NOW).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(claims.borrow().len(), 2, "{header}");
+    }
+    let shouted = record(vec![(
+        "Authorization",
+        Value::str(&format!("Bearer {token}")),
+    )]);
+    assert!(bearer(&shouted, &key(), NOW).is_ok());
+}
+
+#[test]
+fn a_missing_malformed_or_expired_bearer_header_says_why() {
+    let token = signed(NOW + 60.0);
+    assert_eq!(
+        bearer(&record(vec![]), &key(), NOW).unwrap_err(),
+        "the request has no authorization header"
+    );
+    let scheme = "the authorization header is not 'Bearer <token>'";
+    for wrong in [
+        "",
+        "Bearer",
+        &format!("Basic {token}"),
+        &format!("Bearer{token}"),
+        &token,
+    ] {
+        assert_eq!(
+            bearer(&authorization(wrong), &key(), NOW).unwrap_err(),
+            scheme,
+            "{wrong}"
+        );
+    }
+    assert_eq!(
+        bearer(&authorization("Bearer not.a.token"), &key(), NOW).unwrap_err(),
+        "the token's header is not base64url JSON"
+    );
+    assert_eq!(
+        bearer(
+            &authorization(&format!("Bearer {token}")),
+            &key(),
+            NOW + 120.0
+        )
+        .unwrap_err(),
+        "the token has expired"
+    );
+}
+
+#[test]
+fn auth_bearer_gives_the_claims_or_an_empty_record_a_handler_answers_401_for() {
+    assert!(boolean(
+        r#"let key = { hs256: "a secret of thirty-two bytes or more" }
+let token = Jwt.sign({ sub: "ada", exp: Process.now() + 60 }, key)
+fn asking(header: string) -> Request {
+    return Request { method: "GET", path: "/me", query: "", query_params: {}, headers: { authorization: header }, body: "", bytes: bytes([]) }
+}
+let good = Auth.bearer(asking("Bearer ${token}"), key)
+let stale = Jwt.sign({ sub: "ada", exp: Process.now() - 120 }, key)
+good.sub == "ada" && Auth.bearer(asking("Bearer ${stale}"), key) == {} && Auth.bearer(asking("Basic ${token}"), key) == {} && Auth.bearer(asking("Bearer ${token}x"), key) == {}"#
+    ));
+    let failed = error(
+        "let request = Request { method: \"GET\", path: \"/\", query: \"\", query_params: {}, headers: {}, body: \"\", bytes: bytes([]) }\nAuth.bearer(request, { hs256: \"short\" })",
+    );
+    assert_eq!(
+        failed.message,
+        "an hs256 secret should be at least 32 bytes, got 5, make one with Auth.token(32)"
+    );
+    assert_eq!(failed.line, 2);
 }
