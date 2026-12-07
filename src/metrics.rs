@@ -303,7 +303,9 @@ impl Registry {
                 series: BTreeMap::new(),
                 ..theirs.clone()
             });
-            if ours.kind != theirs.kind || ours.buckets != theirs.buckets {
+            let agree = ours.kind == theirs.kind && ours.buckets == theirs.buckets;
+            debug_assert!(agree, "the claim map let '{name}' differ between shards");
+            if !agree {
                 continue;
             }
             for (labels, series) in &theirs.series {
