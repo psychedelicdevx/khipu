@@ -3,7 +3,11 @@ use std::net::TcpListener;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use super::{Config, Connection, Reply, encode, failed, read, record, value};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::{
+    Config, Connection, Reply, Subscription, encode, failed, read, record, subscribe, value,
+};
 use crate::db;
 use crate::value::Value;
 
@@ -477,4 +481,30 @@ fn a_real_server_runs_every_method_expires_keys_and_delivers_messages() {
     assert!(open <= 2, "{open} connections for one caller");
     run("r.close()").unwrap();
     assert_eq!(db::pool::counts(id), (0, 0));
+}
+
+#[test]
+fn closing_a_subscription_ends_its_channel_without_waiting_for_the_listener() {
+    let closed = Arc::new(AtomicBool::new(false));
+    let channel = crate::task::endpoint(|channel| {
+        Arc::new(Subscription {
+            socket: None,
+            closed: Arc::clone(&closed),
+            channel,
+        })
+    });
+    crate::task::close(&[Value::Channel(Arc::clone(&channel))]).unwrap();
+    assert!(closed.load(Ordering::SeqCst));
+    assert!(matches!(
+        crate::task::receive(&[Value::Channel(channel)]).unwrap(),
+        Value::None
+    ));
+    let (connection, output) = scripted("redis://h", b"");
+    assert_eq!(
+        subscribe(connection.unwrap(), &words(&["SUBSCRIBE", "news"]))
+            .err()
+            .unwrap(),
+        "this Redis connection has no socket of its own to hang up, so it cannot subscribe"
+    );
+    assert!(output.lock().unwrap().is_empty());
 }

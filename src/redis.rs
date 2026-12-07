@@ -195,7 +195,10 @@ impl Connection {
         let tcp = dial(&config.host, config.port, |error| {
             format!("cannot reach Redis at {place}: {error}")
         })?;
-        let socket = tcp.try_clone().ok();
+        let socket = Some(
+            tcp.try_clone()
+                .map_err(|error| format!("cannot reach Redis at {place}: {error}"))?,
+        );
         let stream: Box<dyn Duplex> = if config.tls {
             Box::new(secure(tcp, &config.host, config.root.clone(), |error| {
                 format!("cannot start TLS with Redis at {place}: {error}")
@@ -344,6 +347,12 @@ pub fn record(reply: Reply) -> Result<Value, String> {
 }
 
 pub fn subscribe(mut connection: Connection, command: &[Vec<u8>]) -> Result<Arc<Channel>, String> {
+    let Some(socket) = connection.socket.take() else {
+        return Err(
+            "this Redis connection has no socket of its own to hang up, so it cannot subscribe"
+                .to_string(),
+        );
+    };
     connection.send(command)?;
     for _ in 1..command.len() {
         match connection.receive()? {
@@ -354,13 +363,13 @@ pub fn subscribe(mut connection: Connection, command: &[Vec<u8>]) -> Result<Arc<
         }
     }
     let closed = Arc::new(AtomicBool::new(false));
-    let socket = connection.socket.take();
     let mut listener = Weak::new();
     let channel = crate::task::endpoint(|channel| {
-        listener = channel;
+        listener = channel.clone();
         Arc::new(Subscription {
-            socket,
+            socket: Some(socket),
             closed: Arc::clone(&closed),
+            channel,
         })
     });
     std::thread::Builder::new()
@@ -412,6 +421,7 @@ fn listen(mut connection: Connection, channel: &Weak<Channel>, closed: &AtomicBo
 pub struct Subscription {
     socket: Option<TcpStream>,
     closed: Arc<AtomicBool>,
+    channel: Weak<Channel>,
 }
 
 impl Subscription {
@@ -419,6 +429,9 @@ impl Subscription {
         self.closed.store(true, Ordering::SeqCst);
         if let Some(socket) = &self.socket {
             let _ = socket.shutdown(Shutdown::Both);
+        }
+        if let Some(channel) = self.channel.upgrade() {
+            crate::task::seal(&channel);
         }
     }
 }
