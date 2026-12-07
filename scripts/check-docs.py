@@ -124,6 +124,11 @@ class Checker:
             if path.parent.name == "modules" and path.name != "main.kp":
                 continue
             source = path.read_text()
+            needed = re.findall(r'Process\.env\("(KHIPU_[A-Z_]+)"\)', source)
+            missing = [name for name in needed if name not in os.environ]
+            if missing:
+                print(f"  skip {path.relative_to(ROOT)}: set {' and '.join(missing)} to run it")
+                continue
             with tempfile.TemporaryDirectory() as temp:
                 for sibling in path.parent.glob("*.kp"):
                     (Path(temp) / sibling.name).write_text(sibling.read_text().replace("8080", str(self.port)))

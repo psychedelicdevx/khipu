@@ -1,0 +1,180 @@
+let postgres_url = Process.env("KHIPU_POSTGRES_URL")
+let redis_url = Process.env("KHIPU_REDIS_URL")
+if postgres_url == none || redis_url == none {
+    print("set KHIPU_POSTGRES_URL and KHIPU_REDIS_URL to run the example backend")
+    Process.exit(1)
+}
+
+let db = Postgres.connect(postgres_url ?? "")
+let cache = Redis.connect(redis_url ?? "")
+let audit = Sqlite.connect(Process.env("AUDIT_DB") ?? "audit.sqlite")
+let key = { hs256: Process.env("JWT_SECRET") ?? Auth.token(32) }
+let nobody = Auth.hash(Auth.token(16))
+
+db.execute("create table if not exists users (id serial primary key, name text unique not null, hash text not null, created timestamptz not null default now())", [])
+db.execute("create table if not exists notes (id serial primary key, user_id integer not null references users (id), body text not null, created timestamptz not null default now())", [])
+audit.execute("create table if not exists audit (id integer primary key, at integer not null, request text not null, ip text not null, event text not null, user text not null)", [])
+
+Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
+Limit.shared(cache)
+Log.requests(true)
+Metrics.expose("/metrics")
+
+fn record_event(request: Request, event: string, user: string) {
+    audit.execute("insert into audit (at, request, ip, event, user) values ($1, $2, $3, $4, $5)", [Process.now(), request.id ?? "", request.ip ?? "", event, user])
+    Log.info(event, { user: user })
+}
+
+fn credentials(request: Request) -> record {
+    let form = request.json()
+    if !keys(form).contains("name") || !keys(form).contains("password") {
+        return {}
+    }
+    let name = form.name
+    let password = form.password
+    if name.len() < 1 || name.len() > 64 || password.len() < 8 || password.len() > 256 {
+        return {}
+    }
+    return { name: name, password: password }
+}
+
+fn current_user(request: Request) -> record {
+    let session = Session.read(request)
+    if keys(session).contains("user") {
+        return { id: session.id, name: session.user }
+    }
+    let claims = Auth.bearer(request, key)
+    if keys(claims).contains("sub") {
+        return { id: claims.uid, name: claims.sub }
+    }
+    return {}
+}
+
+fn home(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    let who = "nobody"
+    if user != {} {
+        who = user.name
+    }
+    return Response.html("<h1>Khipu backend</h1><p>signed in as ${who}</p><p>POST /signup, POST /signin, POST /signout, GET /me, GET and POST /api/notes, GET /api/audit, GET /health, GET /metrics</p>")
+}
+
+fn sign_up(request: Request, params: list<list<string>>) -> Response {
+    let form = credentials(request)
+    if form == {} {
+        return Response.error(400, "send {\"name\": ..., \"password\": ...} with a name of 1 to 64 characters and a password of 8 to 256")
+    }
+    let rows = db.query("insert into users (name, hash) values ($1, $2) on conflict (name) do nothing returning id", [form.name, Auth.hash(form.password)])
+    if rows.is_empty() {
+        return Response.error(409, "the name ${form.name} is taken")
+    }
+    record_event(request, "signed up", form.name)
+    return Response { status: 201, body: Json.stringify({ id: rows[0].id, name: form.name }), headers: { "content-type": "application/json" } }
+}
+
+fn sign_in(request: Request, params: list<list<string>>) -> Response {
+    return Limit.check(request, "signin", 1, 5) ?? check_password(request)
+}
+
+fn check_password(request: Request) -> Response {
+    let form = credentials(request)
+    if form == {} {
+        return Response.error(400, "send {\"name\": ..., \"password\": ...}")
+    }
+    let rows = db.query("select id, hash from users where name = $1", [form.name])
+    let hash = nobody
+    if !rows.is_empty() {
+        hash = rows[0].hash
+    }
+    if rows.is_empty() || !Auth.verify(form.password, hash) {
+        Metrics.counter("signins_total", { outcome: "refused" })
+        record_event(request, "sign-in refused", form.name)
+        return Response.error(401, "wrong name or password")
+    }
+    let id = rows[0].id
+    Metrics.counter("signins_total", { outcome: "ok" })
+    record_event(request, "signed in", form.name)
+    let count = cache.incr("signins:${form.name}")
+    let token = Jwt.sign({ sub: form.name, uid: id, exp: Process.now() + 8 * 3600 }, key)
+    let reply = Response.from_json({ id: id, name: form.name, signins: count, token: token })
+    return Session.write(reply, { id: id, user: form.name }, { max_age: 86400 })
+}
+
+fn sign_out(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    if user != {} {
+        record_event(request, "signed out", user.name)
+    }
+    return Session.clear(Response.text("bye"), {})
+}
+
+fn me(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    if user == {} {
+        return Response.unauthorized()
+    }
+    let signins = (cache.get("signins:${user.name}") ?? "0").to_number() ?? 0
+    return Response.from_json({ id: user.id, name: user.name, signins: signins })
+}
+
+fn list_notes(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    if user == {} {
+        return Response.unauthorized()
+    }
+    return Response.from_json(db.query("select id, body, created from notes where user_id = $1 order by id", [user.id]))
+}
+
+fn add_note(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    if user == {} {
+        return Response.unauthorized()
+    }
+    let body = request.body.trim()
+    if body.is_empty() || body.len() > 1000 {
+        return Response.error(400, "send the note as the request body, up to 1000 characters")
+    }
+    let note = db.one("insert into notes (user_id, body) values ($1, $2) returning id, body", [user.id, body])
+    Metrics.counter("notes_total", {})
+    return Response { status: 201, body: Json.stringify(note), headers: { "content-type": "application/json" } }
+}
+
+fn recent_audit(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    if user == {} {
+        return Response.unauthorized()
+    }
+    return Response.from_json(audit.query("select at, request, ip, event from audit where user = $1 order by id desc limit 10", [user.name]))
+}
+
+fn health(request: Request, params: list<list<string>>) -> Response {
+    let postgres = db.one("select 1 as one", []).one == 1
+    let redis = cache.command("PING", []) == "PONG"
+    let sqlite = audit.one("select 1 as one", []).one == 1
+    let ok = postgres && redis && sqlite
+    let status = 200
+    if !ok {
+        status = 503
+    }
+    return Response { status: status, body: Json.stringify({ ok: ok, postgres: postgres, redis: redis, sqlite: sqlite }), headers: { "content-type": "application/json" } }
+}
+
+fn not_found(request: Request) -> Response {
+    return Response.error(404, "nothing at ${request.path}")
+}
+
+let routes = [
+    Route { method: "GET", pattern: "/", handler: home },
+    Route { method: "POST", pattern: "/signup", handler: sign_up },
+    Route { method: "POST", pattern: "/signin", handler: sign_in },
+    Route { method: "POST", pattern: "/signout", handler: sign_out },
+    Route { method: "GET", pattern: "/me", handler: me },
+    Route { method: "GET", pattern: "/api/notes", handler: list_notes },
+    Route { method: "POST", pattern: "/api/notes", handler: add_note },
+    Route { method: "GET", pattern: "/api/audit", handler: recent_audit },
+    Route { method: "GET", pattern: "/health", handler: health },
+]
+
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+Log.info("listening", { port: port })
+Http.serve(port, Http.router(routes, not_found))
