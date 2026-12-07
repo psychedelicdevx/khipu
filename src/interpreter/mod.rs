@@ -50,6 +50,7 @@ impl Interpreter {
             .chain(crate::session::NATIVES.iter())
             .chain(crate::auth::NATIVES.iter())
             .chain(crate::jwt::NATIVES.iter())
+            .chain(crate::limit::NATIVES.iter())
         {
             let slot = globals.slot(native.name) as usize;
             vm.sync_globals(&globals.names);

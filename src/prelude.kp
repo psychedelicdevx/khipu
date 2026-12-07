@@ -988,6 +988,30 @@ struct Auth {
     }
 }
 
+struct Limit {
+    fn allow(name: string, key: string, rate: number, burst: number) -> record
+        example Limit.allow("example_allow", "ada", 1, 2).remaining == 1
+    {
+        return limit_allow#(name, key, rate, burst)
+    }
+
+    fn check(request: Request, name: string, rate: number, burst: number) -> Response?
+        example Limit.check(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]), ip: "192.0.2.1" }, "example_check", 1, 1) == none
+    {
+        let result = Limit.allow(name, request.ip ?? "", rate, burst)
+        if result.allowed {
+            return none
+        }
+        return Response { status: 429, body: "too many requests, try again in ${result.retry_after} seconds", headers: { "content-type": "text/plain; charset=utf-8", "retry-after": "${result.retry_after}", "x-ratelimit-limit": "${result.limit}", "x-ratelimit-remaining": "0" } }
+    }
+
+    fn headers(result: record) -> record
+        example Limit.headers(Limit.allow("example_headers", "ada", 1, 5))["x-ratelimit-remaining"] == "4"
+    {
+        return { "x-ratelimit-limit": "${result.limit}", "x-ratelimit-remaining": "${result.remaining}" }
+    }
+}
+
 struct Jwt {
     fn sign(claims: record, key: record) -> string
         example Jwt.sign({ sub: "ada", exp: Process.now() + 60 }, { hs256: "a secret of thirty-two bytes or more" }).split(".").len() == 3

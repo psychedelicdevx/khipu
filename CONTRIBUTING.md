@@ -106,6 +106,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/cookie.rs`, `src/cookie/` | `Cookie`: reading the `cookie` header, writing a `set-cookie` line with its attributes and the HTTP date, refusing what RFC 6265 forbids, and their tests |
 | `src/session.rs`, `src/session/` | `Session`: the process's keys, sealing a record with AES-256-GCM into the `session` cookie and opening it under any of the keys, and their tests |
 | `src/auth.rs`, `src/auth/` | `Auth`: Argon2id password hashes in the PHC format and their check, random tokens, the constant-time comparison, the bearer check that reads the `authorization` header and gives `{}` on any failure, and their tests |
+| `src/limit.rs`, `src/limit/` | `Limit`: the token bucket, the registry of buckets shared by every worker in sharded maps with a bound on how many it keeps, and their tests |
 | `src/jwt.rs`, `src/jwt/` | `Jwt`: the key record that names the one algorithm, HS256 with `ring::hmac` and ES256 with `ring::signature`, P-256 keys read from PKCS#8, SPKI or the raw point without a parser, the claims checked on the way in and out, and their tests |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |

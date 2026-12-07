@@ -1,0 +1,149 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use super::{Bucket, Outcome, Registry};
+use crate::testing::{error, string};
+
+fn allowed(remaining: f64) -> Outcome {
+    Outcome {
+        allowed: true,
+        remaining,
+        retry_after: 0.0,
+    }
+}
+
+fn refused(retry_after: f64) -> Outcome {
+    Outcome {
+        allowed: false,
+        remaining: 0.0,
+        retry_after,
+    }
+}
+
+#[test]
+fn a_burst_passes_and_the_next_is_refused_until_a_token_refills() {
+    let mut bucket = Bucket::new(2.0, 3.0, 0.0);
+    assert_eq!(bucket.take(2.0, 3.0, 0.0), allowed(2.0));
+    assert_eq!(bucket.take(2.0, 3.0, 0.0), allowed(1.0));
+    assert_eq!(bucket.take(2.0, 3.0, 0.0), allowed(0.0));
+    assert_eq!(bucket.take(2.0, 3.0, 0.0), refused(1.0));
+    assert_eq!(bucket.take(2.0, 3.0, 0.25), refused(1.0));
+    assert_eq!(bucket.take(2.0, 3.0, 0.5), allowed(0.0));
+    assert_eq!(bucket.take(2.0, 3.0, 100.0), allowed(2.0));
+}
+
+#[test]
+fn a_fractional_rate_waits_whole_seconds() {
+    let mut bucket = Bucket::new(0.1, 1.0, 0.0);
+    assert_eq!(bucket.take(0.1, 1.0, 0.0), allowed(0.0));
+    assert_eq!(bucket.take(0.1, 1.0, 0.0), refused(10.0));
+    assert_eq!(bucket.take(0.1, 1.0, 5.0), refused(5.0));
+    assert_eq!(bucket.take(0.1, 1.0, 9.5), refused(1.0));
+    assert_eq!(bucket.take(0.1, 1.0, 10.0), allowed(0.0));
+    let mut slow = Bucket::new(0.25, 2.0, 0.0);
+    slow.take(0.25, 2.0, 0.0);
+    slow.take(0.25, 2.0, 0.0);
+    assert_eq!(slow.take(0.25, 2.0, 0.0), refused(4.0));
+}
+
+#[test]
+fn names_and_keys_are_separate_buckets() {
+    let registry = Registry::new(4, 64);
+    assert!(registry.take("a", "bc", 1.0, 1.0, 0.0).allowed);
+    assert!(registry.take("ab", "c", 1.0, 1.0, 0.0).allowed);
+    assert!(registry.take("a", "b", 1.0, 1.0, 0.0).allowed);
+    assert!(!registry.take("a", "bc", 1.0, 1.0, 0.0).allowed);
+    assert_eq!(registry.len(), 3);
+}
+
+#[test]
+fn cycling_more_keys_than_the_bound_never_grows_past_it() {
+    let registry = Registry::new(4, 16);
+    for n in 0..10_000 {
+        registry.take("login", &n.to_string(), 0.001, 5.0, f64::from(n) * 0.001);
+        assert!(registry.len() <= 64);
+    }
+    assert!(registry.len() >= 32, "{}", registry.len());
+    let fresh = Registry::new(1, 8);
+    for n in 0..8 {
+        fresh.take("api", &n.to_string(), 1000.0, 1.0, 0.0);
+    }
+    fresh.take("api", "late", 1000.0, 1.0, 1.0);
+    assert_eq!(fresh.len(), 1);
+}
+
+#[test]
+fn a_recent_key_survives_when_room_is_made() {
+    let registry = Registry::new(1, 8);
+    for n in 0..8 {
+        registry.take("api", &n.to_string(), 0.001, 1.0, f64::from(n));
+    }
+    assert!(!registry.take("api", "7", 0.001, 1.0, 8.0).allowed);
+    registry.take("api", "new", 0.001, 1.0, 9.0);
+    assert!(registry.len() < 9);
+    assert!(!registry.take("api", "7", 0.001, 1.0, 10.0).allowed);
+}
+
+#[test]
+fn threads_on_one_key_never_pass_more_than_the_burst_and_the_refill() {
+    let registry = Arc::new(Registry::new(super::SHARDS, super::PER_SHARD));
+    let passed = Arc::new(AtomicUsize::new(0));
+    let started = Instant::now();
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let registry = Arc::clone(&registry);
+            let passed = Arc::clone(&passed);
+            std::thread::spawn(move || {
+                for _ in 0..20_000 {
+                    let now = started.elapsed().as_secs_f64();
+                    if registry.take("api", "127.0.0.1", 100.0, 50.0, now).allowed {
+                        passed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let most = 50.0 + started.elapsed().as_secs_f64() * 100.0;
+    let passed = passed.load(Ordering::Relaxed) as f64;
+    assert!(
+        passed >= 50.0 && passed <= most,
+        "{passed} passed, at most {most}"
+    );
+}
+
+#[test]
+fn check_answers_429_with_retry_after_and_the_limit_headers() {
+    let out = string(
+        "let request = Request { method: \"GET\", path: \"/\", query: \"\", query_params: {}, headers: {}, body: \"\", bytes: bytes([]), ip: \"198.51.100.4\" }\nlet first = Limit.check(request, \"unit_check\", 0.5, 2)\nlet second = Limit.check(request, \"unit_check\", 0.5, 2)\nlet third = Limit.check(request, \"unit_check\", 0.5, 2) ?? Response.text(\"allowed\")\nlet h = third.headers\n\"${first == none} ${second == none} ${third.status} ${h[\"retry-after\"]} ${h[\"x-ratelimit-limit\"]} ${h[\"x-ratelimit-remaining\"]} ${h[\"content-type\"]} ${third.body}\"",
+    );
+    assert_eq!(
+        out,
+        "true true 429 2 2 0 text/plain; charset=utf-8 too many requests, try again in 2 seconds"
+    );
+}
+
+#[test]
+fn allow_gives_the_remaining_tokens_and_headers_name_them() {
+    let out = string(
+        "let a = Limit.allow(\"unit_allow\", \"ada\", 1, 3)\nlet b = Limit.allow(\"unit_allow\", \"ada\", 1, 3)\nlet h = Limit.headers(b)\n\"${a.allowed} ${a.remaining} ${b.remaining} ${b.retry_after} ${h[\"x-ratelimit-limit\"]} ${h[\"x-ratelimit-remaining\"]}\"",
+    );
+    assert_eq!(out, "true 2 1 0 3 1");
+}
+
+#[test]
+fn a_rate_or_burst_that_cannot_refill_is_refused() {
+    assert!(
+        error("Limit.allow(\"x\", \"y\", 0, 5)")
+            .message
+            .contains("'rate' should be tokens per second, more than 0, got 0")
+    );
+    assert!(
+        error("Limit.allow(\"x\", \"y\", 1, 0.5)")
+            .message
+            .contains("'burst' should be at least 1, got 0.5")
+    );
+}
