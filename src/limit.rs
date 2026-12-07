@@ -345,6 +345,11 @@ return { allowed, tostring(tokens), wait }
 
     pub fn allow_native(args: &[Value]) -> Result<Value, String> {
         let name = text(&args[0], "Limit.allow")?;
+        if name.is_empty() || name.contains(':') {
+            return Err(format!(
+                "'name' should be a word without ':', such as \"login\", got '{name}'"
+            ));
+        }
         let key = text(&args[1], "Limit.allow")?;
         let rate = number(&args[2], "rate", 0.0, "tokens per second, more than 0")?;
         let burst = number(&args[3], "burst", 1.0, "at least 1")?;

@@ -135,6 +135,15 @@ fn allow_gives_the_remaining_tokens_and_headers_name_them() {
 }
 
 #[test]
+fn a_name_with_a_colon_is_refused_so_redis_keys_stay_unambiguous() {
+    assert!(
+        error("Limit.allow(\"api:login\", \"y\", 1, 5)")
+            .message
+            .contains("'name' should be a word without ':', such as \"login\", got 'api:login'")
+    );
+}
+
+#[test]
 fn a_rate_or_burst_that_cannot_refill_is_refused() {
     assert!(
         error("Limit.allow(\"x\", \"y\", 0, 5)")
