@@ -90,6 +90,18 @@ fn a_function_or_channel_in_a_field_is_an_error_naming_the_field() {
 }
 
 #[test]
+fn a_line_below_the_level_still_has_its_arguments_checked() {
+    assert_eq!(
+        error("Log.debug(\"x\", { level: 1 })").message,
+        "field 'level' is one Log writes itself, so give it another name"
+    );
+    assert_eq!(
+        error("Log.debug(\"x\", { f: fn() {} })").message,
+        "field 'f' cannot be logged: a function cannot be written as JSON"
+    );
+}
+
+#[test]
 fn the_level_names_are_checked() {
     assert_eq!(
         error("Log.level(\"verbose\")").message,

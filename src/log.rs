@@ -181,11 +181,9 @@ pub fn fields(value: &Value) -> Result<Vec<(String, Json)>, String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn log(args: &[Value]) -> Result<Value, String> {
     let level = level_named(&args[0], "Log")?;
-    if !enabled(level) {
-        return Ok(Value::None);
-    }
     let message = text(&args[1], "Log")?;
-    write(level, &message, &fields(&args[2])?);
+    let fields = fields(&args[2])?;
+    write(level, &message, &fields);
     Ok(Value::None)
 }
 
