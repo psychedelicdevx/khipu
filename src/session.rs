@@ -81,18 +81,25 @@ mod sealed {
         (url(&bytes) == text).then_some(bytes)
     }
 
-    pub fn seal(key: &Key, plain: &[u8], expires: u64, nonce: [u8; NONCE_LEN]) -> String {
+    pub fn seal(
+        key: &Key,
+        plain: &[u8],
+        expires: u64,
+        nonce: [u8; NONCE_LEN],
+    ) -> Result<String, String> {
         let mut data = expires.to_be_bytes().to_vec();
         data.extend_from_slice(plain);
-        let _ = key.sealing.seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(key.id),
-            &mut data,
-        );
+        key.sealing
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(key.id),
+                &mut data,
+            )
+            .map_err(|_| "cannot seal the session")?;
         let mut out = key.id.to_vec();
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&data);
-        url(&out)
+        Ok(url(&out))
     }
 
     pub fn open(keys: &[Key], sealed: &str, now: u64) -> Option<Vec<u8>> {
@@ -210,7 +217,7 @@ mod sealed {
         SystemRandom::new()
             .fill(&mut nonce)
             .map_err(|_| "cannot read random bytes for a session")?;
-        let sealed = seal(key, plain.as_bytes(), now.saturating_add(seconds), nonce);
+        let sealed = seal(key, plain.as_bytes(), now.saturating_add(seconds), nonce)?;
         let line = crate::cookie::line(NAME, &sealed, &options)?;
         if line.len() > MAX_COOKIE {
             return Err(format!(

@@ -30,7 +30,7 @@ fn cookie(value: &str) -> Value {
 #[test]
 fn a_sealed_record_opens_to_the_same_json_until_it_expires() {
     let one = numbered(1);
-    let sealed = seal(&one, b"{\"user\":7}", NOW + 60, [9; 12]);
+    let sealed = seal(&one, b"{\"user\":7}", NOW + 60, [9; 12]).unwrap();
     assert!(
         sealed
             .bytes()
@@ -52,7 +52,7 @@ fn a_sealed_record_opens_to_the_same_json_until_it_expires() {
 #[test]
 fn a_changed_character_anywhere_in_the_cookie_fails_to_open() {
     let keys = [numbered(1)];
-    let sealed = seal(&keys[0], b"{\"user\":7}", NOW + 60, [9; 12]);
+    let sealed = seal(&keys[0], b"{\"user\":7}", NOW + 60, [9; 12]).unwrap();
     for at in 0..sealed.len() {
         let mut changed = sealed.clone().into_bytes();
         changed[at] = if changed[at] == b'A' { b'B' } else { b'A' };
@@ -73,7 +73,7 @@ fn a_changed_character_anywhere_in_the_cookie_fails_to_open() {
 
 #[test]
 fn a_session_sealed_with_the_second_key_opens_only_while_that_key_is_kept() {
-    let sealed = seal(&numbered(2), b"{}", NOW + 60, [3; 12]);
+    let sealed = seal(&numbered(2), b"{}", NOW + 60, [3; 12]).unwrap();
     assert_eq!(
         open(&[numbered(1), numbered(2)], &sealed, NOW).as_deref(),
         Some(&b"{}"[..])
@@ -141,7 +141,7 @@ fn no_cookie_or_a_bad_one_reads_as_an_empty_record() {
         read(&keys, &cookie("garbage"), NOW).unwrap().to_string(),
         "{}"
     );
-    let list = seal(&keys[0], b"[1]", NOW + 60, [1; 12]);
+    let list = seal(&keys[0], b"[1]", NOW + 60, [1; 12]).unwrap();
     assert_eq!(read(&keys, &cookie(&list), NOW).unwrap().to_string(), "{}");
     assert_eq!(
         read(&[], &cookie("x"), NOW).unwrap_err(),
