@@ -898,6 +898,26 @@ struct Metrics {
     }
 }
 
+struct Cookie {
+    fn parse(request: Request) -> record
+        example Cookie.parse(Request { method: "GET", path: "/", query: "", query_params: {}, headers: { cookie: "theme=dark; id=7" }, body: "", bytes: bytes([]) }).theme == "dark"
+    {
+        return cookie_parse#(request.headers)
+    }
+
+    fn set(response: Response, name: string, value: string, options: record) -> Response
+        example Cookie.set(Response.text("hi"), "theme", "dark", {}).headers["set-cookie"][0] == "theme=dark; Path=/; Secure; HttpOnly; SameSite=Lax"
+    {
+        return Response { status: response.status, body: response.body, headers: cookie_set#(response.headers, name, value, options), bytes: response.bytes }
+    }
+
+    fn delete(response: Response, name: string) -> Response
+        example Cookie.delete(Response.text("hi"), "theme").headers["set-cookie"][0] == "theme=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+    {
+        return Cookie.set(response, name, "", { max_age: 0 })
+    }
+}
+
 struct Response {
     status: number,
     body: any,

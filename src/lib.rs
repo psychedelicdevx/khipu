@@ -20,6 +20,7 @@
 
 pub mod checker;
 pub mod compiler;
+pub mod cookie;
 pub mod db;
 #[cfg(not(target_arch = "wasm32"))]
 mod encoding;

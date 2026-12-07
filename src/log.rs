@@ -74,6 +74,18 @@ pub fn request_id(offered: Option<&str>) -> Arc<str> {
 
 pub fn stamp(millis: u64) -> String {
     let secs = millis / 1000;
+    let (year, month, day) = civil(secs);
+    let clock = secs % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        clock / 3600,
+        clock % 3600 / 60,
+        clock % 60,
+        millis % 1000
+    )
+}
+
+pub fn civil(secs: u64) -> (i64, i64, i64) {
     let days = i64::try_from(secs / 86_400).unwrap_or(0) + 719_468;
     let era = days.div_euclid(146_097);
     let day_of_era = days - era * 146_097;
@@ -88,14 +100,7 @@ pub fn stamp(millis: u64) -> String {
         shifted - 9
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
-    let clock = secs % 86_400;
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        clock / 3600,
-        clock % 3600 / 60,
-        clock % 60,
-        millis % 1000
-    )
+    (year, month, day)
 }
 
 fn now() -> String {

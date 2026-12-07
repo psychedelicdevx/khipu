@@ -46,6 +46,7 @@ impl Interpreter {
             .chain(crate::db::NATIVES.iter())
             .chain(crate::log::NATIVES.iter())
             .chain(crate::metrics::NATIVES.iter())
+            .chain(crate::cookie::NATIVES.iter())
         {
             let slot = globals.slot(native.name) as usize;
             vm.sync_globals(&globals.names);
