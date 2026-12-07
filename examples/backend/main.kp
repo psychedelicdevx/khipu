@@ -88,7 +88,11 @@ fn check_password(request: Request) -> Response {
     }
     if rows.is_empty() || !Auth.verify(form.password, hash) {
         Metrics.counter("signins_total", { outcome: "refused" })
-        record_event(request, "sign-in refused", form.name)
+        if rows.is_empty() {
+            Log.warn("sign-in refused for an unknown name", { length: form.name.len() })
+        } else {
+            record_event(request, "sign-in refused", form.name)
+        }
         return Response.error(401, "wrong name or password")
     }
     let id = rows[0].id

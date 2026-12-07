@@ -118,7 +118,11 @@ Each address gets five tries and one more a second; the sixth in a burst gets a 
     }
     if rows.is_empty() || !Auth.verify(form.password, hash) {
         Metrics.counter("signins_total", { outcome: "refused" })
-        record_event(request, "sign-in refused", form.name)
+        if rows.is_empty() {
+            Log.warn("sign-in refused for an unknown name", { length: form.name.len() })
+        } else {
+            record_event(request, "sign-in refused", form.name)
+        }
         return Response.error(401, "wrong name or password")
     }
     let id = rows[0].id
@@ -130,7 +134,7 @@ Each address gets five tries and one more a second; the sixth in a burst gets a 
     return Session.write(reply, { id: id, user: form.name }, { max_age: 86400 })
 ```
 
-One response serves both kinds of client. A browser keeps the `session` cookie and sends it back by itself; an API client reads `token` out of the body and sends it as `authorization: Bearer`. The token carries the user's id as `uid` beside the standard `sub`, so a route that needs the id does not have to ask the database for it. It expires in eight hours and cannot be taken back sooner, which is why the session, which can be cleared, is the better fit for a browser. The two counters, `signins_total` by `outcome`, are what a dashboard would graph to see a guessing attack.
+One response serves both kinds of client. A browser keeps the `session` cookie and sends it back by itself; an API client reads `token` out of the body and sends it as `authorization: Bearer`. The token carries the user's id as `uid` beside the standard `sub`, so a route that needs the id does not have to ask the database for it. It expires in eight hours and cannot be taken back sooner, which is why the session, which can be cleared, is the better fit for a browser. A refused sign-in for a name that exists is a row in that user's audit trail, so they can see someone tried; one for a name that does not exist is a `warn` line with only the length of the name, since a client that can make up names could otherwise fill the audit table five rows a second per address. The two counters, `signins_total` by `outcome`, are what a dashboard would graph to see a guessing attack.
 
 ## GET /me, GET /api/notes, POST /api/notes, GET /api/audit
 
@@ -243,7 +247,7 @@ The twelve milliseconds are Argon2id; every other route answers in well under on
 
 ## What it leaves out
 
-It is an example, so it stops where a real service would go on: there is no way to change or reset a password, no refresh token, no `delete` on a note, no pagination, no check of `content-type`, and the session cookie is `Secure`, which a browser sends over plain HTTP only to `localhost`. Each of those is a few lines with the same pieces.
+It is an example, so it stops where a real service would go on: there is no way to change or reset a password, no refresh token, no `delete` on a note, no pagination, nothing that prunes the audit table, which grows by a row per sign-in and sign-out for as long as the service runs, and the session cookie is `Secure`, which a browser sends over plain HTTP only to `localhost`. Each of those is a few lines with the same pieces.
 
 ## Exercises
 
