@@ -904,6 +904,7 @@ struct Job {
     dir: PathBuf,
     done: Option<Done>,
     program: Program,
+    request: Option<Arc<str>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -996,6 +997,7 @@ fn enqueue(values: Graph, done: Option<Done>) {
             dir,
             done,
             program,
+            request: crate::log::current(),
         });
         pool.idle.pop()
     };
@@ -1006,7 +1008,7 @@ fn enqueue(values: Graph, done: Option<Done>) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type Running = HashMap<u64, (crate::vm::Vm, Option<Done>, Program)>;
+type Running = HashMap<u64, (crate::vm::Vm, Option<Done>, Program, Option<Arc<str>>)>;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
@@ -1017,7 +1019,7 @@ fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
         finish(Err(error), job.done, &job.program);
         return;
     }
-    tasks.insert(job.task, (vm, job.done, job.program));
+    tasks.insert(job.task, (vm, job.done, job.program, job.request));
     ready.push_back(job.task);
 }
 
@@ -1076,12 +1078,14 @@ fn run_worker(index: usize) {
         let Some(task) = ready.pop_front() else {
             continue;
         };
-        let Some((vm, _, program)) = tasks.get_mut(&task) else {
+        let Some((vm, _, program, request)) = tasks.get_mut(&task) else {
             continue;
         };
         CURRENT.set(Some((index, task)));
         RUNNING.with(|running| *running.borrow_mut() = Some(Arc::clone(program)));
+        crate::log::enter(request.clone());
         let result = vm.resume();
+        crate::log::enter(None);
         RUNNING.with(|running| *running.borrow_mut() = None);
         CURRENT.set(None);
         match result {
@@ -1090,7 +1094,7 @@ fn run_worker(index: usize) {
             }
             Err(error) if error.message == YIELDED => ready.push_back(task),
             result => {
-                if let Some((_, done, program)) = tasks.remove(&task) {
+                if let Some((_, done, program, _)) = tasks.remove(&task) {
                     finish(result.map(drop), done, &program);
                 }
             }
@@ -1111,6 +1115,11 @@ pub fn render(error: &Error) -> String {
         Some((path, source)) => error.render(path, source),
         None => format!("error: {}", error.message),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn place(error: &Error) -> String {
+    error.place(PROGRAM.get().map_or("", |(path, _)| path.as_str()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

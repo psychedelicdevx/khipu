@@ -236,11 +236,19 @@ pub(super) fn request_field(raw: &Raw, name: &str) -> Value {
         _ => Value::None,
     }
 }
-pub(super) fn build_request(request_def: Option<&Rc<StructDef>>, raw: Raw) -> Value {
+pub(super) fn build_request(
+    request_def: Option<&Rc<StructDef>>,
+    raw: Raw,
+    id: &std::sync::Arc<str>,
+) -> Value {
+    let id = Value::str(id);
     match request_def {
         Some(def) => Value::instance(Instance::lazy(
             Rc::clone(def),
-            Box::new(move |name| request_field(&raw, name)),
+            Box::new(move |name| match name {
+                "id" => id.clone(),
+                _ => request_field(&raw, name),
+            }),
         )),
         None => Value::record(
             [
@@ -254,6 +262,7 @@ pub(super) fn build_request(request_def: Option<&Rc<StructDef>>, raw: Raw) -> Va
             ]
             .into_iter()
             .map(|name| (Rc::from(name), request_field(&raw, name)))
+            .chain([(Rc::from("id"), id)])
             .collect(),
         ),
     }
@@ -325,7 +334,7 @@ mod tests {
             optional: Rc::from([]),
             methods: Vec::new(),
         });
-        let request = build_request(Some(&def), raw);
+        let request = build_request(Some(&def), raw, &std::sync::Arc::from("7"));
         let Value::Instance(instance) = &request else {
             panic!("not an instance");
         };

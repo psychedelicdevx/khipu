@@ -274,6 +274,14 @@ pub fn accept(args: &[Value]) -> Result<Value, String> {
     result
 }
 
+pub(super) fn raised(error: &crate::error::Error) {
+    crate::log::write(
+        crate::log::ERROR,
+        &format!("in a request handler: {}", error.message),
+        &[crate::log::field("line", crate::task::place(error))],
+    );
+}
+
 fn answer(
     vm: &mut Vm,
     handler: &Value,
@@ -282,12 +290,12 @@ fn answer(
     keep_alive: bool,
     upgrade: Option<Upgrade>,
     hub: &Hub,
-) {
+) -> u16 {
     let stream = Arc::clone(&conn.stream);
     let returned = match vm.call(handler.clone(), vec![request]) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("{}", crate::task::render(&error));
+            raised(&error);
             write_response(
                 lock(&stream).as_mut(),
                 500,
@@ -296,7 +304,7 @@ fn answer(
                 keep_alive,
             )
             .ok();
-            return;
+            return 500;
         }
     };
     if let Some(socket_handler) = marker(&returned, "khipu_websocket") {
@@ -307,15 +315,19 @@ fn answer(
             Some(Value::Str(name)) => Some(name.to_string()),
             _ => None,
         };
-        match upgrade {
+        return match upgrade {
             Some(upgrade)
                 if protocol
                     .as_ref()
                     .is_some_and(|name| !upgrade.protocols.contains(name)) =>
             {
-                eprintln!(
-                    "in a request handler: the client did not offer the websocket protocol '{}'",
-                    protocol.unwrap_or_default()
+                crate::log::write(
+                    crate::log::ERROR,
+                    &format!(
+                        "in a request handler: the client did not offer the websocket protocol '{}'",
+                        protocol.unwrap_or_default()
+                    ),
+                    &[],
                 );
                 let _ = write_response(
                     lock(&stream).as_mut(),
@@ -324,8 +336,12 @@ fn answer(
                     &Value::record(Vec::new()),
                     keep_alive,
                 );
+                500
             }
-            Some(upgrade) => websocket(stream, conn.fd, socket_handler, protocol, upgrade, hub),
+            Some(upgrade) => {
+                websocket(stream, conn.fd, socket_handler, protocol, upgrade, hub);
+                101
+            }
             None => {
                 let _ = write_response(
                     lock(&stream).as_mut(),
@@ -334,18 +350,22 @@ fn answer(
                     &Value::record(vec![(Rc::from("sec-websocket-version"), Value::str("13"))]),
                     keep_alive,
                 );
+                426
             }
-        }
-        return;
+        };
     }
     if let Some(producer) = marker(&returned, "khipu_stream") {
         stream_response(stream, vm, producer, keep_alive);
-        return;
+        return 200;
     }
     let (status, response_body, response_headers) = match response_parts(&returned) {
         Ok(response) => response,
         Err(message) => {
-            eprintln!("in a request handler: {message}");
+            crate::log::write(
+                crate::log::ERROR,
+                &format!("in a request handler: {message}"),
+                &[],
+            );
             (
                 500,
                 INTERNAL_ERROR.as_bytes().to_vec(),
@@ -369,7 +389,9 @@ fn answer(
             &Value::record(Vec::new()),
             keep_alive,
         );
+        return 500;
     }
+    status
 }
 
 const NEXT_REQUEST: Duration = Duration::from_millis(1);
@@ -390,21 +412,52 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
     ACTIVE.fetch_add(1, Ordering::SeqCst);
     lock(&conn.stream).wait(Some(limits.request_timeout));
     loop {
-        let upgrade = {
+        let (upgrade, id) = {
             let found = incoming.headers();
-            upgrade_key(incoming.text(&incoming.head.method), &found).map(|key| Upgrade {
-                key,
-                leftover: std::mem::take(&mut conn.buf),
-                protocols: offered(&found, "sec-websocket-protocol"),
-                deflate: offers_deflate(&offered(&found, "sec-websocket-extensions").join(",")),
-            })
+            let id = crate::log::request_id(
+                found
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("x-request-id"))
+                    .map(|(_, value)| *value),
+            );
+            let upgrade =
+                upgrade_key(incoming.text(&incoming.head.method), &found).map(|key| Upgrade {
+                    key,
+                    leftover: std::mem::take(&mut conn.buf),
+                    protocols: offered(&found, "sec-websocket-protocol"),
+                    deflate: offers_deflate(&offered(&found, "sec-websocket-extensions").join(",")),
+                });
+            (upgrade, id)
         };
-        let request = build_request(request_def, incoming);
+        let access = crate::log::requests().then(|| {
+            let target = incoming.text(&incoming.head.target);
+            (
+                incoming.text(&incoming.head.method).to_string(),
+                super::request::split_target(target).0.to_string(),
+                Instant::now(),
+            )
+        });
+        crate::log::enter(Some(Arc::clone(&id)));
+        let request = build_request(request_def, incoming, &id);
         let more = keep_alive
             && upgrade.is_none()
             && conn.served + 1 < limits.max_requests
             && !is_shutdown();
-        answer(vm, handler, request, &conn, more, upgrade, hub);
+        let status = answer(vm, handler, request, &conn, more, upgrade, hub);
+        if let Some((method, path, started)) = access {
+            let ms = (started.elapsed().as_secs_f64() * 1e6).round() / 1e3;
+            crate::log::write(
+                crate::log::INFO,
+                "served a request",
+                &[
+                    crate::log::field("method", method),
+                    crate::log::field("path", path),
+                    crate::log::field("status", status),
+                    crate::log::field("ms", ms),
+                ],
+            );
+        }
+        crate::log::enter(None);
         conn.served += 1;
         if !more {
             break;
@@ -626,7 +679,11 @@ impl Hub {
                 Ok((tcp, _)) => tcp,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return,
                 Err(error) => {
-                    eprintln!("could not accept a connection: {error}");
+                    crate::log::write(
+                        crate::log::ERROR,
+                        &format!("could not accept a connection: {error}"),
+                        &[],
+                    );
                     std::thread::sleep(Duration::from_millis(1));
                     return;
                 }
@@ -640,7 +697,11 @@ impl Hub {
                 Some(config) => match rustls::ServerConnection::new(Arc::clone(config)) {
                     Ok(conn) => Box::new(rustls::StreamOwned::new(conn, tcp)),
                     Err(error) => {
-                        eprintln!("TLS handshake setup failed: {error}");
+                        crate::log::write(
+                            crate::log::ERROR,
+                            &format!("TLS handshake setup failed: {error}"),
+                            &[],
+                        );
                         continue;
                     }
                 },

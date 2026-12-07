@@ -71,6 +71,7 @@ pub(super) fn write_response<S: Write + ?Sized>(
     if !typed {
         head.push_str("content-type: text/plain; charset=utf-8\r\n");
     }
+    request_id(&mut head);
     head.push_str(&format!(
         "content-length: {}\r\nconnection: {}\r\n\r\n",
         body.len(),
@@ -80,6 +81,14 @@ pub(super) fn write_response<S: Write + ?Sized>(
     response.extend_from_slice(body);
     let _ = stream.write_all(&response);
     Ok(())
+}
+
+fn request_id(head: &mut String) {
+    if let Some(id) = crate::log::current() {
+        head.push_str("x-request-id: ");
+        head.push_str(&id);
+        head.push_str("\r\n");
+    }
 }
 
 pub(super) const INTERNAL_ERROR: &str = "internal server error";
@@ -122,6 +131,7 @@ pub(super) fn marker(value: &Value, name: &str) -> Option<Value> {
 
 pub(super) fn stream_headers(stream: &mut dyn Write, keep_alive: bool) {
     let mut head = "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ntransfer-encoding: chunked\r\n".to_string();
+    request_id(&mut head);
     head.push_str(&format!(
         "connection: {}\r\n\r\n",
         if keep_alive { "keep-alive" } else { "close" }
@@ -157,7 +167,7 @@ pub(super) fn stream_response(
                 .flush();
         }
         Err(error) => {
-            eprintln!("{}", crate::task::render(&error));
+            super::server::raised(&error);
             lock(&stream).close();
         }
     }

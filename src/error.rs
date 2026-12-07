@@ -19,6 +19,14 @@ impl Error {
     }
 
     #[must_use]
+    pub fn place(&self, path: &str) -> String {
+        let path = self
+            .file
+            .as_deref()
+            .map_or_else(|| path.to_string(), display);
+        format!("{path}:{}", self.line)
+    }
+
     pub fn render(&self, path: &str, source: &str) -> String {
         let module = self
             .file

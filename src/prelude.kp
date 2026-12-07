@@ -923,6 +923,7 @@ struct Request {
     headers: record,
     body: string,
     bytes: bytes,
+    id: string?,
 
     fn json(self) -> any
         example (Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "{\"a\": 1}", bytes: bytes([]) }).json().a == 1
