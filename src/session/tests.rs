@@ -59,6 +59,12 @@ fn a_changed_character_anywhere_in_the_cookie_fails_to_open() {
         let changed = String::from_utf8(changed).unwrap();
         assert_eq!(open(&keys, &changed, NOW), None, "character {at}");
     }
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    assert_ne!(sealed.len() % 4, 0);
+    let last = sealed.as_bytes()[sealed.len() - 1];
+    let spare = ALPHABET[ALPHABET.iter().position(|c| *c == last).unwrap() ^ 1] as char;
+    let respelled = format!("{}{spare}", &sealed[..sealed.len() - 1]);
+    assert_eq!(open(&keys, &respelled, NOW), None);
     assert_eq!(open(&keys, &sealed[..sealed.len() - 1], NOW), None);
     assert_eq!(open(&keys, &format!("{sealed}A"), NOW), None);
     assert_eq!(open(&keys, "", NOW), None);
