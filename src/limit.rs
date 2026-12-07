@@ -293,6 +293,7 @@ return { allowed, tostring(tokens), wait }
     }
 
     pub const LONGEST_KEY: usize = 128;
+    pub const LONGEST_WAIT: f64 = 1e10;
 
     pub fn bounded(key: &str) -> Cow<'_, str> {
         if key.len() <= LONGEST_KEY {
@@ -378,6 +379,16 @@ return { allowed, tostring(tokens), wait }
         let key = text(&args[1], "Limit.allow")?;
         let rate = number(&args[2], "rate", 0.0, "tokens per second, more than 0")?;
         let burst = number(&args[3], "burst", 1.0, "at least 1")?;
+        if burst > LONGEST_WAIT {
+            return Err(format!(
+                "'burst' should be at most {LONGEST_WAIT}, got {burst}"
+            ));
+        }
+        if burst / rate > LONGEST_WAIT {
+            return Err(format!(
+                "'rate' should refill 'burst' within {LONGEST_WAIT} seconds, got {rate} a second for a burst of {burst}"
+            ));
+        }
         let outcome = allow(&name, &key, rate, burst);
         Ok(Value::record(vec![
             (Rc::from("allowed"), Value::Bool(outcome.allowed)),

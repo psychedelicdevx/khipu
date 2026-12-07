@@ -144,6 +144,24 @@ fn a_name_with_a_colon_is_refused_so_redis_keys_stay_unambiguous() {
 }
 
 #[test]
+fn a_rate_or_burst_too_far_out_for_whole_milliseconds_is_refused() {
+    assert!(
+        error("Limit.allow(\"x\", \"y\", 1 / Math.pow(10, 300), 5)")
+            .message
+            .contains("'rate' should refill 'burst' within 10000000000 seconds, got 0.000")
+    );
+    assert!(
+        error("Limit.allow(\"x\", \"y\", 1, 10000000001)")
+            .message
+            .contains("'burst' should be at most 10000000000, got 10000000001")
+    );
+    let out = crate::testing::string(
+        "let a = Limit.allow(\"unit_far\", \"y\", 1, 10000000000)\nlet b = Limit.allow(\"unit_far\", \"z\", 0.0000000001, 1)\nlet c = Limit.allow(\"unit_far\", \"z\", 0.0000000001, 1)\n\"${a.limit} ${b.allowed} ${c.retry_after}\"",
+    );
+    assert_eq!(out, "10000000000 true 10000000000");
+}
+
+#[test]
 fn a_rate_or_burst_that_cannot_refill_is_refused() {
     assert!(
         error("Limit.allow(\"x\", \"y\", 0, 5)")
@@ -223,6 +241,20 @@ fn a_real_redis_keeps_the_bucket_in_one_script_with_a_ttl() {
         "[1]"
     );
     redis_text(pool, &["DEL", &key]);
+    let far = format!("limit:{name}:far");
+    redis_text(pool, &["DEL", &far]);
+    let slowest = 1.0 / super::LONGEST_WAIT;
+    assert_eq!(
+        super::remote(pool, &name, "far", slowest, 1.0).unwrap(),
+        allowed(0.0)
+    );
+    assert_eq!(
+        super::remote(pool, &name, "far", slowest, 1.0).unwrap(),
+        refused(super::LONGEST_WAIT)
+    );
+    let ttl: f64 = redis_text(pool, &["PTTL", &far]).parse().unwrap();
+    assert!(ttl > 9.9e12, "{ttl}");
+    redis_text(pool, &["DEL", &far]);
     crate::db::pool::release(pool);
 }
 
