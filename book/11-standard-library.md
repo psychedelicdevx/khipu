@@ -172,7 +172,7 @@ fn handle(request: Request) -> Response {
 Http.serve(8080, handle)
 ```
 
-`request.ip` is the address of the client that opened the connection, such as `127.0.0.1` or `2001:db8::1`, without the port. Behind a reverse proxy that address is the proxy's, and the client's is in the `x-forwarded-for` header the proxy adds; since any client can send that header too, the server reads it only from proxies it is told to trust, with `Http.serve_with(port, handler, { trusted_proxies: ["127.0.0.1"] })`. A request from one of them gets, as `request.ip`, the nearest address in `x-forwarded-for` that is not a trusted proxy, read from the right, so whatever a client wrote at the left is passed over. (`ip` is typed `string?` because a `Request` the program builds itself may leave it out.)
+`request.ip` is the address of the client that opened the connection, such as `127.0.0.1` or `2001:db8::1`, without the port. Behind a reverse proxy that address is the proxy's, and the client's is in the `x-forwarded-for` header the proxy adds; since any client can send that header too, the server reads it only from proxies it is told to trust, with `Http.serve_with(port, handler, { trusted_proxies: ["127.0.0.1"] })`. A request from one of them gets, as `request.ip`, the nearest address in `x-forwarded-for` that is not a trusted proxy, read from the right, so whatever a client wrote at the left is passed over. `Http.serve_tls` takes no options, so a server that terminates TLS itself reads only the peer's address; put the proxy in front of `Http.serve_with` instead. (`ip` is typed `string?` because a `Request` the program builds itself may leave it out.)
 
 ### WebSockets
 
@@ -567,7 +567,7 @@ Http.serve(8080, Http.router([
 
 Here a client may call `/hello` twenty times at once and then ten times a second, and may try five passwords at once and then one every ten seconds; the two names are separate buckets, so using one up leaves the other. The key is `request.ip`, with an IPv6 address taken as its whole `/64`, since one machine is usually given that many; behind a proxy, `request.ip` is the client's only when the proxy is in `trusted_proxies` (see `Http` above), and otherwise every request shares the proxy's bucket.
 
-`Limit.allow(name, key, rate, burst)` is the bucket underneath, for a key that is not an address, such as a user name, so that one account cannot be guessed at from many addresses. It gives `{ allowed, remaining, retry_after, limit }`: `remaining` is the whole tokens left after this one, `retry_after` is 0 when allowed, and `limit` is `burst`. `Limit.headers(result)` turns it into the `x-ratelimit-limit` and `x-ratelimit-remaining` headers, for a response that should tell the client where it stands:
+`Limit.allow(name, key, rate, burst)` is the bucket underneath, for a key that is not an address, such as a user name, so that one account cannot be guessed at from many addresses. A key longer than 128 bytes is kept as its SHA-256, so a long key costs no more memory than a short one. The burst, and the time to refill it at the rate, may each be at most 10,000,000,000 seconds' worth, about 317 years, and anything further is an error. It gives `{ allowed, remaining, retry_after, limit }`: `remaining` is the whole tokens left after this one, `retry_after` is 0 when allowed, and `limit` is `burst`. `Limit.headers(result)` turns it into the `x-ratelimit-limit` and `x-ratelimit-remaining` headers, for a response that should tell the client where it stands:
 
 ```js
 let result = Limit.allow("reset", "ada@example.com", 0.01, 3)
@@ -590,7 +590,7 @@ if url != none {
 }
 ```
 
-From then on every bucket of the process is a Redis hash under `limit:name:key`, updated by one script that reads Redis's own clock, so the servers' clocks do not need to agree, and that expires the key once the bucket would be full again. If Redis cannot be reached, every request is refused with a 429 and `retry-after: 1` until it answers, and one `Log.error` line says so when it starts, not one per request; `Limit.shared_with(redis, { fail_open: true })` allows every request instead, for a limit that is there to save work rather than to stop password guessing. A limit's name is a word without `:`, so that a Redis key names one bucket.
+From then on every bucket of the process is a Redis hash under `limit:name:key`, updated by one script that reads Redis's own clock, so the servers' clocks do not need to agree, and that expires the key once the bucket would be full again. If Redis cannot be reached, every request is refused with a 429 and `retry-after: 1` until it answers, and one `Log.error` line says so when it starts, not one per request, with at most one such line or its `info` counterpart a second when Redis comes and goes; `Limit.shared_with(redis, { fail_open: true })` allows every request instead, for a limit that is there to save work rather than to stop password guessing. A limit's name is a word without `:`, so that a Redis key names one bucket.
 
 ## Exercises
 
