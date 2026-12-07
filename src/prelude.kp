@@ -1092,6 +1092,7 @@ struct Http {
                 }
                 let params = match_path(route.pattern, request.path)
                 if params != none {
+                    metrics_route#(route.pattern)
                     return route.handler(request, params ?? [])
                 }
             }

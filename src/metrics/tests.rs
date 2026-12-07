@@ -192,3 +192,27 @@ fn two_threads_incrementing_one_counter_lose_no_increment() {
         super::render()
     );
 }
+
+#[test]
+fn the_server_labels_by_the_route_the_router_named_and_an_unknown_method_as_other() {
+    super::started();
+    super::set_route(&[crate::value::Value::str("/metrics_test/:id")]).unwrap();
+    super::finished("GET", 200, 0.2);
+    super::started();
+    super::finished("BREW", 418, 0.002);
+    let text = super::render();
+    assert!(
+        text.contains(
+            "http_requests_total{method=\"GET\",route=\"/metrics_test/:id\",status=\"200\"} 1\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("http_requests_total{method=\"other\",route=\"other\",status=\"418\"} 1\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("http_request_duration_seconds_bucket{method=\"GET\",route=\"/metrics_test/:id\",le=\"0.25\"} 1\n"),
+        "{text}"
+    );
+}

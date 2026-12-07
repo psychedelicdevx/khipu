@@ -397,6 +397,24 @@ fn answer(
     status
 }
 
+fn scraped(conn: &Conn, keep_alive: bool) -> u16 {
+    let headers = Value::record(vec![(
+        Rc::from("content-type"),
+        Value::str("text/plain; version=0.0.4; charset=utf-8"),
+    )]);
+    let body = crate::metrics::render();
+    match write_response(
+        lock(&conn.stream).as_mut(),
+        200,
+        body.as_bytes(),
+        &headers,
+        keep_alive,
+    ) {
+        Ok(()) => 200,
+        Err(_) => 500,
+    }
+}
+
 const NEXT_REQUEST: Duration = Duration::from_millis(1);
 
 pub(super) struct Job {
@@ -440,13 +458,29 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
                 Instant::now(),
             )
         });
+        let method = incoming.text(&incoming.head.method);
+        let scrape = method == "GET"
+            && crate::metrics::exposed(
+                super::request::split_target(incoming.text(&incoming.head.target)).0,
+            );
+        let metered = (!scrape && crate::metrics::recording()).then(|| {
+            crate::metrics::started();
+            (method.to_string(), Instant::now())
+        });
         crate::log::enter(Some(Arc::clone(&id)));
-        let request = build_request(request_def, incoming, &id);
         let more = keep_alive
             && upgrade.is_none()
             && conn.served + 1 < limits.max_requests
             && !is_shutdown();
-        let status = answer(vm, handler, request, &conn, more, upgrade, hub);
+        let status = if scrape {
+            scraped(&conn, more)
+        } else {
+            let request = build_request(request_def, incoming, &id);
+            answer(vm, handler, request, &conn, more, upgrade, hub)
+        };
+        if let Some((method, started)) = metered {
+            crate::metrics::finished(&method, status, started.elapsed().as_secs_f64());
+        }
         if let Some((method, path, started)) = access {
             let ms = (started.elapsed().as_secs_f64() * 1e6).round() / 1e3;
             crate::log::write(

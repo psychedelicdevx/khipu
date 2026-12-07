@@ -37,6 +37,10 @@ pub const DEFAULT_BUCKETS: [f64; 11] = [
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
 ];
 
+const METHODS: [&str; 9] = [
+    "GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT", "TRACE",
+];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Counter,
@@ -407,6 +411,11 @@ pub fn finished(method: &str, status: u16, seconds: f64) {
     let route = match &route {
         Some(Value::Str(pattern)) => pattern.as_str(),
         _ => "other",
+    };
+    let method = if METHODS.contains(&method) {
+        method
+    } else {
+        "other"
     };
     let by_route = labels(&mut [("method", method), ("route", route)]).unwrap_or_default();
     let by_status = format!("{by_route},status=\"{status}\"");
