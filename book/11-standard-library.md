@@ -542,6 +542,56 @@ Http.serve(8080, Http.router([
 
 A `POST` of `{"user": "ada", "password": "open sesame"}` to `/login` answers `{"token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."}`, and a `GET` of `/me` with `authorization: Bearer` and that token answers `hello ada`; without it, or with a token changed anywhere or an hour old, it answers 401. A real program keeps its users' hashes in a database, not in a variable, and its secret in its configuration: a secret made by `Auth.token(32)` when the program starts, as here when `JWT_SECRET` is not set, ends every token at every restart. A token cannot be taken back before it expires, so keep its `exp` short and keep anything that must be revocable, such as a refresh token, in a database.
 
+## Rate limiting
+
+`Limit.check(request, name, rate, burst)` keeps a token bucket for each client address: the bucket holds up to `burst` tokens and fills at `rate` tokens a second, each request takes one, and a request that finds it empty is refused. It gives `none` when the request may go on, and otherwise a 429 `Response` with `retry-after` set to the whole seconds until a token is back, `x-ratelimit-limit` and `x-ratelimit-remaining`, and a short text body, so a route is one line with `??`, which runs its right side only when the left is `none`:
+
+```js
+fn hello(request: Request, params: list<list<string>>) -> Response {
+    return Limit.check(request, "api", 10, 20) ?? Response.text("hello")
+}
+
+fn login(request: Request, params: list<list<string>>) -> Response {
+    return Limit.check(request, "login", 0.1, 5) ?? Response.text("checking the password")
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "GET", pattern: "/hello", handler: hello },
+    Route { method: "POST", pattern: "/login", handler: login },
+], missing))
+```
+
+Here a client may call `/hello` twenty times at once and then ten times a second, and may try five passwords at once and then one every ten seconds; the two names are separate buckets, so using one up leaves the other. The key is `request.ip`, with an IPv6 address taken as its whole `/64`, since one machine is usually given that many; behind a proxy, `request.ip` is the client's only when the proxy is in `trusted_proxies` (see `Http` above), and otherwise every request shares the proxy's bucket.
+
+`Limit.allow(name, key, rate, burst)` is the bucket underneath, for a key that is not an address, such as a user name, so that one account cannot be guessed at from many addresses. It gives `{ allowed, remaining, retry_after, limit }`: `remaining` is the whole tokens left after this one, `retry_after` is 0 when allowed, and `limit` is `burst`. `Limit.headers(result)` turns it into the `x-ratelimit-limit` and `x-ratelimit-remaining` headers, for a response that should tell the client where it stands:
+
+```js
+let result = Limit.allow("reset", "ada@example.com", 0.01, 3)
+if result.allowed {
+    let reply = Response { status: 200, body: "sent", headers: Limit.headers(result) }
+    print(reply.headers["x-ratelimit-remaining"])
+}
+```
+
+```text
+2
+```
+
+The buckets live in the server process, shared by every worker, so the limit holds for the whole server rather than per core. A bucket that has filled up again is the same as no bucket and is forgotten, and the server keeps at most 131,072 at once: when that many clients are mid-limit, the ones nearest to full are forgotten first. Several servers behind a load balancer each keep their own buckets, so a client gets the limit once per server. To share one limit between them, keep the buckets in Redis:
+
+```js
+let url = Process.env("REDIS_URL")
+if url != none {
+    Limit.shared(Redis.connect(url ?? ""))
+}
+```
+
+From then on every bucket of the process is a Redis hash under `limit:name:key`, updated by one script that reads Redis's own clock, so the servers' clocks do not need to agree, and that expires the key once the bucket would be full again. If Redis cannot be reached, every request is refused with a 429 and `retry-after: 1` until it answers, and one `Log.error` line says so when it starts, not one per request; `Limit.shared_with(redis, { fail_open: true })` allows every request instead, for a limit that is there to save work rather than to stop password guessing. A limit's name is a word without `:`, so that a Redis key names one bucket.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.
