@@ -78,7 +78,7 @@ error: cannot read nope.txt: it does not exist
 
 ## Process and input
 
-`Process.args()` is the list of command-line arguments after the file name, `Process.env(name)` reads an environment variable (or gives `none`), and `Process.exit(code)` ends the program.
+`Process.args()` is the list of command-line arguments after the file name, `Process.env(name)` reads an environment variable (or gives `none`), `Process.now()` gives the time as whole seconds since 1970 in UTC, the Unix time a token's expiry is written in, and `Process.exit(code)` ends the program.
 
 `input(prompt)` prints the prompt and reads a line from the terminal. It gives `none` when there is no more input, for instance when the input is closed, so you handle that with `??`:
 

@@ -582,6 +582,12 @@ struct Process {
         return env#(name)
     }
 
+    fn now() -> number
+        example Process.now() > 1700000000
+    {
+        return now#()
+    }
+
     fn exit(code: number)
         example Process.exit != none
     {

@@ -5,7 +5,7 @@ use crate::value::{Native, Value, equal, expect_number as number, expect_text as
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
-pub static NATIVES: [Native; 47] = [
+pub static NATIVES: [Native; 48] = [
     native("upper#", upper),
     native("lower#", lower),
     native("trim#", trim),
@@ -51,6 +51,7 @@ pub static NATIVES: [Native; 47] = [
     native("input#", input),
     native("args#", args),
     native("env#", env),
+    native("now#", now),
     native("exit#", exit),
     native("contract#", contract),
 ];
@@ -542,6 +543,21 @@ fn args(_: &[Value]) -> Result<Value, String> {
 fn env(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[0], "Process.env")?;
     Ok(std::env::var(name.as_str()).map_or(Value::None, |value| Value::str(&value)))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn now(_: &[Value]) -> Result<Value, String> {
+    Err("Process.now is not available in the playground".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn now(_: &[Value]) -> Result<Value, String> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| Value::Number(time.as_secs() as f64))
+        .map_err(|_| {
+            "the clock reads before 1970, so Process.now has no Unix time to give".to_string()
+        })
 }
 
 #[cfg(target_arch = "wasm32")]
