@@ -950,6 +950,32 @@ struct Session {
     }
 }
 
+struct Auth {
+    fn hash(password: string) -> string
+        example Auth.hash("hunter2").starts_with("$argon2id$v=19$m=19456,t=2,p=1$")
+    {
+        return auth_hash#(password)
+    }
+
+    fn verify(password: string, hash: string) -> bool
+        example Auth.verify("hunter2", Auth.hash("hunter2")) == true
+    {
+        return auth_verify#(password, hash)
+    }
+
+    fn token(bytes: number) -> string
+        example Auth.token(32).len() == 43
+    {
+        return auth_token#(bytes)
+    }
+
+    fn equal(a: string, b: string) -> bool
+        example Auth.equal("abc", "abc") == true
+    {
+        return auth_equal#(a, b)
+    }
+}
+
 struct Response {
     status: number,
     body: any,

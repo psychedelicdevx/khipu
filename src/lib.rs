@@ -18,6 +18,7 @@
 #![allow(clippy::case_sensitive_file_extension_comparisons)] // .kp is the only extension the loader accepts.
 #![allow(clippy::must_use_candidate)] // Internal helpers are called for their effects as well as their results.
 
+pub mod auth;
 pub mod checker;
 pub mod compiler;
 pub mod cookie;

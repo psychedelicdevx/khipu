@@ -67,14 +67,14 @@ mod sealed {
         })
     }
 
-    fn url(bytes: &[u8]) -> String {
+    pub fn url(bytes: &[u8]) -> String {
         base64(bytes)
             .trim_end_matches('=')
             .replace('+', "-")
             .replace('/', "_")
     }
 
-    fn from_url(text: &str) -> Option<Vec<u8>> {
+    pub fn from_url(text: &str) -> Option<Vec<u8>> {
         if text.contains(['+', '/', '=']) {
             return None;
         }

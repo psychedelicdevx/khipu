@@ -70,6 +70,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `flate2` | gzip/deflate for HTTP compression |
 | `webpki-roots` | Trusted root certificates for the HTTP client |
 | `rusqlite` | SQLite for `Sqlite`; a file format and query engine are not something to rewrite, and this is the maintained binding. The `bundled` feature compiles SQLite's own C source into the binary, so no machine that builds khipu needs a system library and every build runs the same SQLite version; default features are off and only the statement cache and declared column types are turned on |
+| `argon2` | Argon2id for `Auth.hash`; the box asks for a memory-hard function, and `ring` has none: its PBKDF2 costs time but almost no memory, so an attacker with a GPU runs thousands of guesses side by side, where each Argon2id guess needs its own 19 MiB. It is the RustCrypto implementation, pure Rust, with the PHC string format from its `password-hash`; default features are off and only `alloc` and `password-hash` are on, which brings eleven small RustCrypto crates (`blake2`, `digest`, `base64ct`, `phc` and their helpers) and nothing that touches the network or the build |
 
 ## Code
 
@@ -103,6 +104,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/metrics.rs`, `src/metrics/` | `Metrics`: counters and histograms kept in one shard per thread and merged when rendered, gauges in one shared map, the Prometheus text format, the server's per-route request metrics and the thread-local the router names its pattern in, and their tests |
 | `src/cookie.rs`, `src/cookie/` | `Cookie`: reading the `cookie` header, writing a `set-cookie` line with its attributes and the HTTP date, refusing what RFC 6265 forbids, and their tests |
 | `src/session.rs`, `src/session/` | `Session`: the process's keys, sealing a record with AES-256-GCM into the `session` cookie and opening it under any of the keys, and their tests |
+| `src/auth.rs`, `src/auth/` | `Auth`: Argon2id password hashes in the PHC format and their check, random tokens, the constant-time comparison, and their tests |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |
 | `src/vm.rs` | Runs the bytecode: one tight loop, calls without native recursion |
