@@ -911,10 +911,10 @@ struct Cookie {
         return Response { status: response.status, body: response.body, headers: cookie_set#(response.headers, name, value, options), bytes: response.bytes }
     }
 
-    fn delete(response: Response, name: string) -> Response
-        example Cookie.delete(Response.text("hi"), "theme").headers["set-cookie"][0] == "theme=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+    fn delete(response: Response, name: string, options: record) -> Response
+        example Cookie.delete(Response.text("hi"), "theme", { path: "/app" }).headers["set-cookie"][0] == "theme=; Path=/app; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
     {
-        return Cookie.set(response, name, "", { max_age: 0 })
+        return Response { status: response.status, body: response.body, headers: cookie_delete#(response.headers, name, options), bytes: response.bytes }
     }
 }
 
@@ -943,10 +943,10 @@ struct Session {
         return Response { status: response.status, body: response.body, headers: session_seal#(response.headers, session, options), bytes: response.bytes }
     }
 
-    fn clear(response: Response) -> Response
-        example Session.clear(Response.text("hi")).headers["set-cookie"][0] == "session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+    fn clear(response: Response, options: record) -> Response
+        example Session.clear(Response.text("hi"), {}).headers["set-cookie"][0] == "session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
     {
-        return Cookie.delete(response, "session")
+        return Cookie.delete(response, "session", options)
     }
 }
 

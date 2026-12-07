@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use crate::value::{Fields, Native, Value, expect_text as text};
 
-pub static NATIVES: [Native; 2] = [
+pub static NATIVES: [Native; 3] = [
     Native {
         name: "cookie_parse#",
         function: parse_native,
@@ -10,6 +10,10 @@ pub static NATIVES: [Native; 2] = [
     Native {
         name: "cookie_set#",
         function: set_native,
+    },
+    Native {
+        name: "cookie_delete#",
+        function: delete_native,
     },
 ];
 
@@ -242,6 +246,28 @@ fn set_native(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[1], "Cookie.set")?;
     let value = text(&args[2], "Cookie.set")?;
     appended(&args[0], line(&name, &value, &args[3])?)
+}
+
+pub fn expired(options: &Value) -> Result<Value, String> {
+    let Value::Record(record) = options else {
+        return Err(format!(
+            "'options' should be a record, got {}",
+            options.type_name()
+        ));
+    };
+    let mut fields: Fields = record
+        .borrow()
+        .iter()
+        .filter(|(name, _)| !matches!(&***name, "max_age" | "expires"))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    fields.push((Rc::from("max_age"), Value::Number(0.0)));
+    Ok(Value::record(fields))
+}
+
+fn delete_native(args: &[Value]) -> Result<Value, String> {
+    let name = text(&args[1], "Cookie.delete")?;
+    appended(&args[0], line(&name, "", &expired(&args[2])?)?)
 }
 
 #[cfg(test)]

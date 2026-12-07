@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use super::{appended, http_date, line, parse};
+use super::{appended, expired, http_date, line, parse};
 use crate::value::Value;
 
 fn options(pairs: Vec<(&str, Value)>) -> Value {
@@ -166,4 +166,18 @@ fn each_cookie_set_adds_one_more_set_cookie_line() {
         panic!("not a record");
     };
     assert_eq!(first.borrow().get("set-cookie").unwrap().to_string(), "a=1");
+}
+
+#[test]
+fn a_deletion_carries_the_options_the_cookie_was_set_with() {
+    let set_with = options(vec![
+        ("path", Value::str("/app")),
+        ("secure", Value::Bool(false)),
+        ("max_age", Value::Number(3600.0)),
+        ("expires", Value::Number(784_111_777.0)),
+    ]);
+    assert_eq!(
+        line("id", "", &expired(&set_with).unwrap()).unwrap(),
+        "id=; Path=/app; Max-Age=0; HttpOnly; SameSite=Lax"
+    );
 }

@@ -12,7 +12,7 @@ const NEW: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
 const SERVER: &str = r#"Session.keys((Process.env("SESSION_KEYS") ?? "").split(","))
 fn handle(request: Request) -> Response {
     if request.path == "/logout" {
-        return Session.clear(Response.text("bye"))
+        return Session.clear(Response.text("bye"), { max_age: 3600 })
     }
     let session = Session.read(request)
     let visits = 0
