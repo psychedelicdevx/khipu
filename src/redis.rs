@@ -14,6 +14,8 @@ const LINE: u64 = 1024 * 1024;
 
 const DEPTH: usize = 32;
 
+const QUOTED: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub host: String,
@@ -121,10 +123,10 @@ pub fn read(stream: &mut impl BufRead, depth: usize) -> std::io::Result<Reply> {
     }
     let text = String::from_utf8_lossy(&line[1..line.len() - 2]).into_owned();
     let malformed = || {
-        std::io::Error::other(format!(
-            "the server sent a malformed reply '{}'",
-            text.trim()
-        ))
+        let shown = text.trim();
+        let cut: String = shown.chars().take(QUOTED).collect();
+        let more = if cut.len() < shown.len() { "..." } else { "" };
+        std::io::Error::other(format!("the server sent a malformed reply '{cut}{more}'"))
     };
     match line[0] {
         b'+' => Ok(Reply::Status(text)),

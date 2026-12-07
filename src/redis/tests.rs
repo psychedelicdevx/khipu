@@ -135,6 +135,11 @@ fn a_truncated_malformed_oversized_or_too_deep_reply_is_an_error() {
         parse(&b"*1\r\n".repeat(40)).unwrap_err().to_string(),
         "the server sent arrays nested more than 32 deep"
     );
+    let junk = [b"!".as_slice(), &[b'x'; 5000], b"\r\n"].concat();
+    assert_eq!(
+        parse(&junk).unwrap_err().to_string(),
+        format!("the server sent a malformed reply '{}...'", "x".repeat(64))
+    );
     let long = [b"+".as_slice(), &[b'a'; 2 * 1024 * 1024]].concat();
     assert_eq!(
         parse(&long).unwrap_err().to_string(),
