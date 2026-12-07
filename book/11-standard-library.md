@@ -499,6 +499,47 @@ set-cookie: session=9ZR9h9tc9sYsrj5xcZKz1tfvwjRWqxulg-cZkkM29S3vwMDWlGorZso4tTuS
 
 and a `GET` of `/me` that sends them back answers `hello ada, in dark`. A key made by `Session.key()` when the program starts, as here when `SESSION_KEY` is not set, logs everyone out at every restart, so a real program keeps its key in its configuration. To change the key, put the new one first and keep the old one second, `Session.keys([new, old])`: sessions are written with the new key from then on and those written with the old one still read, and once they have all been written again or expired, at most `max_age` later, the old key can go. A session sealed with a key that is no longer given reads as `{}`, the same as no session. The record is written as JSON, so a function or a channel in it stops the program with an error naming the field, and a browser keeps no cookie over 4 KB, so a session that would be bigger is an error saying how big; a session holds an id and a few small fields, and anything larger belongs in a database under that id.
 
+## Auth and JWT
+
+`Auth.hash(password)` turns a password into a string to store, and `Auth.verify(password, hash)` says whether a password is the one it was made from. The hash is Argon2id, which needs 19 MiB of memory and two passes for every guess, so a stolen table of hashes cannot be tried on a graphics card thousands of guesses at a time; each hash takes about 10 milliseconds and has its own random salt, so the same password hashes differently every time. The string is in the PHC format, `$argon2id$v=19$m=19456,t=2,p=1$` followed by the salt and the hash, and `Auth.verify` reads the cost from it, so hashes made with a higher cost later still verify beside the old ones. A wrong password gives `false`; a string that is not such a hash stops the program with an error saying what one looks like, and so does one asking for more than 256 MiB, 16 passes or 8 lanes, since checking it would hold up the server. `Auth.token(bytes)` gives that many random bytes, from 16 to 64, as base64url without padding, the form for a session id, a password reset link or a secret, and `Auth.equal(a, b)` compares two strings in time that does not depend on where they differ, for comparing a secret a client sent with the program's own; strings of different lengths are simply not equal.
+
+A JSON Web Token is a record of claims signed so that whoever holds the key can check that the program issued it and nobody changed it. `Jwt.sign(claims, key)` gives the token and `Jwt.verify(token, key)` gives the claims back, or stops the program with an error saying what failed: the signature, the expiry, the shape of the token. The key is a record that names one algorithm: `{ hs256: secret }` signs and verifies with HMAC-SHA256 and a secret of at least 32 bytes, which `Auth.token(32)` makes, and `{ es256: key }` with ECDSA on P-256, where one service signs with the private key and others verify with the public one. `Jwt.keypair()` makes a pair, `{ private, public }`, both in base64 to keep in configuration; a PEM private key in PKCS#8 and a PEM public key from `openssl` are taken as well. A token whose header names another algorithm than the key is refused, so a token with `alg` `none`, or one signed with HMAC using the public key as the secret, never verifies. Every token needs an expiry: `claims.exp` is a Unix time in seconds, as `Process.now()` gives it, and `Jwt.sign` stops the program without one. `Jwt.verify` refuses a token whose `exp` has passed or whose `nbf` has not yet come, allowing 60 seconds either way for clocks that disagree. A `kid` in the key is written into the token's header and, when verifying, must match.
+
+`Auth.bearer(request, key)` reads the request's `authorization: Bearer <token>` header, verifies the token and gives its claims, or `{}` when the header is missing, is not a bearer token, or the token does not verify, the same way `Session.read` gives `{}` when there is no session. Since a failure is the client's and not the program's, it does not stop the program, which would answer 500; `Response.unauthorized()` answers 401 with `www-authenticate: Bearer`, which tells a client it needs a token. The reason a token was refused is written as a `debug` line by `Log`, so `Log.level("debug")` shows it. A login that checks a hashed password and hands out a token, and a page that needs it:
+
+```js
+let key = { hs256: Process.env("JWT_SECRET") ?? Auth.token(32) }
+let stored = Auth.hash("open sesame")
+
+fn login(request: Request, params: list<list<string>>) -> Response {
+    let form = request.json()
+    if form.user != "ada" || !Auth.verify(form.password, stored) {
+        return Response.error(401, "wrong user or password")
+    }
+    let token = Jwt.sign({ sub: form.user, exp: Process.now() + 3600 }, key)
+    return Response.from_json({ token: token })
+}
+
+fn me(request: Request, params: list<list<string>>) -> Response {
+    let user = Auth.bearer(request, key)
+    if user == {} {
+        return Response.unauthorized()
+    }
+    return Response.text("hello ${user.sub}")
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "POST", pattern: "/login", handler: login },
+    Route { method: "GET", pattern: "/me", handler: me },
+], missing))
+```
+
+A `POST` of `{"user": "ada", "password": "open sesame"}` to `/login` answers `{"token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."}`, and a `GET` of `/me` with `authorization: Bearer` and that token answers `hello ada`; without it, or with a token changed anywhere or an hour old, it answers 401. A real program keeps its users' hashes in a database, not in a variable, and its secret in its configuration: a secret made by `Auth.token(32)` when the program starts, as here when `JWT_SECRET` is not set, ends every token at every restart. A token cannot be taken back before it expires, so keep its `exp` short and keep anything that must be revocable, such as a refresh token, in a database.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.
