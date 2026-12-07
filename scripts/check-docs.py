@@ -60,6 +60,7 @@ class Checker:
     def __init__(self):
         self.failures = []
         self.checked = 0
+        self.skipped = []
         self.servers = []
         self.port = free_port()
 
@@ -127,7 +128,8 @@ class Checker:
             needed = re.findall(r'Process\.env\("(KHIPU_[A-Z_]+)"\)', source)
             missing = [name for name in needed if name not in os.environ]
             if missing:
-                print(f"  skip {path.relative_to(ROOT)}: set {' and '.join(missing)} to run it")
+                self.skipped.append(f"{path.relative_to(ROOT)} (set {' and '.join(missing)} to run it)")
+                print(f"  skip {self.skipped[-1]}")
                 continue
             with tempfile.TemporaryDirectory() as temp:
                 for sibling in path.parent.glob("*.kp"):
@@ -155,7 +157,9 @@ def main():
     checker.readme()
     checker.book()
     checker.examples()
-    print(f"\n{checker.checked} snippets and examples ran")
+    print(f"\n{checker.checked} snippets and examples ran, {len(checker.skipped)} skipped")
+    for skipped in checker.skipped:
+        print(f"  skipped {skipped}")
     if checker.failures:
         print(f"{len(checker.failures)} failed:\n", file=sys.stderr)
         for failure in checker.failures:
