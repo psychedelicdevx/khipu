@@ -89,7 +89,7 @@ fn start(port: u16, audit: &PathBuf) -> Server {
 
 #[test]
 fn the_example_backend_signs_up_signs_in_guards_its_routes_and_limits_guesses() {
-    let (Ok(_), Ok(redis)) = (
+    let (Ok(postgres), Ok(redis)) = (
         std::env::var("KHIPU_POSTGRES_URL"),
         std::env::var("KHIPU_REDIS_URL"),
     ) else {
@@ -270,4 +270,10 @@ fn the_example_backend_signs_up_signs_in_guards_its_routes_and_limits_guesses() 
 
     drop(server);
     let _ = std::fs::remove_file(&audit);
+    run(
+        &format!(
+            "let db = Postgres.connect(\"{postgres}\")\ndb.execute(\"delete from notes where user_id in (select id from users where name = $1)\", [\"{name}\"])\ndb.execute(\"delete from users where name = $1\", [\"{name}\"])\nRedis.connect(\"{redis}\").del(\"signins:{name}\")\n"
+        ),
+        "cleanup",
+    );
 }
