@@ -35,7 +35,7 @@ fn a_limited_route_answers_429_with_retry_after_and_allows_again_after_it() {
     std::fs::write(
         &path,
         format!(
-            "fn handle(request: Request) -> Response {{\n    return Limit.check(request, \"api\", 2, 3) ?? Response.text(\"ok\")\n}}\nHttp.serve({port}, handle)\n"
+            "fn handle(request: Request) -> Response {{\n    return Limit.check(request, \"api\", 0.5, 3) ?? Response.text(\"ok\")\n}}\nHttp.serve({port}, handle)\n"
         ),
     )
     .unwrap();
@@ -65,7 +65,7 @@ fn a_limited_route_answers_429_with_retry_after_and_allows_again_after_it() {
         assert!(response.ends_with("ok"), "{response}");
     }
     assert!(limited.starts_with("HTTP/1.1 429"), "{limited}");
-    assert_eq!(retry_after.as_deref(), Some("1"), "{limited}");
+    assert_eq!(retry_after.as_deref(), Some("2"), "{limited}");
     assert_eq!(header(&limited, "x-ratelimit-limit").as_deref(), Some("3"));
     assert_eq!(
         header(&limited, "x-ratelimit-remaining").as_deref(),
