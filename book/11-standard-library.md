@@ -444,6 +444,61 @@ orders_total{shop="north"} 1
 
 A name is letters, digits, underscores and colons, and a label name letters, digits and underscores, neither starting with a digit and a label not with two underscores; anything else stops the program with an error naming it, and so does a label value that is not a string, a counter given a negative amount, a histogram with a label called `le`, which the format uses for the bucket, one of the server's three names, though `Metrics.buckets` may set the buckets of `http_request_duration_seconds` before the first request, and a metric used as two kinds, as in `metric 'orders_total' is a counter, so it cannot be used as a gauge`. Values are numbers like any other Khipu number, and counters and histograms recorded by many workers at once lose nothing, since each worker keeps its own and `render` adds them up.
 
+## Cookies and sessions
+
+`Cookie.parse(request)` gives the request's cookies as a record of name to value, `{}` when it sent none; when a name comes twice the first wins, as browsers send the most specific cookie first, and values are given as they came, with no percent-decoding, since the cookie standard, RFC 6265, has none. `Cookie.set(response, name, value, options)` gives the response back with one more `set-cookie` header, so several calls set several cookies, and `Cookie.delete(response, name)` sets one that expires at once. The options are a record of any of `path`, `domain`, `max_age` in seconds, `expires` as a Unix time, `secure`, `http_only` and `same_site`, one of `"strict"`, `"lax"` and `"none"`, and what is left out takes the safe default: `path` `/`, `secure` and `http_only` true, `same_site` `"lax"`. A browser sends a secure cookie only over HTTPS, or to `localhost`, so a program served over plain HTTP on another host says `secure: false`. A name or value with a character the standard forbids, such as a space, a `;`, a `,` or a quote, stops the program with an error naming the cookie, since a browser would cut the value short where it is, and so does `same_site: "none"` without `secure`, which browsers reject, or an option that is not one of the seven.
+
+A session is a record kept in a cookie called `session`, encrypted and signed so that the client can neither read it nor change it. `Session.keys(keys)` gives the keys, each 32 random bytes in base64, which `Session.key()` makes; `Session.write(response, session, options)` seals the record with the first key and sets the cookie with the `Cookie` defaults and the options, and `max_age` is one day unless the options say otherwise; `Session.read(request)` gives the record back, or `{}` when there is no session, it was sealed with a key that is no longer given, it was changed, or its time is up; and `Session.clear(response)` deletes it. The time is sealed inside the cookie, so a client that keeps a cookie longer than its `max_age` gets `{}` all the same. A login, a page that needs it and a logout:
+
+```js
+Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
+
+fn login(request: Request, params: list<list<string>>) -> Response {
+    let form = request.json()
+    if form.password != "open sesame" {
+        return Response.error(401, "wrong password")
+    }
+    let welcome = Cookie.set(Response.text("welcome"), "theme", "dark", { http_only: false, max_age: 365 * 86400 })
+    return Session.write(welcome, { user: form.user }, { max_age: 7 * 86400 })
+}
+
+fn me(request: Request, params: list<list<string>>) -> Response {
+    let session = Session.read(request)
+    if !keys(session).contains("user") {
+        return Response.error(401, "log in first")
+    }
+    let cookies = Cookie.parse(request)
+    let theme = "light"
+    if keys(cookies).contains("theme") {
+        theme = cookies.theme
+    }
+    return Response.text("hello ${session.user}, in ${theme}")
+}
+
+fn logout(request: Request, params: list<list<string>>) -> Response {
+    return Session.clear(Response.text("bye"))
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "POST", pattern: "/login", handler: login },
+    Route { method: "GET", pattern: "/me", handler: me },
+    Route { method: "POST", pattern: "/logout", handler: logout },
+], missing))
+```
+
+A `POST` of `{"user": "ada", "password": "open sesame"}` to `/login` answers with two cookies:
+
+```text
+set-cookie: theme=dark; Path=/; Max-Age=31536000; Secure; SameSite=Lax
+set-cookie: session=9ZR9h9tc9sYsrj5xcZKz1tfvwjRWqxulg-cZkkM29S3vwMDWlGorZso4tTuSTl6ODQyRr2Al; Path=/; Max-Age=604800; Secure; HttpOnly; SameSite=Lax
+```
+
+and a `GET` of `/me` that sends them back answers `hello ada, in dark`. A key made by `Session.key()` when the program starts, as here when `SESSION_KEY` is not set, logs everyone out at every restart, so a real program keeps its key in its configuration. To change the key, put the new one first and keep the old one second, `Session.keys([new, old])`: sessions are written with the new key from then on and those written with the old one still read, and once they have all been written again or expired, at most `max_age` later, the old key can go. A session sealed with a key that is no longer given reads as `{}`, the same as no session. The record is written as JSON, so a function or a channel in it stops the program with an error naming the field, and a browser keeps no cookie over 4 KB, so a session that would be bigger is an error saying how big; a session holds an id and a few small fields, and anything larger belongs in a database under that id.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.
