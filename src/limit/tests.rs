@@ -270,3 +270,13 @@ fn a_long_key_is_kept_as_its_hash() {
     );
     assert_eq!(out, "true false");
 }
+
+#[test]
+fn buckets_tied_at_the_cut_are_dropped_only_up_to_a_quarter() {
+    let registry = Registry::new(1, 8);
+    for n in 0..8 {
+        registry.take("api", &n.to_string(), 1.0, 20.0, 0.0);
+    }
+    registry.take("api", "ninth", 1.0, 20.0, 0.0);
+    assert_eq!(registry.len(), 7);
+}

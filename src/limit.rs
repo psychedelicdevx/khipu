@@ -136,10 +136,19 @@ mod native {
         buckets.retain(|_, bucket| bucket.fill(now) < 1.0);
         if buckets.len() > before - before / 4 {
             let mut fills: Vec<f64> = buckets.values().map(|bucket| bucket.fill(now)).collect();
-            let keep = fills.len() - (fills.len() / 4).max(1);
-            let (_, cut, _) = fills.select_nth_unstable_by(keep, f64::total_cmp);
+            let quarter = (fills.len() / 4).max(1);
+            let at = fills.len() - quarter;
+            let (_, cut, _) = fills.select_nth_unstable_by(at, f64::total_cmp);
             let cut = *cut;
-            buckets.retain(|_, bucket| bucket.fill(now) < cut);
+            let mut dropped = 0;
+            buckets.retain(|_, bucket| {
+                let fill = bucket.fill(now);
+                let keep = fill < cut || (fill == cut && dropped >= quarter);
+                if !keep {
+                    dropped += 1;
+                }
+                keep
+            });
         }
     }
 
