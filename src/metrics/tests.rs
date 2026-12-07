@@ -216,3 +216,17 @@ fn the_server_labels_by_the_route_the_router_named_and_an_unknown_method_as_othe
         "{text}"
     );
 }
+
+#[test]
+fn the_metrics_path_is_one_path_given_once() {
+    assert_eq!(
+        error("Metrics.expose(\"metrics\")").message,
+        "Metrics.expose needs a path starting with '/' and without a query, got 'metrics'"
+    );
+    run("Metrics.expose(\"/metrics_test\")\nMetrics.expose(\"/metrics_test\")").unwrap();
+    assert!(super::exposed("/metrics_test") && !super::exposed("/metrics"));
+    assert_eq!(
+        error("Metrics.expose(\"/other\")").message,
+        "Metrics.expose was given '/metrics_test' already, so it cannot also answer '/other'"
+    );
+}

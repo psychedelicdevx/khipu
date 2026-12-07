@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use crate::value::{Native, Value, expect_text as text};
 
@@ -88,8 +88,7 @@ static GAUGES: Mutex<Registry> = Mutex::new(Registry {
 });
 static SHARDS: Mutex<Vec<Arc<Mutex<Registry>>>> = Mutex::new(Vec::new());
 static RECORDING: AtomicBool = AtomicBool::new(true);
-static EXPOSED: AtomicBool = AtomicBool::new(false);
-static EXPOSED_PATH: Mutex<String> = Mutex::new(String::new());
+static EXPOSED: OnceLock<String> = OnceLock::new();
 
 thread_local! {
     static ROUTE: RefCell<Option<Value>> = const { RefCell::new(None) };
@@ -398,7 +397,7 @@ pub fn recording() -> bool {
 }
 
 pub fn exposed(path: &str) -> bool {
-    EXPOSED.load(Ordering::Relaxed) && *lock(&EXPOSED_PATH) == path
+    EXPOSED.get().is_some_and(|exposed| exposed == path)
 }
 
 pub fn started() {
@@ -525,10 +524,12 @@ fn expose(args: &[Value]) -> Result<Value, String> {
             "Metrics.expose needs a path starting with '/' and without a query, got '{path}'"
         ));
     }
-    *EXPOSED_PATH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = path;
-    EXPOSED.store(true, Ordering::Relaxed);
+    let exposed = EXPOSED.get_or_init(|| path.clone());
+    if *exposed != path {
+        return Err(format!(
+            "Metrics.expose was given '{exposed}' already, so it cannot also answer '{path}'"
+        ));
+    }
     Ok(Value::None)
 }
 
