@@ -402,3 +402,79 @@ fn the_module_names_bad_arguments_and_handles_of_the_wrong_kind() {
         "this handle was made by Redis.connect, and Redis does not run SQL"
     );
 }
+
+const EVERY_METHOD: &str = r#"
+r.del("khipu:s")
+r.set("khipu:s", "héllo")
+assert_eq(r.get("khipu:s"), "héllo")
+assert_eq(r.exists("khipu:s"), true)
+assert_eq(r.get("khipu:missing"), none)
+r.set("khipu:n", 41)
+assert_eq(r.incr("khipu:n"), 42)
+assert_eq(r.ttl("khipu:n"), -1)
+assert_eq(r.expire("khipu:n", 100), true)
+assert_eq(r.ttl("khipu:n") > 98, true)
+assert_eq(r.expire("khipu:missing", 100), false)
+assert_eq(r.ttl("khipu:missing"), -2)
+r.set_for("khipu:short", "soon gone", 1)
+assert_eq(r.get("khipu:short"), "soon gone")
+r.del("khipu:h")
+assert_eq(r.hset("khipu:h", "name", "Ada"), 1)
+assert_eq(r.hset("khipu:h", "born", 1815), 1)
+assert_eq(r.hget("khipu:h", "born"), "1815")
+assert_eq(r.hgetall("khipu:h"), { name: "Ada", born: "1815" })
+assert_eq(r.hdel("khipu:h", "born"), 1)
+assert_eq(r.hgetall("khipu:h"), { name: "Ada" })
+assert_eq(r.hgetall("khipu:missing"), {})
+r.del("khipu:l")
+assert_eq(r.rpush("khipu:l", "b"), 1)
+assert_eq(r.rpush("khipu:l", 3), 2)
+assert_eq(r.lpush("khipu:l", "a"), 3)
+assert_eq(r.lrange("khipu:l", 0, -1), ["a", "b", "3"])
+assert_eq(r.llen("khipu:l"), 3)
+assert_eq(r.lpop("khipu:l"), "a")
+assert_eq(r.rpop("khipu:l"), "3")
+assert_eq(r.lpop("khipu:missing"), none)
+assert_eq(r.command("PING", []), "PONG")
+assert_eq(r.command("MSET", ["khipu:a", 1, "khipu:b", 2.5]), "OK")
+assert_eq(r.command("MGET", ["khipu:a", "khipu:b", "khipu:missing"]), ["1", "2.5", none])
+assert_eq(r.command("CONFIG GET", ["maxmemory"]).len(), 2)
+assert_eq(r.del("khipu:s"), 1)
+assert_eq(r.exists("khipu:s"), false)
+"#;
+
+#[test]
+fn a_real_server_runs_every_method_expires_keys_and_delivers_messages() {
+    let Ok(url) = std::env::var("KHIPU_REDIS_URL") else {
+        println!("skipped: set KHIPU_REDIS_URL to run against a real Redis");
+        return;
+    };
+    let mut interpreter = crate::interpreter::Interpreter::new();
+    let mut run = |source: &str| crate::testing::run_in(&mut interpreter, source);
+    run(&format!("let r = Redis.connect(\"{url}\")")).unwrap();
+    run(EVERY_METHOD).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    run("assert_eq(r.get(\"khipu:short\"), none)").unwrap();
+    let error = run("r.set(\"khipu:s\", \"x\")\nr.lpush(\"khipu:s\", \"y\")").unwrap_err();
+    assert_eq!(
+        error.message,
+        "redis error WRONGTYPE: Operation against a key holding the wrong kind of value"
+    );
+    assert_eq!(error.line, 2);
+
+    let id = db::pool::connect("redis", &url).unwrap().0;
+    let (open, idle) = db::pool::counts(id);
+    assert_eq!(open, idle, "every connection went back to the pool");
+    run(&format!(
+        "let other = Redis.connect(\"{url}\")\nlet news = r.subscribe([\"khipu:news\", \"khipu:sport\"])\nassert_eq(other.publish(\"khipu:news\", \"hello\"), 1)\nassert_eq(receive(news), {{ channel: \"khipu:news\", message: \"hello\" }})\nlet idle = channel()\nlet got = none\nother.publish(\"khipu:sport\", 3)\nselect {{\n    item = receive(idle) => got = item\n    message = receive(news) => got = message\n}}\nassert_eq(got, {{ channel: \"khipu:sport\", message: \"3\" }})\nclose(news)\nassert_eq(receive(news), none)"
+    ))
+    .unwrap();
+    assert_eq!(db::pool::counts(id), (open, idle));
+    run("for i in range(200) {\n    r.set(\"khipu:i\", i)\n    assert_eq(r.get(\"khipu:i\"), i.to_string())\n}\nr.command(\"DEL\", [\"khipu:i\", \"khipu:n\", \"khipu:h\", \"khipu:l\", \"khipu:a\", \"khipu:b\", \"khipu:s\"])")
+        .unwrap();
+    let (open, idle) = db::pool::counts(id);
+    assert_eq!(open, idle);
+    assert!(open <= 2, "{open} connections for one caller");
+    run("r.close()").unwrap();
+    assert_eq!(db::pool::counts(id), (0, 0));
+}
