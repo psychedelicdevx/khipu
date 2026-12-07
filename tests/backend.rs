@@ -67,18 +67,23 @@ fn run(source: &str, name: &str) {
 
 fn start(port: u16, audit: &PathBuf) -> Server {
     let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/backend/main.kp");
-    let child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
         .arg(example)
         .env("PORT", port.to_string())
         .env("AUDIT_DB", audit)
         .env("JWT_SECRET", "a secret of thirty-two bytes or more")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "the example never listened");
+        if child.try_wait().unwrap().is_some() || Instant::now() >= deadline {
+            let _ = child.kill();
+            let mut said = String::new();
+            let _ = child.stderr.take().unwrap().read_to_string(&mut said);
+            panic!("the example never listened; it said:\n{said}");
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     Server { child, port }
