@@ -16,7 +16,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `██░░░░░░░░` 1 / 5 |
-| 12. Batteries for a backend | `████████░░` 7 / 9 |
+| 12. Batteries for a backend | `█████████░` 8 / 9 |
 
 **Next up:** Competitive with Node on the benchmark suite (as of 2026-11-28: faster on 14 of 18, 3.6–5× slower on matrix, strings, closures and parallel; see docs/audit.md and experiments/2-typed-aot.md)
 
@@ -217,7 +217,7 @@ Khipu has no package ecosystem and will not have one for years, so a backend can
 - [x] `Metrics`: counters, gauges and histograms that are safe across workers, request count, latency and in-flight per route recorded by the server on its own, and a `/metrics` endpoint in the Prometheus text format from one call
 - [x] Cookies and sessions: parse and set cookies with every attribute, and sessions in a signed and encrypted cookie with key rotation, built on the HMAC and AEAD already in the tree
 - [x] Auth primitives: password hashing with a memory-hard function and a constant-time check, random tokens, JSON Web Tokens signed and verified with HMAC and ECDSA, and a bearer-token check a route can ask for in one line
-- [ ] Rate limiting: a token bucket per key shared across the workers answering 429 with `Retry-After`, and the same bucket kept in Redis so several machines share one limit
+- [x] Rate limiting: a token bucket per key shared across the workers answering 429 with `Retry-After`, and the same bucket kept in Redis so several machines share one limit
 - [ ] An example backend under `examples/` that uses every module above, runs in CI against the services, is soaked like the HTTP server was, and gets a chapter in the book
 
 ---
