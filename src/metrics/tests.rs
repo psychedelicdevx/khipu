@@ -140,11 +140,23 @@ fn a_counter_only_goes_up_and_buckets_are_set_before_the_first_observation() {
         buckets("g", vec![2.0, 1.0]).unwrap_err(),
         "buckets of 'g' should be finite numbers in increasing order, at least one"
     );
-    let le = labels(&mut [("le", "1")]).unwrap();
+}
+
+#[test]
+fn a_histogram_refuses_a_label_called_le_but_not_a_value_that_reads_like_one() {
     assert_eq!(
-        registry.record(Kind::Histogram, "h", &le, 1.0).unwrap_err(),
-        "label 'le' is the bucket of histogram 'h', so give it another name"
+        error("Metrics.observe(\"metrics_test_le\", { le: \"1\" }, 1)").message,
+        "label 'le' is the bucket of histogram 'metrics_test_le', so give it another name"
     );
+    let text = run("Metrics.observe(\"metrics_test_le\", { a: \"x,le=1\" }, 1)\nMetrics.render()")
+        .unwrap()
+        .unwrap()
+        .to_string();
+    assert!(
+        text.contains("metrics_test_le_count{a=\"x,le=1\"} 1\n"),
+        "{text}"
+    );
+    run("Metrics.counter(\"metrics_test_le_counter\", { le: \"1\" })").unwrap();
 }
 
 #[test]

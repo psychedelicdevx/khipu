@@ -251,11 +251,6 @@ impl Registry {
                 number(value)
             ));
         }
-        if kind == Kind::Histogram && labels.split(',').any(|pair| pair.starts_with("le=")) {
-            return Err(format!(
-                "label 'le' is the bucket of histogram '{name}', so give it another name"
-            ));
-        }
         let family = self.family(name, kind)?;
         let buckets = family.buckets.len();
         if !family.series.contains_key(labels) {
@@ -466,6 +461,13 @@ fn record_native(args: &[Value]) -> Result<Value, String> {
         _ => Kind::Histogram,
     };
     let name = text(&args[1], "Metrics")?;
+    if kind == Kind::Histogram
+        && matches!(&args[2], Value::Record(record) if record.borrow().get("le").is_some())
+    {
+        return Err(format!(
+            "label 'le' is the bucket of histogram '{name}', so give it another name"
+        ));
+    }
     let labels = label_text(&args[2])?;
     let Value::Number(value) = args[3] else {
         return Err(format!(
