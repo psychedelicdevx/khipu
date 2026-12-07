@@ -72,10 +72,12 @@ pub(super) fn client(peer: IpAddr, headers: &[(&str, &str)], trusted: &[IpAddr])
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("x-forwarded-for"))
         .flat_map(|(_, value)| value.split(','))
+        .map(str::trim)
+        .filter(|hop| !hop.is_empty())
         .collect();
     let mut nearest = peer;
     for hop in hops.iter().rev() {
-        match hop.trim().parse::<IpAddr>() {
+        match hop.parse::<IpAddr>() {
             Ok(address) if trusted.contains(&address) => nearest = address,
             Ok(address) => return address,
             Err(_) => return nearest,

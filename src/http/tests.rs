@@ -1487,6 +1487,14 @@ fn the_client_address_walks_forwarded_for_from_the_right_past_trusted_proxies() 
     );
     assert_eq!(client(local, &header("10.0.0.2"), &trusted), proxy);
     assert_eq!(client(local, &header("junk, 10.0.0.2"), &trusted), proxy);
+    assert_eq!(
+        client(local, &header("203.0.113.7,"), &trusted).to_string(),
+        "203.0.113.7"
+    );
+    assert_eq!(
+        client(local, &header("203.0.113.7, , 10.0.0.2,  "), &trusted).to_string(),
+        "203.0.113.7"
+    );
     assert_eq!(client(local, &[], &trusted), local);
     assert_eq!(
         client(local, &header(" 2001:db8::1 "), &trusted).to_string(),
