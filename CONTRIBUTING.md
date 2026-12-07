@@ -95,9 +95,10 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
 | `src/http.rs`, `src/http/` | HTTP native functions and JSON in the parent, request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
-| `src/db.rs`, `src/db/` | The database natives behind `Database` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
+| `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
 | `src/postgres.rs`, `src/postgres/` | Protocol messages (`messages.rs`), the URL, TLS, SCRAM sign-in and queries (`connection.rs`), the type mapping (`types.rs`), and their tests |
 | `src/sqlite.rs`, `src/sqlite/` | Opening a file or memory database, `$1` parameters bound by number, the type mapping and transactions for `Sqlite`, and their tests |
+| `src/redis.rs`, `src/redis/` | The URL, RESP encoding and decoding, signing in and choosing a database, the reply mapping and the subscriber thread for `Redis`, and their tests |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |
 | `src/vm.rs` | Runs the bytecode: one tight loop, calls without native recursion |

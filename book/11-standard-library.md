@@ -319,6 +319,41 @@ Columns arrive as Khipu values: integers and reals both as numbers, so an intege
 
 A file database has a pool of connections like a Postgres URL, up to 20 per path, shared by every worker of `Http.serve`. Only one connection writes to a file at a time; another that wants to write waits up to five seconds for it and then stops with `sqlite error: database is locked`. A memory database has a single connection, because a second one would be a second, empty database, so a query on `db` from inside one of its own transactions stops with an error saying the connection is in use; use the `Database` the transaction hands to `body`. `close()` closes the idle connections, which for a memory database ends it: a later call starts on an empty one.
 
+## Redis
+
+`Redis.connect(url)` gives a client for a URL like `redis://:password@host:6379/0`, or `rediss://` for TLS. When the URL has a password the client signs in with `AUTH`, as `user:password@` for a Redis 6 user, and when it ends in a database number it picks that database with `SELECT`. Each command is a method named after the Redis one: `get`, `set`, `del`, `incr`, `expire`, `ttl` and `exists` for strings; `hget`, `hset`, `hgetall` and `hdel` for hashes; `lpush`, `rpush`, `lpop`, `rpop`, `lrange` and `llen` for lists; and `publish` and `subscribe` for messages:
+
+```js
+let url = Process.env("REDIS_URL")
+if url != none {
+    let cache = Redis.connect(url ?? "")
+    cache.set_for("greeting", "hello", 60)
+    print(cache.get("greeting"), cache.ttl("greeting"))
+    print(cache.incr("visits"))
+
+    cache.hset("user:1", "name", "Ada")
+    cache.hset("user:1", "born", 1815)
+    let user = cache.hgetall("user:1")
+    print(user.name, user.born)
+
+    cache.rpush("jobs", "resize")
+    cache.rpush("jobs", "upload")
+    print(cache.lrange("jobs", 0, -1), cache.lpop("jobs"))
+
+    let news = cache.subscribe(["news"])
+    cache.publish("news", "the cache is up")
+    let message = receive(news)
+    print(message.channel, message.message)
+    close(news)
+}
+```
+
+Values go in as strings or numbers, and bytes as they are; a list, a record or anything else stops the program with an error naming the argument, since Redis stores only strings. Replies come back the way Redis sends them: a string as a string, or as bytes when it is not valid UTF-8; a count as a number; a missing key as `none`; and several replies as a list. So `get` on a number that was `set` gives back its text, `"1815"`, and `hgetall` gives a record whose values are strings. `set` keeps a key until it is deleted, `set_for(key, value, seconds)` keeps it that many seconds, and `expire` sets the time on a key that exists, giving `false` when it does not. `ttl` gives the seconds left, `-1` for a key that never expires and `-2` for one that is not there. `command(name, args)` runs anything else, such as `cache.command("MGET", ["a", "b"])` or `cache.command("CLIENT ID", [])`, and gives back the reply mapped the same way. When Redis answers with an error, the program stops with it, as `redis error WRONGTYPE: Operation against a key holding the wrong kind of value`.
+
+`subscribe(channels)` gives a channel that receives one record per message, with the Redis `channel` it came on and the `message`. It works with `receive` and `select` like a WebSocket, so a task can wait on messages and its own channels at once. A subscribed connection can run nothing else, so it is a connection of its own, outside the pool's 20; `close(news)` hangs it up, after which `receive` gives `none`.
+
+Connections come from a pool, one per URL, the same pool `Database` uses: up to 20, shared by every worker, a call that would need a 21st an error rather than a wait, and a connection that loses the server closed rather than given back. `close()` closes the idle ones.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.
