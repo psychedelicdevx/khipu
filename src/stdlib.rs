@@ -358,16 +358,21 @@ thread_local! {
     });
 }
 
-fn random(_: &[Value]) -> Result<Value, String> {
-    let next = SEED.with(|seed| {
+pub(crate) fn random_bits() -> u64 {
+    SEED.with(|seed| {
         let mut x = seed.get();
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
         seed.set(x);
         x
-    });
-    Ok(Value::Number((next >> 11) as f64 / (1u64 << 53) as f64))
+    })
+}
+
+fn random(_: &[Value]) -> Result<Value, String> {
+    Ok(Value::Number(
+        (random_bits() >> 11) as f64 / (1u64 << 53) as f64,
+    ))
 }
 
 fn numbers(value: &Value, what: &str) -> Result<Vec<f64>, String> {

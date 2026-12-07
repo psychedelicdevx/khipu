@@ -810,6 +810,44 @@ struct Redis {
     }
 }
 
+struct Log {
+    fn debug(message: string, fields: record)
+        example Log.debug("not written below info", {}) == none
+    {
+        log#("debug", message, fields)
+    }
+
+    fn info(message: string, fields: record)
+        example Log.info != none
+    {
+        log#("info", message, fields)
+    }
+
+    fn warn(message: string, fields: record)
+        example Log.warn != none
+    {
+        log#("warn", message, fields)
+    }
+
+    fn error(message: string, fields: record)
+        example Log.error != none
+    {
+        log#("error", message, fields)
+    }
+
+    fn level(name: string)
+        example Log.level("info") == none
+    {
+        log_level#(name)
+    }
+
+    fn requests(on: bool)
+        example Log.requests(false) == none
+    {
+        log_requests#(on)
+    }
+}
+
 struct Response {
     status: number,
     body: any,

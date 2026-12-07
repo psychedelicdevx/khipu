@@ -32,6 +32,7 @@ pub mod interpreter;
 pub mod jit;
 pub mod kernel;
 pub mod lexer;
+pub mod log;
 pub mod lsp;
 pub mod native;
 pub mod package;

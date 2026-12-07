@@ -1,0 +1,122 @@
+use serde_json::Value as Json;
+
+use super::{DEBUG, ERROR, INFO, WARN, enabled, field, fields, line, request_id, stamp};
+use crate::testing::error;
+use crate::value::Value;
+
+fn record(pairs: Vec<(&str, Value)>) -> Value {
+    Value::record(
+        pairs
+            .into_iter()
+            .map(|(name, value)| (std::rc::Rc::from(name), value))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_time_is_rfc_3339_in_utc_with_milliseconds() {
+    assert_eq!(stamp(0), "1970-01-01T00:00:00.000Z");
+    assert_eq!(stamp(951_782_400_123), "2000-02-29T00:00:00.123Z");
+    assert_eq!(stamp(1_796_635_845_007), "2026-12-07T09:30:45.007Z");
+    assert_eq!(stamp(4_102_444_799_999), "2099-12-31T23:59:59.999Z");
+}
+
+#[test]
+fn a_line_is_one_json_object_with_the_fields_after_the_four_of_its_own() {
+    let written = line(
+        "2026-12-07T09:30:45.007Z",
+        WARN,
+        "slow \"query\"\n",
+        Some("abc-1"),
+        &[field("ms", 12.5), field("table", "users")],
+    );
+    assert_eq!(
+        written,
+        "{\"time\":\"2026-12-07T09:30:45.007Z\",\"level\":\"warn\",\"message\":\"slow \\\"query\\\"\\n\",\"request\":\"abc-1\",\"ms\":12.5,\"table\":\"users\"}\n"
+    );
+    let parsed: Json = serde_json::from_str(&written).unwrap();
+    assert_eq!(parsed["message"], "slow \"query\"\n");
+    let outside = line("t", ERROR, "m", None, &[]);
+    assert_eq!(
+        outside,
+        "{\"time\":\"t\",\"level\":\"error\",\"message\":\"m\"}\n"
+    );
+}
+
+#[test]
+fn field_values_are_written_as_json_writes_them() {
+    let written = fields(&record(vec![
+        ("n", Value::Number(3.0)),
+        ("ok", Value::Bool(true)),
+        ("nothing", Value::None),
+        ("list", Value::list(vec![Value::str("a")])),
+        ("inner", record(vec![("x", Value::Number(1.5))])),
+    ]))
+    .unwrap();
+    let text = line("t", INFO, "m", None, &written);
+    assert!(
+        text.ends_with(
+            ",\"n\":3,\"ok\":true,\"nothing\":null,\"list\":[\"a\"],\"inner\":{\"x\":1.5}}\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_field_named_like_one_of_the_four_is_an_error_naming_it() {
+    for name in ["time", "level", "message", "request"] {
+        assert_eq!(
+            fields(&record(vec![(name, Value::Number(1.0))])).unwrap_err(),
+            format!("field '{name}' is one Log writes itself, so give it another name")
+        );
+    }
+    assert_eq!(
+        fields(&Value::Number(1.0)).unwrap_err(),
+        "'fields' should be a record, got number"
+    );
+}
+
+#[test]
+fn a_function_or_channel_in_a_field_is_an_error_naming_the_field() {
+    let program = "Log.info(\"x\", { ok: 1, handler: fn() {} })";
+    assert_eq!(
+        error(program).message,
+        "field 'handler' cannot be logged: a function cannot be written as JSON"
+    );
+    assert_eq!(
+        error("Log.warn(\"x\", { queue: channel() })").message,
+        "field 'queue' cannot be logged: a channel cannot be written as JSON"
+    );
+}
+
+#[test]
+fn the_level_names_are_checked() {
+    assert_eq!(
+        error("Log.level(\"verbose\")").message,
+        "Log.level needs debug, info, warn or error, got 'verbose'"
+    );
+}
+
+#[test]
+fn lines_below_the_level_are_not_written() {
+    assert!(!enabled(DEBUG));
+    assert!(enabled(INFO) && enabled(WARN) && enabled(ERROR));
+    super::LOWEST.store(ERROR, std::sync::atomic::Ordering::Relaxed);
+    let (info, error) = (enabled(INFO), enabled(ERROR));
+    super::LOWEST.store(INFO, std::sync::atomic::Ordering::Relaxed);
+    assert!(!info && error);
+}
+
+#[test]
+fn a_request_id_is_the_one_offered_when_well_formed_or_sixteen_hex_digits() {
+    assert_eq!(&*request_id(Some("abc-123-XYZ")), "abc-123-XYZ");
+    let longest = "a".repeat(64);
+    assert_eq!(&*request_id(Some(&longest)), longest);
+    for refused in [None, Some(""), Some("has space"), Some("a_b"), Some("é")] {
+        let minted = request_id(refused);
+        assert_eq!(minted.len(), 16, "{refused:?}");
+        assert!(minted.bytes().all(|b| b.is_ascii_hexdigit()), "{minted}");
+    }
+    assert_eq!(request_id(Some(&"a".repeat(65))).len(), 16);
+    assert_ne!(request_id(None), request_id(None));
+}
