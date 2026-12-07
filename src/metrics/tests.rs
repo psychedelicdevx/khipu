@@ -242,3 +242,45 @@ fn the_metrics_path_is_one_path_given_once() {
         "Metrics.expose was given '/metrics_test' already, so it cannot also answer '/other'"
     );
 }
+
+#[test]
+fn the_servers_own_metrics_are_refused_from_a_program_but_its_buckets_may_be_set() {
+    for (call, name) in [
+        (
+            "Metrics.gauge(\"http_requests_in_flight\", {}, 7)",
+            "http_requests_in_flight",
+        ),
+        (
+            "Metrics.counter(\"http_requests_in_flight\", {})",
+            "http_requests_in_flight",
+        ),
+        (
+            "Metrics.counter(\"http_requests_total\", {})",
+            "http_requests_total",
+        ),
+        (
+            "Metrics.observe(\"http_request_duration_seconds\", {}, 1)",
+            "http_request_duration_seconds",
+        ),
+        (
+            "Metrics.buckets(\"http_requests_total\", [1])",
+            "http_requests_total",
+        ),
+    ] {
+        assert_eq!(
+            error(call).message,
+            format!("metric '{name}' is one the server records itself, so give it another name")
+        );
+    }
+    run("Metrics.buckets(\"http_request_duration_seconds\", [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10])").unwrap();
+}
+
+#[test]
+fn an_error_in_the_servers_own_recording_is_reported_once() {
+    super::reported(Ok(()));
+    assert!(!super::FAILED.load(std::sync::atomic::Ordering::Relaxed));
+    super::reported(Err(
+        "metric 'x' is a counter, so it cannot be used as a gauge".to_string(),
+    ));
+    assert!(super::FAILED.load(std::sync::atomic::Ordering::Relaxed));
+}

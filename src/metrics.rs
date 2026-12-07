@@ -37,6 +37,10 @@ pub const DEFAULT_BUCKETS: [f64; 11] = [
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
 ];
 
+const TOTAL: &str = "http_requests_total";
+const DURATION: &str = "http_request_duration_seconds";
+const IN_FLIGHT: &str = "http_requests_in_flight";
+
 const METHODS: [&str; 9] = [
     "GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT", "TRACE",
 ];
@@ -87,6 +91,7 @@ static GAUGES: Mutex<Registry> = Mutex::new(Registry {
     families: BTreeMap::new(),
 });
 static SHARDS: Mutex<Vec<Arc<Mutex<Registry>>>> = Mutex::new(Vec::new());
+static FAILED: AtomicBool = AtomicBool::new(false);
 static RECORDING: AtomicBool = AtomicBool::new(true);
 static EXPOSED: OnceLock<String> = OnceLock::new();
 
@@ -280,15 +285,16 @@ impl Registry {
         Ok(())
     }
 
-    fn adjust(&mut self, name: &str, by: f64) {
-        if let Ok(family) = self.family(name, Kind::Gauge)
-            && let Series::Number(n) = family
-                .series
-                .entry(String::new())
-                .or_insert(Series::Number(0.0))
+    fn adjust(&mut self, name: &str, by: f64) -> Result<(), String> {
+        if let Series::Number(n) = self
+            .family(name, Kind::Gauge)?
+            .series
+            .entry(String::new())
+            .or_insert(Series::Number(0.0))
         {
             *n += by;
         }
+        Ok(())
     }
 
     fn merge(&mut self, other: &Registry) {
@@ -395,9 +401,21 @@ pub fn exposed(path: &str) -> bool {
     EXPOSED.get().is_some_and(|exposed| exposed == path)
 }
 
+fn reported(result: Result<(), String>) {
+    if let Err(message) = result
+        && !FAILED.swap(true, Ordering::Relaxed)
+    {
+        crate::log::write(
+            crate::log::ERROR,
+            &format!("the server's metrics stopped: {message}"),
+            &[],
+        );
+    }
+}
+
 pub fn started() {
     ROUTE.with(|route| route.borrow_mut().take());
-    SHARD.with(|shard| lock(shard).adjust("http_requests_in_flight", 1.0));
+    reported(SHARD.with(|shard| lock(shard).adjust(IN_FLIGHT, 1.0)));
 }
 
 pub fn finished(method: &str, status: u16, seconds: f64) {
@@ -413,17 +431,12 @@ pub fn finished(method: &str, status: u16, seconds: f64) {
     };
     let by_route = labels(&mut [("method", method), ("route", route)]).unwrap_or_default();
     let by_status = format!("{by_route},status=\"{status}\"");
-    SHARD.with(|shard| {
+    reported(SHARD.with(|shard| {
         let mut shard = lock(shard);
-        shard.adjust("http_requests_in_flight", -1.0);
-        let _ = shard.record(Kind::Counter, "http_requests_total", &by_status, 1.0);
-        let _ = shard.record(
-            Kind::Histogram,
-            "http_request_duration_seconds",
-            &by_route,
-            seconds,
-        );
-    });
+        shard.adjust(IN_FLIGHT, -1.0)?;
+        shard.record(Kind::Counter, TOTAL, &by_status, 1.0)?;
+        shard.record(Kind::Histogram, DURATION, &by_route, seconds)
+    }));
 }
 
 fn label_text(value: &Value) -> Result<String, String> {
@@ -461,6 +474,11 @@ fn record_native(args: &[Value]) -> Result<Value, String> {
         _ => Kind::Histogram,
     };
     let name = text(&args[1], "Metrics")?;
+    if [TOTAL, DURATION, IN_FLIGHT].contains(&name.as_str()) {
+        return Err(format!(
+            "metric '{name}' is one the server records itself, so give it another name"
+        ));
+    }
     if kind == Kind::Histogram
         && matches!(&args[2], Value::Record(record) if record.borrow().get("le").is_some())
     {
@@ -481,6 +499,11 @@ fn record_native(args: &[Value]) -> Result<Value, String> {
 
 fn set_buckets(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[0], "Metrics.buckets")?;
+    if [TOTAL, IN_FLIGHT].contains(&name.as_str()) {
+        return Err(format!(
+            "metric '{name}' is one the server records itself, so give it another name"
+        ));
+    }
     let Value::List(items) = &args[1] else {
         return Err(format!(
             "'bounds' should be a list, got {}",

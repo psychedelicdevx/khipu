@@ -442,7 +442,7 @@ http_requests_total{method="POST",route="/shops/:shop/checkout",status="200"} 1
 orders_total{shop="north"} 1
 ```
 
-A name is letters, digits, underscores and colons, and a label name letters, digits and underscores, neither starting with a digit and a label not with two underscores; anything else stops the program with an error naming it, and so does a label value that is not a string, a counter given a negative amount, a histogram with a label called `le`, which the format uses for the bucket, and a metric used as two kinds, as in `metric 'orders_total' is a counter, so it cannot be used as a gauge`. Values are numbers like any other Khipu number, and counters and histograms recorded by many workers at once lose nothing, since each worker keeps its own and `render` adds them up.
+A name is letters, digits, underscores and colons, and a label name letters, digits and underscores, neither starting with a digit and a label not with two underscores; anything else stops the program with an error naming it, and so does a label value that is not a string, a counter given a negative amount, a histogram with a label called `le`, which the format uses for the bucket, one of the server's three names, though `Metrics.buckets` may set the buckets of `http_request_duration_seconds` before the first request, and a metric used as two kinds, as in `metric 'orders_total' is a counter, so it cannot be used as a gauge`. Values are numbers like any other Khipu number, and counters and histograms recorded by many workers at once lose nothing, since each worker keeps its own and `render` adds them up.
 
 ## Exercises
 
