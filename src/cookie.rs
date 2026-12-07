@@ -101,7 +101,7 @@ fn shown(c: char) -> String {
     }
 }
 
-fn whole(value: &Value, what: &str) -> Result<u64, String> {
+pub fn whole(value: &Value, what: &str) -> Result<u64, String> {
     match value {
         Value::Number(n) if *n >= 0.0 && n.fract() == 0.0 && *n < 9e15 => Ok(*n as u64),
         Value::Number(n) => Err(format!(

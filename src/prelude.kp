@@ -918,6 +918,38 @@ struct Cookie {
     }
 }
 
+struct Session {
+    fn keys(keys: list<string>)
+        example Session.keys([Session.key()]) == none
+    {
+        session_keys#(keys)
+    }
+
+    fn key() -> string
+        example Session.key().len() == 44
+    {
+        return session_key#()
+    }
+
+    fn read(request: Request) -> record
+        example Session.read(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }) == {}
+    {
+        return session_open#(request.headers)
+    }
+
+    fn write(response: Response, session: record, options: record) -> Response
+        example Session.write != none
+    {
+        return Response { status: response.status, body: response.body, headers: session_seal#(response.headers, session, options), bytes: response.bytes }
+    }
+
+    fn clear(response: Response) -> Response
+        example Session.clear(Response.text("hi")).headers["set-cookie"][0] == "session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+    {
+        return Cookie.delete(response, "session")
+    }
+}
+
 struct Response {
     status: number,
     body: any,

@@ -45,6 +45,7 @@ pub mod poll;
 pub mod postgres;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redis;
+pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 pub mod stdlib;

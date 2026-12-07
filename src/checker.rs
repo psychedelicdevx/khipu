@@ -94,6 +94,7 @@ impl Checker {
             .chain(crate::log::NATIVES.iter())
             .chain(crate::metrics::NATIVES.iter())
             .chain(crate::cookie::NATIVES.iter())
+            .chain(crate::session::NATIVES.iter())
         {
             globals.insert(native.name.to_string(), Type::Any);
         }
