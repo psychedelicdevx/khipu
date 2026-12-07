@@ -27,7 +27,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --quiet --all-targets -- -D warnings
-      - name: start Postgres with TLS for the integration tests
+      - name: start Postgres and Redis with TLS for the integration tests
         if: runner.os == 'Linux'
         working-directory: ${{ runner.temp }}
         run: |
@@ -40,6 +40,10 @@ jobs:
             -c 'cp /certs/server.crt /certs/server.key /tmp/ && chown postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key'
           for attempt in $(seq 60); do docker exec postgres pg_isready -U postgres -h localhost && break; sleep 1; done
           echo "KHIPU_POSTGRES_URL=postgres://postgres:khipu@localhost:5432/postgres?sslrootcert=$PWD/certs/root.crt" >> "$GITHUB_ENV"
+          docker run -d --name redis -p 6379:6379 -v "$PWD/certs:/certs:ro" --entrypoint sh redis:7 \
+            -c 'cp /certs/server.crt /certs/server.key /certs/root.crt /tmp/ && chown redis /tmp/server.key && exec docker-entrypoint.sh redis-server --port 0 --tls-port 6379 --tls-cert-file /tmp/server.crt --tls-key-file /tmp/server.key --tls-ca-cert-file /tmp/root.crt --tls-auth-clients no --requirepass khipu'
+          for attempt in $(seq 60); do docker exec redis redis-cli --tls --cacert /tmp/root.crt -a khipu --no-auth-warning ping | grep -q PONG && break; sleep 1; done
+          echo "KHIPU_REDIS_URL=rediss://:khipu@localhost:6379/1?sslrootcert=$PWD/certs/root.crt" >> "$GITHUB_ENV"
       - run: cargo test --quiet
       - run: cargo build --quiet --release
       - uses: rustsec/audit-check@v2
