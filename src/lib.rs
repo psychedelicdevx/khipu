@@ -32,6 +32,7 @@ pub mod http;
 pub mod interpreter;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jit;
+pub mod jwt;
 pub mod kernel;
 pub mod lexer;
 pub mod log;

@@ -982,6 +982,26 @@ struct Auth {
     }
 }
 
+struct Jwt {
+    fn sign(claims: record, key: record) -> string
+        example Jwt.sign({ sub: "ada", exp: Process.now() + 60 }, { hs256: "a secret of thirty-two bytes or more" }).split(".").len() == 3
+    {
+        return jwt_sign#(claims, key)
+    }
+
+    fn verify(token: string, key: record) -> record
+        example Jwt.verify(Jwt.sign({ sub: "ada", exp: Process.now() + 60 }, { hs256: "a secret of thirty-two bytes or more" }), { hs256: "a secret of thirty-two bytes or more" }).sub == "ada"
+    {
+        return jwt_verify#(token, key)
+    }
+
+    fn keypair() -> record
+        example Jwt.keypair().public.len() == 88
+    {
+        return jwt_keypair#()
+    }
+}
+
 struct Response {
     status: number,
     body: any,
