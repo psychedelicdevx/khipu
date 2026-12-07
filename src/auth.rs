@@ -40,7 +40,7 @@ mod native {
     pub const MEMORY_KIB: u32 = 19 * 1024;
     pub const PASSES: u32 = 2;
     pub const LANES: u32 = 1;
-    const MAX_MEMORY_KIB: u32 = 256 * 1024;
+    const MAX_MEMORY_KIB: u32 = 64 * 1024;
     const MAX_PASSES: u32 = 16;
     const MAX_LANES: u32 = 8;
     const SALT_BYTES: usize = 16;

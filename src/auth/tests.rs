@@ -87,7 +87,12 @@ fn a_hash_asking_for_more_than_the_limit_is_refused_before_any_work() {
     let stored = hash("pw").unwrap();
     assert_eq!(
         verify("pw", &stored.replace("m=19456", "m=4194304")).unwrap_err(),
-        "'hash' asks for m=4194304,t=2,p=1, over the most Auth.verify will spend, m=262144,t=16,p=8"
+        "'hash' asks for m=4194304,t=2,p=1, over the most Auth.verify will spend, m=65536,t=16,p=8"
+    );
+    assert!(verify("pw", &stored.replace("m=19456", "m=65537")).is_err());
+    assert_eq!(
+        verify("pw", &stored.replace("m=19456", "m=65536")),
+        Ok(false)
     );
     assert!(verify("pw", &stored.replace("t=2", "t=4000000")).is_err());
     assert!(verify("pw", &stored.replace("p=1", "p=64")).is_err());
