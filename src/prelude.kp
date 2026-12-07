@@ -615,6 +615,14 @@ struct Json {
     }
 }
 
+struct Html {
+    fn escape(text: string) -> string
+        example Html.escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"
+    {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+    }
+}
+
 struct Database {
     pool: number,
     lease: number?,

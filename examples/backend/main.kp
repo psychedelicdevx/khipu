@@ -54,7 +54,7 @@ fn home(request: Request, params: list<list<string>>) -> Response {
     let user = current_user(request)
     let who = "nobody"
     if user != {} {
-        who = user.name
+        who = Html.escape(user.name)
     }
     return Response.html("<h1>Khipu backend</h1><p>signed in as ${who}</p><p>POST /signup, POST /signin, POST /signout, GET /me, GET and POST /api/notes, GET /api/audit, GET /health, GET /metrics</p>")
 }

@@ -252,6 +252,8 @@ echo: hello
 
 The client offers `permessage-deflate` and compresses messages of 64 bytes or more when the server accepts it, as Khipu's server does. It also watches the connection: after 30 seconds without hearing anything it sends a ping, and if 30 more pass with no answer, the socket is closed and the `receive` (or `select`) waiting on it stops the program with an error saying the server timed out, so a socket to a machine that has vanished does not wait forever. `ping_interval` and `ping_timeout` in the options change the two periods, in seconds: `Http.websocket_with(url, { ping_interval: 5, ping_timeout: 2 })`.
 
+`Html.escape(text)` turns `&`, `<`, `>`, `"` and `'` into their entities, so that a string from a client can be put into a page with `Response.html` without becoming markup; a name like `<script>` comes out as `&lt;script&gt;` and is shown, not run.
+
 ## Postgres
 
 `Postgres.connect(url)` gives a `Database` for a URL like `postgres://user:password@host:5432/name`. A `Database` has four calls: `query(sql, params)` gives a list of rows, each a record keyed by column name; `execute(sql, params)` gives the number of rows the statement touched; `one(sql, params)` gives the single row and stops the program if there are none or several; and `transaction(body)` runs a function inside a transaction. Values go in as `$1`, `$2` and so on, never spliced into the SQL text, so a name with a quote in it is only a name:

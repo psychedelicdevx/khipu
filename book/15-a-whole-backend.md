@@ -175,7 +175,7 @@ fn health(request: Request, params: list<list<string>>) -> Response {
 }
 ```
 
-A store that cannot be reached at all makes the query stop with an error, which is a 500 rather than a 503; either is unhealthy to whatever is polling. `/` is one HTML line that names the signed-in user, there so that a browser has something to look at.
+A store that cannot be reached at all makes the query stop with an error, which is a 500 rather than a 503; either is unhealthy to whatever is polling. `/` is one HTML line that names the signed-in user, there so that a browser has something to look at. The name goes through `Html.escape`, since a user may sign up as `<script>` and a name put into a page unescaped is markup; every string from a client that ends up in HTML needs it.
 
 ## The router
 
