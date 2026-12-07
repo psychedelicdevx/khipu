@@ -278,6 +278,16 @@ fn a_url_gives_host_port_credentials_database_and_tls() {
     assert_eq!(plain.place(), "::1:6379/0");
     assert_eq!(Config::parse("redis://:pw@h").unwrap().password, "pw");
     assert_eq!(Config::parse("redis://:pw@h").unwrap().user, "");
+    let at = Config::parse("rediss://:p%40w@h/0?sslrootcert=/certs/a@b.crt").unwrap();
+    assert_eq!(
+        (
+            at.host.as_str(),
+            at.password.as_str(),
+            at.database,
+            at.root.as_deref()
+        ),
+        ("h", "p@w", Some(0), Some("/certs/a@b.crt"))
+    );
 }
 
 #[test]
@@ -301,7 +311,7 @@ fn a_bad_url_is_an_error_that_does_not_show_the_password() {
             "'database' should be a whole number, got 'zero'",
         ),
         (
-            "redis://:se?cret@h?pool=4",
+            "redis://:se%3Fcret@h?pool=4",
             "the Redis URL has a parameter 'pool' that khipu does not know; it knows sslrootcert",
         ),
     ];

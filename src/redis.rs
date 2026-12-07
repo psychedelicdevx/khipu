@@ -44,8 +44,8 @@ impl Config {
                 });
             }
         };
-        let (userinfo, rest) = rest.rsplit_once('@').unwrap_or(("", rest));
         let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let (userinfo, rest) = rest.rsplit_once('@').unwrap_or(("", rest));
         let decode = |text: &str| crate::encoding::percent_decode(&text.replace('+', "%2B"));
         let (user, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
         let (address, database) = rest.split_once('/').unwrap_or((rest, ""));
