@@ -354,6 +354,37 @@ Values go in as strings or numbers, and bytes as they are; a list, a record or a
 
 Connections come from a pool, one per URL, the same pool `Database` uses: up to 20, shared by every worker, a call that would need a 21st an error rather than a wait, and a connection that loses the server closed rather than given back. `close()` closes the idle ones.
 
+## Log
+
+`Log.info(message, fields)` writes one line to stderr: a JSON object with the `time` in UTC to the millisecond, the `level`, the `message`, and every field of the record after them, written the way `Json.stringify` writes values. `Log.debug`, `Log.warn` and `Log.error` are the same at their levels, and `Log.level(name)` sets the lowest level that is written, `info` until it is changed, so `Log.debug` lines are skipped after a single check until `Log.level("debug")` turns them on. A field named `time`, `level`, `message` or `request`, the names a line writes itself, stops the program with an error naming it, and so does a function or a channel as a field value, since JSON cannot hold one.
+
+Inside a request handler every line also carries `request`, the id of that request. The server takes it from the request's `x-request-id` header when the client sent one made of letters, digits and dashes, at most 64 characters, and otherwise makes up sixteen hex digits; the handler sees it as `request.id`, the response sends it back in its own `x-request-id` header, and the lines written by functions the handler calls and by tasks it spawns carry it too, so one search finds everything a request did:
+
+```js
+fn load(user: string) -> record {
+    Log.debug("loading", { user: user })
+    return { name: user }
+}
+
+fn handle(request: Request) -> Response {
+    let user = load(request.query_params.user ?? "guest")
+    Log.info("greeted", { user: user.name, path: request.path })
+    return Response.text("hello ${user.name}")
+}
+
+Log.requests(true)
+Http.serve(8080, handle)
+```
+
+A request to `/hello?user=ada` writes:
+
+```text
+{"time":"2026-12-07T09:30:45.007Z","level":"info","message":"greeted","request":"4aa18ed66b2bc3f7","user":"ada","path":"/hello"}
+{"time":"2026-12-07T09:30:45.007Z","level":"info","message":"served a request","request":"4aa18ed66b2bc3f7","method":"GET","path":"/hello","status":200,"ms":0.21}
+```
+
+The second line is there because of `Log.requests(true)`, which adds one `info` line per request with its method, path, status and the milliseconds the handler took; it is off by default because it costs about five percent of a server's throughput. The server's own errors are lines too: a handler that stopped with an error is an `error` line whose message starts `in a request handler:` and whose `line` field says where, and the response is a 500. Lines from different workers never mix, since each is written whole.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.
