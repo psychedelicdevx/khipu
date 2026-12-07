@@ -1,6 +1,6 @@
 use crate::value::Native;
 
-pub static NATIVES: [Native; 2] = [
+pub static NATIVES: [Native; 3] = [
     Native {
         name: "limit_allow#",
         function: allow_native,
@@ -8,6 +8,10 @@ pub static NATIVES: [Native; 2] = [
     Native {
         name: "limit_shared#",
         function: shared_native,
+    },
+    Native {
+        name: "limit_address#",
+        function: address_native,
     },
 ];
 
@@ -18,6 +22,7 @@ pub use native::*;
 mod native {
     use std::collections::HashMap;
     use std::hash::{BuildHasher, RandomState};
+    use std::net::{IpAddr, Ipv6Addr};
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -74,8 +79,8 @@ mod native {
             }
         }
 
-        fn full(&self, now: f64) -> bool {
-            self.tokens + (now - self.at).max(0.0) * self.rate >= self.burst
+        fn fill(&self, now: f64) -> f64 {
+            (self.tokens + (now - self.at).max(0.0) * self.rate) / self.burst
         }
     }
 
@@ -127,14 +132,31 @@ mod native {
 
     fn make_room(buckets: &mut HashMap<String, Bucket>, now: f64) {
         let before = buckets.len();
-        buckets.retain(|_, bucket| !bucket.full(now));
+        buckets.retain(|_, bucket| bucket.fill(now) < 1.0);
         if buckets.len() > before - before / 4 {
-            let mut times: Vec<f64> = buckets.values().map(|bucket| bucket.at).collect();
-            let quarter = times.len() / 4;
-            let (_, cut, _) = times.select_nth_unstable_by(quarter, f64::total_cmp);
+            let mut fills: Vec<f64> = buckets.values().map(|bucket| bucket.fill(now)).collect();
+            let keep = fills.len() - (fills.len() / 4).max(1);
+            let (_, cut, _) = fills.select_nth_unstable_by(keep, f64::total_cmp);
             let cut = *cut;
-            buckets.retain(|_, bucket| bucket.at > cut);
+            buckets.retain(|_, bucket| bucket.fill(now) < cut);
         }
+    }
+
+    pub fn address(ip: &str) -> String {
+        match ip.parse::<IpAddr>() {
+            Ok(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+                Some(v4) => v4.to_string(),
+                None => {
+                    let [a, b, c, d, ..] = v6.segments();
+                    format!("{}/64", Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+                }
+            },
+            _ => ip.to_string(),
+        }
+    }
+
+    pub fn address_native(args: &[Value]) -> Result<Value, String> {
+        Ok(Value::str(&address(&text(&args[0], "Limit.check")?)))
     }
 
     pub fn registry() -> &'static Registry {
@@ -373,6 +395,8 @@ fn unavailable(_: &[crate::value::Value]) -> Result<crate::value::Value, String>
 use unavailable as allow_native;
 #[cfg(target_arch = "wasm32")]
 use unavailable as shared_native;
+#[cfg(target_arch = "wasm32")]
+use unavailable as address_native;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

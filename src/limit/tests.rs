@@ -215,3 +215,31 @@ fn a_real_redis_keeps_the_bucket_in_one_script_with_a_ttl() {
     redis_text(pool, &["DEL", &key]);
     crate::db::pool::release(pool);
 }
+
+#[test]
+fn an_ipv6_client_is_one_key_for_its_whole_64() {
+    use super::address;
+    assert_eq!(address("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+    assert_eq!(address("2001:db8:1:2:ffff:1:2:3"), "2001:db8:1:2::/64");
+    assert_eq!(address("::ffff:203.0.113.9"), "203.0.113.9");
+    assert_eq!(address("203.0.113.9"), "203.0.113.9");
+    assert_eq!(address(""), "");
+}
+
+#[test]
+fn making_room_drops_the_buckets_nearest_to_full_first() {
+    let registry = Registry::new(1, 8);
+    for _ in 0..50 {
+        registry.take("login", "victim", 1.0, 100.0, 0.0);
+    }
+    for n in 0..7 {
+        for _ in 0..10 {
+            registry.take("login", &n.to_string(), 1.0, 100.0, 0.5);
+        }
+    }
+    registry.take("login", "new", 1.0, 100.0, 1.0);
+    assert_eq!(
+        registry.take("login", "victim", 1.0, 100.0, 1.0),
+        allowed(50.0)
+    );
+}

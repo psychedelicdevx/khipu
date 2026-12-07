@@ -998,7 +998,7 @@ struct Limit {
     fn check(request: Request, name: string, rate: number, burst: number) -> Response?
         example Limit.check(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]), ip: "192.0.2.1" }, "example_check", 1, 1) == none
     {
-        let result = Limit.allow(name, request.ip ?? "", rate, burst)
+        let result = Limit.allow(name, limit_address#(request.ip ?? ""), rate, burst)
         if result.allowed {
             return none
         }
