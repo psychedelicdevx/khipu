@@ -198,7 +198,8 @@ fn a_real_redis_keeps_the_bucket_in_one_script_with_a_ttl() {
         println!("skipped: set KHIPU_REDIS_URL to run against a real Redis");
         return;
     };
-    let (pool, _) = crate::db::pool::connect("redis", &url).unwrap();
+    let own = if url.contains('?') { "&" } else { "?" };
+    let (pool, _) = crate::db::pool::connect("redis", &format!("{url}{own}")).unwrap();
     let name = format!("unit{}", std::process::id());
     let key = format!("limit:{name}:ada");
     redis_text(pool, &["DEL", &key]);
