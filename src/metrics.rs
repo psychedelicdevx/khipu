@@ -531,6 +531,7 @@ fn render_all(_: &[Value]) -> Result<Value, String> {
     Ok(Value::str(&render()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn set_requests(args: &[Value]) -> Result<Value, String> {
     match &args[0] {
         Value::Bool(on) => {
@@ -544,6 +545,7 @@ fn set_requests(args: &[Value]) -> Result<Value, String> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn expose(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "Metrics.expose")?;
     if !path.starts_with('/') || path.contains(['?', ' ']) {
@@ -564,6 +566,16 @@ fn set_route(args: &[Value]) -> Result<Value, String> {
     ROUTE.with(|route| *route.borrow_mut() = Some(args[0].clone()));
     Ok(Value::None)
 }
+
+#[cfg(target_arch = "wasm32")]
+fn unavailable(_: &[Value]) -> Result<Value, String> {
+    Err("the server's metrics are not available in the playground".to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+use unavailable as expose;
+#[cfg(target_arch = "wasm32")]
+use unavailable as set_requests;
 
 #[cfg(test)]
 mod tests;
