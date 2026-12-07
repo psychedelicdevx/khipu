@@ -18,7 +18,7 @@ It listens on 8080, or on `PORT`. `SESSION_KEY` and `JWT_SECRET` are read when s
 
 The program starts by refusing to run without its services, then connects to all three stores and makes its tables:
 
-```
+```excerpt examples/backend/main.kp
 let postgres_url = Process.env("KHIPU_POSTGRES_URL")
 let redis_url = Process.env("KHIPU_REDIS_URL")
 if postgres_url == none || redis_url == none {
@@ -37,7 +37,7 @@ let nobody = Auth.hash(Auth.token(16))
 
 Four lines then switch on what the server does by itself:
 
-```
+```excerpt examples/backend/main.kp
 Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
 Limit.shared(cache)
 Log.requests(true)
@@ -50,7 +50,7 @@ From here on every session cookie is sealed with that key, every rate-limit buck
 
 `record_event` writes one row to the audit table and one log line. The row keeps `request.id`, the id the server minted for this request and sent back in the `x-request-id` header, so a line in the log and a row in the audit table can be matched:
 
-```
+```excerpt examples/backend/main.kp
 fn record_event(request: Request, event: string, user: string) {
     audit.execute("insert into audit (at, request, ip, event, user) values ($1, $2, $3, $4, $5)", [Process.now(), request.id ?? "", request.ip ?? "", event, user])
     Log.info(event, { user: user })
@@ -59,7 +59,7 @@ fn record_event(request: Request, event: string, user: string) {
 
 `current_user` is how a route finds out who is asking. It tries the session cookie first and the bearer token second, and gives `{}` when neither is there, since both `Session.read` and `Auth.bearer` give `{}` rather than stopping the program when the client sent nothing usable:
 
-```
+```excerpt examples/backend/main.kp
 fn current_user(request: Request) -> record {
     let session = Session.read(request)
     if keys(session).contains("user") {
@@ -79,7 +79,7 @@ Every protected route begins the same way, `let user = current_user(request)` an
 
 The body is JSON with a `name` and a `password`. `credentials` checks what can be checked before any field is touched: that the request says `content-type: application/json`, that what `request.json()` gave is a record and not a list or a number, that both fields are there, and that both are strings; then that each has a sensible length. It gives `{}` for anything else, which the route turns into a 400 that says what it wanted. Khipu has no way to ask a value its type yet, so the shape tests go through `Json.stringify`: a record's text starts with `{` and a string's with `"`. What cannot be guarded is a body that claims to be JSON and is not: `request.json()` stops the handler with an error, and since Khipu has no way to catch one, the server answers 500 and writes an `error` line. A route that must answer 400 there needs a JSON parser that gives `none` instead, which the standard library does not have:
 
-```
+```excerpt examples/backend/main.kp
 fn sign_up(request: Request, params: list<list<string>>) -> Response {
     let form = credentials(request)
     if form == {} {
@@ -100,7 +100,7 @@ The password is stored only as `Auth.hash` gives it. The insert and the uniquene
 
 Sign-in is the one route that must be slow to guess at, so it is wrapped in a limit before anything else runs:
 
-```
+```excerpt examples/backend/main.kp
 fn sign_in(request: Request, params: list<list<string>>) -> Response {
     return Limit.check(request, "signin", 1, 5) ?? check_password(request)
 }
@@ -110,7 +110,7 @@ Each address gets five tries and one more a second; the sixth in a burst gets a 
 
 `check_password` looks the name up, verifies against the stored hash or against `nobody`, and on success counts the sign-in in Redis, signs a token and seals a session:
 
-```
+```excerpt examples/backend/main.kp
     let rows = db.query("select id, hash from users where name = $1", [form.name])
     let hash = nobody
     if !rows.is_empty() {
@@ -140,7 +140,7 @@ One response serves both kinds of client. A browser keeps the `session` cookie a
 
 These are the protected routes, and they are alike: find the user, refuse with 401 when there is none, do one thing. `/me` reads the sign-in count back from Redis; `Redis.get` gives a string or `none`, hence the two `??`:
 
-```
+```excerpt examples/backend/main.kp
 fn me(request: Request, params: list<list<string>>) -> Response {
     let user = current_user(request)
     if user == {} {
@@ -153,7 +153,7 @@ fn me(request: Request, params: list<list<string>>) -> Response {
 
 `/api/notes` lists and adds notes that belong to the user. The list is the rows as the database gives them, so a `timestamptz` arrives as text, and the insert uses `db.one` with `returning` to send the new row back without a second query:
 
-```
+```excerpt examples/backend/main.kp
     let note = db.one("insert into notes (user_id, body) values ($1, $2) returning id, body", [user.id, body])
     Metrics.counter("notes_total", {})
     return Response { status: 201, body: Json.stringify(note), headers: { "content-type": "application/json" } }
@@ -165,7 +165,7 @@ fn me(request: Request, params: list<list<string>>) -> Response {
 
 `sign_out` records who left, when it knows, and clears the cookie; the token, if the client has one, stays valid until it expires. `health` asks each store for something trivial and answers 200 when all three agree, 503 otherwise:
 
-```
+```excerpt examples/backend/main.kp
 fn health(request: Request, params: list<list<string>>) -> Response {
     let postgres = db.one("select 1 as one", []).one == 1
     let redis = cache.command("PING", []) == "PONG"
@@ -185,7 +185,7 @@ A store that cannot be reached at all makes the query stop with an error, which 
 
 The routes are a list, and the server is one line:
 
-```
+```excerpt examples/backend/main.kp
 let routes = [
     Route { method: "GET", pattern: "/", handler: home },
     Route { method: "POST", pattern: "/signup", handler: sign_up },

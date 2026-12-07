@@ -32,6 +32,15 @@ def snippets(path=README):
     return found
 
 
+def excerpts(path):
+    text = path.read_text()
+    found = []
+    for match in re.finditer(r"^```excerpt ([^\n]+)\n(.*?)^```", text, flags=re.M | re.S):
+        line = text[: match.start()].count("\n") + 2
+        found.append((line, match.group(2), match.group(1)))
+    return found
+
+
 def run(args, cwd, stdin_text="", timeout=TIMEOUT):
     return subprocess.run(
         [str(KHIPU), *args],
@@ -113,6 +122,12 @@ class Checker:
                         (project / name).write_text(body)
                     self.program(f"{path.relative_to(ROOT)} snippet at line {line}", body, project)
                 self.stop_servers()
+                for line, body, source in excerpts(path):
+                    what = f"{path.relative_to(ROOT)} excerpt of {source} at line {line}"
+                    if body in (ROOT / source).read_text():
+                        self.ok(what)
+                    else:
+                        self.fail(what, "the excerpt is not in the file as written")
 
     def readme(self):
         self.docs([README, *sorted(ROOT.glob("docs/*.md"))])
