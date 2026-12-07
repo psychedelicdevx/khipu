@@ -25,7 +25,7 @@ mod native {
     use std::hash::{BuildHasher, RandomState};
     use std::net::{IpAddr, Ipv6Addr};
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::time::Instant;
 
@@ -181,7 +181,34 @@ mod native {
 
     static SHARED: AtomicUsize = AtomicUsize::new(0);
     static FAIL_OPEN: AtomicBool = AtomicBool::new(false);
-    static DOWN: AtomicBool = AtomicBool::new(false);
+    static OUTAGES: Outages = Outages::new();
+
+    #[derive(Default)]
+    pub struct Outages {
+        reported_down: AtomicBool,
+        last_second: AtomicU64,
+    }
+
+    impl Outages {
+        pub const fn new() -> Outages {
+            Outages {
+                reported_down: AtomicBool::new(false),
+                last_second: AtomicU64::new(0),
+            }
+        }
+
+        pub fn report(&self, down: bool, now: f64) -> bool {
+            let second = now as u64 + 1;
+            let last = self.last_second.load(Ordering::Relaxed);
+            self.reported_down.load(Ordering::Relaxed) != down
+                && second > last
+                && self
+                    .last_second
+                    .compare_exchange(last, second, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+                && self.reported_down.swap(down, Ordering::Relaxed) != down
+        }
+    }
     static LOADED: AtomicBool = AtomicBool::new(false);
 
     pub const SCRIPT: &str = r"local time = redis.call('TIME')
@@ -332,13 +359,13 @@ return { allowed, tostring(tokens), wait }
     ) -> Outcome {
         match remote(pool, name, key, rate, burst) {
             Ok(outcome) => {
-                if DOWN.swap(false, Ordering::Relaxed) {
+                if OUTAGES.report(false, now()) {
                     crate::log::write(crate::log::INFO, "rate limits reach Redis again", &[]);
                 }
                 outcome
             }
             Err(reason) => {
-                if !DOWN.swap(true, Ordering::Relaxed) {
+                if OUTAGES.report(true, now()) {
                     crate::log::write(
                         crate::log::ERROR,
                         if fail_open {

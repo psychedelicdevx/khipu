@@ -312,3 +312,23 @@ fn buckets_tied_at_the_cut_are_dropped_only_up_to_a_quarter() {
     registry.take("api", "ninth", 1.0, 20.0, 0.0);
     assert_eq!(registry.len(), 7);
 }
+
+#[test]
+fn a_flapping_redis_is_reported_at_most_once_a_second_and_its_last_state_is_never_lost() {
+    let outages = super::Outages::new();
+    assert!(!outages.report(false, 0.0));
+    assert!(outages.report(true, 0.1));
+    assert!(!outages.report(true, 0.2));
+    assert!(!outages.report(false, 0.3));
+    assert!(!outages.report(true, 0.4));
+    assert!(!outages.report(false, 0.9));
+    assert!(outages.report(false, 1.0));
+    assert!(!outages.report(true, 1.5));
+    assert!(!outages.report(true, 1.9));
+    assert!(outages.report(true, 2.0));
+    assert!(!outages.report(true, 30.0));
+    let lines = (0..10_000)
+        .filter(|n| outages.report(n % 2 == 0, 40.0 + f64::from(*n) * 0.0001))
+        .count();
+    assert_eq!(lines, 1);
+}
