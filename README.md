@@ -102,7 +102,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `██░░░░░░░░` 1 / 5 |
-| 12. Batteries for a backend | `████░░░░░░` 4 / 9 |
+| 12. Batteries for a backend | `██████░░░░` 5 / 9 |
 
 **Next up:** Competitive with Node on the benchmark suite (as of 2026-11-28: faster on 14 of 18, 3.6–5× slower on matrix, strings, closures and parallel; see docs/audit.md and experiments/2-typed-aot.md)
 

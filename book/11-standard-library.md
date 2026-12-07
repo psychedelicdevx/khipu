@@ -385,6 +385,65 @@ A request to `/hello?user=ada` writes:
 
 The second line is there because of `Log.requests(true)`, which adds one `info` line per request with its method, path, status and the milliseconds the handler took; it is off by default because it costs about five percent of a server's throughput. A streamed response whose producer stopped with an error is logged with status 500, though the client had already been sent the 200 and a body cut short, and a WebSocket upgrade is logged with status 101 when the handshake is done, so its `ms` is the handshake and not the life of the socket. The server's own errors are lines too: a handler that stopped with an error is an `error` line whose message starts `in a request handler:` and whose `line` field says where, and the response is a 500. Lines from different workers never mix, since each is written whole.
 
+## Metrics
+
+`Metrics.counter(name, labels)` adds one to a counter, `Metrics.add(name, labels, amount)` adds more than one, `Metrics.gauge(name, labels, value)` sets a gauge to a value, and `Metrics.observe(name, labels, value)` records a value in a histogram. The labels are a record of strings, `{}` for none, and each different set of them is a series of its own, so a label should take a few values, such as a shop or a status, and never one per user or per request. A histogram counts each value in the first bucket it fits under, with Prometheus's buckets for seconds, 0.005 to 10, unless `Metrics.buckets(name, bounds)` gave others before its first value. `Metrics.render()` gives everything in the Prometheus text format, and `Metrics.expose(path)` makes the running server answer a `GET` of that path with it, before the handler runs, so the program needs no route for it; it is called once, with one path.
+
+The server records three metrics of its own for every request: `http_requests_total`, counted by `method`, `route` and `status`; `http_request_duration_seconds`, a histogram of the handler's time by `method` and `route`; and `http_requests_in_flight`, the requests being handled now. The `route` is the pattern of the `Http.router` route that matched, such as `/shops/:shop/checkout`, never the path itself, so `/shops/north/checkout` and `/shops/south/checkout` are one series; a request no route matched, or one served by a handler that is not a router, is `other`, and so is a method other than the nine HTTP defines. `Metrics.requests(false)` turns the server's own recording off; it is on by default, since it costs about one percent of a server's throughput:
+
+```js
+fn checkout(request: Request, params: list<list<string>>) -> Response {
+    Metrics.counter("orders_total", { shop: params[0][1] })
+    Metrics.observe("basket_items", {}, 3)
+    return Response.text("thanks")
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Metrics.buckets("basket_items", [1, 5, 10])
+Metrics.expose("/metrics")
+Http.serve(8080, Http.router([
+    Route { method: "POST", pattern: "/shops/:shop/checkout", handler: checkout },
+], missing))
+```
+
+After one `POST` to `/shops/north/checkout`, a `GET` of `/metrics` answers with `text/plain; version=0.0.4`:
+
+```text
+# TYPE basket_items histogram
+basket_items_bucket{le="1"} 0
+basket_items_bucket{le="5"} 1
+basket_items_bucket{le="10"} 1
+basket_items_bucket{le="+Inf"} 1
+basket_items_sum 3
+basket_items_count 1
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="0.005"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="0.01"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="0.025"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="0.05"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="0.1"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="0.25"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="0.5"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="1"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="2.5"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="5"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="10"} 1
+http_request_duration_seconds_bucket{method="POST",route="/shops/:shop/checkout",le="+Inf"} 1
+http_request_duration_seconds_sum{method="POST",route="/shops/:shop/checkout"} 0.000193792
+http_request_duration_seconds_count{method="POST",route="/shops/:shop/checkout"} 1
+# TYPE http_requests_in_flight gauge
+http_requests_in_flight 0
+# TYPE http_requests_total counter
+http_requests_total{method="POST",route="/shops/:shop/checkout",status="200"} 1
+# TYPE orders_total counter
+orders_total{shop="north"} 1
+```
+
+A name is letters, digits, underscores and colons, and a label name letters, digits and underscores, neither starting with a digit and a label not with two underscores; anything else stops the program with an error naming it, and so does a label value that is not a string, a counter given a negative amount, a histogram with a label called `le`, which the format uses for the bucket, and a metric used as two kinds, as in `metric 'orders_total' is a counter, so it cannot be used as a gauge`. Values are numbers like any other Khipu number, and counters and histograms recorded by many workers at once lose nothing, since each worker keeps its own and `render` adds them up.
+
 ## Exercises
 
 1. Print a random whole number from 1 to 100.
