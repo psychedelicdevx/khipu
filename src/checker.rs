@@ -92,6 +92,7 @@ impl Checker {
             .chain(crate::http::NATIVES.iter())
             .chain(crate::db::NATIVES.iter())
             .chain(crate::log::NATIVES.iter())
+            .chain(crate::metrics::NATIVES.iter())
         {
             globals.insert(native.name.to_string(), Type::Any);
         }

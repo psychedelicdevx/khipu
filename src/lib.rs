@@ -34,6 +34,7 @@ pub mod kernel;
 pub mod lexer;
 pub mod log;
 pub mod lsp;
+pub mod metrics;
 pub mod native;
 pub mod package;
 pub mod parser;

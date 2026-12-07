@@ -848,6 +848,56 @@ struct Log {
     }
 }
 
+struct Metrics {
+    fn counter(name: string, labels: record)
+        example Metrics.counter("example_jobs_total", { queue: "mail" }) == none
+    {
+        metrics#("counter", name, labels, 1)
+    }
+
+    fn add(name: string, labels: record, amount: number)
+        example Metrics.add("example_bytes_total", {}, 512) == none
+    {
+        metrics#("counter", name, labels, amount)
+    }
+
+    fn gauge(name: string, labels: record, value: number)
+        example Metrics.gauge("example_queue_depth", {}, 3) == none
+    {
+        metrics#("gauge", name, labels, value)
+    }
+
+    fn observe(name: string, labels: record, value: number)
+        example Metrics.observe("example_wait_seconds", {}, 0.2) == none
+    {
+        metrics#("histogram", name, labels, value)
+    }
+
+    fn buckets(name: string, bounds: list<number>)
+        example Metrics.buckets("example_size_bytes", [100, 1000, 10000]) == none
+    {
+        metrics_buckets#(name, bounds)
+    }
+
+    fn render() -> string
+        example Metrics.render != none
+    {
+        return metrics_render#()
+    }
+
+    fn requests(on: bool)
+        example Metrics.requests(true) == none
+    {
+        metrics_requests#(on)
+    }
+
+    fn expose(path: string)
+        example Metrics.expose != none
+    {
+        metrics_expose#(path)
+    }
+}
+
 struct Response {
     status: number,
     body: any,

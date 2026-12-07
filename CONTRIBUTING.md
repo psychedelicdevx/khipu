@@ -100,6 +100,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/sqlite.rs`, `src/sqlite/` | Opening a file or memory database, `$1` parameters bound by number, the type mapping and transactions for `Sqlite`, and their tests |
 | `src/redis.rs`, `src/redis/` | The URL, RESP encoding and decoding, signing in and choosing a database, the reply mapping and the subscriber thread for `Redis`, and their tests |
 | `src/log.rs`, `src/log/` | `Log`: one JSON object per line on stderr, the levels, the request id the server mints or takes from `x-request-id` and the thread-local that carries it into handlers and their tasks, and their tests |
+| `src/metrics.rs`, `src/metrics/` | `Metrics`: counters and histograms kept in one shard per thread and merged when rendered, gauges in one shared map, the Prometheus text format, the server's per-route request metrics and the thread-local the router names its pattern in, and their tests |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |
 | `src/vm.rs` | Runs the bytecode: one tight loop, calls without native recursion |
