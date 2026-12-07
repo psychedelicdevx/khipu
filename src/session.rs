@@ -126,10 +126,16 @@ mod sealed {
         (now < expires).then(|| json.to_vec())
     }
 
-    fn now() -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |time| time.as_secs())
+    pub fn seconds(at: std::time::SystemTime) -> Result<u64, String> {
+        at.duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_secs())
+            .map_err(|_| {
+                "the clock reads before 1970, so a session's expiry cannot be checked".to_string()
+            })
+    }
+
+    fn now() -> Result<u64, String> {
+        seconds(std::time::SystemTime::now())
     }
 
     fn missing() -> String {
@@ -236,7 +242,7 @@ mod sealed {
     pub fn seal_native(args: &[Value]) -> Result<Value, String> {
         let keys = KEYS.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         let key = keys.first().ok_or_else(missing)?;
-        let line = written(&args[1], &args[2], key, now())?;
+        let line = written(&args[1], &args[2], key, now()?)?;
         drop(keys);
         crate::cookie::appended(&args[0], line)
     }
@@ -260,7 +266,7 @@ mod sealed {
 
     pub fn open_native(args: &[Value]) -> Result<Value, String> {
         let keys = KEYS.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-        read(&keys, &args[0], now())
+        read(&keys, &args[0], now()?)
     }
 }
 

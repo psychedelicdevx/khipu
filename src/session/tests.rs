@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use super::{Key, MAX_COOKIE, json, key, open, read, seal, written};
+use super::{Key, MAX_COOKIE, json, key, open, read, seal, seconds, written};
 use crate::encoding::base64;
 use crate::testing::error;
 use crate::value::Value;
@@ -230,4 +230,17 @@ fn a_cookie_sealed_under_the_same_key_for_another_purpose_does_not_open() {
         .replace('+', "-")
         .replace('/', "_");
     assert_eq!(open(&[one], &text, NOW), None);
+}
+
+#[test]
+fn a_clock_before_1970_is_an_error_rather_than_a_time_every_cookie_is_valid_at() {
+    let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
+    assert_eq!(
+        seconds(before).unwrap_err(),
+        "the clock reads before 1970, so a session's expiry cannot be checked"
+    );
+    assert_eq!(
+        seconds(std::time::UNIX_EPOCH + std::time::Duration::from_secs(NOW)),
+        Ok(NOW)
+    );
 }
