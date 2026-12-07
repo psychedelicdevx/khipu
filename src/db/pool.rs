@@ -120,6 +120,10 @@ pub fn give(id: usize, connection: Connection) {
     }
 }
 
+pub fn forget(id: usize) {
+    with(|pools| shrink(pools, id));
+}
+
 fn shrink(pools: &mut Pools, id: usize) {
     if let Some(pool) = pools.pools.get_mut(&id) {
         pool.open -= 1;

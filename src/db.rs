@@ -1,6 +1,6 @@
 use crate::value::{Native, Value};
 
-pub static NATIVES: [Native; 6] = [
+pub static NATIVES: [Native; 7] = [
     Native {
         name: "db_connect#",
         function: connect,
@@ -25,6 +25,10 @@ pub static NATIVES: [Native; 6] = [
         name: "redis_run#",
         function: redis_run,
     },
+    Native {
+        name: "redis_subscribe#",
+        function: redis_subscribe,
+    },
 ];
 
 #[cfg(target_arch = "wasm32")]
@@ -44,6 +48,8 @@ use unavailable as begin;
 use unavailable as commit;
 #[cfg(target_arch = "wasm32")]
 use unavailable as redis_run;
+#[cfg(target_arch = "wasm32")]
+use unavailable as redis_subscribe;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{postgres, redis, sqlite};
@@ -310,6 +316,25 @@ pub(crate) fn redis_run(args: &[Value]) -> Result<Value, String> {
     match &args[3] {
         Value::Str(mode) if mode.as_str() == "record" => redis::record(reply?),
         _ => redis::value(reply?),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn redis_subscribe(args: &[Value]) -> Result<Value, String> {
+    let id = pool_id(&args[0])?;
+    let command = redis::arguments("SUBSCRIBE", &args[1], "channels")?;
+    if command.len() < 2 {
+        return Err("'channels' should name at least one channel, got an empty list".to_string());
+    }
+    match pool::take(id)? {
+        Connection::Redis(connection) => {
+            pool::forget(id);
+            redis::subscribe(connection, &command).map(Value::Channel)
+        }
+        other => {
+            pool::give(id, other);
+            Err(NOT_REDIS.to_string())
+        }
     }
 }
 

@@ -791,6 +791,12 @@ struct Redis {
         return redis_run#(self.pool, "PUBLISH", { channel: channel, message: message }, "value")
     }
 
+    fn subscribe(self, channels: list<string>) -> channel
+        example fn(r: Redis) -> channel { return r.subscribe(["news"]) } != none
+    {
+        return redis_subscribe#(self.pool, channels)
+    }
+
     fn command(self, name: string, args: list) -> any
         example fn(r: Redis) -> any { return r.command("PING", []) } != none
     {

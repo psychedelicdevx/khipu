@@ -35,7 +35,7 @@ fn scripted(url: &str, replies: &[u8]) -> (Result<Connection, String>, Arc<Mutex
         output: output.clone(),
     };
     let config = Config::parse(url).unwrap();
-    (Connection::over(Box::new(script), &config), output)
+    (Connection::over(Box::new(script), None, &config), output)
 }
 
 fn words(args: &[&str]) -> Vec<Vec<u8>> {
@@ -334,6 +334,25 @@ fn a_connection_that_loses_the_server_is_closed_and_the_pool_opens_another() {
 }
 
 #[test]
+fn a_subscription_is_a_channel_of_records_outside_the_pool() {
+    static SCRIPT: &[&[u8]] = &[
+        b"*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n*3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n",
+    ];
+    let (port, heard) = serve(SCRIPT);
+    let url = format!("redis://127.0.0.1:{port}");
+    let id = db::pool::connect("redis", &url).unwrap().0;
+    let source = format!(
+        "let r = Redis.connect(\"{url}\")\nlet news = r.subscribe([\"news\"])\nlet idle = channel()\nlet got = \"\"\nselect {{\n    item = receive(idle) => got = \"idle\"\n    message = receive(news) => got = message.channel + \" \" + message.message\n}}\nclose(news)\nassert_eq(receive(news), none)\ngot"
+    );
+    assert_eq!(crate::testing::string(&source), "news hello");
+    assert_eq!(db::pool::counts(id), (0, 0));
+    assert_eq!(
+        heard.recv().unwrap(),
+        encode(&words(&["SUBSCRIBE", "news"]))
+    );
+}
+
+#[test]
 fn the_module_names_bad_arguments_and_handles_of_the_wrong_kind() {
     assert_eq!(
         crate::testing::error("let x = 1\nRedis.connect(\"http://:secret@h\")").message,
@@ -355,6 +374,10 @@ fn the_module_names_bad_arguments_and_handles_of_the_wrong_kind() {
     assert_eq!(
         crate::testing::error("Redis { pool: 999999999 }.command(\" \", [])").message,
         "'name' should be a Redis command, got ''"
+    );
+    assert_eq!(
+        crate::testing::error("Redis { pool: 999999999 }.subscribe([])").message,
+        "'channels' should name at least one channel, got an empty list"
     );
     assert_eq!(
         crate::testing::error("Redis { pool: 999999999 }.get(\"k\")").message,

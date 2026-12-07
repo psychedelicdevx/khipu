@@ -1,7 +1,11 @@
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpStream};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use crate::postgres::connection::{Duplex, dial, host_port, port_or, secure};
+use crate::task::{Channel, Endpoint, Slot};
 use crate::value::{Fields, Value};
 
 pub const MAX: usize = 512 * 1024 * 1024;
@@ -181,6 +185,7 @@ pub fn failed(text: &str) -> String {
 
 pub struct Connection {
     stream: BufReader<Box<dyn Duplex>>,
+    socket: Option<TcpStream>,
     pub broken: bool,
 }
 
@@ -190,6 +195,7 @@ impl Connection {
         let tcp = dial(&config.host, config.port, |error| {
             format!("cannot reach Redis at {place}: {error}")
         })?;
+        let socket = tcp.try_clone().ok();
         let stream: Box<dyn Duplex> = if config.tls {
             Box::new(secure(tcp, &config.host, config.root.clone(), |error| {
                 format!("cannot start TLS with Redis at {place}: {error}")
@@ -197,12 +203,17 @@ impl Connection {
         } else {
             Box::new(tcp)
         };
-        Connection::over(stream, config)
+        Connection::over(stream, socket, config)
     }
 
-    pub fn over(stream: Box<dyn Duplex>, config: &Config) -> Result<Connection, String> {
+    pub fn over(
+        stream: Box<dyn Duplex>,
+        socket: Option<TcpStream>,
+        config: &Config,
+    ) -> Result<Connection, String> {
         let mut connection = Connection {
             stream: BufReader::new(stream),
+            socket,
             broken: false,
         };
         if !config.password.is_empty() {
@@ -330,6 +341,104 @@ pub fn record(reply: Reply) -> Result<Value, String> {
         })
         .collect();
     Ok(Value::record(fields))
+}
+
+pub fn subscribe(mut connection: Connection, command: &[Vec<u8>]) -> Result<Arc<Channel>, String> {
+    connection.send(command)?;
+    for _ in 1..command.len() {
+        match connection.receive()? {
+            Reply::Error(text) => return Err(failed(&text)),
+            Reply::Array(Some(items)) if matches!(items.first(), Some(Reply::Bulk(Some(kind))) if kind == b"subscribe") =>
+                {}
+            _ => return Err("the server did not confirm the subscription".to_string()),
+        }
+    }
+    let closed = Arc::new(AtomicBool::new(false));
+    let socket = connection.socket.take();
+    let mut listener = Weak::new();
+    let channel = crate::task::endpoint(|channel| {
+        listener = channel;
+        Arc::new(Subscription {
+            socket,
+            closed: Arc::clone(&closed),
+        })
+    });
+    std::thread::Builder::new()
+        .name("khipu-redis".to_string())
+        .spawn(move || listen(connection, &listener, &closed))
+        .map_err(|error| format!("cannot start the Redis subscriber: {error}"))?;
+    Ok(channel)
+}
+
+fn slot(bytes: Vec<u8>) -> Slot {
+    match String::from_utf8(bytes) {
+        Ok(text) => Slot::Str(text),
+        Err(error) => Slot::Bytes(error.into_bytes()),
+    }
+}
+
+fn listen(mut connection: Connection, channel: &Weak<Channel>, closed: &AtomicBool) {
+    loop {
+        let reply = connection.receive();
+        let Some(channel) = channel.upgrade() else {
+            return;
+        };
+        match reply {
+            Ok(Reply::Array(Some(items))) => {
+                let mut items = items.into_iter();
+                if let (
+                    Some(Reply::Bulk(Some(kind))),
+                    Some(Reply::Bulk(Some(name))),
+                    Some(Reply::Bulk(Some(message))),
+                ) = (items.next(), items.next(), items.next())
+                    && kind == b"message"
+                {
+                    crate::task::deliver_record(
+                        &channel,
+                        vec![
+                            ("channel".to_string(), slot(name)),
+                            ("message".to_string(), slot(message)),
+                        ],
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(_) if closed.load(Ordering::SeqCst) => return crate::task::seal(&channel),
+            Err(error) => return crate::task::fail(&channel, error),
+        }
+    }
+}
+
+pub struct Subscription {
+    socket: Option<TcpStream>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Subscription {
+    fn hang_up(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Some(socket) = &self.socket {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+impl Endpoint for Subscription {
+    fn send(&self, _: &Value) -> Result<(), String> {
+        Err("a subscription cannot be sent values; publish on the Redis client".to_string())
+    }
+    fn close(&self, _: u16, _: &str) {
+        self.hang_up();
+    }
+    fn protocol(&self) -> Option<String> {
+        None
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.hang_up();
+    }
 }
 
 #[cfg(test)]

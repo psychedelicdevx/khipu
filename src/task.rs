@@ -51,6 +51,16 @@ pub fn deliver(channel: &Channel, message: Slot) {
     );
 }
 
+pub fn deliver_record(channel: &Channel, fields: Vec<(String, Slot)>) {
+    let _ = push(
+        channel,
+        Graph {
+            nodes: vec![Node::Record(fields)],
+            roots: vec![Slot::Node(0)],
+        },
+    );
+}
+
 pub fn pending(channel: &Channel) -> usize {
     lock(&channel.state).queue.len()
 }
