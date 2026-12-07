@@ -288,36 +288,38 @@ pub(super) struct Socket {
 impl Socket {
     pub(super) fn write(&self, opcode: u8, payload: &[u8], patient: bool) -> std::io::Result<()> {
         let frame = frame_bytes(opcode, payload, self.client.then(random::<4>));
+        let wait = if patient { self.timeout } else { BUSY };
         let sent = if patient {
             let _turn = lock(&self.writing);
-            send_all(&self.stream, &frame, self.timeout)
+            send_all(&self.stream, &frame, wait)
         } else {
             match self.writing.try_lock() {
-                Ok(_turn) => send_all(&self.stream, &frame, BUSY),
+                Ok(_turn) => send_all(&self.stream, &frame, wait),
                 Err(_) => Err(std::io::ErrorKind::WouldBlock.into()),
             }
         };
-        self.hang_up();
+        self.hang_up(wait);
         sent
     }
 
     pub(super) fn shut(&self, farewell: Option<&[u8]>, patient: bool) {
+        let wait = if patient { self.timeout } else { BUSY };
         {
             let mut last = lock(&self.farewell);
             if !self.closed.swap(true, Ordering::SeqCst) {
                 let frame = farewell.map_or_else(Vec::new, |payload| {
                     frame_bytes(0x8, payload, self.client.then(random::<4>))
                 });
-                *last = Some((frame, if patient { self.timeout } else { BUSY }));
+                *last = Some((frame, wait));
             }
         }
-        self.hang_up();
+        self.hang_up(wait);
         if let Some(channel) = self.channel.upgrade() {
             crate::task::seal(&channel);
         }
     }
 
-    fn hang_up(&self) {
+    fn hang_up(&self, wait: Duration) {
         std::sync::atomic::fence(Ordering::SeqCst);
         if !self.closed.load(Ordering::SeqCst) {
             return;
@@ -327,8 +329,8 @@ impl Socket {
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        if let Some((frame, wait)) = lock(&self.farewell).take() {
-            let _ = send_all(&self.stream, &frame, wait);
+        if let Some((frame, stored)) = lock(&self.farewell).take() {
+            let _ = send_all(&self.stream, &frame, wait.min(stored));
             lock(&self.stream).close();
         }
     }
@@ -1041,6 +1043,52 @@ mod tests {
         let mut rest = Vec::new();
         client.read_to_end(&mut rest).unwrap();
         assert!(rest.is_empty());
+    }
+
+    struct Stuck(TcpStream);
+
+    impl Read for Stuck {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for Stuck {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::WouldBlock.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Stream for Stuck {
+        fn tcp(&self) -> &TcpStream {
+            &self.0
+        }
+        fn close(&mut self) {}
+        fn wait(&mut self, _: Option<Duration>) {}
+    }
+
+    #[test]
+    fn an_impatient_writer_sends_a_patient_farewell_within_its_own_bound() {
+        let (open, _client) = socket(&[], MAX_BODY);
+        {
+            let mut stream = super::lock(&open.socket.stream);
+            *stream = Box::new(Stuck(stream.tcp().try_clone().unwrap()));
+        }
+        let turn = super::lock(&open.socket.writing);
+        open.socket.shut(Some(&1000u16.to_be_bytes()), true);
+        drop(turn);
+        let started = std::time::Instant::now();
+        assert!(open.socket.write(0x9, b"", false).is_err());
+        assert!(
+            started.elapsed() < open.socket.timeout / 2,
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(super::lock(&open.socket.farewell).is_none());
     }
 
     fn received(value: Value) -> String {
