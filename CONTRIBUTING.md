@@ -71,6 +71,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `webpki-roots` | Trusted root certificates for the HTTP client |
 | `rusqlite` | SQLite for `Sqlite`; a file format and query engine are not something to rewrite, and this is the maintained binding. The `bundled` feature compiles SQLite's own C source into the binary, so no machine that builds khipu needs a system library and every build runs the same SQLite version; default features are off and only the statement cache and declared column types are turned on |
 | `argon2` | Argon2id for `Auth.hash`; the box asks for a memory-hard function, and `ring` has none: its PBKDF2 costs time but almost no memory, so an attacker with a GPU runs thousands of guesses side by side, where each Argon2id guess needs its own 19 MiB. It is the RustCrypto implementation, pure Rust, with the PHC string format from its `password-hash`; default features are off and only `alloc` and `password-hash` are on, which brings eleven small RustCrypto crates (`blake2`, `digest`, `base64ct`, `phc` and their helpers) none with a build script; `getrandom` is off, since the salt comes from `ring` like every other secret here |
+| `ctutils` | The constant-time comparison behind `Auth.equal`; it comes with `argon2`, which compares hashes with it, so naming it adds no crate, and a comparison written here would rest on the optimiser not adding a branch, which `ctutils` does not; default features are off |
 
 ## Code
 

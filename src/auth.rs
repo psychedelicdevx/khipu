@@ -32,6 +32,7 @@ mod native {
     use argon2::{
         Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version,
     };
+    use ctutils::CtEq;
     use ring::rand::{SecureRandom, SystemRandom};
 
     use crate::session::url;
@@ -126,12 +127,7 @@ mod native {
     }
 
     pub fn equal(a: &str, b: &str) -> bool {
-        a.len() == b.len()
-            && std::hint::black_box(
-                a.bytes()
-                    .zip(b.bytes())
-                    .fold(0u8, |differ, (x, y)| differ | (x ^ y)),
-            ) == 0
+        a.len() == b.len() && a.as_bytes().ct_eq(b.as_bytes()).into()
     }
 
     fn header(headers: &Value, wanted: &str) -> Option<String> {
