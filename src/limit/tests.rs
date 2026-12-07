@@ -253,3 +253,20 @@ fn making_room_drops_the_buckets_nearest_to_full_first() {
         allowed(50.0)
     );
 }
+
+#[test]
+fn a_long_key_is_kept_as_its_hash() {
+    use super::{LONGEST_KEY, bounded};
+    let short = "x".repeat(LONGEST_KEY);
+    assert_eq!(bounded(&short), short);
+    let long = "x".repeat(1_000_000);
+    let other = format!("{}y", "x".repeat(999_999));
+    assert_eq!(bounded(&long).len(), "sha256:".len() + 64);
+    assert!(bounded(&long).starts_with("sha256:"));
+    assert_ne!(bounded(&long), bounded(&other));
+    assert_eq!(bounded(&long), bounded(&long.clone()));
+    let out = crate::testing::string(
+        "let key = \"k\".repeat(5000)\nlet a = Limit.allow(\"unit_long\", key, 0.001, 1)\nlet b = Limit.allow(\"unit_long\", key, 0.001, 1)\n\"${a.allowed} ${b.allowed}\"",
+    );
+    assert_eq!(out, "true false");
+}

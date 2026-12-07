@@ -20,6 +20,7 @@ pub use native::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::borrow::Cow;
     use std::collections::HashMap;
     use std::hash::{BuildHasher, RandomState};
     use std::net::{IpAddr, Ipv6Addr};
@@ -282,7 +283,22 @@ return { allowed, tostring(tokens), wait }
         LOADED.store(false, Ordering::Relaxed);
     }
 
+    pub const LONGEST_KEY: usize = 128;
+
+    pub fn bounded(key: &str) -> Cow<'_, str> {
+        if key.len() <= LONGEST_KEY {
+            return Cow::Borrowed(key);
+        }
+        let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
+        Cow::Owned(
+            std::iter::once("sha256:".to_string())
+                .chain(digest.as_ref().iter().map(|byte| format!("{byte:02x}")))
+                .collect(),
+        )
+    }
+
     pub fn allow(name: &str, key: &str, rate: f64, burst: f64) -> Outcome {
+        let key = &*bounded(key);
         match SHARED.load(Ordering::Relaxed) {
             0 => registry().take(name, key, rate, burst, now()),
             pool => shared_allow(
