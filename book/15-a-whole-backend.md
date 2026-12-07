@@ -1,0 +1,283 @@
+# 15. A whole backend
+
+Chapter 11 showed each module of the standard library on its own. This chapter puts them together in one program, `examples/backend/main.kp`: a service with users in Postgres, passwords hashed with Argon2id, a sealed cookie session for a browser and a bearer token for an API client, a sign-in limit shared through Redis, an audit log in SQLite, one JSON log line per request, metrics for Prometheus and a health route. It is about 180 lines. Read it top to bottom once, then come back here for the why of each part.
+
+## Running it
+
+The example needs a Postgres and a Redis, named by the same variables the test suite uses:
+
+```bash
+KHIPU_POSTGRES_URL='postgres://postgres:khipu@localhost:5432/postgres?sslmode=disable' \
+KHIPU_REDIS_URL='redis://:khipu@localhost:6379/1' \
+khipu examples/backend/main.kp
+```
+
+It listens on 8080, or on `PORT`. `SESSION_KEY` and `JWT_SECRET` are read when set and made up when not, so sessions and tokens outlive a restart only when both are set; `AUDIT_DB` names the SQLite file, `audit.sqlite` in the working directory by default. In CI the example runs against the same Postgres and Redis as the rest of the suite, through `tests/backend.rs`, which walks every route below.
+
+## Setting up
+
+The program starts by refusing to run without its services, then connects to all three stores and makes its tables:
+
+```
+let postgres_url = Process.env("KHIPU_POSTGRES_URL")
+let redis_url = Process.env("KHIPU_REDIS_URL")
+if postgres_url == none || redis_url == none {
+    print("set KHIPU_POSTGRES_URL and KHIPU_REDIS_URL to run the example backend")
+    Process.exit(1)
+}
+
+let db = Postgres.connect(postgres_url ?? "")
+let cache = Redis.connect(redis_url ?? "")
+let audit = Sqlite.connect(Process.env("AUDIT_DB") ?? "audit.sqlite")
+let key = { hs256: Process.env("JWT_SECRET") ?? Auth.token(32) }
+let nobody = Auth.hash(Auth.token(16))
+```
+
+`db`, `cache` and `audit` are top-level values, so every handler sees them, and each is a pool shared by all the server's workers. The audit log is a file rather than `":memory:"` because a memory database belongs to one connection, and a pool has several. `nobody` is the hash of a random password; the sign-in route checks against it when the name is unknown, so an unknown name takes as long to refuse as a wrong password, and the time a sign-in takes does not say which names exist.
+
+Four lines then switch on what the server does by itself:
+
+```
+Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
+Limit.shared(cache)
+Log.requests(true)
+Metrics.expose("/metrics")
+```
+
+From here on every session cookie is sealed with that key, every rate-limit bucket lives in Redis under `limit:name:address` so that a second server behind the same load balancer shares the count, every request is one `info` line on stderr, and `GET /metrics` is answered before the router sees it.
+
+## Two helpers
+
+`record_event` writes one row to the audit table and one log line. The row keeps `request.id`, the id the server minted for this request and sent back in the `x-request-id` header, so a line in the log and a row in the audit table can be matched:
+
+```
+fn record_event(request: Request, event: string, user: string) {
+    audit.execute("insert into audit (at, request, ip, event, user) values ($1, $2, $3, $4, $5)", [Process.now(), request.id ?? "", request.ip ?? "", event, user])
+    Log.info(event, { user: user })
+}
+```
+
+`current_user` is how a route finds out who is asking. It tries the session cookie first and the bearer token second, and gives `{}` when neither is there, since both `Session.read` and `Auth.bearer` give `{}` rather than stopping the program when the client sent nothing usable:
+
+```
+fn current_user(request: Request) -> record {
+    let session = Session.read(request)
+    if keys(session).contains("user") {
+        return { id: session.id, name: session.user }
+    }
+    let claims = Auth.bearer(request, key)
+    if keys(claims).contains("sub") {
+        return { id: claims.uid, name: claims.sub }
+    }
+    return {}
+}
+```
+
+Every protected route begins the same way, `let user = current_user(request)` and `Response.unauthorized()` when it is `{}`. A missing field is an error in Khipu, which is why the test is `keys(session).contains("user")` and not `session.user != none`.
+
+## POST /signup
+
+The body is JSON with a `name` and a `password`. `credentials` checks that both fields are there and of a sensible length and gives `{}` otherwise, which the route turns into a 400 that says what it wanted:
+
+```
+fn sign_up(request: Request, params: list<list<string>>) -> Response {
+    let form = credentials(request)
+    if form == {} {
+        return Response.error(400, "send {\"name\": ..., \"password\": ...} with a name of 1 to 64 characters and a password of 8 to 256")
+    }
+    let rows = db.query("insert into users (name, hash) values ($1, $2) on conflict (name) do nothing returning id", [form.name, Auth.hash(form.password)])
+    if rows.is_empty() {
+        return Response.error(409, "the name ${form.name} is taken")
+    }
+    record_event(request, "signed up", form.name)
+    return Response { status: 201, body: Json.stringify({ id: rows[0].id, name: form.name }), headers: { "content-type": "application/json" } }
+}
+```
+
+The password is stored only as `Auth.hash` gives it. The insert and the uniqueness check are one statement: `on conflict do nothing returning id` gives a row when the name was free and none when it was taken, so two sign-ups of the same name at the same moment cannot both succeed, and the route never has to read before it writes. A body that is not JSON at all stops the handler, which the server answers with a 500 and an `error` log line, so a real service would check the content type first.
+
+## POST /signin
+
+Sign-in is the one route that must be slow to guess at, so it is wrapped in a limit before anything else runs:
+
+```
+fn sign_in(request: Request, params: list<list<string>>) -> Response {
+    return Limit.check(request, "signin", 1, 5) ?? check_password(request)
+}
+```
+
+Each address gets five tries and one more a second; the sixth in a burst gets a 429 with `retry-after`. Because `Limit.shared(cache)` was called at the top, the bucket is in Redis, and if Redis is down every sign-in is refused rather than allowed, which is the right way round for a password check. `??` runs its right side only when the left is `none`, so `check_password` never runs for a refused request.
+
+`check_password` looks the name up, verifies against the stored hash or against `nobody`, and on success counts the sign-in in Redis, signs a token and seals a session:
+
+```
+    let rows = db.query("select id, hash from users where name = $1", [form.name])
+    let hash = nobody
+    if !rows.is_empty() {
+        hash = rows[0].hash
+    }
+    if rows.is_empty() || !Auth.verify(form.password, hash) {
+        Metrics.counter("signins_total", { outcome: "refused" })
+        record_event(request, "sign-in refused", form.name)
+        return Response.error(401, "wrong name or password")
+    }
+    let id = rows[0].id
+    Metrics.counter("signins_total", { outcome: "ok" })
+    record_event(request, "signed in", form.name)
+    let count = cache.incr("signins:${form.name}")
+    let token = Jwt.sign({ sub: form.name, uid: id, exp: Process.now() + 8 * 3600 }, key)
+    let reply = Response.from_json({ id: id, name: form.name, signins: count, token: token })
+    return Session.write(reply, { id: id, user: form.name }, { max_age: 86400 })
+```
+
+One response serves both kinds of client. A browser keeps the `session` cookie and sends it back by itself; an API client reads `token` out of the body and sends it as `authorization: Bearer`. The token carries the user's id as `uid` beside the standard `sub`, so a route that needs the id does not have to ask the database for it. It expires in eight hours and cannot be taken back sooner, which is why the session, which can be cleared, is the better fit for a browser. The two counters, `signins_total` by `outcome`, are what a dashboard would graph to see a guessing attack.
+
+## GET /me, GET /api/notes, POST /api/notes, GET /api/audit
+
+These are the protected routes, and they are alike: find the user, refuse with 401 when there is none, do one thing. `/me` reads the sign-in count back from Redis; `Redis.get` gives a string or `none`, hence the two `??`:
+
+```
+fn me(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    if user == {} {
+        return Response.unauthorized()
+    }
+    let signins = (cache.get("signins:${user.name}") ?? "0").to_number() ?? 0
+    return Response.from_json({ id: user.id, name: user.name, signins: signins })
+}
+```
+
+`/api/notes` lists and adds notes that belong to the user. The list is the rows as the database gives them, so a `timestamptz` arrives as text, and the insert uses `db.one` with `returning` to send the new row back without a second query:
+
+```
+    let note = db.one("insert into notes (user_id, body) values ($1, $2) returning id, body", [user.id, body])
+    Metrics.counter("notes_total", {})
+    return Response { status: 201, body: Json.stringify(note), headers: { "content-type": "application/json" } }
+```
+
+`/api/audit` is the same shape over SQLite, the user's last ten events, newest first. Nothing in the query changes between the two databases but the name of the value it runs on, which is the point of `Database` being one type.
+
+## POST /signout, GET /health, GET /
+
+`sign_out` records who left, when it knows, and clears the cookie; the token, if the client has one, stays valid until it expires. `health` asks each store for something trivial and answers 200 when all three agree, 503 otherwise:
+
+```
+fn health(request: Request, params: list<list<string>>) -> Response {
+    let postgres = db.one("select 1 as one", []).one == 1
+    let redis = cache.command("PING", []) == "PONG"
+    let sqlite = audit.one("select 1 as one", []).one == 1
+    let ok = postgres && redis && sqlite
+    let status = 200
+    if !ok {
+        status = 503
+    }
+    return Response { status: status, body: Json.stringify({ ok: ok, postgres: postgres, redis: redis, sqlite: sqlite }), headers: { "content-type": "application/json" } }
+}
+```
+
+A store that cannot be reached at all makes the query stop with an error, which is a 500 rather than a 503; either is unhealthy to whatever is polling. `/` is one HTML line that names the signed-in user, there so that a browser has something to look at.
+
+## The router
+
+The routes are a list, and the server is one line:
+
+```
+let routes = [
+    Route { method: "GET", pattern: "/", handler: home },
+    Route { method: "POST", pattern: "/signup", handler: sign_up },
+    Route { method: "POST", pattern: "/signin", handler: sign_in },
+    Route { method: "POST", pattern: "/signout", handler: sign_out },
+    Route { method: "GET", pattern: "/me", handler: me },
+    Route { method: "GET", pattern: "/api/notes", handler: list_notes },
+    Route { method: "POST", pattern: "/api/notes", handler: add_note },
+    Route { method: "GET", pattern: "/api/audit", handler: recent_audit },
+    Route { method: "GET", pattern: "/health", handler: health },
+]
+
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+Log.info("listening", { port: port })
+Http.serve(port, Http.router(routes, not_found))
+```
+
+Because the handler is an `Http.router`, the server's own metrics are labelled by route pattern, so `http_requests_total{method="POST",route="/signin",status="429"}` counts the refused guesses without the program doing anything.
+
+## A session at the terminal
+
+With the example running, a sign-up, a sign-in that keeps the cookie in a jar, and the protected route both ways:
+
+```bash
+curl -X POST localhost:8080/signup -d '{"name": "ada", "password": "open sesame"}'
+curl -c jar -X POST localhost:8080/signin -d '{"name": "ada", "password": "open sesame"}'
+curl -b jar localhost:8080/me
+curl -H 'authorization: Bearer eyJ...' localhost:8080/me
+```
+
+answer, in order:
+
+```text
+{"id":1,"name":"ada"}
+{"id":1,"name":"ada","signins":1,"token":"eyJ..."}
+{"id":1,"name":"ada","signins":1}
+{"id":1,"name":"ada","signins":1}
+```
+
+Six wrong passwords in a row from one address end in:
+
+```text
+HTTP/1.1 429
+retry-after: 1
+x-ratelimit-limit: 5
+x-ratelimit-remaining: 0
+
+too many requests, try again in 1 seconds
+```
+
+and the server's stderr has one line per request, each with the request id the response carried in `x-request-id`:
+
+```text
+{"time":"2026-12-07T17:02:27.862Z","level":"info","message":"signed in","request":"f1b9e876a19228c7","user":"ada"}
+{"time":"2026-12-07T17:02:27.862Z","level":"info","message":"served a request","request":"f1b9e876a19228c7","method":"POST","path":"/signin","status":200,"ms":12.369}
+```
+
+The twelve milliseconds are Argon2id; every other route answers in well under one.
+
+## What it leaves out
+
+It is an example, so it stops where a real service would go on: there is no way to change or reset a password, no refresh token, no `delete` on a note, no pagination, no check of `content-type`, and the session cookie is `Secure`, which a browser sends over plain HTTP only to `localhost`. Each of those is a few lines with the same pieces.
+
+## Exercises
+
+1. Add `DELETE /api/notes/:id` that removes one of the signed-in user's notes and answers 404 when the id is not theirs.
+2. The sign-in limit is per address, so one attacker behind many addresses gets five tries each. Add a second limit per name, keyed on `form.name`, with `Limit.allow`.
+3. Make `/health` answer 503, not 500, when Postgres is down. What would it take, and what does Khipu lack for it?
+
+### Solutions
+
+```
+fn delete_note(request: Request, params: list<list<string>>) -> Response {
+    let user = current_user(request)
+    if user == {} {
+        return Response.unauthorized()
+    }
+    let id = params[0][1].to_number() ?? 0
+    if db.execute("delete from notes where id = $1 and user_id = $2", [id, user.id]) == 0 {
+        return Response.error(404, "no note ${params[0][1]}")
+    }
+    return Response.text("deleted")
+}
+```
+
+and `Route { method: "DELETE", pattern: "/api/notes/:id", handler: delete_note }` in the list. The `user_id` in the `where` is what keeps one user's notes from another; without it a 404 would still be right for a missing id, but a `delete` of someone else's note would succeed.
+
+In `check_password`, before the lookup:
+
+```
+    let by_name = Limit.allow("signin_name", form.name, 0.1, 10)
+    if !by_name.allowed {
+        return Response.error(429, "too many tries for ${form.name}, wait ${by_name.retry_after} seconds")
+    }
+```
+
+Ten tries per name and one more every ten seconds. `Limit.allow` shares the Redis buckets too, since `Limit.shared` applies to every limit of the process.
+
+A query against a database that is down stops the handler with an error, and Khipu has no way to catch one, so the handler cannot turn it into a 503. The server turns it into a 500 and an `error` log line instead. What is missing is a way to call a function and get its error as a value. Until Khipu has one, a health route reports the stores it could reach, and the 500 says the rest.
