@@ -24,7 +24,8 @@ cargo build --quiet --release
 
 "$KHIPU" examples/backend/main.kp >/dev/null 2>&1 &
 SERVER=$!
-trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+WRK=
+trap 'kill "$SERVER" $WRK 2>/dev/null || true' EXIT
 
 for _ in $(seq 1 100); do
     if curl -fsS "$URL/health" >/dev/null 2>&1; then break; fi
