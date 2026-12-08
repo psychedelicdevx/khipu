@@ -113,7 +113,8 @@ pub struct Export {
 pub fn module(kernels: &[Kernel]) -> Result<(Vec<u8>, Vec<Export>), String> {
     if kernels.iter().any(unsupported_kernel) {
         return Err(
-            "flat structs and lists are not supported by the WebAssembly backend".to_string(),
+            "flat structs, lists and strings are not supported by the WebAssembly backend"
+                .to_string(),
         );
     }
     let mut types: Vec<Vec<u8>> = vec![functype(&[F64, F64], &[F64])];
