@@ -1,6 +1,7 @@
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::compiler::Proto;
 use crate::kernel::{
@@ -43,7 +44,13 @@ const MAX_COMPILES: u32 = 2_000;
 
 thread_local! {
     static GENERATION: Cell<u32> = const { Cell::new(0) };
-    static COMPILES: Cell<u32> = const { Cell::new(0) };
+}
+
+static COMPILES: AtomicU32 = AtomicU32::new(0);
+
+#[must_use]
+pub fn compiles() -> u32 {
+    COMPILES.load(Ordering::Relaxed)
 }
 
 pub fn invalidate() {
@@ -151,10 +158,9 @@ fn install(
     protos: &HashMap<String, Rc<Proto>>,
     generation: u32,
 ) -> Option<Vec<Native>> {
-    if COMPILES.get() >= MAX_COMPILES {
+    if COMPILES.fetch_add(1, Ordering::Relaxed) >= MAX_COMPILES {
         return None;
     }
-    COMPILES.set(COMPILES.get() + 1);
     let targets = targets(kernels)?;
     let mut natives = Vec::with_capacity(kernels.len());
     for (kernel, target) in kernels.iter().zip(targets) {
