@@ -18,6 +18,7 @@ use crate::value::{
 
 const MAX_FRAMES: usize = 10_000;
 const SLICE: u32 = 10_000;
+const SPARE_CAPACITY: usize = 4096;
 
 pub type Modules = Rc<RefCell<HashMap<PathBuf, Rc<RefCell<Record>>>>>;
 pub type Loading = Rc<RefCell<Vec<PathBuf>>>;
@@ -45,6 +46,7 @@ pub struct Vm {
     pub preemptive: bool,
     pub budgeted: bool,
     methods: Methods,
+    spare: Option<Rc<String>>,
 }
 
 impl Vm {
@@ -60,6 +62,7 @@ impl Vm {
             preemptive: false,
             budgeted: false,
             methods: Methods::default(),
+            spare: None,
         }
     }
 
@@ -102,6 +105,34 @@ impl Vm {
             preemptive: true,
             budgeted: false,
             methods: TASK_METHODS.with(Rc::clone),
+            spare: None,
+        }
+    }
+
+    fn pop_to(&mut self, start: usize) {
+        if self.spare.is_none() {
+            let dead = self.stack[start..].iter_mut().rev().find(|value| {
+                matches!(value, Value::Str(text) if Rc::strong_count(text) == 1
+                    && Rc::weak_count(text) == 0
+                    && text.capacity() <= SPARE_CAPACITY)
+            });
+            if let Some(Value::Str(text)) = dead.map(|value| std::mem::replace(value, Value::None))
+            {
+                self.spare = Some(text);
+            }
+        }
+        self.stack.truncate(start);
+    }
+
+    fn text_with_capacity(&mut self, capacity: usize) -> Rc<String> {
+        match self.spare.take() {
+            Some(mut spare) if spare.capacity() <= 4 * capacity.max(16) => {
+                let text = Rc::get_mut(&mut spare).expect("a spare string has no other owner");
+                text.clear();
+                text.reserve(capacity);
+                spare
+            }
+            _ => Rc::new(String::with_capacity(capacity)),
         }
     }
 
@@ -434,11 +465,10 @@ impl Vm {
                     Code::True => self.stack.push(Value::Bool(true)),
                     Code::False => self.stack.push(Value::Bool(false)),
                     Code::Pop => {
-                        self.stack.pop();
+                        self.pop_to(self.stack.len() - 1);
                     }
                     Code::PopN(count) => {
-                        let len = self.stack.len();
-                        self.stack.truncate(len - count as usize);
+                        self.pop_to(self.stack.len() - count as usize);
                     }
                     Code::GetLocal(slot) => {
                         let value = self.stack[base + slot as usize].clone();
@@ -1065,30 +1095,30 @@ impl Vm {
                     }
                     Code::Concat(count) => {
                         let start = self.stack.len() - count as usize;
-                        let parts = &self.stack[start..];
-                        let mut text = String::with_capacity(
-                            parts
-                                .iter()
-                                .map(|part| match part {
-                                    Value::Str(s) => s.len(),
-                                    Value::Number(_) => 24,
-                                    _ => 0,
-                                })
-                                .sum(),
-                        );
-                        for part in parts {
+                        let capacity = self.stack[start..]
+                            .iter()
+                            .map(|part| match part {
+                                Value::Str(s) => s.len(),
+                                Value::Number(_) => 24,
+                                _ => 0,
+                            })
+                            .sum();
+                        let mut built = self.text_with_capacity(capacity);
+                        let text =
+                            Rc::get_mut(&mut built).expect("a new string has no other owner");
+                        for part in &self.stack[start..] {
                             match part {
                                 Value::Str(s) => text.push_str(s),
                                 Value::Number(n) => {
-                                    let _ = write_number(&mut text, *n);
+                                    let _ = write_number(text, *n);
                                 }
                                 other => {
                                     let _ = write!(text, "{other}");
                                 }
                             }
                         }
-                        self.stack.truncate(start);
-                        self.stack.push(Value::Str(Rc::new(text)));
+                        self.pop_to(start);
+                        self.stack.push(Value::Str(built));
                     }
                     Code::IterInit => {
                         let items = match self.stack.pop().expect("iterable") {
@@ -1210,8 +1240,7 @@ impl Vm {
                         update!(place, op, value);
                     }
                     Code::PopJump(count, target) => {
-                        let len = self.stack.len();
-                        self.stack.truncate(len - count as usize);
+                        self.pop_to(self.stack.len() - count as usize);
                         if (target as usize) < ip {
                             self.budget -= 1;
                             if self.budget == 0 {

@@ -510,6 +510,50 @@ fn joins_a_template_and_the_strings_after_it_in_one_build() {
 }
 
 #[test]
+fn a_dead_string_lends_its_buffer_only_to_the_next_string_built() {
+    let source = r#"let kept = []
+let last = ""
+let box = {s: ""}
+let calls = []
+fn named(i) {
+    let inside = "f${i}"
+    return inside
+}
+let back = []
+for i in range(5) {
+    let line = "n${i}"
+    push(kept, line)
+    let dead = "dead ${i} " + "gone"
+    let w = "w${i}"
+    last = w
+    let c = "c${i}"
+    push(calls, fn() {
+        return c
+    })
+    box.s = "r${i}"
+    push(back, named(i))
+}
+let ch = channel()
+let task = spawn(fn() {
+    for i in range(3) {
+        let message = "m${i}"
+        send(ch, message)
+    }
+})
+let got = []
+for i in range(3) {
+    let message = receive(ch)
+    let dead = "x${i}"
+    push(got, message)
+}
+"${kept} ${last} ${box.s} ${calls[0]()}${calls[4]()} ${back} ${got}""#;
+    assert_eq!(
+        string(source),
+        r#"["n0", "n1", "n2", "n3", "n4"] w4 r4 c0c4 ["f0", "f1", "f2", "f3", "f4"] ["m0", "m1", "m2"]"#
+    );
+}
+
+#[test]
 fn refuses_to_mix_strings_and_numbers() {
     let message = error(r#""age: " + 36"#).message;
     assert!(message.contains("cannot use '+' on string and number"));
