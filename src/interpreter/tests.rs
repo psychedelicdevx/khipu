@@ -495,11 +495,24 @@ fn joins_a_template_and_the_strings_after_it_in_one_build() {
     assert_eq!(
         names
             .iter()
-            .filter(|name| name.starts_with("Concat"))
+            .filter(|name| name.starts_with("TextStart"))
             .count(),
         1
     );
     assert!(!names.iter().any(|name| name == "Add"));
+    let looped = "let total = 0\nfor i in range(3) {\n    let line = \"item ${i}: \" + \"ok\"\n    total = total + len(line)\n}\ntotal";
+    assert_eq!(number(looped), 30.0);
+    let program = Parser::new(lex(looped).unwrap()).parse_program().unwrap();
+    let mut globals = crate::compiler::Globals::default();
+    let (proto, _) = crate::compiler::compile_script(&program, &mut globals, false).unwrap();
+    let text: Vec<String> = proto
+        .code
+        .iter()
+        .map(|code| format!("{code:?}"))
+        .filter(|name| name.starts_with("Text"))
+        .collect();
+    assert_eq!(text.len(), 3, "{text:?}");
+    assert!(text[1].starts_with("TextLocal"), "{text:?}");
     let order = "let xs = [1]\nfn grow() {\n    push(xs, 2)\n    return \"!\"\n}\n\"${xs}\" + \"${grow()}\"";
     assert_eq!(string(order), "[1]!");
     assert!(

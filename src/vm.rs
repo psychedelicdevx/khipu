@@ -49,6 +49,24 @@ pub struct Vm {
     spare: Option<Rc<String>>,
 }
 
+fn reusable(value: &Value) -> bool {
+    matches!(value, Value::Str(text) if Rc::strong_count(text) == 1
+        && Rc::weak_count(text) == 0
+        && text.capacity() <= SPARE_CAPACITY)
+}
+
+fn append(text: &mut String, value: &Value) {
+    match value {
+        Value::Str(s) => text.push_str(s),
+        Value::Number(n) => {
+            let _ = write_number(text, *n);
+        }
+        other => {
+            let _ = write!(text, "{other}");
+        }
+    }
+}
+
 impl Vm {
     pub fn new(dir: &Path, modules: Modules, loading: Loading) -> Self {
         Vm {
@@ -110,18 +128,25 @@ impl Vm {
     }
 
     fn pop_to(&mut self, start: usize) {
-        if self.spare.is_none() {
-            let dead = self.stack[start..].iter_mut().rev().find(|value| {
-                matches!(value, Value::Str(text) if Rc::strong_count(text) == 1
-                    && Rc::weak_count(text) == 0
-                    && text.capacity() <= SPARE_CAPACITY)
-            });
-            if let Some(Value::Str(text)) = dead.map(|value| std::mem::replace(value, Value::None))
-            {
-                self.spare = Some(text);
-            }
+        if self.spare.is_none()
+            && let Some(dead) = self.stack[start..]
+                .iter_mut()
+                .rev()
+                .find(|value| reusable(value))
+            && let Value::Str(text) = std::mem::replace(dead, Value::None)
+        {
+            self.spare = Some(text);
         }
         self.stack.truncate(start);
+    }
+
+    fn recycle(&mut self, value: Value) {
+        if self.spare.is_none()
+            && reusable(&value)
+            && let Value::Str(text) = value
+        {
+            self.spare = Some(text);
+        }
     }
 
     fn text_with_capacity(&mut self, capacity: usize) -> Rc<String> {
@@ -1078,47 +1103,36 @@ impl Vm {
                             self.stack[base + slot as usize]
                         ));
                     }
-                    Code::Stringify => {
-                        let top = self.stack.last_mut().expect("value to show");
-                        if !matches!(top, Value::Str(_)) {
-                            let mut text = String::new();
-                            match &*top {
-                                Value::Number(n) => {
-                                    let _ = write_number(&mut text, *n);
-                                }
-                                other => {
-                                    let _ = write!(text, "{other}");
-                                }
-                            }
-                            *top = Value::Str(Rc::new(text));
+                    Code::TextStart(first, capacity) => {
+                        let mut built = self.text_with_capacity(capacity as usize);
+                        if let Value::Str(text) = &proto.constants[first as usize] {
+                            Rc::make_mut(&mut built).push_str(text);
+                        }
+                        self.stack.push(Value::Str(built));
+                    }
+                    Code::TextConst(index) => {
+                        let Some(Value::Str(built)) = self.stack.last_mut() else {
+                            fail!("internal error: no string is being built");
+                        };
+                        if let Value::Str(text) = &proto.constants[index as usize] {
+                            Rc::make_mut(built).push_str(text);
                         }
                     }
-                    Code::Concat(count) => {
-                        let start = self.stack.len() - count as usize;
-                        let capacity = self.stack[start..]
-                            .iter()
-                            .map(|part| match part {
-                                Value::Str(s) => s.len(),
-                                Value::Number(_) => 24,
-                                _ => 0,
-                            })
-                            .sum();
-                        let mut built = self.text_with_capacity(capacity);
-                        let text =
-                            Rc::get_mut(&mut built).expect("a new string has no other owner");
-                        for part in &self.stack[start..] {
-                            match part {
-                                Value::Str(s) => text.push_str(s),
-                                Value::Number(n) => {
-                                    let _ = write_number(text, *n);
-                                }
-                                other => {
-                                    let _ = write!(text, "{other}");
-                                }
-                            }
-                        }
-                        self.pop_to(start);
-                        self.stack.push(Value::Str(built));
+                    Code::TextLocal(slot) => {
+                        let last = self.stack.len() - 1;
+                        let (below, top) = self.stack.split_at_mut(last);
+                        let [Value::Str(built)] = top else {
+                            fail!("internal error: no string is being built");
+                        };
+                        append(Rc::make_mut(built), &below[base + slot as usize]);
+                    }
+                    Code::TextValue => {
+                        let value = self.stack.pop().expect("value to show");
+                        let Some(Value::Str(built)) = self.stack.last_mut() else {
+                            fail!("internal error: no string is being built");
+                        };
+                        append(Rc::make_mut(built), &value);
+                        self.recycle(value);
                     }
                     Code::IterInit => {
                         let items = match self.stack.pop().expect("iterable") {

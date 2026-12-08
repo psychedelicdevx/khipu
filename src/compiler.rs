@@ -95,8 +95,10 @@ pub enum Code {
     SetIndex,
     GetField(u32),
     SetField(u32),
-    Concat(u32),
-    Stringify,
+    TextStart(u32, u32),
+    TextConst(u32),
+    TextLocal(u32),
+    TextValue,
     MakeStructDef(u32),
     MakeStruct(u32),
     MakeEnumDef(u32),
@@ -147,6 +149,7 @@ fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
     let before = || (len >= 2).then(|| code[len - 2]);
     match (next, last) {
         (Code::SetLocal(to), Code::GetLocal(from)) => one(Code::MoveLocal(from, to)),
+        (Code::TextValue, Code::GetLocal(slot)) => one(Code::TextLocal(slot)),
         (Code::Return, Code::GetLocal(slot)) => one(Code::ReturnLocal(slot)),
         (Code::Return, binary) => one(Code::ReturnBinary(binary_op(binary)?)),
         (Code::AddConst(c), Code::GetLocal(slot)) => one(Code::LocalAddConst(slot, c)),
@@ -1142,17 +1145,37 @@ impl Compiler<'_> {
     }
 
     fn template(&mut self, parts: &[&Expr]) -> Result<(), Error> {
-        let last_computed = parts
-            .iter()
-            .rposition(|part| !matches!(part, Expr::Str(_)))
-            .unwrap_or(0);
-        for (index, part) in parts.iter().enumerate() {
-            self.expression(part)?;
-            if index < last_computed && !matches!(part, Expr::Str(_)) {
-                self.emit(Code::Stringify);
+        let mut pieces: Vec<Result<String, &Expr>> = Vec::new();
+        for part in parts {
+            match (part, pieces.last_mut()) {
+                (Expr::Str(text), Some(Ok(last))) => last.push_str(text),
+                (Expr::Str(text), _) => pieces.push(Ok(text.clone())),
+                (computed, _) => pieces.push(Err(computed)),
             }
         }
-        self.emit(Code::Concat(parts.len() as u32));
+        let capacity: usize = pieces
+            .iter()
+            .map(|piece| piece.as_ref().map_or(24, String::len))
+            .sum();
+        let first = match pieces.first() {
+            Some(Ok(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let skip = usize::from(!first.is_empty() || pieces.is_empty());
+        let first = self.name_constant(&first);
+        self.emit(Code::TextStart(first, capacity as u32));
+        for piece in pieces.into_iter().skip(skip) {
+            match piece {
+                Ok(text) => {
+                    let index = self.name_constant(&text);
+                    self.emit(Code::TextConst(index));
+                }
+                Err(computed) => {
+                    self.expression(computed)?;
+                    self.emit(Code::TextValue);
+                }
+            }
+        }
         Ok(())
     }
 
