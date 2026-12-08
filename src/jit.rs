@@ -1581,6 +1581,10 @@ mod tests {
             "let line = \"a\"\n    total = total + twice(line)",
             "let line = \"a\"\n    if line == line {\n        total = 1\n    }",
             "let line: string = \"a\"",
+            "let line = \"a\"\n    for ch in line {\n        total = total + 1\n    }",
+            "let line = \"a\"\n    total = total + line[0]",
+            "let line = \"a\"\n    push(line, 1)",
+            "let line = \"a\"\n    print(line)",
         ] {
             let program = format!("{helpers}for i in range(n) {{\n    {body}\n}}");
             assert!(
