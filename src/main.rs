@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::thread;
 
 use khipu::error::Error;
@@ -190,7 +190,7 @@ fn test_files(paths: &[String]) {
                     params: Vec::new(),
                     param_types: Vec::new(),
                     returns: None,
-                    body: Rc::new(body),
+                    body: Arc::new(body),
                 }),
                 Vec::new(),
             );

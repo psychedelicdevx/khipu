@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::compiler::Proto;
 use crate::native::Tier;
@@ -426,13 +427,13 @@ pub enum Rejected {
     Needs(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Source {
     pub name: String,
     pub params: Vec<String>,
     pub param_types: Vec<Option<Type>>,
     pub returns: Option<Type>,
-    pub body: Rc<Block>,
+    pub body: Arc<Block>,
     pub looping: bool,
     pub captures: Vec<String>,
 }
@@ -1653,7 +1654,7 @@ pub fn top_level(program: &Block) -> Vec<Rc<Source>> {
                 param_types: param_types.clone(),
                 returns: returns.clone(),
                 looping: has_loop(body),
-                body: Rc::clone(body),
+                body: Arc::clone(body),
                 captures: Vec::new(),
             })),
             _ => None,

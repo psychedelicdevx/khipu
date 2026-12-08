@@ -208,7 +208,7 @@ fn a_loop_that_calls_a_closure_is_refused_rather_than_emitted() {
             params: Vec::new(),
             param_types: Vec::new(),
             returns: None,
-            body: std::rc::Rc::clone(body),
+            body: std::sync::Arc::clone(body),
             looping: false,
             captures: vec!["count".to_string()],
         }),

@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::error::Error;
 use crate::lexer::{StringPart, Token, lex};
@@ -111,8 +111,8 @@ pub enum Stmt {
     Continue,
     Return(Option<Expr>),
     Import(String, Import),
-    Struct(Rc<StructDecl>),
-    Enum(Rc<EnumDecl>),
+    Struct(Arc<StructDecl>),
+    Enum(Arc<EnumDecl>),
     Test(String, Block),
     Expr(Expr),
 }
@@ -139,7 +139,7 @@ pub enum Expr {
         params: Vec<String>,
         param_types: Vec<Option<Type>>,
         returns: Option<Type>,
-        body: Rc<Block>,
+        body: Arc<Block>,
     },
     Call(Box<Expr>, Vec<Expr>),
     StructLit(String, Vec<(String, Expr)>),
@@ -825,7 +825,7 @@ impl Parser {
             params,
             param_types,
             returns,
-            body: Rc::new(checks),
+            body: Arc::new(checks),
         })
     }
 
@@ -869,7 +869,7 @@ impl Parser {
                 self.pos += 1;
             }
         }
-        Ok(Stmt::Struct(Rc::new(StructDecl {
+        Ok(Stmt::Struct(Arc::new(StructDecl {
             name,
             fields,
             methods,
@@ -911,7 +911,7 @@ impl Parser {
                 self.pos += 1;
             }
         }
-        Ok(Stmt::Enum(Rc::new(EnumDecl { name, variants })))
+        Ok(Stmt::Enum(Arc::new(EnumDecl { name, variants })))
     }
 
     fn match_expr(&mut self) -> Result<Expr, Error> {

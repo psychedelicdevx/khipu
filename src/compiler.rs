@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
@@ -1321,7 +1322,7 @@ impl Compiler<'_> {
         params: &[String],
         param_types: &[Option<Type>],
         returns: Option<&Type>,
-        body: &Rc<Block>,
+        body: &Arc<Block>,
     ) -> Result<(), Error> {
         let line = self.line;
         let captured = captured_names(body);
@@ -1345,7 +1346,7 @@ impl Compiler<'_> {
             param_types: param_types.to_vec(),
             returns: returns.cloned(),
             looping: crate::kernel::has_loop(body),
-            body: Rc::clone(body),
+            body: Arc::clone(body),
             captures: finished.capture_names.clone(),
         }));
         self.line = line;
