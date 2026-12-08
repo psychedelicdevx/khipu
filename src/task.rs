@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use crate::compiler::{Capture, Code, PatternTest, Proto, StructInfo};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::error::Error;
+use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::value::{
     Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record,
     StructDef, Value,
@@ -151,6 +152,14 @@ enum PortablePattern {
 
 type PortableStruct = (String, Vec<String>, Vec<String>, Vec<String>);
 
+struct PortableLoop {
+    owner: String,
+    line: usize,
+    index: u32,
+    stmt: crate::parser::Stmt,
+    vars: Vec<(String, Place)>,
+}
+
 pub struct PortableProto {
     name: String,
     arity: u32,
@@ -164,6 +173,10 @@ pub struct PortableProto {
     enums: Vec<PortableEnum>,
     patterns: Vec<PortablePattern>,
     builtin: bool,
+    source: Option<Source>,
+    top_level: bool,
+    loops: Vec<PortableLoop>,
+    kernel_struct_layouts: Vec<(String, Vec<(String, Kind)>)>,
 }
 
 type Packed = HashMap<usize, (Rc<Proto>, Arc<PortableProto>)>;
@@ -232,6 +245,20 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
         shapes: proto.shapes.iter().map(|shape| strings(shape)).collect(),
         captures: proto.captures.clone(),
         builtin: proto.builtin,
+        source: proto.source.as_deref().cloned(),
+        top_level: proto.top_level,
+        loops: proto
+            .loops
+            .iter()
+            .map(|source| PortableLoop {
+                owner: source.owner.clone(),
+                line: source.line,
+                index: source.index,
+                stmt: source.stmt.clone(),
+                vars: source.vars.clone(),
+            })
+            .collect(),
+        kernel_struct_layouts: proto.kernel_struct_layouts.clone(),
         structs: proto
             .structs
             .iter()
@@ -298,12 +325,25 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
         shapes: packed.shapes.iter().map(|shape| names(shape)).collect(),
         captures: packed.captures.clone(),
         builtin: packed.builtin,
-        source: None,
-        top_level: false,
+        source: packed.source.clone().map(Rc::new),
+        top_level: packed.top_level,
         tier: std::cell::Cell::default(),
-        loops: Vec::new(),
+        loops: packed
+            .loops
+            .iter()
+            .map(|source| {
+                Rc::new(LoopSource {
+                    owner: source.owner.clone(),
+                    line: source.line,
+                    index: source.index,
+                    stmt: source.stmt.clone(),
+                    vars: source.vars.clone(),
+                    tier: std::cell::Cell::default(),
+                })
+            })
+            .collect(),
         caches: Vec::new(),
-        kernel_struct_layouts: Vec::new(),
+        kernel_struct_layouts: packed.kernel_struct_layouts.clone(),
         structs: packed
             .structs
             .iter()
