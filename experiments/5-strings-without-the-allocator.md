@@ -132,7 +132,7 @@ struct_access  base    10.5 ms  head    10.6 ms    1.0x   base 10-11  head 10-11
 parallel       base    50.0 ms  head    50.2 ms    1.0x   base 49-52  head 49-53
 ```
 
-The 285 ms at the top of `fib`'s head range is one run the busy machine delayed; the other six were 20 to 21 ms. The same happened to one run in each earlier comparison, on whichever binary ran at that moment.
+The 285 ms at the top of `fib`'s head range is one run the busy machine delayed; the other six were 20 to 21 ms. The same happened to one run in three of the four earlier comparisons.
 
 ## Before
 
