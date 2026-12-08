@@ -90,6 +90,7 @@ impl Interpreter {
         slices: usize,
     ) -> Result<Option<Value>, Error> {
         self.vm.preemptive = true;
+        self.vm.budgeted = true;
         let mut result = self.execute(program, true, false);
         for _ in 0..slices {
             match &result {
@@ -100,6 +101,7 @@ impl Interpreter {
             }
         }
         self.vm.preemptive = false;
+        self.vm.budgeted = false;
         if matches!(&result, Err(error) if error.message == crate::task::YIELDED) {
             self.vm.resume_abandon();
             return Err(Error::new(0, "out of time"));

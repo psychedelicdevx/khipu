@@ -43,6 +43,7 @@ pub struct Vm {
     loading: Loading,
     budget: u32,
     pub preemptive: bool,
+    pub budgeted: bool,
     methods: Methods,
 }
 
@@ -57,6 +58,7 @@ impl Vm {
             loading,
             budget: SLICE,
             preemptive: false,
+            budgeted: false,
             methods: Methods::default(),
         }
     }
@@ -98,6 +100,7 @@ impl Vm {
             loading: Loading::default(),
             budget: SLICE,
             preemptive: true,
+            budgeted: false,
             methods: TASK_METHODS.with(Rc::clone),
         }
     }
@@ -1277,7 +1280,7 @@ impl Vm {
                         continue 'frames;
                     }
                     Code::Loop(index, exit) => {
-                        if self.preemptive || proto.loops.get(index as usize).is_none() {
+                        if self.budgeted || proto.loops.get(index as usize).is_none() {
                             continue;
                         }
                         let source = &proto.loops[index as usize];

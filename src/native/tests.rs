@@ -347,3 +347,37 @@ fn native_loops_call_escaping_closures_like_the_interpreter() {
         other => panic!("expected a string, got {other:?}"),
     }
 }
+
+#[test]
+fn native_loops_run_inside_spawned_tasks_like_the_interpreter() {
+    let crunch = "let N = 20000\nlet results = channel()\nfn crunch(seed: number) {\n    let total = 0\n    let i = 0\n    while i < N {\n        total = (total + i * seed) % 1000003\n        i = i + 1\n    }\n    send(results, total)\n}\n";
+    let mut expected = 0.0_f64;
+    for i in 0..20000 {
+        expected = (expected + f64::from(i) * 3.0) % 1000003.0;
+    }
+    let before = crate::native::compiles();
+    assert_eq!(
+        number(&format!("{crunch}spawn(crunch, 3)\nreceive(results)")),
+        expected
+    );
+    assert!(
+        crate::native::compiles() > before,
+        "the loop inside the task ran on the bytecode"
+    );
+    assert_eq!(
+        number(&format!("{crunch}crunch(3)\nreceive(results)")),
+        expected
+    );
+
+    let structs = "struct P {\n    x: number,\n}\nlet out = channel()\nfn walk(n: number) {\n    let p = P { x: 0 }\n    let xs = []\n    for i in range(n) {\n        p.x = p.x + i\n        push(xs, p.x)\n    }\n    send(out, p.x * 1000 + len(xs))\n}\nspawn(walk, 10)\nreceive(out)";
+    assert_eq!(number(structs), 45010.0);
+
+    let eight = "let results = channel()\nfn square(n: number) {\n    let total = 0\n    for i in range(n) {\n        total = total + i * i\n    }\n    send(results, total)\n}\nfor n in range(1, 9) {\n    spawn(square, n * 1000)\n}\nlet sum = 0\nfor _ in range(8) {\n    sum = sum + receive(results)\n}\nsum";
+    let mut want = 0.0_f64;
+    for n in 1..9 {
+        for i in 0..n * 1000 {
+            want += f64::from(i * i);
+        }
+    }
+    assert_eq!(number(eight), want);
+}
