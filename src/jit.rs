@@ -86,12 +86,11 @@ extern "C" fn text_push(target: *mut String, more: *const String) {
     text(target).push_str(literal(more));
 }
 
-extern "C" fn text_number(target: *mut String, value: f64) {
-    let _ = crate::value::write_number(text(target), value);
-}
-
-extern "C" fn text_len(target: *mut String) -> f64 {
-    text(target).chars().count() as f64
+extern "C" fn text_number(target: *mut String, value: f64) -> f64 {
+    let target = text(target);
+    let before = target.len();
+    let _ = crate::value::write_number(target, value);
+    (target.len() - before) as f64
 }
 
 #[derive(Clone, Copy)]
@@ -101,7 +100,6 @@ struct Texts<T> {
     start: T,
     push: T,
     number: T,
-    len: T,
 }
 
 impl<T> Texts<T> {
@@ -112,13 +110,12 @@ impl<T> Texts<T> {
             start: f(self.start),
             push: f(self.push),
             number: f(self.number),
-            len: f(self.len),
         }
     }
 }
 
 fn declare_texts(module: &mut JITModule) -> Result<Texts<FuncId>, String> {
-    let helpers: [(&str, *const u8, &[types::Type], &[types::Type]); 6] = [
+    let helpers: [(&str, *const u8, &[types::Type], &[types::Type]); 5] = [
         ("khipu_text_new", text_new as *const u8, &[], &[types::I64]),
         (
             "khipu_text_free",
@@ -142,12 +139,6 @@ fn declare_texts(module: &mut JITModule) -> Result<Texts<FuncId>, String> {
             "khipu_text_number",
             text_number as *const u8,
             &[types::I64, types::F64],
-            &[],
-        ),
-        (
-            "khipu_text_len",
-            text_len as *const u8,
-            &[types::I64],
             &[types::F64],
         ),
     ];
@@ -172,7 +163,6 @@ fn declare_texts(module: &mut JITModule) -> Result<Texts<FuncId>, String> {
         start: ids[2],
         push: ids[3],
         number: ids[4],
-        len: ids[5],
     })
 }
 
@@ -230,7 +220,6 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
     builder.symbol("khipu_text_start", text_start as *const u8);
     builder.symbol("khipu_text_push", text_push as *const u8);
     builder.symbol("khipu_text_number", text_number as *const u8);
-    builder.symbol("khipu_text_len", text_len as *const u8);
     let mut module = JITModule::new(builder);
     let texts = declare_texts(&mut module)?;
 
@@ -737,20 +726,26 @@ impl Lowering<'_, '_> {
                     Some((Part::Literal(first), rest)) => (first.as_str(), rest),
                     _ => ("", &parts[..]),
                 };
+                let mut count = self.b.ins().f64const(first.chars().count() as f64);
                 let first = self.literal(first);
                 self.b.ins().call(self.texts.start, &[target, first]);
                 for part in rest {
-                    match part {
+                    let added = match part {
                         Part::Literal(more) => {
+                            let chars = self.b.ins().f64const(more.chars().count() as f64);
                             let more = self.literal(more);
                             self.b.ins().call(self.texts.push, &[target, more]);
+                            chars
                         }
                         Part::Number(value) => {
                             let value = self.scalar(value);
-                            self.b.ins().call(self.texts.number, &[target, value]);
+                            let call = self.b.ins().call(self.texts.number, &[target, value]);
+                            self.b.inst_results(call)[0]
                         }
-                    }
+                    };
+                    count = self.b.ins().fadd(count, added);
                 }
+                self.b.def_var(self.locals[*slot as usize + 1], count);
             }
             Stmt::Return(value) => {
                 let values = self.expression(value);
@@ -1046,11 +1041,7 @@ impl Lowering<'_, '_> {
                 .b
                 .use_var(self.locals[*base as usize + *offset as usize]),
             Expr::ListLen(base) => self.b.use_var(self.locals[*base as usize + 2]),
-            Expr::TextLen(slot) => {
-                let target = self.b.use_var(self.locals[*slot as usize]);
-                let call = self.b.ins().call(self.texts.len, &[target]);
-                self.b.inst_results(call)[0]
-            }
+            Expr::TextLen(slot) => self.b.use_var(self.locals[*slot as usize + 1]),
             Expr::IndexList(base, Elem::List, index, line) => {
                 let index = self.scalar(index);
                 let [data, len] = self.row(*base, index, *line);

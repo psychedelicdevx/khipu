@@ -1022,6 +1022,7 @@ impl Lowering<'_> {
                     && let Some(parts) = self.text(value)?
                 {
                     let slot = self.declare(name, Kind::Text);
+                    self.locals.push(Kind::Num);
                     return Ok(vec![Stmt::Text(slot, parts)]);
                 }
                 let (value, kind) = self.expression(value)?;
