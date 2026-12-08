@@ -425,3 +425,55 @@ fn a_loop_kernel_builds_and_measures_strings_like_the_interpreter() {
         (3, "range needs whole numbers")
     );
 }
+
+#[test]
+fn loop_kernel_strings_match_the_interpreter_at_their_edges() {
+    let cases = [
+        (
+            "edges",
+            "        let line = \"${(i + 1) / 0}|${0 * -1}|${0 - (i + 1) / 0}\"\n        count = count + len(line)\n",
+        ),
+        (
+            "own_len",
+            "        let line = \"abc${i}\"\n        line = \"${len(line)}x${len(line) * 2}\"\n        count = count * 3 + len(line)\n        count = count % 1000003\n",
+        ),
+        (
+            "nested",
+            "        let k = 0\n        while k < 3 {\n            let line = \"${k}-${i}\"\n            count = count + len(line)\n            k = k + 1\n        }\n",
+        ),
+        (
+            "shadowed",
+            "        let line = \"a\"\n        count = count + len(line)\n        let line = \"${i}bb\"\n        count = count + len(line)\n        let line = \"ccc${i * i}\"\n        count = count + len(line)\n",
+        ),
+    ];
+    for (name, body) in cases {
+        let native = format!(
+            "fn text_{name}(n: number) -> number {{\n    let count = 0\n    for i in range(n) {{\n{body}    }}\n    return count\n}}\ntext_{name}(300)"
+        );
+        let interpreted = format!(
+            "let other = \"x\"\nfn bytecode_{name}(n: number) -> number {{\n    let count = 0\n    for i in range(n) {{\n        let copy = other\n{body}    }}\n    return count\n}}\nbytecode_{name}(300)"
+        );
+        let got = number(&native);
+        assert!(
+            crate::native::compiled(&format!("text_{name}")),
+            "{name} ran on the bytecode"
+        );
+        assert!(!crate::native::compiled(&format!("bytecode_{name}")));
+        assert_eq!(got, number(&interpreted), "{name}");
+    }
+
+    let faulting = |name: &str, copy: &str| {
+        error(&format!(
+            "let other = \"x\"\nfn {name}(xs: list<number>, n: number) -> number {{\n    let count = 0\n    for i in range(n) {{\n{copy}        let line = \"item ${{i}}\"\n        line = \"at ${{xs[i + 1000]}}\"\n        count = count + len(line)\n    }}\n    return count\n}}\n{name}([1, 2, 3], 300)"
+        ))
+    };
+    let native = faulting("text_fault", "");
+    assert!(crate::native::compiled("text_fault"));
+    let interpreted = faulting("bytecode_fault", "        let copy = other\n");
+    assert_eq!(
+        (native.line, native.message.as_str()),
+        (6, "index 1000 is out of range, the length is 3")
+    );
+    assert_eq!(native.message, interpreted.message);
+    assert_eq!(native.line + 1, interpreted.line);
+}
