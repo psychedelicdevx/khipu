@@ -125,6 +125,19 @@ pub enum Code {
     Loop(u32, u32),
 }
 
+fn text_parts(expr: &Expr) -> Option<Vec<&Expr>> {
+    match expr {
+        Expr::Str(_) => Some(vec![expr]),
+        Expr::Template(parts) => Some(parts.iter().collect()),
+        Expr::Binary(left, Op::Add, right) => {
+            let mut parts = text_parts(left)?;
+            parts.extend(text_parts(right)?);
+            Some(parts)
+        }
+        _ => None,
+    }
+}
+
 fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
     let len = code.len();
     let last = *code.last()?;
@@ -1128,6 +1141,21 @@ impl Compiler<'_> {
         }
     }
 
+    fn template(&mut self, parts: &[&Expr]) -> Result<(), Error> {
+        let last_computed = parts
+            .iter()
+            .rposition(|part| !matches!(part, Expr::Str(_)))
+            .unwrap_or(0);
+        for (index, part) in parts.iter().enumerate() {
+            self.expression(part)?;
+            if index < last_computed && !matches!(part, Expr::Str(_)) {
+                self.emit(Code::Stringify);
+            }
+        }
+        self.emit(Code::Concat(parts.len() as u32));
+        Ok(())
+    }
+
     fn expression(&mut self, expr: &Expr) -> Result<(), Error> {
         match expr {
             Expr::Number(n) => {
@@ -1147,18 +1175,9 @@ impl Compiler<'_> {
                 let index = self.name_constant(text);
                 self.emit(Code::Constant(index));
             }
-            Expr::Template(parts) => {
-                let last_computed = parts
-                    .iter()
-                    .rposition(|part| !matches!(part, Expr::Str(_)))
-                    .unwrap_or(0);
-                for (index, part) in parts.iter().enumerate() {
-                    self.expression(part)?;
-                    if index < last_computed && !matches!(part, Expr::Str(_)) {
-                        self.emit(Code::Stringify);
-                    }
-                }
-                self.emit(Code::Concat(parts.len() as u32));
+            Expr::Template(_) => self.template(&text_parts(expr).expect("a template is text"))?,
+            Expr::Binary(_, Op::Add, _) if text_parts(expr).is_some() => {
+                self.template(&text_parts(expr).expect("checked by the guard"))?;
             }
             Expr::List(items) => {
                 for item in items {

@@ -649,7 +649,9 @@ pub fn write_number(out: &mut impl fmt::Write, n: f64) -> fmt::Result {
         at -= 1;
         digits[at] = b'-';
     }
-    out.write_str(std::str::from_utf8(&digits[at..]).expect("digits are ASCII"))
+    digits[at..]
+        .iter()
+        .try_for_each(|&digit| out.write_char(char::from(digit)))
 }
 
 #[must_use]

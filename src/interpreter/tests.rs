@@ -485,6 +485,31 @@ fn interpolates_expressions_into_strings() {
 }
 
 #[test]
+fn joins_a_template_and_the_strings_after_it_in_one_build() {
+    let source = r#""item ${7}: " + "ok" + "${[1, "x"]} ${-0} ${0.5} ${none}""#;
+    assert_eq!(string(source), r#"item 7: ok[1, "x"] -0 0.5 none"#);
+    let program = Parser::new(lex(source).unwrap()).parse_program().unwrap();
+    let mut globals = crate::compiler::Globals::default();
+    let (proto, _) = crate::compiler::compile_script(&program, &mut globals, false).unwrap();
+    let names: Vec<String> = proto.code.iter().map(|code| format!("{code:?}")).collect();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.starts_with("Concat"))
+            .count(),
+        1
+    );
+    assert!(!names.iter().any(|name| name == "Add"));
+    let order = "let xs = [1]\nfn grow() {\n    push(xs, 2)\n    return \"!\"\n}\n\"${xs}\" + \"${grow()}\"";
+    assert_eq!(string(order), "[1]!");
+    assert!(
+        error(r#""a" + "${1}" + 2"#)
+            .message
+            .contains("cannot use '+' on string and number")
+    );
+}
+
+#[test]
 fn refuses_to_mix_strings_and_numbers() {
     let message = error(r#""age: " + 36"#).message;
     assert!(message.contains("cannot use '+' on string and number"));

@@ -1064,9 +1064,19 @@ impl Vm {
                         }
                     }
                     Code::Concat(count) => {
-                        let parts = self.stack.split_off(self.stack.len() - count as usize);
-                        let mut text = String::new();
-                        for part in &parts {
+                        let start = self.stack.len() - count as usize;
+                        let parts = &self.stack[start..];
+                        let mut text = String::with_capacity(
+                            parts
+                                .iter()
+                                .map(|part| match part {
+                                    Value::Str(s) => s.len(),
+                                    Value::Number(_) => 24,
+                                    _ => 0,
+                                })
+                                .sum(),
+                        );
+                        for part in parts {
                             match part {
                                 Value::Str(s) => text.push_str(s),
                                 Value::Number(n) => {
@@ -1077,6 +1087,7 @@ impl Vm {
                                 }
                             }
                         }
+                        self.stack.truncate(start);
                         self.stack.push(Value::Str(Rc::new(text)));
                     }
                     Code::IterInit => {
