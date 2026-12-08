@@ -18,7 +18,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 11. Documentation | `██░░░░░░░░` 1 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 
-**Next up:** Competitive with Node on the benchmark suite (as of 2026-12-08: faster on 17 of 18, 4.7× slower on strings; see docs/audit.md and experiments/4-kernels-inside-tasks.md)
+**Next up:** Competitive with Node on the benchmark suite (as of 2026-12-08: faster on 17 of 18, 1.4× slower on strings; see docs/audit.md and experiments/5-strings-without-the-allocator.md)
 
 The bets that may never land are in the [Experimental](#experimental) section at the end. They are not counted above.
 
@@ -125,7 +125,7 @@ Speed
 - [x] Beat Python on every sustained benchmark
 - [x] Native compilation (Cranelift)
 - [x] Compile Khipu straight to WebAssembly instructions, not only bundle the interpreter
-- [ ] Competitive with Node on the benchmark suite (as of 2026-12-08: faster on 17 of 18, 4.7× slower on strings; see docs/audit.md and experiments/4-kernels-inside-tasks.md)
+- [ ] Competitive with Node on the benchmark suite (as of 2026-12-08: faster on 17 of 18, 1.4× slower on strings; see docs/audit.md and experiments/5-strings-without-the-allocator.md)
 - [x] Start-up stays under 5 ms
 - [x] Work stealing, so a busy core hands tasks to idle ones
 - [x] Tasks also take turns inside deep recursion, not only in loops
@@ -234,6 +234,7 @@ The stable path. Khipu already checks types; the bet is that the interpreter sho
   - Experiment 2 (experiments/2-typed-aot.md, 2026-11-28) got lists of numbers and bools with `push` and `for item in list`, number and bool globals, records read behind a field check and returned, and loops around all of them. Not done: strings (measured allocation-bound, not built), closures that escape, lists made inside a kernel and lists of lists, records as parameters, and compiling on proof instead of heat (measured, no gain, reverted).
   - Experiment 3 (experiments/3-matrix-and-closures.md, 2026-12-06) got loops that read lists of lists of numbers through a row table the boundary holds borrowed (`matrix` 111 → 8.6 ms) and loops that call an escaping closure held in a local, guarded on its prototype, with its captured cells buffered like globals (`closures` 114 → 20 ms); faster than Node on 16 of 18. Not done: lists built inside a kernel (measured under the spread, not built), lists of lists as parameters or written to, closures called outside a loop, strings and records as parameters.
   - Experiment 4 (experiments/4-kernels-inside-tasks.md, 2026-12-08) carried loop sources, function source and struct layouts across the pack boundary so a loop inside a spawned task compiles to a kernel as one in the main program does, with only a budgeted run keeping every loop on the bytecode (`parallel` 314 → 70 ms); faster than Node on 17 of 18. Not done: function kernels inside tasks (a deep recursion in a task is tested to take turns), and strings.
+  - Experiment 5 (experiments/5-strings-without-the-allocator.md, 2026-12-08) took the allocator out of `strings` in the interpreter: a template and the strings joined to it build once, in place on the stack, into the buffer of the last string that died unshared, and a builtin reads a local argument without cloning it (`strings` 194 → 53 ms, no allocation per iteration); still faster than Node on 17 of 18. Not done: `Rc<str>` (measured, makes `s = s + x` quadratic), a small-string optimization (does not fit a 16-byte `Value`), a per-iteration arena (measured, nothing left for it to free), and strings in native code, which is what the last 1.4× to Node would take.
 - [ ] Flat typed structs: a struct instance is plain memory with field offsets known at compile time, one load per field, no shape check; lists of structs can be laid out column-wise
 - [ ] 8-byte values: NaN-boxing or a tagged word instead of the 16-byte `Rc`/`RefCell` enum, with `UnsafeCell` where the compiler proves there is no aliasing
 - [ ] Ownership instead of refcounting: escape analysis in the kernel lowering puts values that never leave a function on the stack or a per-call arena; only escaping values pay for `Rc` and the cycle collector
