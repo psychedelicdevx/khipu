@@ -600,6 +600,29 @@ run()"#;
 }
 
 #[test]
+fn interpolates_every_kind_of_value() {
+    let source = r#"struct Point {
+    x: number
+    y: number
+}
+enum Shape {
+    Dot
+    Circle(number)
+}
+fn f() {
+    return 1
+}
+let p = Point { x: 1, y: 2 }
+let b = "ab".to_bytes()
+let text = "${1} ${-2.5} ${true} ${none} ${"s"} ${[1, "a", [true]]} ${{k: "v", n: 1}} ${p} ${Shape.Dot} ${Shape.Circle(2)} ${b} ${f} ${len}" + "!"
+text"#;
+    assert_eq!(
+        string(source),
+        r#"1 -2.5 true none s [1, "a", [true]] {k: "v", n: 1} Point { x: 1, y: 2 } Shape.Dot Shape.Circle(2) <2 bytes> <fn f> <fn len>!"#
+    );
+}
+
+#[test]
 fn refuses_to_mix_strings_and_numbers() {
     let message = error(r#""age: " + 36"#).message;
     assert!(message.contains("cannot use '+' on string and number"));
