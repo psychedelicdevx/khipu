@@ -106,7 +106,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 | 11. Documentation | `██░░░░░░░░` 1 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 
-**Next up:** Competitive with Node on the benchmark suite (as of 2026-11-28: faster on 14 of 18, 3.6–5× slower on matrix, strings, closures and parallel; see docs/audit.md and experiments/2-typed-aot.md)
+**Next up:** Competitive with Node on the benchmark suite (as of 2026-12-08: faster on 17 of 18, 4.7× slower on strings; see docs/audit.md and experiments/4-kernels-inside-tasks.md)
 
 The full list is in [ROADMAP.md](ROADMAP.md). The progress bars update themselves on every commit.
 
