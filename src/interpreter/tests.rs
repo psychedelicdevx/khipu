@@ -567,6 +567,39 @@ for i in range(3) {
 }
 
 #[test]
+fn a_global_called_with_one_local_reads_it_in_place() {
+    let source = r#"fn twice(x) {
+    return x * 2
+}
+let out = channel()
+let inbox = channel()
+let worker = spawn(fn() {
+    let source = inbox
+    let first = receive(source)
+    let second = receive(source)
+    send(out, first + second)
+})
+send(inbox, 20)
+send(inbox, 22)
+fn run() {
+    let s = "héllo"
+    let n = 4
+    let got = receive(out)
+    return "${len(s)} ${twice(n)} ${got}"
+}
+run()"#;
+    assert_eq!(string(source), "5 8 42");
+    let failed = error("fn bad() {\n    let n = 3\n    return len(n)\n}\nbad()");
+    assert_eq!(failed.line, 3);
+    assert_eq!(
+        failed.message,
+        "len needs a list, a string, bytes or a record, got number"
+    );
+    let rebound = "fn f() {\n    let xs = [1, 2]\n    return len(xs)\n}\nlet a = f()\nlen = fn(x) {\n    return 7\n}\na + f()";
+    assert_eq!(number(rebound), 9.0);
+}
+
+#[test]
 fn refuses_to_mix_strings_and_numbers() {
     let message = error(r#""age: " + 36"#).message;
     assert!(message.contains("cannot use '+' on string and number"));

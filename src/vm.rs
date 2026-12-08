@@ -619,8 +619,38 @@ impl Vm {
                     Code::JumpUnlessNotEqualConst(c, target) => {
                         jump_unless_const!(Op::NotEqual, |x, y| x != y, c, target);
                     }
-                    Code::CallGlobal(slot, argc) => {
-                        let argc = argc as usize;
+                    code @ (Code::CallGlobal(slot, _) | Code::CallGlobalLocal(slot, _)) => {
+                        let argc = match code {
+                            Code::CallGlobalLocal(_, local) => {
+                                let native = match &closure.globals.borrow().values[slot as usize] {
+                                    Some(Value::Native(native)) => Some(native.function),
+                                    _ => None,
+                                };
+                                let argument = &self.stack[base + local as usize];
+                                if let Some(function) = native {
+                                    match function(std::slice::from_ref(argument)) {
+                                        Ok(value) => {
+                                            self.stack.push(value);
+                                            continue;
+                                        }
+                                        Err(message) if message == task::BLOCKED => {
+                                            self.frames.push(Frame {
+                                                closure: Rc::clone(&closure),
+                                                ip: ip - 1,
+                                                base,
+                                                return_to,
+                                            });
+                                            return Err(Error::new(0, message));
+                                        }
+                                        Err(message) => fail!(message),
+                                    }
+                                }
+                                self.stack.push(argument.clone());
+                                1
+                            }
+                            Code::CallGlobal(_, argc) => argc as usize,
+                            _ => unreachable!("matched above"),
+                        };
                         let args_at = self.stack.len() - argc;
                         let globals = closure.globals.borrow();
                         if let Some(Value::Function(function)) = &globals.values[slot as usize] {
@@ -1106,7 +1136,9 @@ impl Vm {
                     Code::TextStart(first, capacity) => {
                         let mut built = self.text_with_capacity(capacity as usize);
                         if let Value::Str(text) = &proto.constants[first as usize] {
-                            Rc::make_mut(&mut built).push_str(text);
+                            Rc::get_mut(&mut built)
+                                .expect("a new string has no other owner")
+                                .push_str(text);
                         }
                         self.stack.push(Value::Str(built));
                     }
@@ -1115,7 +1147,9 @@ impl Vm {
                             fail!("internal error: no string is being built");
                         };
                         if let Value::Str(text) = &proto.constants[index as usize] {
-                            Rc::make_mut(built).push_str(text);
+                            Rc::get_mut(built)
+                                .expect("a string being built has no other owner")
+                                .push_str(text);
                         }
                     }
                     Code::TextLocal(slot) => {
@@ -1124,14 +1158,20 @@ impl Vm {
                         let [Value::Str(built)] = top else {
                             fail!("internal error: no string is being built");
                         };
-                        append(Rc::make_mut(built), &below[base + slot as usize]);
+                        append(
+                            Rc::get_mut(built).expect("a string being built has no other owner"),
+                            &below[base + slot as usize],
+                        );
                     }
                     Code::TextValue => {
                         let value = self.stack.pop().expect("value to show");
                         let Some(Value::Str(built)) = self.stack.last_mut() else {
                             fail!("internal error: no string is being built");
                         };
-                        append(Rc::make_mut(built), &value);
+                        append(
+                            Rc::get_mut(built).expect("a string being built has no other owner"),
+                            &value,
+                        );
                         self.recycle(value);
                     }
                     Code::IterInit => {

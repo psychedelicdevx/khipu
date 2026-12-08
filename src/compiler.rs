@@ -87,6 +87,7 @@ pub enum Code {
     JumpIfNoneKeep(u32),
     Call(u32),
     CallGlobal(u32, u32),
+    CallGlobalLocal(u32, u32),
     Return,
     Closure(u32),
     List(u32),
@@ -150,6 +151,9 @@ fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
     match (next, last) {
         (Code::SetLocal(to), Code::GetLocal(from)) => one(Code::MoveLocal(from, to)),
         (Code::TextValue, Code::GetLocal(slot)) => one(Code::TextLocal(slot)),
+        (Code::CallGlobal(slot, 1), Code::GetLocal(local)) => {
+            one(Code::CallGlobalLocal(slot, local))
+        }
         (Code::Return, Code::GetLocal(slot)) => one(Code::ReturnLocal(slot)),
         (Code::Return, binary) => one(Code::ReturnBinary(binary_op(binary)?)),
         (Code::AddConst(c), Code::GetLocal(slot)) => one(Code::LocalAddConst(slot, c)),
