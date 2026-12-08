@@ -382,3 +382,9 @@ fn native_loops_run_inside_spawned_tasks_like_the_interpreter() {
     }
     assert_eq!(number(eight), want);
 }
+
+#[test]
+fn a_task_loop_sees_a_callee_rebound_between_spawns() {
+    let program = "let out = channel()\nfn step_rebound(n: number) -> number {\n    return n + 1\n}\nfn walk_rebound() {\n    let total = 0\n    for i in range(100) {\n        total = step_rebound(total)\n    }\n    send(out, total)\n}\nspawn(walk_rebound)\nlet first = receive(out)\nstep_rebound = fn(n: number) -> number {\n    return n + 10\n}\nlet seen = 0\nfor _ in range(64) {\n    spawn(walk_rebound)\n}\nfor _ in range(64) {\n    if receive(out) == 1000 {\n        seen = seen + 1\n    }\n}\n\"${first} ${seen}\"";
+    assert_eq!(string(program), "100 64");
+}

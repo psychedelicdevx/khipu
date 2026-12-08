@@ -20,6 +20,29 @@ pub struct Native {
     pub plain: bool,
     pub returns: Kind,
     pub generation: u32,
+    pub bindings: &'static [Binding],
+}
+
+pub struct Binding {
+    slot: u32,
+    name: String,
+    proto: Option<Rc<Proto>>,
+}
+
+fn bound(native: &Native, store: &GlobalStore) -> bool {
+    let globals = store.borrow();
+    native.bindings.iter().all(|binding| {
+        let slot = binding.slot as usize;
+        globals
+            .names
+            .get(slot)
+            .is_some_and(|name| *name == binding.name)
+            && match (&globals.values[slot], &binding.proto) {
+                (Some(Value::Function(callee)), Some(proto)) => Rc::ptr_eq(&callee.proto, proto),
+                (Some(Value::Native(native)), None) => native.name == binding.name,
+                _ => false,
+            }
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -141,6 +164,36 @@ impl Lookup<'_> {
         Some(())
     }
 
+    fn bindings(&self, builtins: Builtins) -> Vec<Binding> {
+        let slot = |name: &str| self.globals.names.iter().position(|n| n == name);
+        let mut bindings: Vec<Binding> = self
+            .protos
+            .borrow()
+            .iter()
+            .filter_map(|(name, proto)| {
+                Some(Binding {
+                    slot: slot(name)? as u32,
+                    name: name.clone(),
+                    proto: Some(Rc::clone(proto)),
+                })
+            })
+            .collect();
+        for (name, used) in [
+            ("range", builtins.range),
+            ("len", builtins.len),
+            ("push", builtins.push),
+        ] {
+            if let Some(slot) = slot(name).filter(|_| used) {
+                bindings.push(Binding {
+                    slot: slot as u32,
+                    name: name.to_string(),
+                    proto: None,
+                });
+            }
+        }
+        bindings
+    }
+
     fn find(&self, name: &str) -> Option<Rc<Source>> {
         let slot = self.globals.names.iter().position(|n| n == name)?;
         let Some(Value::Function(callee)) = &self.globals.values[slot] else {
@@ -164,11 +217,13 @@ fn install(
     kernels: &[kernel::Kernel],
     protos: &HashMap<String, Rc<Proto>>,
     generation: u32,
+    bindings: Vec<Binding>,
 ) -> Option<Vec<Native>> {
     if COMPILES.load(Ordering::Relaxed) >= MAX_COMPILES {
         return None;
     }
     let targets = targets(kernels)?;
+    let bindings: &'static [Binding] = Box::leak(bindings.into_boxed_slice());
     let mut natives = Vec::with_capacity(kernels.len());
     for (kernel, target) in kernels.iter().zip(targets) {
         let kinds = &kernel.signature.params;
@@ -184,6 +239,7 @@ fn install(
                 .all(|kind| matches!(kind, Kind::Num | Kind::Bool)),
             returns: kernel.signature.returns,
             generation,
+            bindings,
         };
         let captured = kernel
             .globals
@@ -235,8 +291,11 @@ fn attempt(closure: &Closure, generation: u32) -> Option<Native> {
     )
     .ok()?;
     lookup.slots(&mut kernels)?;
+    let bindings = lookup.bindings(builtins);
     let protos = lookup.protos.into_inner();
-    install(&kernels, &protos, generation)?.into_iter().next()
+    install(&kernels, &protos, generation, bindings)?
+        .into_iter()
+        .next()
 }
 
 fn closure_var(
@@ -276,7 +335,11 @@ fn closure_var(
 pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> Option<Native> {
     let generation = GENERATION.get();
     match source.tier.get() {
-        Tier::Native(native) if native.generation == generation => return Some(native),
+        Tier::Native(native) if native.generation == generation => {
+            if bound(&native, &closure.globals) {
+                return Some(native);
+            }
+        }
         Tier::Rejected(when) if when == generation => return None,
         Tier::Native(_) | Tier::Rejected(_) | Tier::Counting(_) => {}
     }
@@ -354,8 +417,11 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
         .ok()?;
         lookup.slots(&mut kernels)?;
         kernels[0].closures = guards.clone();
+        let bindings = lookup.bindings(builtins);
         let protos = lookup.protos.into_inner();
-        install(&kernels, &protos, generation)?.into_iter().next()
+        install(&kernels, &protos, generation, bindings)?
+            .into_iter()
+            .next()
     };
     let native = kinds.and_then(|mut kinds| {
         compile(&kinds).or_else(|| {

@@ -1075,6 +1075,7 @@ mod tests {
             plain: false,
             returns: kernels[0].signature.returns,
             generation: 0,
+            bindings: &[],
         };
         let globals = crate::value::Globals::default().store();
         let called = crate::native::call(&native, &args, &globals, 0);
