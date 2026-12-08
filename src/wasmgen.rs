@@ -84,7 +84,7 @@ fn valtype(kind: Kind) -> u8 {
     match kind {
         Kind::Num => F64,
         Kind::Bool => I32,
-        Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::None => {
+        Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::Text | Kind::None => {
             unreachable!("typed kernels are rejected before emission")
         }
     }
@@ -206,7 +206,8 @@ fn unsupported_kernel(kernel: &Kernel) -> bool {
             | Stmt::SetField(..)
             | Stmt::SetIndexList(..)
             | Stmt::Push(..)
-            | Stmt::ForList { .. } => true,
+            | Stmt::ForList { .. }
+            | Stmt::Text(..) => true,
             Stmt::Set(slot, _) => {
                 matches!(
                     kernel.locals.get(*slot as usize),
@@ -230,7 +231,7 @@ fn unsupported_kernel(kernel: &Kernel) -> bool {
         || kernel
             .locals
             .iter()
-            .any(|kind| matches!(kind, Kind::Struct(_) | Kind::List(_)));
+            .any(|kind| matches!(kind, Kind::Struct(_) | Kind::List(_) | Kind::Text));
     typed || in_block(kernel, &kernel.body)
 }
 
@@ -463,7 +464,7 @@ impl Emitter<'_> {
         match self.kernel.signature.returns {
             Kind::Num => f64_const(&mut self.out, f64::NAN),
             Kind::Bool => i32_const(&mut self.out, 0),
-            Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::None => {
+            Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::Text | Kind::None => {
                 unreachable!("typed kernels are rejected before emission")
             }
         }
@@ -611,6 +612,7 @@ impl Emitter<'_> {
             | Stmt::SetIndexList(..)
             | Stmt::Push(..)
             | Stmt::ForList { .. }
+            | Stmt::Text(..)
             | Stmt::SetGlobal(..) => unreachable!(),
         }
     }
@@ -658,7 +660,10 @@ impl Emitter<'_> {
                     (Kind::Bool, Cmp::Le) => I32_LE_U,
                     (Kind::Bool, Cmp::Gt) => I32_GT_U,
                     (Kind::Bool, Cmp::Ge) => I32_GE_U,
-                    (Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::None, _) => {
+                    (
+                        Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::Text | Kind::None,
+                        _,
+                    ) => {
                         unreachable!("typed kernels are rejected before emission")
                     }
                 });
@@ -701,6 +706,7 @@ impl Emitter<'_> {
             Expr::Struct(..)
             | Expr::GetField(..)
             | Expr::ListLen(..)
+            | Expr::TextLen(..)
             | Expr::IndexList(..)
             | Expr::IndexRow(..)
             | Expr::Global(..) => {

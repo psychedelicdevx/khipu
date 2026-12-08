@@ -128,7 +128,7 @@ pub enum Code {
     Loop(u32, u32),
 }
 
-fn text_parts(expr: &Expr) -> Option<Vec<&Expr>> {
+pub(crate) fn text_parts(expr: &Expr) -> Option<Vec<&Expr>> {
     match expr {
         Expr::Str(_) => Some(vec![expr]),
         Expr::Template(parts) => Some(parts.iter().collect()),

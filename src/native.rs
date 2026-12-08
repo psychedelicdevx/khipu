@@ -604,7 +604,7 @@ pub fn run_loop(
         match kind {
             Kind::Num => *value = Value::Number(raw[slot]),
             Kind::Bool => *value = Value::Bool(raw[slot] != 0.0),
-            Kind::List(_) | Kind::Struct(_) | Kind::Closure | Kind::None => {}
+            Kind::List(_) | Kind::Struct(_) | Kind::Closure | Kind::Text | Kind::None => {}
         }
     }
     outcome.map(|_| Some(()))
@@ -782,7 +782,7 @@ fn result(
         Kind::Num => Some(Value::Number(raw[0])),
         Kind::None => Some(Value::None),
         Kind::Bool => Some(Value::Bool(raw[0] != 0.0)),
-        Kind::List(_) | Kind::Closure => unreachable!("only values are returned"),
+        Kind::List(_) | Kind::Closure | Kind::Text => unreachable!("only values are returned"),
         Kind::Struct(index) => {
             let (name, layout) = &native.kernel.layouts[index as usize];
             if kernel::is_record(name) {
@@ -820,7 +820,9 @@ fn result(
                 fields.push(match kind {
                     Kind::Num => Value::Number(raw[at]),
                     Kind::Bool => Value::Bool(raw[at] != 0.0),
-                    Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::None => return None,
+                    Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::Text | Kind::None => {
+                        return None;
+                    }
                 });
             }
             Some(Value::instance(Instance::new(def, fields)))

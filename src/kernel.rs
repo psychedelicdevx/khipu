@@ -15,6 +15,7 @@ pub enum Kind {
     Struct(u32),
     List(Elem),
     Closure,
+    Text,
     None,
 }
 
@@ -83,6 +84,7 @@ pub struct Outer<'a> {
     used: RefCell<Vec<(Slot, Kind)>>,
     layouts: RefCell<Vec<Layout>>,
     closures: &'a [ClosureVar],
+    strings: bool,
 }
 
 impl<'a> Outer<'a> {
@@ -93,6 +95,7 @@ impl<'a> Outer<'a> {
             used: RefCell::new(Vec::new()),
             layouts: RefCell::new(structs.to_vec()),
             closures: &[],
+            strings: false,
         }
     }
 
@@ -149,6 +152,13 @@ pub enum Expr {
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Call(u32, Vec<Expr>),
+    TextLen(u32),
+}
+
+#[derive(Debug, Clone)]
+pub enum Part {
+    Literal(String),
+    Number(Expr),
 }
 
 #[derive(Debug, Clone)]
@@ -179,6 +189,7 @@ pub enum Stmt {
     MakeStruct(u32, Vec<Expr>),
     SetField(u32, u32, Expr),
     SetIndexList(u32, Elem, Box<Expr>, Expr, u32),
+    Text(u32, Vec<Part>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1007,6 +1018,12 @@ impl Lowering<'_> {
                     self.fresh.push(base);
                     return Ok(vec![Stmt::MakeStruct(base, lowered)]);
                 }
+                if annotation.is_none()
+                    && let Some(parts) = self.text(value)?
+                {
+                    let slot = self.declare(name, Kind::Text);
+                    return Ok(vec![Stmt::Text(slot, parts)]);
+                }
                 let (value, kind) = self.expression(value)?;
                 if matches!(value, Expr::Struct(..)) {
                     return unsupported("copying a struct variable");
@@ -1044,6 +1061,11 @@ impl Lowering<'_> {
                     let value = self.operand(value, kind, "a global variable that changes type")?;
                     return Ok(vec![Stmt::SetGlobal(at, value)]);
                 };
+                if self.locals[slot as usize] == Kind::Text
+                    && let Some(parts) = self.text(value)?
+                {
+                    return Ok(vec![Stmt::Text(slot, parts)]);
+                }
                 let (value, kind) = self.expression(value)?;
                 if self.locals[slot as usize] != kind {
                     return unsupported("a variable that changes type");
@@ -1235,6 +1257,28 @@ impl Lowering<'_> {
         }])
     }
 
+    fn text(&mut self, expr: &Ast) -> Lowered<Option<Vec<Part>>> {
+        if !self.loop_root || !self.outer.strings {
+            return Ok(None);
+        }
+        let Some(pieces) = crate::compiler::text_parts(expr) else {
+            return Ok(None);
+        };
+        let mut parts = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            match (piece, parts.last_mut()) {
+                (Ast::Str(text), Some(Part::Literal(last))) => last.push_str(text),
+                (Ast::Str(text), _) => parts.push(Part::Literal(text.clone())),
+                (computed, _) => parts.push(Part::Number(self.operand(
+                    computed,
+                    Kind::Num,
+                    "interpolating something other than a number",
+                )?)),
+            }
+        }
+        Ok(Some(parts))
+    }
+
     fn condition(&mut self, expr: &Ast) -> Lowered<Expr> {
         match self.expression(expr)? {
             (expr, Kind::Bool) => Ok(expr),
@@ -1254,6 +1298,9 @@ impl Lowering<'_> {
             Ast::Number(n) => (Expr::Num(*n), Kind::Num),
             Ast::Bool(b) => (Expr::Bool(*b), Kind::Bool),
             Ast::Variable(name) => match self.resolve_var(name) {
+                Some(Var::Scalar(slot)) if self.locals[slot as usize] == Kind::Text => {
+                    return unsupported("a string used other than by len");
+                }
                 Some(Var::Scalar(slot)) => (Expr::Local(slot), self.locals[slot as usize]),
                 Some(Var::Struct(slot)) => {
                     let def = self
@@ -1344,6 +1391,12 @@ impl Lowering<'_> {
                 if name == "len" && self.builtins.len && self.resolve("len").is_none() {
                     if args.len() != 1 {
                         return unsupported("a call to len with the wrong number of arguments");
+                    }
+                    if let Ast::Variable(name) = &args[0]
+                        && let Some(slot) = self.resolve(name)
+                        && self.locals[slot as usize] == Kind::Text
+                    {
+                        return Ok((Expr::TextLen(slot), Kind::Num));
                     }
                     let Expr::Local(base) = self.expression(&args[0])?.0 else {
                         return unsupported("len of something other than a list variable");
@@ -1544,6 +1597,7 @@ pub fn group_loop(
 ) -> Lowered<Vec<Kernel>> {
     let mut outer = Outer::new(builtins, globals, structs);
     outer.closures = closures;
+    outer.strings = cfg!(not(target_arch = "wasm32"));
     let find = |name: &str| {
         closures
             .iter()

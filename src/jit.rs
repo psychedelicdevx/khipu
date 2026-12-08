@@ -7,7 +7,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
-use crate::kernel::{Arith, Cmp, Elem, Expr, Kernel, Kind, Signature, Stmt};
+use crate::kernel::{Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt};
 
 pub const MAX_DEPTH: u32 = 10_000;
 
@@ -55,6 +55,127 @@ extern "C" fn push_bool(list: *mut Vec<bool>, value: u64) -> *mut bool {
     grow(list, value != 0)
 }
 
+fn text<'a>(text: *mut String) -> &'a mut String {
+    // SAFETY: `text` came from `text_new` in this kernel call and is freed only
+    // by `text_free` at the kernel's exit, after every other use of it.
+    unsafe { &mut *text }
+}
+
+fn literal(literal: *const String) -> &'static str {
+    // SAFETY: `literal` points at a string `compile` leaked, so it lives for the
+    // rest of the program and is never written.
+    unsafe { (*literal).as_str() }
+}
+
+extern "C" fn text_new() -> *mut String {
+    Box::into_raw(Box::new(String::with_capacity(32)))
+}
+
+extern "C" fn text_free(text: *mut String) {
+    // SAFETY: `text` came from `text_new` and is freed once, at the kernel's exit.
+    drop(unsafe { Box::from_raw(text) });
+}
+
+extern "C" fn text_start(target: *mut String, first: *const String) {
+    let target = text(target);
+    target.clear();
+    target.push_str(literal(first));
+}
+
+extern "C" fn text_push(target: *mut String, more: *const String) {
+    text(target).push_str(literal(more));
+}
+
+extern "C" fn text_number(target: *mut String, value: f64) {
+    let _ = crate::value::write_number(text(target), value);
+}
+
+extern "C" fn text_len(target: *mut String) -> f64 {
+    text(target).chars().count() as f64
+}
+
+#[derive(Clone, Copy)]
+struct Texts<T> {
+    new: T,
+    free: T,
+    start: T,
+    push: T,
+    number: T,
+    len: T,
+}
+
+impl<T> Texts<T> {
+    fn map<U>(self, mut f: impl FnMut(T) -> U) -> Texts<U> {
+        Texts {
+            new: f(self.new),
+            free: f(self.free),
+            start: f(self.start),
+            push: f(self.push),
+            number: f(self.number),
+            len: f(self.len),
+        }
+    }
+}
+
+fn declare_texts(module: &mut JITModule) -> Result<Texts<FuncId>, String> {
+    let helpers: [(&str, *const u8, &[types::Type], &[types::Type]); 6] = [
+        ("khipu_text_new", text_new as *const u8, &[], &[types::I64]),
+        (
+            "khipu_text_free",
+            text_free as *const u8,
+            &[types::I64],
+            &[],
+        ),
+        (
+            "khipu_text_start",
+            text_start as *const u8,
+            &[types::I64, types::I64],
+            &[],
+        ),
+        (
+            "khipu_text_push",
+            text_push as *const u8,
+            &[types::I64, types::I64],
+            &[],
+        ),
+        (
+            "khipu_text_number",
+            text_number as *const u8,
+            &[types::I64, types::F64],
+            &[],
+        ),
+        (
+            "khipu_text_len",
+            text_len as *const u8,
+            &[types::I64],
+            &[types::F64],
+        ),
+    ];
+    let mut ids = Vec::with_capacity(helpers.len());
+    for (name, _, params, returns) in helpers {
+        let mut signature = module.make_signature();
+        signature
+            .params
+            .extend(params.iter().map(|ty| AbiParam::new(*ty)));
+        signature
+            .returns
+            .extend(returns.iter().map(|ty| AbiParam::new(*ty)));
+        ids.push(
+            module
+                .declare_function(name, Linkage::Import, &signature)
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    Ok(Texts {
+        new: ids[0],
+        free: ids[1],
+        start: ids[2],
+        push: ids[3],
+        number: ids[4],
+        len: ids[5],
+    })
+}
+
 fn block_args(values: &[Value]) -> Vec<BlockArg> {
     values.iter().copied().map(BlockArg::from).collect()
 }
@@ -65,7 +186,7 @@ fn ty(kind: Kind) -> types::Type {
         Kind::Bool => types::I8,
         Kind::Struct(_) => unreachable!("struct values are passed as their fields"),
         Kind::Closure => unreachable!("a closure takes no value in a kernel"),
-        Kind::List(_) => types::I64,
+        Kind::List(_) | Kind::Text => types::I64,
     }
 }
 
@@ -104,7 +225,14 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
     builder.symbol("khipu_remainder", remainder as *const u8);
     builder.symbol("khipu_push_number", push_number as *const u8);
     builder.symbol("khipu_push_bool", push_bool as *const u8);
+    builder.symbol("khipu_text_new", text_new as *const u8);
+    builder.symbol("khipu_text_free", text_free as *const u8);
+    builder.symbol("khipu_text_start", text_start as *const u8);
+    builder.symbol("khipu_text_push", text_push as *const u8);
+    builder.symbol("khipu_text_number", text_number as *const u8);
+    builder.symbol("khipu_text_len", text_len as *const u8);
     let mut module = JITModule::new(builder);
+    let texts = declare_texts(&mut module)?;
 
     let mut push_signature = module.make_signature();
     push_signature.params.push(AbiParam::new(types::I64));
@@ -155,6 +283,7 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
             ids[index],
             &ids,
             [remainder_id, push_number_id, push_bool_id],
+            texts,
         )?;
         define_entry(
             &mut module,
@@ -238,7 +367,9 @@ fn define_entry(
                 let zero = b.ins().f64const(0.0);
                 b.ins().fcmp(FloatCC::NotEqual, raw, zero)
             }
-            Kind::Struct(_) | Kind::Closure => unreachable!("struct params are flattened"),
+            Kind::Struct(_) | Kind::Closure | Kind::Text => {
+                unreachable!("struct params are flattened")
+            }
             Kind::List(_) => {
                 let mut flags = MemFlagsData::new();
                 flags.set_endianness(cranelift_codegen::ir::Endianness::Little);
@@ -257,7 +388,7 @@ fn define_entry(
                 b.ins().fcvt_from_uint(types::F64, wide)
             }
             Kind::Struct(_) => unreachable!("struct returns are flattened"),
-            Kind::List(_) | Kind::Closure => unreachable!("only values are returned"),
+            Kind::List(_) | Kind::Closure | Kind::Text => unreachable!("only values are returned"),
         };
         if at == 0 {
             first = raw;
@@ -285,6 +416,7 @@ struct Lowering<'a, 'b> {
     callees: Vec<FuncRef>,
     remainder: FuncRef,
     push: [FuncRef; 2],
+    texts: Texts<FuncRef>,
     terminated: bool,
 }
 
@@ -295,6 +427,7 @@ fn define_kernel(
     id: FuncId,
     ids: &[FuncId],
     helpers: [FuncId; 3],
+    texts: Texts<FuncId>,
 ) -> Result<(), String> {
     let mut context = module.make_context();
     context.func.signature = signature(module, kernel);
@@ -304,6 +437,7 @@ fn define_kernel(
         .collect();
     let [remainder, push_number, push_bool] =
         helpers.map(|helper| module.declare_func_in_func(helper, &mut context.func));
+    let texts = texts.map(|helper| module.declare_func_in_func(helper, &mut context.func));
     let mut b = FunctionBuilder::new(&mut context.func, functions);
 
     let entry = b.create_block();
@@ -331,6 +465,10 @@ fn define_kernel(
             Kind::Bool => b.ins().iconst(types::I8, 0),
             Kind::Struct(_) | Kind::Closure => unreachable!("never a local"),
             Kind::List(_) => b.ins().iconst(types::I64, 0),
+            Kind::Text => {
+                let call = b.ins().call(texts.new, &[]);
+                b.inst_results(call)[0]
+            }
         };
         b.def_var(variable, initial);
         locals.push(variable);
@@ -384,6 +522,7 @@ fn define_kernel(
         callees,
         remainder,
         push: [push_number, push_bool],
+        texts,
         terminated: false,
     };
     lowering.block(&kernel.body);
@@ -400,6 +539,12 @@ fn define_kernel(
     lowering.b.switch_to_block(exit);
     lowering.b.seal_block(exit);
     let result = lowering.b.block_params(exit).to_vec();
+    for (slot, kind) in kernel.locals.iter().enumerate() {
+        if *kind == Kind::Text {
+            let text = lowering.b.use_var(lowering.locals[slot]);
+            lowering.b.ins().call(texts.free, &[text]);
+        }
+    }
     if let Some(pointer) = pointer {
         for (logical, base) in kernel.param_bases.iter().enumerate() {
             let kind = kernel.signature.params[logical];
@@ -448,7 +593,7 @@ fn failure_values(b: &mut FunctionBuilder, kinds: &[Kind]) -> Vec<Value> {
             Kind::Num | Kind::None => b.ins().f64const(f64::NAN),
             Kind::Bool => b.ins().iconst(types::I8, 0),
             Kind::Struct(_) => unreachable!("struct returns are flattened"),
-            Kind::List(_) | Kind::Closure => unreachable!("only values are returned"),
+            Kind::List(_) | Kind::Closure | Kind::Text => unreachable!("only values are returned"),
         })
         .collect()
 }
@@ -586,6 +731,27 @@ impl Lowering<'_, '_> {
             Stmt::Discard(value) => {
                 self.expression(value);
             }
+            Stmt::Text(slot, parts) => {
+                let target = self.b.use_var(self.locals[*slot as usize]);
+                let (first, rest) = match parts.split_first() {
+                    Some((Part::Literal(first), rest)) => (first.as_str(), rest),
+                    _ => ("", &parts[..]),
+                };
+                let first = self.literal(first);
+                self.b.ins().call(self.texts.start, &[target, first]);
+                for part in rest {
+                    match part {
+                        Part::Literal(more) => {
+                            let more = self.literal(more);
+                            self.b.ins().call(self.texts.push, &[target, more]);
+                        }
+                        Part::Number(value) => {
+                            let value = self.scalar(value);
+                            self.b.ins().call(self.texts.number, &[target, value]);
+                        }
+                    }
+                }
+            }
             Stmt::Return(value) => {
                 let values = self.expression(value);
                 self.b.ins().jump(self.exit, &block_args(&values));
@@ -713,6 +879,13 @@ impl Lowering<'_, '_> {
                 self.terminated = true;
             }
         }
+    }
+
+    fn literal(&mut self, text: &str) -> Value {
+        let leaked: &'static String = Box::leak(Box::new(text.to_string()));
+        self.b
+            .ins()
+            .iconst(types::I64, std::ptr::from_ref(leaked) as i64)
     }
 
     fn fault(&mut self, kind: u32, line: u32) {
@@ -873,6 +1046,11 @@ impl Lowering<'_, '_> {
                 .b
                 .use_var(self.locals[*base as usize + *offset as usize]),
             Expr::ListLen(base) => self.b.use_var(self.locals[*base as usize + 2]),
+            Expr::TextLen(slot) => {
+                let target = self.b.use_var(self.locals[*slot as usize]);
+                let call = self.b.ins().call(self.texts.len, &[target]);
+                self.b.inst_results(call)[0]
+            }
             Expr::IndexList(base, Elem::List, index, line) => {
                 let index = self.scalar(index);
                 let [data, len] = self.row(*base, index, *line);
@@ -942,7 +1120,7 @@ impl Lowering<'_, '_> {
             }
             Expr::Compare(
                 _,
-                Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::None,
+                Kind::Struct(_) | Kind::List(_) | Kind::Closure | Kind::Text | Kind::None,
                 _,
                 _,
             ) => {
