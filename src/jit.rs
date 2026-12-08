@@ -1574,6 +1574,39 @@ mod tests {
     }
 
     #[test]
+    fn strings_lower_only_when_built_from_text_and_numbers_and_measured() {
+        let total = ("total", Kind::Num);
+        let n = ("n", Kind::Num);
+        let built = "for i in range(n) {\n    let line = \"a${i}\" + \"b\" + \"${i * 2}c\"\n    line = \"${i}\"\n    total = total + len(line)\n}";
+        let kernels = loop_kernels(built, &[total, n]).unwrap();
+        assert!(kernels[0].locals.contains(&Kind::Text));
+        let helpers = "fn twice(x: number) -> number {\n    return x * 2\n}\n";
+        for body in [
+            "let line = \"${true}\"",
+            "let line = \"a\" + i",
+            "let line = \"a\"\n    let copy = line",
+            "let line = \"a\"\n    line = 1",
+            "let line = \"a\"\n    let more = \"${line}b\"",
+            "let line = \"a\"\n    total = total + twice(line)",
+            "let line = \"a\"\n    if line == line {\n        total = 1\n    }",
+            "let line: string = \"a\"",
+        ] {
+            let program = format!("{helpers}for i in range(n) {{\n    {body}\n}}");
+            assert!(
+                loop_kernels(&program, &[total, n]).is_err(),
+                "{body} must be refused"
+            );
+        }
+        let program = format!(
+            "{helpers}fn label(x: number) -> number {{\n    let line = \"${{x}}\"\n    return len(line)\n}}\nfor i in range(n) {{\n    total = total + label(i)\n}}"
+        );
+        assert!(
+            loop_kernels(&program, &[total, n]).is_err(),
+            "a string inside a called function must be refused"
+        );
+    }
+
+    #[test]
     fn lists_of_bools_pushes_and_walks_match_the_interpreter() {
         let program = "fn count(flags: list<bool>) -> number {\n    let n = 0\n    for flag in flags {\n        if flag {\n            n = n + 1\n        }\n    }\n    return n\n}\nfn grow(xs: list<number>, n: number) -> number {\n    for i in range(n) {\n        push(xs, i * 2)\n    }\n    let total = 0\n    for x in xs {\n        total = total + x\n    }\n    return total + len(xs)\n}\nfn mark(flags: list<bool>, n: number) -> number {\n    for i in range(n) {\n        push(flags, i % 3 == 0)\n    }\n    flags[0] = !flags[0]\n    return count(flags) * 100 + len(flags)\n}";
         let bools = |values: &[bool]| Value::list(values.iter().map(|b| Value::Bool(*b)).collect());

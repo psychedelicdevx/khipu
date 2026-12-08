@@ -388,3 +388,40 @@ fn a_task_loop_sees_a_callee_rebound_between_spawns() {
     let program = "let out = channel()\nfn step_rebound(n: number) -> number {\n    return n + 1\n}\nfn walk_rebound() {\n    let total = 0\n    for i in range(100) {\n        total = step_rebound(total)\n    }\n    send(out, total)\n}\nspawn(walk_rebound)\nlet first = receive(out)\nstep_rebound = fn(n: number) -> number {\n    return n + 10\n}\nlet seen = 0\nfor _ in range(64) {\n    spawn(walk_rebound)\n}\nfor _ in range(64) {\n    if receive(out) == 1000 {\n        seen = seen + 1\n    }\n}\n\"${first} ${seen}\"";
     assert_eq!(string(program), "100 64");
 }
+
+#[test]
+fn a_loop_kernel_builds_and_measures_strings_like_the_interpreter() {
+    let body = "        let line = \"item ${i}: \" + \"ok\"\n        count = count + len(line)\n        line = \"${i / 4}é${0 - i}|${i * 10000000000000}${0 / 0}\"\n        count = count + len(line)\n        let empty = \"\"\n        count = count + len(empty)\n";
+    let native = format!(
+        "fn measure_text(n: number) -> number {{\n    let count = 0\n    for i in range(n) {{\n{body}    }}\n    return count\n}}\nmeasure_text(300)"
+    );
+    let interpreted = format!(
+        "let other = \"x\"\nfn measure_bytecode(n: number) -> number {{\n    let count = 0\n    for i in range(n) {{\n        let copy = other\n{body}    }}\n    return count\n}}\nmeasure_bytecode(300)"
+    );
+    let got = number(&native);
+    assert!(
+        crate::native::compiled("measure_text"),
+        "the string loop ran on the bytecode"
+    );
+    assert_eq!(got, number(&interpreted));
+    assert!(
+        !crate::native::compiled("measure_bytecode"),
+        "a loop copying a string must stay on the bytecode"
+    );
+
+    let escapes = "fn keep_text(n: number) -> string {\n    let last = \"\"\n    for i in range(n) {\n        let line = \"n${i}\"\n        last = line\n    }\n    return last\n}\nkeep_text(300)";
+    assert_eq!(string(escapes), "n299");
+    assert!(!crate::native::compiled("keep_text"));
+
+    let shown = "let seen = []\nfn show_text(n: number) -> number {\n    let total = 0\n    for i in range(n) {\n        let line = \"${i % 2 == 0}:${i}\"\n        total = total + len(line)\n        if i > n - 3 {\n            push(seen, line)\n        }\n    }\n    return total\n}\n\"${show_text(300)} ${seen}\"";
+    assert_eq!(string(shown), "2440 [\"true:298\", \"false:299\"]");
+    assert!(!crate::native::compiled("show_text"));
+
+    let error = error(
+        "fn whole_text(n: number) -> number {\n    let count = 0\n    for i in range(n) {\n        let line = \"${i}\"\n        count = count + len(line)\n    }\n    return count\n}\nlet fine = whole_text(10)\nwhole_text(2.5)",
+    );
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (3, "range needs whole numbers")
+    );
+}
