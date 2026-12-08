@@ -48,9 +48,16 @@ thread_local! {
 
 static COMPILES: AtomicU32 = AtomicU32::new(0);
 
-#[must_use]
-pub fn compiles() -> u32 {
-    COMPILES.load(Ordering::Relaxed)
+#[cfg(test)]
+static COMPILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn compiled(owner: &str) -> bool {
+    COMPILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|name| name == owner || name.starts_with(&format!("{owner}\u{0}")))
 }
 
 pub fn invalidate() {
@@ -158,7 +165,7 @@ fn install(
     protos: &HashMap<String, Rc<Proto>>,
     generation: u32,
 ) -> Option<Vec<Native>> {
-    if COMPILES.fetch_add(1, Ordering::Relaxed) >= MAX_COMPILES {
+    if COMPILES.load(Ordering::Relaxed) >= MAX_COMPILES {
         return None;
     }
     let targets = targets(kernels)?;
@@ -190,6 +197,12 @@ fn install(
         }
         natives.push(native);
     }
+    COMPILES.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    COMPILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .extend(kernels.iter().map(|kernel| kernel.name.clone()));
     Some(natives)
 }
 

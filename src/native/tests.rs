@@ -350,22 +350,23 @@ fn native_loops_call_escaping_closures_like_the_interpreter() {
 
 #[test]
 fn native_loops_run_inside_spawned_tasks_like_the_interpreter() {
-    let crunch = "let N = 20000\nlet results = channel()\nfn crunch(seed: number) {\n    let total = 0\n    let i = 0\n    while i < N {\n        total = (total + i * seed) % 1000003\n        i = i + 1\n    }\n    send(results, total)\n}\n";
+    let crunch = "let N = 20000\nlet results = channel()\nfn crunch_in_a_task(seed: number) {\n    let total = 0\n    let i = 0\n    while i < N {\n        total = (total + i * seed) % 1000003\n        i = i + 1\n    }\n    send(results, total)\n}\n";
     let mut expected = 0.0_f64;
     for i in 0..20000 {
         expected = (expected + f64::from(i) * 3.0) % 1000003.0;
     }
-    let before = crate::native::compiles();
     assert_eq!(
-        number(&format!("{crunch}spawn(crunch, 3)\nreceive(results)")),
+        number(&format!(
+            "{crunch}spawn(crunch_in_a_task, 3)\nreceive(results)"
+        )),
         expected
     );
     assert!(
-        crate::native::compiles() > before,
+        crate::native::compiled("crunch_in_a_task"),
         "the loop inside the task ran on the bytecode"
     );
     assert_eq!(
-        number(&format!("{crunch}crunch(3)\nreceive(results)")),
+        number(&format!("{crunch}crunch_in_a_task(3)\nreceive(results)")),
         expected
     );
 
