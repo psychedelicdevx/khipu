@@ -33,6 +33,20 @@ def snippets(path=README):
     return found
 
 
+def orphans(path):
+    text = path.read_text()
+    found = []
+    previous = None
+    for match in re.finditer(r"^```([^\n]*)\n(.*?)^```", text, flags=re.M | re.S):
+        lang = (match.group(1).split() + [""])[0]
+        if lang in ("output", "error"):
+            follows_js = previous and previous[0] == "js" and not text[previous[1] : match.start()].strip()
+            if not follows_js:
+                found.append(text[: match.start()].count("\n") + 1)
+        previous = (lang, match.end())
+    return found
+
+
 def excerpts(path):
     text = path.read_text()
     found = []
@@ -89,7 +103,7 @@ class Checker:
         path.write_text(source)
         if "Http.serve(" in source:
             process = subprocess.Popen(
-                [str(KHIPU), str(path)], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                [str(KHIPU), path.name], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
             )
             self.servers.append(process)
             if wait_for_server(process, self.port):
@@ -97,7 +111,7 @@ class Checker:
             _, errors = process.communicate(timeout=5)
             return self.fail(what, errors or "the server did not start")
         if 'test "' in source or re.search(r"^\s*example ", source, re.M):
-            result = run(["test", str(path)], cwd)
+            result = run(["test", path.name], cwd)
         else:
             result = run([path.name], cwd)
         if expected:
@@ -131,6 +145,8 @@ class Checker:
                         (project / name).write_text(body)
                     self.program(f"{path.relative_to(ROOT)} snippet at line {line}", body, project, expected)
                 self.stop_servers()
+                for line in orphans(path):
+                    self.fail(f"{path.relative_to(ROOT)} block at line {line}", "an output or error block must follow a js block directly")
                 for line, body, source in excerpts(path):
                     what = f"{path.relative_to(ROOT)} excerpt of {source} at line {line}"
                     if body in (ROOT / source).read_text():
