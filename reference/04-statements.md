@@ -1,0 +1,306 @@
+# 4. Statements
+
+A program is a sequence of statements, run top to bottom. This chapter covers the statements that bind names and change values, the control flow statements, and scope. It rests on the statement parser in `src/parser.rs`, the checker's statement rules in `src/checker.rs`, and how `src/compiler.rs` and `src/vm.rs` run them. Function declarations and `test` are in Functions and contracts, `struct` and `enum` in Structs and enums, `import` in Modules and packages, `select` in Tasks and channels.
+
+## Grammar
+
+```ebnf
+program   = { statement newline } ;
+block     = "{" { statement newline } "}" ;
+statement = "let" name [ ":" type ] "=" expression
+          | target "=" expression
+          | "if" expression block [ "else" ( block | "if" ... ) ]
+          | "while" expression block
+          | "for" name "in" expression block
+          | "break" | "continue"
+          | "return" [ expression ]
+          | "fn" name function | "struct" ... | "enum" ... | "import" ...
+          | "test" string block | "select" "{" ... "}"
+          | expression ;
+target    = name | postfix "[" expression "]" | postfix "." name ;
+```
+
+Each statement ends at the end of its line, at the `}` that closes its block, or at the end of the file; see [Lines](01-lexical-structure.md#lines). An expression on its own line is a statement: it is evaluated and its value is thrown away, so `{ a: 1 }` alone builds a record and `-2` alone negates a number.
+
+## `let`
+
+`let name = value` evaluates `value` and binds it to a new name in the current scope. With an annotation, `let name: type = value`, the checker requires the value to fit the type and gives the name that type; without one, the name gets the value's type, as [Types](02-types.md#inference) describes.
+
+A `let` may reuse a name that already exists in the same scope. It makes a new binding, which may have a different type; code after it sees the new one.
+
+```js
+let a = 1
+let a = "now a string"
+print(a)
+```
+
+```output
+now a string
+```
+
+## Assignment
+
+`name = value` changes the value bound to an existing name, in the nearest scope that has it. The checker requires the new value to fit the name's type. A name that no scope has is an error when the assignment runs, not before:
+
+```js
+print("first")
+total = 5
+```
+
+```error
+error: 'total' is not defined, use 'let total = ...' first
+ --> main.kp:2
+  |
+2 | total = 5
+  | ^^^^^
+```
+
+`target[index] = value` sets one item of a list, or one field of a record by name. `target.name = value` sets a field of a record or a struct instance. The target is evaluated first, then the index, then the value. An index must already exist: assignment never grows a list or adds a field.
+
+| Case | Error |
+|---|---|
+| an index outside the list | `index 2 is out of range, the length is 2` |
+| a field the record does not have | `record has no field 'age', fields can only be added when the record is created` |
+| a field the struct does not have | `<Struct> has no field '<name>'` |
+| setting an item of a string | `strings can't be changed in place` |
+| setting a field on anything else | `cannot set field 'a' on none` |
+| a value of the wrong type for a typed list or struct field, found by the checker | `cannot put string into list<number>`, `'Point.x' should be number, got string` |
+| anything else on the left of `=` | `only a name, a list item or a field can be assigned to` |
+
+```js
+let items = [1, 2]
+items[1] = 20
+let user = { name: "ana" }
+user["name"] = "bea"
+user.name = user.name + "!"
+print(items, user)
+```
+
+```output
+[1, 20] {name: "bea!"}
+```
+
+```js
+let items = [1, 2]
+items[2] = 3
+```
+
+```error
+error: index 2 is out of range, the length is 2
+ --> main.kp:2
+  |
+2 | items[2] = 3
+  | ^^^^^^^^^^^^
+```
+
+```js
+let word = "cat"
+word[0] = "b"
+```
+
+```error
+error: strings can't be changed in place
+ --> main.kp:2
+  |
+2 | word[0] = "b"
+  | ^^^^^^^^^^^^^
+```
+
+```js
+1 + 2 = 3
+```
+
+```error
+error: only a name, a list item or a field can be assigned to
+ --> main.kp:1
+  |
+1 | 1 + 2 = 3
+  | ^^^^^^^^^
+```
+
+There are no compound assignments such as `+=` and no `++`; write `n = n + 1`.
+
+## `if`
+
+`if condition { ... }` runs the block when the condition is `true` and skips it when it is `false`. `else { ... }` runs otherwise, and `else if` chains another test. The condition must be a bool: the checker rejects one whose type it can see, and a non-bool reaching it at run time is `if needs true or false, got <kind>`. `else` must be on the line of the `}` before it.
+
+```js
+let n = 0
+if n > 0 {
+    print("positive")
+} else if n < 0 {
+    print("negative")
+} else {
+    print("zero")
+}
+```
+
+```output
+zero
+```
+
+## `while`
+
+`while condition { ... }` tests the condition, runs the block if it is `true`, and repeats. The condition must be a bool, with the message `while needs true or false, got <kind>`.
+
+## `for`
+
+`for name in value { ... }` runs the block once for each item of a list or each character of a string, with `name` bound to it in a new scope for each pass.
+
+- A list is evaluated once, then read by position on each pass, so items pushed during the loop are visited, and items removed are not. The loop ends when the position reaches the list's current length.
+- A string is split into its characters when the loop starts; changing the variable that held it does not change the loop.
+- `range(end)` counts from `0` up to `end - 1`, and `range(start, end)` from `start` up to `end - 1`. It is empty when `end` is not greater than `start`. Its arguments must be whole numbers (`range needs whole numbers`). It is a list that holds only its two ends until something changes it.
+- Assigning to the loop name changes only that name, not the list.
+- The loop name does not exist after the loop. A name of the same spelling outside the loop is untouched.
+- A record is the error `for needs a list or a string, got record, try 'for key in keys(record)'`, and any other value `for needs a list or a string, got <kind>`.
+
+```js
+let items = [1, 2, 3]
+for item in items {
+    if item == 1 {
+        push(items, 4)
+    }
+    print(item)
+}
+let letter = "outer"
+for letter in "hé" {
+    print(letter)
+}
+print(letter, range(2, 5), range(3, 1))
+```
+
+```output
+1
+2
+3
+4
+h
+é
+outer [2, 3, 4] []
+```
+
+Each pass has its own binding of the loop name, so a function made in the loop keeps the value of its own pass:
+
+```js
+let makers = []
+for i in [1, 2, 3] {
+    push(makers, fn() {
+        return i
+    })
+}
+print(makers[0](), makers[2]())
+```
+
+```output
+1 3
+```
+
+## `break` and `continue`
+
+`break` leaves the innermost loop at once. `continue` skips the rest of the block and goes to the next pass of the innermost loop: the next item of a `for`, or the test of a `while`. Both apply only to the loop they are written in, so a function body inside a loop starts with no loop around it. Either one outside a loop is the error `'break' can only be used inside a loop`, found before the program starts.
+
+```js
+let n = 0
+while true {
+    n = n + 1
+    if n == 2 {
+        continue
+    }
+    if n > 3 {
+        break
+    }
+    print(n)
+}
+```
+
+```output
+1
+3
+```
+
+```js
+while true {
+    fn stop() {
+        break
+    }
+}
+```
+
+```error
+error: 'break' can only be used inside a loop
+ --> main.kp:3
+  |
+3 |         break
+  |         ^^^^^
+```
+
+## `return`
+
+`return value` ends the function it is written in and gives `value` to the caller; `return` alone gives `none`, and so does reaching the end of the body. `return` outside a function is the error `'return' can only be used inside a function`. What the checker requires of a function's returns is in [Types](02-types.md#results).
+
+## Scope
+
+Every block, the body of `if`, `else`, `while` and `for` as well as a function's body, starts a new scope. A name bound with `let` in a block exists from its `let` to the end of that block. A `let` inside a block may reuse a name from an outer scope; it hides the outer one until the block ends and does not change it.
+
+```js
+let a = 1
+if true {
+    let a = "inner"
+    print(a)
+}
+print(a)
+```
+
+```output
+inner
+1
+```
+
+```js
+if true {
+    let b = 1
+}
+print(b)
+```
+
+```error
+error: 'b' is not defined
+ --> main.kp:4
+  |
+4 | print(b)
+  |       ^
+```
+
+Names bound by `let` and `fn` at the top level of a file, outside every block, are global. A global is looked up when the code that uses it runs, so a function may use a global that is bound after the function is declared, as long as it is called after the binding has run:
+
+```js
+fn show() {
+    print(later)
+}
+
+let later = "bound after show"
+show()
+```
+
+```output
+bound after show
+```
+
+A `fn` declaration binds its name when the statement runs, like `let`. The checker knows every `fn` declared in a block from the start of the block, so it accepts a call written above the declaration, but such a call fails if it runs before the declaration has:
+
+```js
+print(twice(2))
+fn twice(n: number) -> number {
+    return n * 2
+}
+```
+
+```error
+error: 'twice' is not defined
+ --> main.kp:1
+  |
+1 | print(twice(2))
+  |       ^^^^^
+```
+
+Inside a function, a name that is not a parameter or a local of that function refers to the enclosing function's variable of that name, or to a global. Functions keep the variables they refer to, as Functions and contracts describes.

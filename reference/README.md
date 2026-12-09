@@ -7,7 +7,7 @@ Every `js` block is a complete program. A block followed by an `output` block pr
 1. [Lexical structure](01-lexical-structure.md): characters, tokens, literals, string interpolation, comments, keywords, names, lines
 2. [Types](02-types.md): the values, the static types, annotations, inference, optional types, generics, what the checker accepts
 3. [Expressions](03-expressions.md): operators and precedence, calls, fields, indexing, literals, `match`
-4. Statements: `let`, assignment, `if`, `while`, `for`, `break`, `continue`, `return`, scope
+4. [Statements](04-statements.md): `let`, assignment, `if`, `while`, `for`, `break`, `continue`, `return`, scope
 5. Functions and contracts: declarations, closures, methods, `requires`, `ensures`, `example`, `test`
 6. Structs and enums: declarations, literals, methods, variants, patterns
 7. Modules and packages: `import`, files, `khipu.json`, `khipu.lock`
