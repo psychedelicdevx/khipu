@@ -148,9 +148,9 @@ Nothing about the program changes when native code applies, and nothing breaks w
 - A list index out of range, or a bound like that, after native code has already written into or pushed onto a list does not fall back, since running the function again would write twice: the error comes from the native code, with the same message and line the bytecode would give, and the globals and loop variables it changed keep the values they had at that point.
 - Reassigning a global function, or defining your own `range`, `len` or `push`, throws the native code that used it away.
 
-## Tasks keep running bytecode
+## Tasks
 
-Spawned tasks do not run native code. They keep running bytecode so they can take turns, which means a long loop in one task never starves the others.
+Loops inside spawned tasks are compiled to native code like any other, each worker compiling its own copy. Tasks still take turns every 10000 calls or backward jumps of the bytecode they run.
 
 ## Practical advice
 
