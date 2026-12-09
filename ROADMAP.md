@@ -15,7 +15,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 8. Performance and final audit | `██████████` 18 / 18 |
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
-| 11. Documentation | `██░░░░░░░░` 1 / 5 |
+| 11. Documentation | `████░░░░░░` 2 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which is issue #32; the full run on an idle machine is still owed)
@@ -199,7 +199,7 @@ Before the documentation is written, the code it describes is made small. Every 
 Written once the language has settled and the code is clean.
 
 - [x] The Khipu Book: teaches the language
-- [ ] Khipu Language Reference: exactly how everything behaves
+- [x] Khipu Language Reference: exactly how everything behaves
 - [ ] Standard Library Reference: every API, with examples
 - [ ] Khipu Internals: the Rust implementation, compiler, VM, garbage collector and scheduler
 - [ ] Documentation site that hosts all four
