@@ -557,7 +557,24 @@ error: argument 2 of 'pair' should be number, got string
   |       ^^^^
 ```
 
-Inside the function's body a type parameter is treated as `any`. The body is checked once, not once per binding, so an operation that does not work for every type is caught only when it runs:
+Inside the function's body a type parameter is a type of its own: a value of type `T` fits only `T`, `T?` and `any`, and only a value of type `T` or `any` fits `T`.
+
+```js
+fn first<T>(items: list<T>) -> T {
+    let s: string = items[0]
+    return s
+}
+```
+
+```error
+error: 's' should be string, got T
+ --> main.kp:2
+  |
+2 |     let s: string = items[0]
+  |         ^
+```
+
+Operators, conditions, indexing, fields and calls on a value of type `T` are left to run time, as for `any`. The body is checked once, not once per binding, so an operation that does not work for every type is caught only when it runs:
 
 ```js
 fn add<T>(a: T, b: T) -> T {

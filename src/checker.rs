@@ -279,6 +279,21 @@ impl Checker {
         })
     }
 
+    fn erase(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Param(name) if !self.generics.iter().any(|params| params.contains(name)) => {
+                Type::Any
+            }
+            Type::List(inner) => Type::List(Box::new(self.erase(inner))),
+            Type::Optional(inner) => Type::Optional(Box::new(self.erase(inner))),
+            Type::Function(params, returns) => Type::Function(
+                params.iter().map(|p| self.erase(p)).collect(),
+                Box::new(self.erase(returns)),
+            ),
+            other => other.clone(),
+        }
+    }
+
     fn resolve_option(&self, ty: &Option<Type>) -> Result<Option<Type>, Error> {
         ty.as_ref().map(|ty| self.resolve(ty)).transpose()
     }
@@ -697,7 +712,10 @@ impl Checker {
                 }
                 Type::Record
             }
-            Expr::Variable(name) => self.variable(name)?,
+            Expr::Variable(name) => {
+                let ty = self.variable(name)?;
+                self.erase(&ty)
+            }
             Expr::Index(target, index) => {
                 let target = self.expression(target)?;
                 let index = self.expression(index)?;
@@ -926,7 +944,10 @@ impl Checker {
             }
         }
 
-        let callee_type = self.expression(callee)?;
+        let callee_type = match callee {
+            Expr::Variable(name) => self.variable(name)?,
+            _ => self.expression(callee)?,
+        };
         let name = match callee {
             Expr::Variable(name) => name.clone(),
             _ => "this function".to_string(),
@@ -1236,7 +1257,7 @@ fn comparable(left: &Type, right: &Type) -> bool {
 #[must_use]
 pub fn assignable(actual: &Type, expected: &Type) -> bool {
     match (actual, expected) {
-        (Type::Any | Type::Param(_), _) | (_, Type::Any | Type::Param(_)) => true,
+        (Type::Any, _) | (_, Type::Any) => true,
         (Type::None, Type::Optional(_)) => true,
         (Type::Optional(actual), Type::Optional(expected)) => assignable(actual, expected),
         (actual, Type::Optional(expected)) => assignable(actual, expected),

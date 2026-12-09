@@ -329,3 +329,22 @@ fn a_loop_without_break_never_reaches_the_end() {
         "'f' should return number, but can reach the end without returning"
     );
 }
+
+#[test]
+fn a_type_parameter_fits_only_itself_inside_its_function() {
+    let body = error("fn first<T>(xs: list<T>) -> T {\n  let s: string = xs[0]\n  return s\n}");
+    assert_eq!(
+        (body.line, body.message.as_str()),
+        (2, "'s' should be string, got T")
+    );
+    let wrong = error("fn give<T>(x: T) -> T {\n  return 1\n}");
+    assert_eq!(wrong.message, "'give' should return T, got number");
+    let identity = "fn identity<T>(x: T) -> T {\n  return x\n}\n";
+    assert_eq!(number(&format!("{identity}[1, 2].map(identity)[1]")), 2.0);
+    assert_eq!(
+        number(&format!(
+            "{identity}let g: fn(number) -> number = identity\ng(3)"
+        )),
+        3.0
+    );
+}
