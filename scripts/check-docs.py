@@ -26,9 +26,10 @@ def snippets(path=README):
         info, body = match.group(1).split(), match.group(2)
         lang, name = (info + [""])[0], (info + ["", ""])[1]
         line = text[: match.start()].count("\n") + 2
-        runnable = lang == "js" or (path.parent.name != "book" and lang == "" and re.match(r"^(fn|let|struct|enum) ", body))
+        runnable = lang == "js" or (path.parent.name not in ("book", "reference") and lang == "" and re.match(r"^(fn|let|struct|enum) ", body))
         if runnable:
-            found.append((line, body, name))
+            after = re.match(r"\s*```(output|error)\n(.*?)^```", text[match.end() :], flags=re.M | re.S)
+            found.append((line, body, name, after.groups() if after else None))
     return found
 
 
@@ -80,7 +81,7 @@ class Checker:
         self.checked += 1
         print(f"  ok  {what}")
 
-    def program(self, what, source, cwd):
+    def program(self, what, source, cwd, expected=None):
         if "Http.serve(" in source and self.servers:
             self.port = free_port()
         source = source.replace("8080", str(self.port))
@@ -98,7 +99,15 @@ class Checker:
         if 'test "' in source or re.search(r"^\s*example ", source, re.M):
             result = run(["test", str(path)], cwd)
         else:
-            result = run([str(path)], cwd)
+            result = run([path.name], cwd)
+        if expected:
+            kind, text = expected
+            shown = result.stderr if kind == "error" else result.stdout
+            if (result.returncode != 0) != (kind == "error"):
+                return self.fail(what, f"expected it to {'fail' if kind == 'error' else 'succeed'}\n{result.stderr}")
+            if shown.rstrip("\n") != text.rstrip("\n"):
+                return self.fail(what, f"expected this {kind}:\n{text}\nbut got:\n{shown}")
+            return self.ok(what)
         if result.returncode != 0:
             return self.fail(what, result.stderr or result.stdout)
         self.ok(what)
@@ -117,10 +126,10 @@ class Checker:
                 install = run(["install"], project)
                 if install.returncode != 0:
                     self.fail(f"{path.name}: installing the colors package for the import snippet", install.stderr)
-                for line, body, name in snippets(path):
+                for line, body, name, expected in snippets(path):
                     if name:
                         (project / name).write_text(body)
-                    self.program(f"{path.relative_to(ROOT)} snippet at line {line}", body, project)
+                    self.program(f"{path.relative_to(ROOT)} snippet at line {line}", body, project, expected)
                 self.stop_servers()
                 for line, body, source in excerpts(path):
                     what = f"{path.relative_to(ROOT)} excerpt of {source} at line {line}"
@@ -134,6 +143,9 @@ class Checker:
 
     def book(self):
         self.docs(sorted(ROOT.glob("book/*.md")))
+
+    def reference(self):
+        self.docs(sorted(ROOT.glob("reference/*.md")))
 
     def examples(self):
         for path in sorted(ROOT.glob("examples/**/*.kp")):
@@ -171,6 +183,7 @@ def main():
     checker = Checker()
     checker.readme()
     checker.book()
+    checker.reference()
     checker.examples()
     print(f"\n{checker.checked} snippets and examples ran, {len(checker.skipped)} skipped")
     for skipped in checker.skipped:
