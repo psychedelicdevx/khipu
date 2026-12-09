@@ -355,3 +355,18 @@ fn an_operator_with_any_blames_the_known_side() {
     assert_eq!(error.message, "cannot use '*' on string");
     assert_eq!(number("fn f(a: any) {\n  return 2 * a\n}\nf(3)"), 6.0);
 }
+
+#[test]
+fn infers_a_function_result_from_its_returns() {
+    let error = error("let f: fn() -> number = fn() {\n  let a = 1\n  return \"s\"\n}");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (3, "'f' should be fn() -> number, got fn() -> string")
+    );
+    assert_eq!(
+        number("let f: fn() -> number = fn() {\n  return 2\n}\nf()"),
+        2.0
+    );
+    let shout = "let f: fn(number) = fn(n) {\n  if n > 0 {\n    return 1\n  }\n}\nf(1)";
+    assert_eq!(number(&format!("{shout}\n3")), 3.0);
+}

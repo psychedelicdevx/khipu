@@ -9,6 +9,7 @@ use crate::value::expected;
 struct Function {
     name: String,
     returns: Option<Type>,
+    returned: Vec<Type>,
 }
 
 #[derive(Clone)]
@@ -544,6 +545,9 @@ impl Checker {
                     Some(expr) => self.expression(expr)?,
                     None => Type::None,
                 };
+                if let Some(function) = self.functions.last_mut() {
+                    function.returned.push(actual.clone());
+                }
                 if let Some(function) = self.functions.last()
                     && let Some(expected) = &function.returns
                 {
@@ -662,9 +666,10 @@ impl Checker {
         self.functions.push(Function {
             name: label.to_string(),
             returns: returns.clone(),
+            returned: Vec::new(),
         });
         let result = self.block(body);
-        self.functions.pop();
+        let returned = self.functions.pop().map(|f| f.returned).unwrap_or_default();
         self.scopes.pop();
         result?;
 
@@ -676,9 +681,15 @@ impl Checker {
                 "'{label}' should return {expected}, but can reach the end without returning"
             ));
         }
+        let inferred = match returned.split_first() {
+            Some((first, rest)) if always_returns(body) && rest.iter().all(|ty| ty == first) => {
+                widen(first.clone())
+            }
+            _ => Type::Any,
+        };
         Ok(Type::Function(
             signature,
-            Box::new(returns.unwrap_or(Type::Any)),
+            Box::new(returns.unwrap_or(inferred)),
         ))
     }
 

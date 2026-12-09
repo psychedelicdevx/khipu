@@ -299,8 +299,8 @@ The rules for the type of a value:
 - `let x = none` gives `x` the type `any`, not `none`, so it can be assigned anything later.
 - A list literal whose items all have the same type `T` is `list<T>`. A list with items of different types, an empty list, and a list of `none`s are `list<any>`.
 - A record literal is `record`, and reading any field of a `record` gives `any`.
-- A function's parameters without an annotation are `any`, and so is its result without `-> T`.
-- A call has the declared result type of the function; a call of an `any` value is `any`.
+- A function's parameters without an annotation are `any`. Its result without `-> T` is the type every `return` in its body gives, when they all give the same type and the body always ends in a `return` ([Results](#results)), and `any` otherwise. For a function bound with `fn` or `let name = fn`, code the checker reads before that statement, such as a function body above it, sees the result as `any`.
+- A call has the result type of the function; a call of an `any` value is `any`.
 - `a ?? b` where `a` is `T?` and `b` fits `T` is `T`; where `a` is `T?` and `b` does not fit `T` it is `any`, with no error; where `a` is `none` it is the type of `b`; where `a` is `any` it is `any`; where `a` is any other type it is the type of `a`.
 
 ```js
@@ -374,7 +374,7 @@ error: 'n' should be number, got number? (it might be none, use ?? to give a fal
   |     ^
 ```
 
-A function type without `->` returns `none`, so a function that returns a number does not fit it, while a function without a declared result (`any`) does:
+A function type without `->` returns `none`, so a function that returns a number does not fit it, while a function whose result is `any` does:
 
 ```js
 let shout: fn(string) = fn(text: string) {
@@ -406,7 +406,23 @@ error: 'f' should be fn(number) -> none, got fn(number) -> number
   |     ^^^^^^^^
 ```
 
-The error is reported on line 2, not on the `let`: when the value is a function written over several lines, the checker reports a mismatch on the last line of that function it checked.
+A function without `-> T` is compared by the result its returns give:
+
+```js
+let f: fn() -> number = fn() {
+    return "s"
+}
+```
+
+```error
+error: 'f' should be fn() -> number, got fn() -> string
+ --> main.kp:2
+  |
+2 |     return "s"
+  |     ^^^^^^^^^^
+```
+
+In both examples the error is reported on line 2, not on the `let`: when the value is a function written over several lines, the checker reports a mismatch on the last line of that function it checked.
 
 ## Optional types
 

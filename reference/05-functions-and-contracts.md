@@ -12,7 +12,7 @@ param       = name [ ":" type ] ;
 clause      = ( "requires" | "ensures" | "example" ) expression ;
 ```
 
-`fn name(...) { ... }` binds `name` to a new function, like `let name = fn(...) { ... }`; the name is bound when the statement runs (see [Scope](04-statements.md#scope)). Parameters without a type are `any`, and a function without `-> type` returns `any` to the checker. Type parameters in `<...>` are described in [Generics](02-types.md#generics).
+`fn name(...) { ... }` binds `name` to a new function, like `let name = fn(...) { ... }`; the name is bound when the statement runs (see [Scope](04-statements.md#scope)). Parameters without a type are `any`, and a function without `-> type` returns, to the checker, the type its returns give, or `any` ([Inference](02-types.md#inference)). Type parameters in `<...>` are described in [Generics](02-types.md#generics).
 
 The parameter list may not be split across lines, and a function without clauses must open its body on the line of its signature. Two parameters with the same name are the error `parameter 'a' is listed twice`.
 
