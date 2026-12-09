@@ -82,7 +82,7 @@ print(next(), counter()(), get())
 
 ## Recursion
 
-A function may call itself, directly or through others. Up to 9999 calls may be in progress at once, nested inside one another; the call that would be the 10000th stops the program with `too much recursion: more than 10000 calls deep`, reported on the line of the call that went too deep.
+A function may call itself, directly or through others. Calls nested inside one another are limited: in code the virtual machine runs, up to 9999 may be in progress at once and the 10000th stops the program, while a function compiled to native code (see [the book's chapter on performance](../book/14-performance.md)) allows 10000 and stops at the 10001st. Either way the message is `too much recursion: more than 10000 calls deep`, reported on the line of the call that went too deep.
 
 ```js
 fn factorial(n: number) -> number {
