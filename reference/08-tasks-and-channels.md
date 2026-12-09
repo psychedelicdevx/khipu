@@ -80,7 +80,7 @@ true
 
  A task's calls nest up to the same limit as any other (see [Recursion](05-functions-and-contracts.md#recursion)).
 
-`spawn` does not check the function's parameters: the arguments are not checked against the parameter types, and a wrong number of arguments is an error in the task. `requires` clauses are checked as usual when the task starts.
+When the checker can see the function's type, it checks the arguments of `spawn` as it checks a call, on the line of the `spawn`: `two expects 2 arguments, got 1`, `argument 1 of 'two' should be number, got string`. Otherwise a wrong number of arguments is an error in the task. `requires` clauses are checked as usual when the task starts.
 
 ## What is copied
 

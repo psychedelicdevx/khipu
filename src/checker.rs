@@ -964,13 +964,30 @@ impl Checker {
             _ => "this function".to_string(),
         };
         if let Expr::Variable(builtin) = callee
-            && matches!(builtin.as_str(), "range" | "push")
+            && matches!(builtin.as_str(), "range" | "push" | "spawn")
             && self
                 .scopes
                 .iter()
                 .skip(1)
                 .all(|scope| !scope.contains_key(builtin))
         {
+            if builtin == "spawn" {
+                let Some((function, rest)) = args.split_first() else {
+                    return self.fail("spawn needs a function to run");
+                };
+                let name = match function {
+                    Expr::Variable(name) => name.clone(),
+                    _ => "this function".to_string(),
+                };
+                if let Type::Function(params, returns) = self.expression(function)? {
+                    self.check_args(&name, &params, &returns, rest)?;
+                } else {
+                    for arg in rest {
+                        self.expression(arg)?;
+                    }
+                }
+                return Ok(Type::Any);
+            }
             let arg_types = args
                 .iter()
                 .map(|arg| self.expression(arg))

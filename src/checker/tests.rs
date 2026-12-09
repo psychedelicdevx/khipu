@@ -370,3 +370,19 @@ fn infers_a_function_result_from_its_returns() {
     let shout = "let f: fn(number) = fn(n) {\n  if n > 0 {\n    return 1\n  }\n}\nf(1)";
     assert_eq!(number(&format!("{shout}\n3")), 3.0);
 }
+
+#[test]
+fn checks_the_arguments_of_spawn() {
+    let arity = error(
+        "fn two(a: number, b: number) {\n  print(a + b)\n}\nprint(\"before\")\nlet t = spawn(two, 1)",
+    );
+    assert_eq!(
+        (arity.line, arity.message.as_str()),
+        (5, "two expects 2 arguments, got 1")
+    );
+    let wrong = error("fn one(a: number) {\n}\nspawn(one, \"x\")");
+    assert_eq!(
+        (wrong.line, wrong.message.as_str()),
+        (3, "argument 1 of 'one' should be number, got string")
+    );
+}
