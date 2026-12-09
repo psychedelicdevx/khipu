@@ -40,7 +40,7 @@ now a string
 
 ## Assignment
 
-`name = value` changes the value bound to an existing name, in the nearest scope that has it. The checker requires the new value to fit the name's type. A name that no scope has is an error when the assignment runs, not before:
+`name = value` changes the value bound to an existing name, in the nearest scope that has it. The checker requires the new value to fit the name's type. A name that no scope has is found by the checker, before anything runs:
 
 ```js
 print("first")
@@ -289,7 +289,7 @@ show()
 bound after show
 ```
 
-A `fn` declaration binds its name when the statement runs, like `let`. The checker knows every `fn` declared in a block, and every `let name = fn(...) { ... }` without an annotation, from the start of the block, so it accepts a call written above the declaration, but such a call fails if it runs before the declaration has:
+A `fn` declaration binds its name when the statement runs, like `let`. The checker rejects code outside every function that uses a global above the statement that binds it; a function body may use it, and the call fails at run time only if it runs before the binding has:
 
 ```js
 print(twice(2))
@@ -299,7 +299,7 @@ fn twice(n: number) -> number {
 ```
 
 ```error
-error: 'twice' is not defined
+error: 'twice' is not defined until line 2
  --> main.kp:1
   |
 1 | print(twice(2))

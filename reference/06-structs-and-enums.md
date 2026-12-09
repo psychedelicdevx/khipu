@@ -12,7 +12,7 @@ method = "fn" name function ;
 
 Fields and methods may come in any order, separated by line breaks or commas. A field's type may name any struct or enum declared in the same block, before or after this one. Each field name may appear once (`field 'x' is listed twice`), each method name once (`method 'a' is defined twice`), and a field and a method may not share a name (`P has both a field and a method called 'x'`, on the `struct` line).
 
-A `struct` statement binds its name, like `let`, when it runs; using the struct before that is `'P' is not defined`. The checker knows every struct and enum of a block from the start of the block.
+A `struct` statement binds its name, like `let`, when it runs. The checker knows every struct and enum of a block from the start of the block as a type, but rejects code outside every function that uses the name above its declaration, with `'P' is not defined until line 3`.
 
 The name of a struct should start with an uppercase letter: a struct literal is recognised only after such a name, so a struct named in lowercase can be declared but never built with `{ ... }`.
 

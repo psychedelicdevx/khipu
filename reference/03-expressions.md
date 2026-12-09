@@ -58,18 +58,22 @@ error: cannot use '<' on bool and number
   |         ^
 ```
 
-Operands are evaluated left to right, and the arguments of a call left to right. A callee that is a plain name and not a local variable is looked up after the arguments have been evaluated; a local or captured variable, any other callee expression, and the target of a method call are evaluated before them:
+Operands are evaluated left to right, and the arguments of a call left to right. A callee that is a plain name and not a local variable is looked up after the arguments have been evaluated; a local or captured variable, any other callee expression, and the target of a method call are evaluated before them. Here `later` is a global bound after the call runs:
 
 ```js
-nope(print("arguments first"))
+fn call() {
+    later(print("arguments first"))
+}
+call()
+let later = 1
 ```
 
 ```error
-error: 'nope' is not defined
- --> main.kp:1
+error: 'later' is not defined
+ --> main.kp:2
   |
-1 | nope(print("arguments first"))
-  | ^^^^
+2 |     later(print("arguments first"))
+  |     ^^^^^
 ```
 
 (`arguments first` has been printed to standard output by then.)
@@ -144,7 +148,7 @@ A string with `${...}` is a template, evaluated as described in [Lexical structu
 
 ## Names
 
-A name evaluates to the value it is bound to in the nearest enclosing scope (see Statements). A name that is bound nowhere is an error when it is evaluated, not before:
+A name evaluates to the value it is bound to in the nearest enclosing scope (see Statements). A name that is bound nowhere is found by the checker, before anything runs:
 
 ```js
 print(totl)

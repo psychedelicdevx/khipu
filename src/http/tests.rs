@@ -242,7 +242,7 @@ fn malformed_http_requests_get_400_and_the_server_keeps_serving() {
 fn a_throwing_handler_answers_500_and_the_server_keeps_serving() {
     let port = 20000 + std::process::id() % 20000 + 4;
     let server = format!(
-        "fn handle(request: Request) -> Response {{\n    if request.path == \"/boom\" {{\n        nope()\n    }}\n    return Response.text(\"ok\")\n}}\nHttp.serve({port}, handle)"
+        "fn handle(request: Request) -> Response {{\n    if request.path == \"/boom\" {{\n        assert(false)\n    }}\n    return Response.text(\"ok\")\n}}\nHttp.serve({port}, handle)"
     );
     std::thread::spawn(move || {
         let _ = run(&server);
@@ -345,7 +345,7 @@ fn one_worker_throwing_while_the_rest_serve() {
     let port = 20000 + std::process::id() % 20000 + 7;
     start_server(
         port,
-        "fn handle(request: Request) -> Response {\n    if request.path == \"/boom\" {\n        nope()\n    }\n    return Response.text(\"ok\")\n}",
+        "fn handle(request: Request) -> Response {\n    if request.path == \"/boom\" {\n        assert(false)\n    }\n    return Response.text(\"ok\")\n}",
     );
     let _ = raw_get(port, "/");
     let mut tasks = Vec::new();
@@ -635,7 +635,7 @@ fn a_handler_throwing_mid_stream_closes_without_a_zero_chunk_or_500() {
     let port = 20000 + std::process::id() % 20000 + 16;
     start_server(
         port,
-        "fn handle(request: Request) -> Response {\n    return Response.stream(fn(emit) {\n        emit(\"before\")\n        nope()\n    })\n}",
+        "fn handle(request: Request) -> Response {\n    return Response.stream(fn(emit) {\n        emit(\"before\")\n        assert(false)\n    })\n}",
     );
     let _ = raw_get(port, "/");
     use std::io::{Read, Write};

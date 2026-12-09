@@ -37,6 +37,7 @@ pub struct Checker {
     generics: Vec<Vec<String>>,
     structs: HashMap<String, StructInfo>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
+    later: HashMap<String, usize>,
     line: usize,
     pub names: Vec<(usize, String, Type)>,
 }
@@ -107,6 +108,7 @@ impl Checker {
             generics: Vec::new(),
             structs: HashMap::new(),
             enums: HashMap::new(),
+            later: HashMap::new(),
             line: 1,
             names: Vec::new(),
         }
@@ -128,6 +130,7 @@ impl Checker {
             self.functions.clear();
             self.generics.clear();
         }
+        self.later.clear();
         result
     }
 
@@ -232,8 +235,22 @@ impl Checker {
             .insert(name.to_string(), ty);
     }
 
-    fn lookup(&self, name: &str) -> Option<&Type> {
-        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    fn variable(&self, name: &str) -> Result<Type, Error> {
+        let local = self.scopes[1..]
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name));
+        if let Some(ty) = local {
+            return Ok(ty.clone());
+        }
+        match (self.later.get(name), self.functions.is_empty()) {
+            (Some(line), true) => self.fail(format!("'{name}' is not defined until line {line}")),
+            (Some(_), false) => Ok(self.scopes[0].get(name).cloned().unwrap_or(Type::Any)),
+            (None, _) => match self.scopes[0].get(name) {
+                Some(ty) => Ok(ty.clone()),
+                None => self.fail(format!("'{name}' is not defined")),
+            },
+        }
     }
 
     fn resolve(&self, ty: &Type) -> Result<Type, Error> {
@@ -274,6 +291,16 @@ impl Checker {
     }
 
     fn block(&mut self, block: &Block) -> Result<(), Error> {
+        let top = self.scopes.len() == 1;
+        if top {
+            for (line, stmt) in block.iter().rev() {
+                for name in declared(stmt) {
+                    if !self.scopes[0].contains_key(name) {
+                        self.later.insert(name.to_string(), *line);
+                    }
+                }
+            }
+        }
         for (line, stmt) in block {
             self.line = *line;
             match stmt {
@@ -295,7 +322,7 @@ impl Checker {
                 _ => {}
             }
         }
-        for (line, stmt) in block {
+        for (line, stmt) in block.iter().filter(|_| top) {
             if let Stmt::Let(
                 name,
                 None,
@@ -317,6 +344,11 @@ impl Checker {
         }
         for (line, stmt) in block {
             self.line = *line;
+            if top {
+                for name in declared(stmt) {
+                    self.later.remove(name);
+                }
+            }
             self.statement(stmt)?;
         }
         Ok(())
@@ -394,6 +426,26 @@ impl Checker {
 
     fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
         match stmt {
+            Stmt::Let(
+                name,
+                None,
+                Expr::Function {
+                    type_params,
+                    param_types,
+                    returns,
+                    ..
+                },
+            ) if self.scopes.len() > 1 => {
+                self.generics.push(type_params.clone());
+                let signature = self.signature(param_types, returns);
+                self.generics.pop();
+                self.declare(name, signature?);
+                let Stmt::Let(_, _, expr) = stmt else {
+                    unreachable!()
+                };
+                let actual = self.expression(expr)?;
+                self.declare(name, widen(actual));
+            }
             Stmt::Let(name, annotation, expr) => {
                 let actual = self.expression(expr)?;
                 let ty = match annotation {
@@ -409,12 +461,17 @@ impl Checker {
                 self.declare(name, ty);
             }
             Stmt::Assign(name, expr) => {
+                let expected = self.variable(name).map_err(|mut error| {
+                    if !error.message.contains("until") {
+                        error.message =
+                            format!("'{name}' is not defined, use 'let {name} = ...' first");
+                    }
+                    error
+                })?;
                 let actual = self.expression(expr)?;
-                if let Some(expected) = self.lookup(name).cloned() {
-                    self.expect(&actual, &expected, || {
-                        format!("'{name}' should be {expected}, got {actual}")
-                    })?;
-                }
+                self.expect(&actual, &expected, || {
+                    format!("'{name}' should be {expected}, got {actual}")
+                })?;
             }
             Stmt::SetIndex(target, index, value) => {
                 let target = self.expression(target)?;
@@ -640,7 +697,7 @@ impl Checker {
                 }
                 Type::Record
             }
-            Expr::Variable(name) => self.lookup(name).cloned().unwrap_or(Type::Any),
+            Expr::Variable(name) => self.variable(name)?,
             Expr::Index(target, index) => {
                 let target = self.expression(target)?;
                 let index = self.expression(index)?;
@@ -951,6 +1008,7 @@ impl Checker {
     }
 
     fn struct_literal(&mut self, name: &str, fields: &[(String, Expr)]) -> Result<Type, Error> {
+        self.variable(name)?;
         let Some(info) = self.structs.get(name).cloned() else {
             for (_, value) in fields {
                 self.expression(value)?;
@@ -1229,6 +1287,17 @@ fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
             Box::new(substitute(returns, bindings)),
         ),
         other => other.clone(),
+    }
+}
+
+fn declared(stmt: &Stmt) -> Vec<&str> {
+    match stmt {
+        Stmt::Let(name, ..) => vec![name.as_str()],
+        Stmt::Struct(decl) => vec![decl.name.as_str()],
+        Stmt::Enum(decl) => vec![decl.name.as_str()],
+        Stmt::Import(_, Import::Module(name)) => vec![name.as_str()],
+        Stmt::Import(_, Import::Names(names)) => names.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
     }
 }
 

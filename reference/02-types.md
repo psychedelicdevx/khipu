@@ -242,7 +242,7 @@ text
 
 ## When the checker runs
 
-The checker reads the whole file before the first statement runs, including code that never runs, except the bodies of `test` blocks and `example` clauses, which it checks only when `khipu test` runs them (see [Tests](05-functions-and-contracts.md#tests)). Struct and enum declarations and `fn` declarations in a block are known to the checker everywhere in that block, so it accepts a call to a function declared further down. The function itself exists only once its `fn` statement has run, as [Statements](04-statements.md#scope) shows.
+The checker reads the whole file before the first statement runs, including code that never runs, except the bodies of `test` blocks and `example` clauses, which it checks only when `khipu test` runs them (see [Tests](05-functions-and-contracts.md#tests)). Struct and enum declarations in a block are known to the checker everywhere in that block. Every name bound at the top level of the file is known inside function bodies from the start of the file, since a function runs only when it is called; code outside every function may use a name only after the statement that binds it, as [Statements](04-statements.md#scope) shows.
 
 ```js
 print("never printed")
@@ -259,7 +259,7 @@ error: 'x' should be number, got string
   |         ^
 ```
 
-A name the checker does not know is `any` to it. Using a name that is not defined is therefore not a check-time error: it fails with `'<name>' is not defined` when, and only if, that code runs.
+A name that is bound nowhere is a check-time error, even in code that never runs:
 
 ```js
 if false {
@@ -268,8 +268,12 @@ if false {
 print("ran")
 ```
 
-```output
-ran
+```error
+error: 'undefined_name' is not defined
+ --> main.kp:2
+  |
+2 |     print(undefined_name)
+  |           ^^^^^^^^^^^^^^
 ```
 
 ## Inference

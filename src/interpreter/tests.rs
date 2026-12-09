@@ -431,8 +431,8 @@ fn rejects_two_statements_on_one_line() {
 #[test]
 fn compares_and_combines() {
     assert!(boolean("1 + 2 * 3 == 7 && !false"));
-    assert!(boolean("3 >= 3 || nope"));
-    assert!(!boolean("false && nope"));
+    assert!(boolean("3 >= 3 || [true][5]"));
+    assert!(!boolean("false && [true][5]"));
     assert!(boolean("2 != 3"));
 }
 
@@ -922,7 +922,7 @@ fn falls_back_with_double_question_mark() {
     assert_eq!(number("none ?? 5"), 5.0);
     assert_eq!(number("3 ?? 5"), 3.0);
     assert_eq!(number("0 ?? 5"), 0.0);
-    assert_eq!(number("1 ?? nope"), 1.0);
+    assert_eq!(number("1 ?? [1][5]"), 1.0);
     assert_eq!(number("none ?? none ?? 7"), 7.0);
 }
 

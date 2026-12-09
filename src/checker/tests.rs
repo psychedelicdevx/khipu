@@ -274,3 +274,25 @@ fn struct_literals_do_not_confuse_conditions() {
     let source = "let Ready = true\nlet count = 0\nif Ready {\n  count = 1\n}\nwhile Ready {\n  Ready = false\n}\ncount";
     assert_eq!(number(source), 1.0);
 }
+
+#[test]
+fn finds_undefined_names_before_running() {
+    let never = error("if false {\n  print(nope)\n}");
+    assert_eq!(
+        (never.line, never.message.as_str()),
+        (2, "'nope' is not defined")
+    );
+    let assign = error("if false {\n  nope = 1\n}");
+    assert_eq!(
+        assign.message,
+        "'nope' is not defined, use 'let nope = ...' first"
+    );
+    let early = error("print(f())\nfn f() {\n  return 1\n}");
+    assert_eq!(
+        (early.line, early.message.as_str()),
+        (1, "'f' is not defined until line 2")
+    );
+    assert_eq!(number("fn g() {\n  return x\n}\nlet x = 5\ng()"), 5.0);
+    let local = "fn outer() {\n  fn fact(n) {\n    if n < 2 {\n      return 1\n    }\n    return n * fact(n - 1)\n  }\n  return fact(4)\n}\nouter()";
+    assert_eq!(number(local), 24.0);
+}
