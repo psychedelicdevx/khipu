@@ -1,0 +1,339 @@
+# 5. Functions and contracts
+
+Functions are values. A function can state what it needs from its caller (`requires`), what it promises in return (`ensures`), and examples of its use (`example`); `test` blocks hold further checks. The parser (`function` in `src/parser.rs`) turns each contract clause into ordinary code at the start or end of the body, the checker types the function (`src/checker.rs`), the VM runs it (`src/vm.rs`), and `khipu test` (`test_files` in `src/main.rs`) runs the examples and tests.
+
+## Declarations
+
+```ebnf
+declaration = "fn" name function ;
+function    = [ "<" name { "," name } ">" ] "(" [ param { "," param } ] ")" [ "->" type ]
+              { clause } block ;
+param       = name [ ":" type ] ;
+clause      = ( "requires" | "ensures" | "example" ) expression ;
+```
+
+`fn name(...) { ... }` binds `name` to a new function, like `let name = fn(...) { ... }`; the name is bound when the statement runs (see [Scope](04-statements.md#scope)). Parameters without a type are `any`, and a function without `-> type` returns `any` to the checker. Type parameters in `<...>` are described in [Generics](02-types.md#generics).
+
+The parameter list may not be split across lines, and a function without clauses must open its body on the line of its signature. Two parameters with the same name are accepted; the second one is the one the body sees.
+
+## Function values
+
+`fn(...) { ... }` without a name is an expression that makes a function. A function value bound by `let` or given as a record field takes that name for messages and for printing; otherwise it prints as `<fn anonymous>`.
+
+```js
+let square = fn(n: number) -> number {
+    return n * n
+}
+let tools = { cube: fn(n: number) -> number {
+    return n * n * n
+} }
+print(square(3), tools.cube(2), square, fn() {
+})
+```
+
+```output
+9 8 <fn square> <fn anonymous>
+```
+
+A function is called with exactly as many arguments as it has parameters; see [Calls](03-expressions.md#calls). Arguments are passed by value, which for lists, records and structs means the function gets the same object as the caller, not a copy (see [Values](02-types.md#values)). A function returns `none` when it ends without `return`.
+
+A function may take and return functions, and the checker checks them against `fn(...) -> ...` types:
+
+```js
+fn twice(f: fn(number) -> number, x: number) -> number {
+    return f(f(x))
+}
+
+print(twice(fn(n: number) -> number {
+    return n + 1
+}, 0))
+```
+
+```output
+2
+```
+
+## Closures
+
+A function can use the variables of the functions around it. It keeps the variable itself, not a copy of its value: an assignment made after the function was created is visible to it, and an assignment it makes is visible outside. Each call of the outer function makes new variables, so each closure it returns has its own.
+
+```js
+fn counter() -> fn() -> number {
+    let count = 0
+    return fn() -> number {
+        count = count + 1
+        return count
+    }
+}
+
+let next = counter()
+next()
+let x = 1
+let get = fn() -> number {
+    return x
+}
+x = 2
+print(next(), counter()(), get())
+```
+
+```output
+2 1 2
+```
+
+## Recursion
+
+A function may call itself, directly or through others. A call chain more than 10000 calls deep stops the program with `too much recursion: more than 10000 calls deep`, reported on the line of the call that went too deep.
+
+```js
+fn factorial(n: number) -> number {
+    if n <= 1 {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+
+print(factorial(10))
+```
+
+```output
+3628800
+```
+
+```js
+fn forever(n: number) -> number {
+    return forever(n + 1)
+}
+
+forever(0)
+```
+
+```error
+error: too much recursion: more than 10000 calls deep
+ --> main.kp:2
+  |
+2 |     return forever(n + 1)
+  |     ^^^^^^^^^^^^^^^^^^^^^
+```
+
+## Contracts
+
+Clauses are written after the signature and before the body, one per line, in any order and any number. Each clause is an expression that must be a bool. Line breaks before each clause and between the last clause and the body are allowed.
+
+### `requires`
+
+Each `requires` is checked when the function is called, before its body runs, in the order written, with the parameters bound. If one is `false` the program stops with:
+
+```
+<name> requires <condition> (<param> = <value>, ...)
+```
+
+where `<name>` is the function's name (`this function` for an anonymous one), `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` would show it, so a string appears without quotes. The error points at the line of the call, not at the clause.
+
+```js
+fn divide(a: number, b: number) -> number
+    requires b != 0
+{
+    return a / b
+}
+
+print(divide(6, 3))
+print(divide(1, 0))
+```
+
+```error
+error: divide requires b != 0 (a = 1, b = 0)
+ --> main.kp:8
+  |
+8 | print(divide(1, 0))
+  | ^^^^^^^^^^^^^^^^^^^
+```
+
+```js
+fn greet(name: string, times: number)
+    requires name.len()>0&&times>=1
+{
+    print(name)
+}
+
+greet("", 2)
+```
+
+```error
+error: greet requires name.len() > 0 && times >= 1 (name = , times = 2)
+ --> main.kp:7
+  |
+7 | greet("", 2)
+  | ^^^^^^^^^^^^
+```
+
+A clause that is not a bool is reported as the negation the parser builds from it: `requires n` on a number is `'!' needs true or false, got number`, on the clause's line.
+
+### `ensures`
+
+Each `ensures` is checked when the function returns, with the parameters still bound and the returned value bound to the name `result`. If one is `false` the program stops with `<name> ensures <condition>, but it returned <value>`, on the line of the `return`. A function without a declared result type is also checked when it reaches the end of its body, with `result` being `none`, and the error then points at the last statement of the body.
+
+```js
+fn absolute(n: number) -> number
+    ensures result >= 0
+{
+    if n < 0 {
+        return -n
+    }
+    return n
+}
+
+print(absolute(-3), absolute(2))
+```
+
+```output
+3 2
+```
+
+```js
+fn halve(n: number) -> number
+    ensures result * 2 == n
+{
+    return n - 1
+}
+
+print(halve(4))
+```
+
+```error
+error: halve ensures result * 2 == n, but it returned 3
+ --> main.kp:4
+  |
+4 |     return n - 1
+  |     ^^^^^^^^^^^^
+```
+
+The parser adds the check to every `return` written in the function's body and in the blocks of its `if`, `else`, `while` and `for` statements, and of a `match` that is a statement or the value of a `let`. A `return` inside the block arm of a `match` used any other way, such as the value of an assignment, is not checked:
+
+```js
+fn sign(n: number) -> number
+    ensures result != 0
+{
+    let s = 1
+    s = match n {
+        0 => {
+            return 0
+        }
+        _ => 1
+    }
+    return s
+}
+
+print(sign(0))
+```
+
+```output
+0
+```
+
+### `example`
+
+`example call == expected` records a check that `khipu test` runs; a plain run of the program skips it. An example of the form `a == b` checks with `assert_eq(a, b)`, so a failure says `expected <b>, got <a>`; any other example checks with `assert`, and a failure says `assertion failed: <text>`. Each example is a test named `<function>: <text>`, placed right after the function's declaration. Examples may be written only on functions declared at the top level and on methods; on a function inside a function they are the error `examples can only be written on top-level functions and methods`.
+
+```js
+fn double(n: number) -> number
+    example double(2) == 4
+    example double(1) > 0
+{
+    return n * 2
+}
+
+print(double(5))
+```
+
+```output
+10
+main.kp
+  ✓ double: double(2) == 4
+  ✓ double: double(1) > 0
+
+2 passed, 0 failed
+```
+
+The docs checker runs a block with an `example` or a `test` through `khipu test`, which first runs the file's other statements, so `10` is printed before the results; see [Tests](#tests).
+
+## `assert` and `assert_eq`
+
+`assert(condition)` and `assert(condition, message)` do nothing when the condition is `true`. When it is `false` the program stops with `assertion failed` or `assertion failed: <message>`. A condition that is not a bool is `assert needs a bool, got <kind>`.
+
+`assert_eq(actual, expected)` compares with `==` and stops with `expected <expected>, got <actual>` when they differ, showing strings in double quotes. Values that cannot be compared stop with the comparison's own error.
+
+```js
+assert_eq("a", "b")
+```
+
+```error
+error: expected "b", got "a"
+ --> main.kp:1
+  |
+1 | assert_eq("a", "b")
+  | ^^^^^^^^^^^^^^^^^^^
+```
+
+## Tests
+
+```ebnf
+test = "test" string block ;
+```
+
+A `test "name" { ... }` statement belongs at the top level of a file. Inside a function or a loop it is the error `tests can only be written at the top level`. Inside another block at the top level, such as an `if`, it is accepted and never runs, neither in a plain run nor under `khipu test`. A plain run of the program skips every test and example.
+
+`khipu test file.kp ...` runs each file in two steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`. It exits with status 1 when any test failed. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
+
+```js
+let base = 10
+
+fn add(a: number, b: number) -> number {
+    return a + b
+}
+
+test "adds to the base" {
+    assert_eq(add(base, 1), 11)
+}
+
+test "keeps its own names" {
+    let base = 1
+    assert(base == 1, "a test's let is its own")
+}
+```
+
+```output
+main.kp
+  ✓ adds to the base
+  ✓ keeps its own names
+
+2 passed, 0 failed
+```
+
+```js
+test "one is more than two" {
+    assert(1 > 2, "one is not more than two")
+}
+```
+
+```error
+error: assertion failed: one is not more than two
+ --> main.kp:2
+  |
+2 |     assert(1 > 2, "one is not more than two")
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+```js
+fn outer() {
+    test "inside" {
+    }
+}
+```
+
+```error
+error: tests can only be written at the top level
+ --> main.kp:2
+  |
+2 |     test "inside" {
+  |     ^^^^^^^^^^^^^^^
+```
