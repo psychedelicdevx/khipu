@@ -67,7 +67,7 @@ error: record has no field 'age', fields can only be added when the record is cr
 
 `print` writes its arguments separated by one space and ends the line. String interpolation turns a value into text the same way.
 
-- A string prints as its text. Inside a list, record, struct or enum it prints in double quotes, escaped the way Rust's `{:?}` escapes a string: `\n`, `\r`, `\t`, `\"` and `\\` as shown, every other control or non-printable character as `\u{...}` with its hexadecimal code, such as `\u{1}`, and everything else, including `'` and non-ASCII letters, as itself.
+- A string prints as its text. Inside a list, record, struct or enum it prints in double quotes, escaped the way Rust's `{:?}` escapes a string: `\n`, `\r`, `\t`, `\"` and `\\` as shown, `\0` for the zero character, every other control or non-printable character, and every combining mark such as U+0301, as `\u{...}` with its hexadecimal code, such as `\u{1}` and `\u{301}`, and everything else, including `'` and other non-ASCII letters, as itself.
 - `none` prints `none`, and bools print `true` and `false`.
 - A list prints as `[a, b]`, a record as `{name: value}` in the order its fields were written, a struct as `Name { field: value }`, an enum value as `Enum.Variant` or `Enum.Variant(a, b)`.
 - A function prints as `<fn name>`, where an anonymous function is `<fn anonymous>`; a struct type as `<struct Name>`, an enum type as `<enum Name>`, a channel as `<channel>`, and bytes as `<n bytes>`.
@@ -242,7 +242,7 @@ text
 
 ## When the checker runs
 
-The checker reads the whole file before the first statement runs, including code that never runs. Struct and enum declarations and `fn` declarations in a block are known to the checker everywhere in that block, so it accepts a call to a function declared further down. The function itself exists only once its `fn` statement has run, as [Statements](04-statements.md#scope) shows.
+The checker reads the whole file before the first statement runs, including code that never runs, except the bodies of `test` blocks and `example` clauses, which it checks only when `khipu test` runs them (see [Tests](05-functions-and-contracts.md#tests)). Struct and enum declarations and `fn` declarations in a block are known to the checker everywhere in that block, so it accepts a call to a function declared further down. The function itself exists only once its `fn` statement has run, as [Statements](04-statements.md#scope) shows.
 
 ```js
 print("never printed")

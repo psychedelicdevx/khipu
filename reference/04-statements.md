@@ -62,7 +62,10 @@ error: 'total' is not defined, use 'let total = ...' first
 | an index outside the list | `index 2 is out of range, the length is 2` |
 | a field the record does not have | `record has no field 'age', fields can only be added when the record is created` |
 | a field the struct does not have | `<Struct> has no field '<name>'` |
+| an index with a fraction, or not a number, on a list | `index must be a whole number, got 0.5`, `index must be a number, got string` |
+| an index that is not a string, on a record | `record fields are named with strings, got number` |
 | setting an item of a string | `strings can't be changed in place` |
+| setting an item of a number, bool, `none` or any other kind | `cannot index into number` |
 | setting a field on anything else | `cannot set field 'a' on none` |
 | a value of the wrong type for a typed list or struct field, found by the checker | `cannot put string into list<number>`, `'Point.x' should be number, got string` |
 | anything else on the left of `=` | `only a name, a list item or a field can be assigned to` |
@@ -149,7 +152,7 @@ zero
 
 - A list is evaluated once, then read by position on each pass, so items pushed during the loop are visited, and items removed are not. The loop ends when the position reaches the list's current length.
 - A string is split into its characters when the loop starts; changing the variable that held it does not change the loop.
-- `range(end)` counts from `0` up to `end - 1`, and `range(start, end)` from `start` up to `end - 1`. It is empty when `end` is not greater than `start`. Its arguments must be whole numbers (`range needs whole numbers`). It is a list that holds only its two ends until something changes it.
+- `range(end)` counts from `0` up to `end - 1`, and `range(start, end)` from `start` up to `end - 1`. It is empty when `end` is not greater than `start`. Its arguments must be whole numbers (`range needs whole numbers`), and any other count or kind of arguments is `range expects one or two numbers: range(end) or range(start, end)`. It is a list that holds only its two ends until something changes it.
 - Assigning to the loop name changes only that name, not the list.
 - The loop name does not exist after the loop. A name of the same spelling outside the loop is untouched.
 - A record is the error `for needs a list or a string, got record, try 'for key in keys(record)'`, and any other value `for needs a list or a string, got <kind>`.
@@ -286,7 +289,7 @@ show()
 bound after show
 ```
 
-A `fn` declaration binds its name when the statement runs, like `let`. The checker knows every `fn` declared in a block from the start of the block, so it accepts a call written above the declaration, but such a call fails if it runs before the declaration has:
+A `fn` declaration binds its name when the statement runs, like `let`. The checker knows every `fn` declared in a block, and every `let name = fn(...) { ... }` without an annotation, from the start of the block, so it accepts a call written above the declaration, but such a call fails if it runs before the declaration has:
 
 ```js
 print(twice(2))

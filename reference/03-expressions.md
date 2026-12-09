@@ -58,7 +58,21 @@ error: cannot use '<' on bool and number
   |         ^
 ```
 
-Operands are evaluated left to right, and the arguments of a call left to right, after the function itself.
+Operands are evaluated left to right, and the arguments of a call left to right. A callee that is a plain name is looked up after the arguments have been evaluated; any other callee expression, and the target of a method call, is evaluated before them:
+
+```js
+nope(print("arguments first"))
+```
+
+```error
+error: 'nope' is not defined
+ --> main.kp:1
+  |
+1 | nope(print("arguments first"))
+  | ^^^^
+```
+
+(`arguments first` has been printed to standard output by then.)
 
 ## Literals
 
@@ -90,7 +104,7 @@ error: field 'a' is listed twice
   |         ^
 ```
 
-A name starting with an uppercase letter and followed by `{` is a struct literal, except directly in the condition of `if` and `while`, the list of `for` and the value of `match`, where `{` opens the block. Wrap a struct literal there in parentheses:
+A name starting with an uppercase letter and followed by `{` is a struct literal, except directly in the condition of `if` and `while`, the list of `for`, the value of `match`, and every `requires`, `ensures` and `example` clause, where `{` opens the block or the body. Wrap a struct literal there in parentheses:
 
 ```js
 struct Point {
@@ -146,13 +160,7 @@ error: 'totl' is not defined
 
 ## Arithmetic
 
-`+`, `-`, `*`, `/` and `%` take two numbers and follow IEEE 754, so dividing by zero gives `inf`, `-inf` or `NaN` (see [Types](02-types.md#numbers)). `+` also joins two strings. Unary `-` takes a number. Any other operands are an error, from the checker when it can see the types and when the operation runs otherwise:
-
-| Operands | Error |
-|---|---|
-| a string and anything but a string, with `+` | `cannot use '+' on string and number, use "${...}" to put values inside a string` |
-| anything else that is not two numbers | `cannot use '*' on bool and number` |
-| `-` on anything but a number | `'-' needs a number, got string` |
+`+`, `-`, `*`, `/` and `%` take two numbers and follow IEEE 754, so dividing by zero gives `inf`, `-inf` or `NaN` (see [Types](02-types.md#numbers)). `+` also joins two strings. Unary `-` takes a number. Any other operands are an error, from the checker when it can see the types and when the operation runs otherwise, with the messages listed in [Types](02-types.md#checks-on-bool-and-number-operations).
 
 ```js
 print(7 / 2, 7 % 2, "con" + "cat", 1 / 0)
@@ -248,7 +256,7 @@ A call evaluates to what the function returns, `none` when it returns nothing. `
 | a record | the function in its field `name` |
 | a number, bool, string, list, bytes or channel | the built-in method `name` for that kind, from `src/prelude.kp` |
 
-A missing method is `<kind> has no method '<name>'`, as in `string has no method 'nope'`; for a struct, `<Struct> has no method '<name>'`. A built-in method called with the wrong number of arguments is `<kind>.<name> expects <n> argument(s), got <m>`. A method can only be called, not read: `"abc".len` without parentheses is `cannot read field 'len' of string`.
+A missing method is `<kind> has no method '<name>'`, as in `string has no method 'nope'`; for a struct, `<Struct> has no method '<name>'`. A built-in method called with the wrong number of arguments is `<kind>.<name> expects <n> argument(s), got <m>`. A method call on `none` is `cannot read field '<name>' of none, use '?.<name>' if it might be none`, and on a function or an enum value `cannot read field '<name>' of function` or `of enum`. A method can only be called, not read: `"abc".len` without parentheses is `cannot read field 'len' of string`.
 
 ```js
 let tools = { add_one: fn(x: number) -> number {
@@ -372,11 +380,11 @@ pattern = "_" | name | number | "-" number | string | "true" | "false" | "none" 
 | Pattern | Matches |
 |---|---|
 | `_` | anything, binding nothing |
-| a lowercase name | anything, binding the value to that name inside the arm; it is a new name, not a comparison with an existing variable |
+| any other name, one that does not start with an uppercase letter, such as `n` or `_x` | anything, binding the value to that name inside the arm; it is a new name, not a comparison with an existing variable |
 | a number, `-` number, string, `true`, `false`, `none` | a value equal to it; a value of another kind simply does not match |
 | `Enum.Variant`, `Variant(a, b)` | an enum variant, described in Structs and enums |
 
-An arm whose body is an expression gives that expression's value; an arm whose body is a block gives `none`. `match` may be used only as a statement on its own, or as the whole value right after `let`, `=` or `return`; anywhere else, such as inside a call, is the error `match can only be used as a statement, or right after let, = or return`, raised before the program starts.
+An arm whose body is an expression gives that expression's value; an arm whose body is a block gives `none`. `match` may be used only as a statement on its own, or as the whole value right after `let`, after `=` whose target is a plain name, or after `return`; `items[0] = match ...` and `r.f = match ...` are errors too, and anywhere else, such as inside a call, is the error `match can only be used as a statement, or right after let, = or return`, raised before the program starts.
 
 ```js
 fn describe(n: number) -> string {

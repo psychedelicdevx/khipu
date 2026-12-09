@@ -18,7 +18,7 @@ The parameter list may not be split across lines, and a function without clauses
 
 ## Function values
 
-`fn(...) { ... }` without a name is an expression that makes a function. A function value bound by `let` or given as a record field takes that name for messages and for printing; otherwise it prints as `<fn anonymous>`.
+`fn(...) { ... }` without a name is an expression that makes a function. A function value bound by `let` or given as a record field takes that name for printing and for the message about a wrong number of arguments; otherwise it prints as `<fn anonymous>`. Contract messages are different: they use the name only of a function declared with `fn name` and of a method, and say `this function` for every other function, even one bound by `let`.
 
 ```js
 let square = fn(n: number) -> number {
@@ -82,7 +82,7 @@ print(next(), counter()(), get())
 
 ## Recursion
 
-A function may call itself, directly or through others. A call chain more than 10000 calls deep stops the program with `too much recursion: more than 10000 calls deep`, reported on the line of the call that went too deep.
+A function may call itself, directly or through others. Up to 9999 calls may be in progress at once, nested inside one another; the call that would be the 10000th stops the program with `too much recursion: more than 10000 calls deep`, reported on the line of the call that went too deep.
 
 ```js
 fn factorial(n: number) -> number {
@@ -117,7 +117,7 @@ error: too much recursion: more than 10000 calls deep
 
 ## Contracts
 
-Clauses are written after the signature and before the body, one per line, in any order and any number. Each clause is an expression that must be a bool. Line breaks before each clause and between the last clause and the body are allowed.
+Clauses are written after the signature and before the body, in any order and any number, on their own lines or several on one line. Each clause is an expression that must be a bool. Line breaks before each clause and between the last clause and the body are allowed. As in an `if` condition, a struct literal in a clause must be wrapped in parentheses, as in `requires p != (Point { x: 0 })`.
 
 ### `requires`
 
@@ -127,7 +127,7 @@ Each `requires` is checked when the function is called, before its body runs, in
 <name> requires <condition> (<param> = <value>, ...)
 ```
 
-where `<name>` is the function's name (`this function` for an anonymous one), `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` would show it, so a string appears without quotes. The error points at the line of the call, not at the clause.
+where `<name>` is the name after `fn` for a declared function or method, and `this function` for every other function, `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` would show it, so a string appears without quotes. The error points at the line of the call, not at the clause.
 
 ```js
 fn divide(a: number, b: number) -> number
@@ -146,6 +146,24 @@ error: divide requires b != 0 (a = 1, b = 0)
   |
 8 | print(divide(1, 0))
   | ^^^^^^^^^^^^^^^^^^^
+```
+
+```js
+let divide = fn(a: number, b: number) -> number
+    requires b != 0
+{
+    return a / b
+}
+
+divide(1, 0)
+```
+
+```error
+error: this function requires b != 0 (a = 1, b = 0)
+ --> main.kp:7
+  |
+7 | divide(1, 0)
+  | ^^^^^^^^^^^^
 ```
 
 ```js
@@ -170,7 +188,7 @@ A clause that is not a bool is reported as the negation the parser builds from i
 
 ### `ensures`
 
-Each `ensures` is checked when the function returns, with the parameters still bound and the returned value bound to the name `result`. If one is `false` the program stops with `<name> ensures <condition>, but it returned <value>`, on the line of the `return`. A function without a declared result type is also checked when it reaches the end of its body, with `result` being `none`, and the error then points at the last statement of the body.
+Each `ensures` is checked when the function returns, with the parameters still bound and the returned value bound to the name `result`. If one is `false` the program stops with `<name> ensures <condition>, but it returned <value>`, on the line of the `return`. A function without a declared result type is also checked when it reaches the end of its body, with `result` being `none`, and the error then points at the last statement of the body, or at the line of the body's `{` when the body is empty.
 
 ```js
 fn absolute(n: number) -> number
@@ -232,7 +250,7 @@ print(sign(0))
 
 ### `example`
 
-`example call == expected` records a check that `khipu test` runs; a plain run of the program skips it. An example of the form `a == b` checks with `assert_eq(a, b)`, so a failure says `expected <b>, got <a>`; any other example checks with `assert`, and a failure says `assertion failed: <text>`. Each example is a test named `<function>: <text>`, placed right after the function's declaration. Examples may be written only on functions declared at the top level and on methods; on a function inside a function they are the error `examples can only be written on top-level functions and methods`.
+`example call == expected` records a check that `khipu test` runs; a plain run of the program skips it. An example of the form `a == b` checks with `assert_eq(a, b)`, so a failure says `expected <b>, got <a>`; any other example checks with `assert`, and a failure says `assertion failed: <text>`. Each example is a test named `<function>: <text>`, placed right after the function's declaration. Examples may be written on any function that is not inside another function's body: a function declared at the top level, a method, a `let f = fn ...` and an anonymous function at the top level, where the test is named `this function: <text>`. On a function inside a function they are the error `examples can only be written on top-level functions and methods`. An example on a function inside a top-level block, such as an `if` or a loop, is accepted and never runs, like a [test](#tests) there.
 
 ```js
 fn double(n: number) -> number
@@ -260,7 +278,7 @@ The docs checker runs a block with an `example` or a `test` through `khipu test`
 
 `assert(condition)` and `assert(condition, message)` do nothing when the condition is `true`. When it is `false` the program stops with `assertion failed` or `assertion failed: <message>`. A condition that is not a bool is `assert needs a bool, got <kind>`.
 
-`assert_eq(actual, expected)` compares with `==` and stops with `expected <expected>, got <actual>` when they differ, showing strings in double quotes. Values that cannot be compared stop with the comparison's own error.
+`assert_eq(actual, expected)` compares with `==` and stops with `expected <expected>, got <actual>` when they differ, showing strings in double quotes. Two values that cannot be compared, being of different kinds or both functions, count as different, so `assert_eq(1, "1")` stops with `expected "1", got 1`. Only values nested more than 200 levels deep stop with the comparison's own error.
 
 ```js
 assert_eq("a", "b")
@@ -282,7 +300,7 @@ test = "test" string block ;
 
 A `test "name" { ... }` statement belongs at the top level of a file. Inside a function or a loop it is the error `tests can only be written at the top level`. Inside another block at the top level, such as an `if`, it is accepted and never runs, neither in a plain run nor under `khipu test`. A plain run of the program skips every test and example.
 
-`khipu test file.kp ...` runs each file in two steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`. It exits with status 1 when any test failed. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
+`khipu test file.kp ...` runs each file in two steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. It is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. The checker checks a test's or an example's body only when that test runs, so a type error in it is one failed test under `khipu test` and is never reported by a plain run. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`. It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
 
 ```js
 let base = 10
