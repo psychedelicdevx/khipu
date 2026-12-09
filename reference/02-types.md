@@ -133,7 +133,7 @@ print(-5 % 3, 5.5 % 2, 0 / 0 == 0 / 0, -0 == 0)
 - channels only when they are the same channel;
 - `none` equals only `none`, and comparing anything with `none` is allowed and gives `false`.
 
-Comparing two values of different kinds directly is an error, not `false`. The checker rejects it when it can see both types; otherwise the comparison fails when it runs. Functions can never be compared directly: the checker lets `f == g` through when both are functions, and it fails at run time.
+Comparing two values of different kinds directly is an error, not `false`. The checker rejects it when it can see both types; otherwise the comparison fails when it runs. Functions can never be compared directly: the checker rejects `f == g` when it can see that both are functions, and otherwise it fails at run time.
 
 The error is only for the two values compared directly. Inside lists, records, struct instances and enum values, a pair of items that cannot be compared counts as not equal, so `[1] == ["a"]`, `[f] == [f]` for a function `f`, and `{ a: 1 } == { a: "1" }` are all `false`. The checker accepts any two lists whatever their item types, and it looks through `?`, so a `number?` may be compared with a `number`.
 

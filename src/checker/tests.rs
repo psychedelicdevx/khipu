@@ -296,3 +296,13 @@ fn finds_undefined_names_before_running() {
     let local = "fn outer() {\n  fn fact(n) {\n    if n < 2 {\n      return 1\n    }\n    return n * fact(n - 1)\n  }\n  return fact(4)\n}\nouter()";
     assert_eq!(number(local), 24.0);
 }
+
+#[test]
+fn rejects_comparing_two_functions() {
+    let error =
+        error("fn a() {\n  return 1\n}\nfn b() {\n  return 2\n}\nif false {\n  print(a == b)\n}");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (8, "cannot use '==' on function and function")
+    );
+}

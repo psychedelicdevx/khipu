@@ -1186,6 +1186,11 @@ impl Checker {
             Op::Equal | Op::NotEqual => {
                 if comparable(left, right) {
                     Bool
+                } else if matches!(
+                    (strip(left), strip(right)),
+                    (Type::Function(..), Type::Function(..))
+                ) {
+                    return self.fail(format!("cannot use '{symbol}' on function and function"));
                 } else {
                     return self.fail(mismatch());
                 }
@@ -1222,7 +1227,7 @@ fn comparable(left: &Type, right: &Type) -> bool {
         return true;
     }
     match (strip(left), strip(right)) {
-        (Type::Function(..), Type::Function(..)) => true,
+        (Type::Function(..), Type::Function(..)) => false,
         (Type::List(_), Type::List(_)) => true,
         (left, right) => left == right,
     }
