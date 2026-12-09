@@ -67,7 +67,7 @@ error: record has no field 'age', fields can only be added when the record is cr
 
 `print` writes its arguments separated by one space and ends the line. String interpolation turns a value into text the same way.
 
-- A string prints as its text. Inside a list, record, struct or enum it prints in double quotes with `\n`, `\t`, `\"` and `\\` escaped.
+- A string prints as its text. Inside a list, record, struct or enum it prints in double quotes, escaped the way Rust's `{:?}` escapes a string: `\n`, `\r`, `\t`, `\"` and `\\` as shown, every other control or non-printable character as `\u{...}` with its hexadecimal code, such as `\u{1}`, and everything else, including `'` and non-ASCII letters, as itself.
 - `none` prints `none`, and bools print `true` and `false`.
 - A list prints as `[a, b]`, a record as `{name: value}` in the order its fields were written, a struct as `Name { field: value }`, an enum value as `Enum.Variant` or `Enum.Variant(a, b)`.
 - A function prints as `<fn name>`, where an anonymous function is `<fn anonymous>`; a struct type as `<struct Name>`, an enum type as `<enum Name>`, a channel as `<channel>`, and bytes as `<n bytes>`.
@@ -133,7 +133,9 @@ print(-5 % 3, 5.5 % 2, 0 / 0 == 0 / 0, -0 == 0)
 - channels only when they are the same channel;
 - `none` equals only `none`, and comparing anything with `none` is allowed and gives `false`.
 
-Comparing two values of different kinds is an error, not `false`. The checker rejects it when it can see both types; otherwise the comparison fails when it runs. Functions can never be compared: the checker lets `f == g` through when both are functions, and it fails at run time.
+Comparing two values of different kinds directly is an error, not `false`. The checker rejects it when it can see both types; otherwise the comparison fails when it runs. Functions can never be compared directly: the checker lets `f == g` through when both are functions, and it fails at run time.
+
+The error is only for the two values compared directly. Inside lists, records, struct instances and enum values, a pair of items that cannot be compared counts as not equal, so `[1] == ["a"]`, `[f] == [f]` for a function `f`, and `{ a: 1 } == { a: "1" }` are all `false`. The checker accepts any two lists whatever their item types, and it looks through `?`, so a `number?` may be compared with a `number`.
 
 ```js
 print({ a: 1, b: 2 } == { b: 2, a: 1 }, [1, 2] == [1, 2], [1] == [1, 2], none == 0)
@@ -141,6 +143,18 @@ print({ a: 1, b: 2 } == { b: 2, a: 1 }, [1, 2] == [1, 2], [1] == [1, 2], none ==
 
 ```output
 true true false false
+```
+
+```js
+fn f() {
+}
+
+let maybe: number? = 1
+print([1] == ["a"], [f] == [f], { a: 1 } == { a: "1" }, maybe == 1)
+```
+
+```output
+false false false true
 ```
 
 ```js
@@ -197,7 +211,7 @@ base     = "number" | "bool" | "string" | "any" | "record" | "bytes" | "channel"
 | a type parameter `T` | whatever the call binds `T` to (see [Generics](#generics)) |
 | `any` | anything; the checker accepts every use of it |
 
-`none?` is `none` and `any?` is `any`. `T??` is not a type: `??` is one token, and the parser stops at it. A name that is not a type parameter, struct or enum is the error `unknown type '<name>'`.
+`none?` is `none` and `any?` is `any`. `T??` is not a type: `??` is one token, and the parser stops at it. A name that is not a type parameter, struct or enum is the error `unknown type '<name>'`, and a token that cannot start a type is `expected a type, got <token>`, as in `let x: 5 = 1`, which is `expected a type, got '5'`.
 
 ```js
 let point: Point = 1
@@ -283,7 +297,7 @@ The rules for the type of a value:
 - A record literal is `record`, and reading any field of a `record` gives `any`.
 - A function's parameters without an annotation are `any`, and so is its result without `-> T`.
 - A call has the declared result type of the function; a call of an `any` value is `any`.
-- `a ?? b` where `a` is `T?` and `b` fits `T` is `T`; where `a` is `none` it is the type of `b`; where `a` is not optional it is the type of `a`.
+- `a ?? b` where `a` is `T?` and `b` fits `T` is `T`; where `a` is `T?` and `b` does not fit `T` it is `any`, with no error; where `a` is `none` it is the type of `b`; where `a` is `any` it is `any`; where `a` is any other type it is the type of `a`.
 
 ```js
 let mixed = [1, "a"]
@@ -311,6 +325,21 @@ error: cannot push string into list<number>
   |
 2 | push(numbers, "three")
   | ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Setting an item of a typed list has its own message:
+
+```js
+let numbers = [1, 2]
+numbers[0] = "one"
+```
+
+```error
+error: cannot put string into list<number>
+ --> main.kp:2
+  |
+2 | numbers[0] = "one"
+  | ^^^^^^^^^^^^^^^^^^
 ```
 
 ## What fits where
@@ -383,10 +412,10 @@ A value of type `T?` must be handled before it is used as a `T`. The checker rej
 |---|---|
 | `x.field` | `cannot read field 'field' of a value that might be none, use '?.field'` |
 | `x[i]` | `cannot index into a value that might be none` |
-| `x + 1` and other operators | `cannot use '+' on number? and number` |
+| `x + 1` and every other operator except `==` and `!=` | `cannot use '+' on number? and number` |
 | passing it where `T` is expected | `argument 1 of 'f' should be number, got number? (it might be none, use ?? to give a fallback)` |
 
-`x ?? fallback` gives `x` unless it is `none`, and `fallback` otherwise. `x?.field` gives `none` when `x` is `none` and the field otherwise; its type is optional. A field read on a value of type `none` is `cannot read field 'name' of none, use '?.name' if it might be none`.
+`x ?? fallback` gives `x` unless it is `none`, and `fallback` otherwise. `x?.field` gives `none` when `x` is `none` and the field otherwise. Its type is `T?` when `x` is optional and the field is `T`; the field's own type when `x` is a struct that is not optional; and `any` when `x` is a `record`, `any`, `none` or a type parameter. Comparing a `T?` with `==` or `!=` needs no handling. A field read on a value of type `none` is `cannot read field 'name' of none, use '?.name' if it might be none`.
 
 ```js
 fn find(id: number) -> record? {
@@ -418,7 +447,7 @@ error: cannot read field 'name' of a value that might be none, use '?.name'
 
 ## Results
 
-A function with a declared result type must return a value that fits it on every `return`; a bare `return` returns `none`. If the result is anything but `any`, `none` or optional, the function must also end in a `return`. The checker decides this from the shape of the body alone: the body ends in `return`, or in an `if` with an `else` whose branches both end in a `return`, or in a `match` statement whose arms are all blocks that end in a `return`. A `while true` loop does not count, even when it can only be left by returning.
+A function with a declared result type must return a value that fits it on every `return`; a bare `return` returns `none`. If the result is anything but `any`, `none` or optional, the function must also end in a `return`. The checker decides this from the shape of the body alone: the body ends in `return`, or in `if true { ... }` without `else` whose block ends in a `return`, or in an `if` with an `else` whose branches both end in a `return`, or in a `match` statement whose arms are all blocks that end in a `return`. A `while true` loop does not count, even when it can only be left by returning.
 
 ```js
 fn sign(n: number) -> string {
@@ -456,7 +485,7 @@ A function without a declared result, or with an optional one, returns `none` wh
 
 ## Generics
 
-A function or method can name type parameters in angle brackets after its name: `fn first<T>(items: list<T>) -> T?`. At each call, the checker binds every parameter to the type of the first argument that mentions it, then checks the remaining arguments and the result with that binding. A parameter that no argument binds is `any`.
+A function or method can name type parameters in angle brackets after its name: `fn first<T>(items: list<T>) -> T?`. At each call, the checker binds every parameter to the type of the first argument that mentions it, then checks the remaining arguments and the result with that binding. A parameter that no argument binds is `any`. An argument of type `any` binds the parameter to `any`, after which every later argument fits it.
 
 ```js
 fn first<T>(items: list<T>) -> T? {
@@ -499,6 +528,17 @@ fn add<T>(a: T, b: T) -> T {
 }
 
 print(add(1, 2), add("a", "b"))
+```
+
+```output
+3 ab
+```
+
+```js
+fn add<T>(a: T, b: T) -> T {
+    return a + b
+}
+
 print(add(true, false))
 ```
 
@@ -509,8 +549,6 @@ error: cannot use '+' on bool and bool
 2 |     return a + b
   |              ^
 ```
-
-(The first `print` has already written `3 ab` to standard output when the error stops the program.)
 
 ## Checks on bool and number operations
 
