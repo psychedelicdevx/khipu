@@ -1,6 +1,6 @@
 # A tour of Khipu
 
-The short reference: what the language does, with examples that `scripts/check-docs.py` runs as written. For a gentler path, read [The Khipu Book](../book/README.md).
+The short reference: what the language does, with examples that `scripts/check-docs.py` runs as written. For a gentler path, read [The Khipu Book](../book/README.md); for the exact rules, [The Khipu Language Reference](../reference/README.md).
 
 ## Contracts
 

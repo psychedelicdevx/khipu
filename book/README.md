@@ -20,4 +20,4 @@ Every `js` code block in this book is a complete program. `python3 scripts/check
 14. [Performance](14-performance.md): what runs natively, and why
 15. [A whole backend](15-a-whole-backend.md): the example service, route by route: users, sessions, tokens, limits, logs, metrics
 
-If you want exact rules rather than a tour, [A tour of Khipu](../docs/tour.md) is the short reference and `src/prelude.kp` lists every standard-library method.
+If you want exact rules rather than a tour, [The Khipu Language Reference](../reference/README.md) states how everything behaves, [A tour of Khipu](../docs/tour.md) is the short reference and `src/prelude.kp` lists every standard-library method.
