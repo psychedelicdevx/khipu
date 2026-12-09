@@ -242,7 +242,7 @@ text
 
 ## When the checker runs
 
-The checker reads the whole file before the first statement runs, including code that never runs. Struct and enum declarations and `fn` declarations in a block are known everywhere in that block, so a function may call one declared below it.
+The checker reads the whole file before the first statement runs, including code that never runs. Struct and enum declarations and `fn` declarations in a block are known to the checker everywhere in that block, so it accepts a call to a function declared further down. The function itself exists only once its `fn` statement has run, as [Statements](04-statements.md#scope) shows.
 
 ```js
 print("never printed")
