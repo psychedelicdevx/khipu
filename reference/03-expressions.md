@@ -1,0 +1,435 @@
+# 3. Expressions
+
+An expression computes a value. This chapter gives the grammar the parser accepts (`src/parser.rs`), how the compiler and virtual machine evaluate each form (`src/compiler.rs`, `src/vm.rs`, `src/value.rs`), and the errors each can raise. What the type checker accepts is in [Types](02-types.md); structs, enums and their patterns are in Structs and enums.
+
+## Grammar and precedence
+
+```ebnf
+expression = coalesce ;
+coalesce   = or { "??" or } ;
+or         = and { "||" and } ;
+and        = equality { "&&" equality } ;
+equality   = comparison { ( "==" | "!=" ) comparison } ;
+comparison = term { ( "<" | "<=" | ">" | ">=" ) term } ;
+term       = factor { ( "+" | "-" ) factor } ;
+factor     = unary { ( "*" | "/" | "%" ) unary } ;
+unary      = ( "-" | "!" ) unary | postfix ;
+postfix    = primary { "(" [ arguments ] ")" | "[" expression "]" | "." name | "?." name } ;
+primary    = number | string | "true" | "false" | "none" | name
+           | "[" [ items ] "]" | "{" [ fields ] "}" | Name "{" [ fields ] "}"
+           | "fn" function | "match" match | "(" expression ")" ;
+```
+
+From loosest to tightest:
+
+| Level | Operators | Grouping |
+|---|---|---|
+| 1 | `??` | left |
+| 2 | `\|\|` | left |
+| 3 | `&&` | left |
+| 4 | `==` `!=` | left |
+| 5 | `<` `<=` `>` `>=` | left |
+| 6 | `+` `-` | left |
+| 7 | `*` `/` `%` | left |
+| 8 | unary `-` `!` | right |
+| 9 | call `()`, index `[]`, field `.`, optional field `?.` | left |
+
+Every binary operator groups to the left, so `10 - 4 - 3` is `3`. `??` is the loosest, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
+
+```js
+print(2 + 3 * 4, (2 + 3) * 4, 10 - 4 - 3, 2 * -3, !true == false, none ?? 1 + 2)
+```
+
+```output
+14 20 3 -6 true 3
+```
+
+Comparisons do not chain. `1 < 2 < 3` compares `true` with `3`, which is an error:
+
+```js
+print(1 < 2 < 3)
+```
+
+```error
+error: cannot use '<' on bool and number
+ --> main.kp:1
+  |
+1 | print(1 < 2 < 3)
+  |         ^
+```
+
+Operands are evaluated left to right, and the arguments of a call left to right, after the function itself.
+
+## Literals
+
+Numbers and strings are described in [Lexical structure](01-lexical-structure.md); `true`, `false` and `none` are the two bools and the absent value.
+
+A list literal is `[` items separated by commas `]`, with an optional trailing comma. Each evaluation makes a new list.
+
+A record literal is `{` fields `}`, where each field is `name: value` and the name is a name or a string. The fields keep the order they are written in. A name used twice is the error `field '<name>' is listed twice`. A record literal at the start of a statement is a record, not a block: `{ a: 1 }` on its own line builds a record and throws it away.
+
+```js
+let empty = []
+let point = { x: 1, "y axis": 2, }
+print(empty, point, [1, 2,][1], { a: 1 }.a)
+```
+
+```output
+[] {x: 1, y axis: 2} 2 1
+```
+
+```js
+print({ a: 1, a: 2 })
+```
+
+```error
+error: field 'a' is listed twice
+ --> main.kp:1
+  |
+1 | print({ a: 1, a: 2 })
+  |         ^
+```
+
+A name starting with an uppercase letter and followed by `{` is a struct literal, except directly in the condition of `if` and `while`, the list of `for` and the value of `match`, where `{` opens the block. Wrap a struct literal there in parentheses:
+
+```js
+struct Point {
+    x: number
+}
+
+let p = Point { x: 1 }
+if p == (Point { x: 1 }) {
+    print("same")
+}
+```
+
+```output
+same
+```
+
+```js
+struct Point {
+    x: number
+}
+
+let p = Point { x: 1 }
+if p == Point { x: 1 } {
+    print("same")
+}
+```
+
+```error
+error: unexpected ':'
+ --> main.kp:6
+  |
+6 | if p == Point { x: 1 } {
+  |                  ^
+```
+
+A string with `${...}` is a template, evaluated as described in [Lexical structure](01-lexical-structure.md#interpolation). `fn` starts a function value, described in Functions and contracts.
+
+## Names
+
+A name evaluates to the value it is bound to in the nearest enclosing scope (see Statements). A name that is bound nowhere is an error when it is evaluated, not before:
+
+```js
+print(totl)
+```
+
+```error
+error: 'totl' is not defined
+ --> main.kp:1
+  |
+1 | print(totl)
+  |       ^^^^
+```
+
+## Arithmetic
+
+`+`, `-`, `*`, `/` and `%` take two numbers and follow IEEE 754, so dividing by zero gives `inf`, `-inf` or `NaN` (see [Types](02-types.md#numbers)). `+` also joins two strings. Unary `-` takes a number. Any other operands are an error, from the checker when it can see the types and when the operation runs otherwise:
+
+| Operands | Error |
+|---|---|
+| a string and anything but a string, with `+` | `cannot use '+' on string and number, use "${...}" to put values inside a string` |
+| anything else that is not two numbers | `cannot use '*' on bool and number` |
+| `-` on anything but a number | `'-' needs a number, got string` |
+
+```js
+print(7 / 2, 7 % 2, "con" + "cat", 1 / 0)
+```
+
+```output
+3.5 1 concat inf
+```
+
+## Comparison and equality
+
+`<`, `<=`, `>` and `>=` take two numbers and give a bool; strings are not ordered with them. `==` and `!=` compare any two values of the same kind, deeply, as [Types](02-types.md#equality) describes.
+
+## Logic
+
+`!` takes a bool. `&&` and `||` take bools and short-circuit: the right side is evaluated only when the left does not decide the result. The check that a side is a bool is made only on a side that is evaluated, so with a right side of static type `any`, `false && x` is `false` whatever `x` holds, and `true && x` is an error when `x` is not a bool.
+
+```js
+fn loud() -> bool {
+    print("evaluated")
+    return true
+}
+
+let hidden: any = 1
+print(false && loud(), true || loud(), false && hidden)
+```
+
+```output
+false true false
+```
+
+```js
+let hidden: any = 1
+print(true && hidden)
+```
+
+```error
+error: '&&' needs true or false, got number
+ --> main.kp:2
+  |
+2 | print(true && hidden)
+  |            ^^
+```
+
+## `??`
+
+`a ?? b` evaluates `a`; if it is not `none` that is the result and `b` is not evaluated, otherwise the result is `b`. It tests for `none` only: `false ?? true` is `false`, `0 ?? 1` is `0`. It groups to the left, so `none ?? none ?? 3` is `3`.
+
+```js
+fn loud() -> number {
+    print("evaluated")
+    return 2
+}
+
+print(1 ?? loud(), false ?? true, none ?? none ?? 3)
+```
+
+```output
+1 false 3
+```
+
+## Calls
+
+`f(a, b)` evaluates `f`, then the arguments left to right, and calls the result. Calling something that is not a function is the error `<kind> is not a function`. The number of arguments must equal the number of parameters exactly; there are no default, optional or rest parameters. A wrong count is `<name> expects <n> argument(s), got <m>`, from the checker when the function's type is known and when the call runs otherwise.
+
+```js
+fn pair(a, b) {
+    return [a, b]
+}
+
+print(pair(1))
+```
+
+```error
+error: pair expects 2 arguments, got 1
+ --> main.kp:5
+  |
+5 | print(pair(1))
+  | ^^^^^^^^^^^^^^
+```
+
+A call evaluates to what the function returns, `none` when it returns nothing. `print` returns `none`.
+
+### Method calls
+
+`value.name(args)` is a method call, and what it calls depends on the kind of `value` when it runs:
+
+| `value` is | `value.name(args)` calls |
+|---|---|
+| a struct instance | its method `name` with `self` bound to the instance; if there is no such method, a field `name` holding a function |
+| a struct type | its static method `name` |
+| an enum type | builds the variant `name` with `args` as its values |
+| a record | the function in its field `name` |
+| a number, bool, string, list, bytes or channel | the built-in method `name` for that kind, from `src/prelude.kp` |
+
+A missing method is `<kind> has no method '<name>'`, as in `string has no method 'nope'`; for a struct, `<Struct> has no method '<name>'`. A built-in method called with the wrong number of arguments is `<kind>.<name> expects <n> argument(s), got <m>`. A method can only be called, not read: `"abc".len` without parentheses is `cannot read field 'len' of string`.
+
+```js
+let tools = { add_one: fn(x: number) -> number {
+    return x + 1
+} }
+print(tools.add_one(1), "abc".upper(), [3, 1, 2].sorted(), (2).pow(10))
+```
+
+```output
+2 ABC [1, 2, 3] 1024
+```
+
+```js
+print([1, 2].len(1))
+```
+
+```error
+error: list.len expects 0 arguments, got 1
+ --> main.kp:1
+  |
+1 | print([1, 2].len(1))
+  | ^^^^^^^^^^^^^^^^^^^^
+```
+
+## Indexing
+
+`target[index]` reads one item.
+
+| `target` | `index` | Result |
+|---|---|---|
+| list | a whole number from `0` to length − 1 | the item |
+| string | a whole number from `0` to length − 1 | the character at that position, as a one-character string; positions count Unicode characters, not bytes |
+| bytes | a whole number from `0` to length − 1 | the byte, as a number from 0 to 255 |
+| record | a string | the field with that name |
+
+There are no negative indices and no slices with `[]`. The errors:
+
+| Case | Error |
+|---|---|
+| an index outside the range, including any negative one | `index -1 is out of range, the length is 5` |
+| a number with a fraction | `index must be a whole number, got 1.5` |
+| not a number, on a list, string or bytes | `index must be a number, got string` |
+| not a string, on a record | `record fields are named with strings, got number` |
+| a name the record does not have | `record has no field 'b'` |
+| any other target | `cannot index into number` |
+
+```js
+let word = "héllo"
+let options = { "two words": 2 }
+print(word[1], word[0] + word[4], [10, 20][1], options["two words"])
+```
+
+```output
+é ho 20 2
+```
+
+```js
+let word = "héllo"
+print(word[-1])
+```
+
+```error
+error: index -1 is out of range, the length is 5
+ --> main.kp:2
+  |
+2 | print(word[-1])
+  | ^^^^^^^^^^^^^^^
+```
+
+```js
+let items = [1, 2]
+print(items[1.5])
+```
+
+```error
+error: index must be a whole number, got 1.5
+ --> main.kp:2
+  |
+2 | print(items[1.5])
+  | ^^^^^^^^^^^^^^^^^
+```
+
+## Fields
+
+`target.name` reads a field of a record or a struct instance, a static method of a struct type, or a variant without values of an enum type. On a record, a missing field is `record has no field '<name>'`; on a struct, `<Struct> has no field '<name>'`, or `'<name>' is a method of <Struct>, call it like value.<name>(...)` when it names a method. On `none` it is `cannot read field '<name>' of none, use '?.<name>' if it might be none`, and on any other kind `cannot read field '<name>' of list`.
+
+`target?.name` is `none` when `target` is `none`, and `target.name` otherwise. It guards only its own step: in `r?.a.b` with `r` being `none`, `r?.a` is `none` and `.b` then fails. Write `r?.a?.b` to guard both.
+
+```js
+let missing: any = none
+print(missing?.a, missing?.a?.b)
+```
+
+```output
+none none
+```
+
+```js
+let missing: any = none
+print(missing?.a.b)
+```
+
+```error
+error: cannot read field 'b' of none, use '?.b' if it might be none
+ --> main.kp:2
+  |
+2 | print(missing?.a.b)
+  |                  ^
+```
+
+## `match`
+
+```ebnf
+match   = "match" expression "{" { arm [ "," ] } "}" ;
+arm     = pattern "=>" ( block | expression ) ;
+pattern = "_" | name | number | "-" number | string | "true" | "false" | "none" | variant ;
+```
+
+`match` evaluates its value once and tries the arms in order. The first arm whose pattern matches runs, and the others are skipped. Arms are separated by line breaks or commas.
+
+| Pattern | Matches |
+|---|---|
+| `_` | anything, binding nothing |
+| a lowercase name | anything, binding the value to that name inside the arm; it is a new name, not a comparison with an existing variable |
+| a number, `-` number, string, `true`, `false`, `none` | a value equal to it; a value of another kind simply does not match |
+| `Enum.Variant`, `Variant(a, b)` | an enum variant, described in Structs and enums |
+
+An arm whose body is an expression gives that expression's value; an arm whose body is a block gives `none`. `match` may be used only as a statement on its own, or as the whole value right after `let`, `=` or `return`; anywhere else, such as inside a call, is the error `match can only be used as a statement, or right after let, = or return`, raised before the program starts.
+
+```js
+fn describe(n: number) -> string {
+    return match n {
+        0 => "zero"
+        -1 => "minus one"
+        other => "the number ${other}"
+    }
+}
+
+let shown = match true {
+    true => "yes", false => "no"
+}
+match 2 {
+    2 => print("two")
+    _ => print("other")
+}
+print(describe(0), describe(-1), describe(7), shown)
+```
+
+```output
+two
+zero minus one the number 7 yes
+```
+
+```js
+print(match 1 {
+    _ => 1
+})
+```
+
+```error
+error: match can only be used as a statement, or right after let, = or return
+ --> main.kp:1
+  |
+1 | print(match 1 {
+  | ^^^^^^^^^^^^^^^
+```
+
+The checker requires a `match` to cover every value: a `_` or name arm, both `true` and `false` on a bool, or every variant on an enum. Otherwise it is `match on number needs a '_' arm for the other values`, `match on bool needs both true and false, or a '_' arm`, or `match on <Enum> is missing <Enum>.<Variant>`, reported on the `match` line. A literal pattern of another kind than the value's known type is `this match is on string, but the pattern is a number`, on the arm's line. When the value's type is `any` the checker cannot tell, and a value that no arm matches stops the program with `no match arm for <value>`:
+
+```js
+let hidden: any = 7
+let name = match hidden {
+    1 => "one"
+    "a" => "a"
+}
+```
+
+```error
+error: no match arm for 7
+ --> main.kp:2
+  |
+2 | let name = match hidden {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^
+```
