@@ -28,7 +28,7 @@ The name comes from the **khipu**, the knotted cords the Inca used to record num
 
 ## Performance
 
-On sustained runs Khipu beats Python on 18 of 18 benchmarks and Node on 14 of 18, and uses less memory than both on every one. Start-up, an empty program (median of 21 runs): Khipu 3.2 ms · Python 12 ms · Node 20 ms · C 2.0 ms · Rust 2.1 ms. The tables, spreads, memory use and the method are in [docs/benchmarks.md](docs/benchmarks.md).
+On sustained runs Khipu beats Python on 18 of 18 benchmarks and Node on 18 of 18, and uses less memory than both on every one. Start-up, an empty program (median of 21 runs): Khipu 4.1 ms · Python 12 ms · Node 20 ms · C 1.9 ms · Rust 2.1 ms. The tables, spreads, memory use and the method are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## A taste
 
