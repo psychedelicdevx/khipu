@@ -315,3 +315,17 @@ fn rejects_a_parameter_listed_twice() {
         (1, "parameter 'a' is listed twice")
     );
 }
+
+#[test]
+fn a_loop_without_break_never_reaches_the_end() {
+    assert_eq!(
+        number("fn f() -> number {\n  while true {\n    return 1\n  }\n}\nf()"),
+        1.0
+    );
+    let error =
+        error("fn f() -> number {\n  while true {\n    if 1 > 0 {\n      break\n    }\n  }\n}");
+    assert_eq!(
+        error.message,
+        "'f' should return number, but can reach the end without returning"
+    );
+}

@@ -468,7 +468,7 @@ error: cannot read field 'name' of a value that might be none, use '?.name'
 
 ## Results
 
-A function with a declared result type must return a value that fits it on every `return`; a bare `return` returns `none`. If the result is anything but `any`, `none` or optional, the function must also end in a `return`. The checker decides this from the shape of the body alone: the body ends in `return`, or in `if true { ... }` without `else` whose block ends in a `return`, or in an `if` with an `else` whose branches both end in a `return`, or in a `match` statement whose arms are all blocks that end in a `return`. A `while true` loop does not count, even when it can only be left by returning.
+A function with a declared result type must return a value that fits it on every `return`; a bare `return` returns `none`. If the result is anything but `any`, `none` or optional, the function must also end in a `return`. The checker decides this from the shape of the body alone: the body ends in `return`, or in `if true { ... }` without `else` whose block ends in a `return`, or in an `if` with an `else` whose branches both end in a `return`, or in a `match` statement whose arms are all blocks that end in a `return`, or in a `while true` loop with no `break` of its own.
 
 ```js
 fn sign(n: number) -> string {
@@ -487,18 +487,21 @@ negative
 ```
 
 ```js
-fn first() -> number {
+fn first(items: list<number>) -> number {
     while true {
-        return 1
+        if len(items) > 0 {
+            break
+        }
+        return 0
     }
 }
 ```
 
 ```error
 error: 'first' should return number, but can reach the end without returning
- --> main.kp:3
+ --> main.kp:6
   |
-3 |         return 1
+6 |         return 0
   |         ^^^^^^^^
 ```
 

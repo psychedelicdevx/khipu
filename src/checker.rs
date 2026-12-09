@@ -1306,10 +1306,25 @@ fn declared(stmt: &Stmt) -> Vec<&str> {
     }
 }
 
+fn breaks(block: &Block) -> bool {
+    block.iter().any(|(_, stmt)| match stmt {
+        Stmt::Break => true,
+        Stmt::If(_, then_block, else_block) => {
+            breaks(then_block) || else_block.as_ref().is_some_and(breaks)
+        }
+        Stmt::Expr(Expr::Match(_, arms)) => arms.iter().any(|arm| match &arm.body {
+            ArmBody::Block(block) => breaks(block),
+            ArmBody::Expr(_) => false,
+        }),
+        _ => false,
+    })
+}
+
 fn always_returns(block: &Block) -> bool {
     match block.last() {
         Some((_, Stmt::Return(_))) => true,
         Some((_, Stmt::If(Expr::Bool(true), then_block, None))) => always_returns(then_block),
+        Some((_, Stmt::While(Expr::Bool(true), body))) => !breaks(body),
         Some((_, Stmt::If(_, then_block, Some(else_block)))) => {
             always_returns(then_block) && always_returns(else_block)
         }
