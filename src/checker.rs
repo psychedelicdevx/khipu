@@ -1182,7 +1182,10 @@ impl Checker {
     fn binary(&self, op: Op, left: &Type, right: &Type) -> Result<Type, Error> {
         use Type::{Any, Bool, Number, Str};
         let symbol = crate::value::symbol(op);
-        let mismatch = || format!("cannot use '{symbol}' on {left} and {right}");
+        let mismatch = || match (left, right) {
+            (Any, known) | (known, Any) => format!("cannot use '{symbol}' on {known}"),
+            _ => format!("cannot use '{symbol}' on {left} and {right}"),
+        };
         Ok(match op {
             Op::Add => match (left, right) {
                 (Number, Number) => Number,

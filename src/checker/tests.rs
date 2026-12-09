@@ -348,3 +348,10 @@ fn a_type_parameter_fits_only_itself_inside_its_function() {
         3.0
     );
 }
+
+#[test]
+fn an_operator_with_any_blames_the_known_side() {
+    let error = error("fn f(a: any) {\n  return \"x\" * a\n}");
+    assert_eq!(error.message, "cannot use '*' on string");
+    assert_eq!(number("fn f(a: any) {\n  return 2 * a\n}\nf(3)"), 6.0);
+}
