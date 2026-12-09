@@ -1,0 +1,142 @@
+# 9. Errors
+
+Khipu has no exceptions: a program cannot catch an error. Every error stops the program, or the test it is in, with a message on standard error. This chapter gives the shape of that message, the rule for the line it points at, and every way a program stops. The messages themselves are listed in the chapters on the constructs that raise them. It rests on `src/error.rs`, `src/main.rs`, the `fail!` macro in `src/vm.rs`, `report` in `src/task.rs` and `exit` in `src/stdlib.rs`.
+
+## How an error is shown
+
+```text
+error: <message>
+ --> <path>:<line>
+  |
+<line> | <the source line>
+  | <carets>
+```
+
+The gutter is as wide as the line number, so with line 10 and up every line after the first shifts right by one column. `<path>` is the path the program was started with, or, for an error in an imported module, the module's path relative to the current folder ([Running a module](07-modules-and-packages.md#running-a-module)).
+
+When the line number is 0 or past the end of the file, only the first two lines are printed, with `  --> ` always indented by two spaces:
+
+```text
+error: <message>
+  --> <path>:<line>
+```
+
+This happens for an error inside an imported function whose line does not exist in the importing file, and for an error in a spawned task that has no line ([Errors in tasks](08-tasks-and-channels.md#errors-in-tasks)).
+
+When standard error is a terminal, `error:` is bold red, the message bold, the gutter and arrow blue, and the carets red. Otherwise the text is plain.
+
+### The carets
+
+The carets under the source line are chosen from the message alone:
+
+1. If the message contains `end of the line` or `end of input`, one caret is placed just past the last character of the line.
+2. Otherwise the message's quoted word is looked for: the text between `got '` and the next `'` if the message has `got '`, else the text between its first two `'`. If that word is made only of letters, digits and `_`, it must appear in the line as a whole word; otherwise anywhere. The carets mark its first appearance on the line.
+3. If there is no quoted word, or it is not on the line, the carets mark the whole line from its first non-space character.
+
+Because only the first appearance is marked, the carets can point at an earlier, innocent use of the same word or operator.
+
+```js
+let total = 1
+let x: any = "a"
+total = total + total + x
+```
+
+```error
+error: cannot use '+' on number and string, use "${...}" to put values inside a string
+ --> main.kp:3
+  |
+3 | total = total + total + x
+  |               ^
+```
+
+## Which line an error points at
+
+Each part of Khipu gives its errors a line in its own way:
+
+| Found by | The line |
+|---|---|
+| the lexer and the parser | the line of the token being read when the problem was found ([Line numbers](01-lexical-structure.md#line-numbers)) |
+| the checker | the line where the statement being checked starts; for a `match` arm, the arm's line; inside a function value written over several lines, the line of the last statement of it that was checked ([What fits where](02-types.md#what-fits-where)) |
+| the compiler: misplaced `match`, `break`, `continue` and `return` | the line of the statement; for `return`, the line of the token before it ([`match`](03-expressions.md#match), [`return`](04-statements.md#return)) |
+| the program as it runs | the line where the running statement starts, or the running `match` arm's line |
+
+So at run time and in the checker an error inside a statement written over several lines points at its first line, not at the line of the part that failed:
+
+```js
+let items = [
+    1,
+    "a" - 1
+]
+```
+
+```error
+error: cannot use '-' on string and number
+ --> main.kp:1
+  |
+1 | let items = [
+  | ^^^^^^^^^^^^^
+```
+
+A statement inside a function body is a statement of its own, so an error in a function points into the body, at the statement that was running there. The exceptions at run time are:
+
+- a failed `requires` points at the line of the call ([`requires`](05-functions-and-contracts.md#requires));
+- a failed `ensures` points at the `return`, or at the last statement of the body ([`ensures`](05-functions-and-contracts.md#ensures));
+- an error inside a standard library function written in Khipu, such as `list.map`, points at the statement of the program that called it;
+- an error in a spawned task with no line of its own, such as a wrong number of arguments, has line 0 ([Errors in tasks](08-tasks-and-channels.md#errors-in-tasks)).
+
+```js
+let f: any = 5
+let xs = [1, 2]
+print(
+    xs.map(f)
+)
+```
+
+```error
+error: number is not a function
+ --> main.kp:3
+  |
+3 | print(
+  | ^^^^^^
+```
+
+## When errors are found
+
+A program goes through four stages, and an error in one stops it before the next. Output printed before the error stays printed.
+
+1. The lexer reads the whole file ([Lexical structure](01-lexical-structure.md)).
+2. The parser reads the whole file ([Statements](04-statements.md#grammar)).
+3. The checker checks the whole file, including code that never runs but not the bodies of tests and examples ([When the checker runs](02-types.md#when-the-checker-runs)).
+4. The compiler turns the whole file into bytecode, and the program runs.
+
+The first three stages stop at the first error, so a file with two mistakes reports only the first. Names that are not defined, assignments to names that are not declared, and every error that depends on a value are found only when the code runs ([Names](03-expressions.md#names), [Assignment](04-statements.md#assignment)). An imported module goes through the same stages when its `import` runs.
+
+## Every way a program stops
+
+`khipu <file.kp>` and `khipu run`:
+
+| How | Exit status | Standard error |
+|---|---|---|
+| the top level finishes | 0 | nothing; tasks still running are stopped ([When the program ends](08-tasks-and-channels.md#when-the-program-ends)) |
+| `Process.exit(n)` | `n`, with numbers below 0 taken as 0 and above 255 as 255 | nothing |
+| the file cannot be read | 1 | `could not read <path>: <reason>`, without `error:` |
+| `khipu run` finds no `khipu.json`, or the main file is missing | 1 | `error: <message>` ([Commands](07-modules-and-packages.md#commands)) |
+| a lexer, parser, checker or compiler error, in the file or a module it imports | 1 | the error |
+| a run-time error, failed contract, failed `assert` or `assert_eq`, or too deep recursion | 1 | the error |
+| a deadlock | 1 | `error: deadlock: every task is waiting on a channel that will never get a value` ([Deadlock](08-tasks-and-channels.md#deadlock)) |
+| an error in a spawned task | 1 | the error, with `in a spawned task: ` before the message |
+| a failure inside Khipu itself | 1 | the internal panic message |
+
+`Process.exit` needs a whole number (`Process.exit needs a whole number, got 1.5`). Before exiting it flushes standard output and lets a running web server finish the requests it has, waiting up to 10 seconds.
+
+So `print("before")` followed by `Process.exit(300)` prints `before` and exits with status 255.
+
+Other commands:
+
+| Command | Exit status |
+|---|---|
+| `khipu test <files>` | 0 when every test passed; 1 when any test failed, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
+| `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
+| `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
+| `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure; 2 for any other words |
+| `khipu` with no file | the interactive prompt: an error is printed and the prompt goes on; it ends with status 0 at the end of input |

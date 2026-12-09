@@ -12,4 +12,4 @@ Every `js` block is a complete program. A block followed by an `output` block pr
 6. [Structs and enums](06-structs-and-enums.md): declarations, literals, methods, variants, patterns
 7. [Modules and packages](07-modules-and-packages.md): `import`, files, `khipu.json`, `khipu.lock`
 8. [Tasks and channels](08-tasks-and-channels.md): `spawn`, `send`, `receive`, `select`, `close`, deadlock
-9. Errors: how errors are reported, which line they point at, and every way a program stops
+9. [Errors](09-errors.md): how errors are reported, which line they point at, and every way a program stops
