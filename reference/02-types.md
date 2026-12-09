@@ -418,6 +418,23 @@ A value of type `T?` must be handled before it is used as a `T`. The checker rej
 `x ?? fallback` gives `x` unless it is `none`, and `fallback` otherwise. `x?.field` gives `none` when `x` is `none` and the field otherwise. Its type is `T?` when `x` is optional and the field is `T`; the field's own type when `x` is a struct that is not optional; and `any` when `x` is a `record`, `any`, `none` or a type parameter. Comparing a `T?` with `==` or `!=` needs no handling. A field read on a value of type `none` is `cannot read field 'name' of none, use '?.name' if it might be none`.
 
 ```js
+struct Point {
+    x: number
+}
+
+let maybe: number? = none
+let either = maybe ?? "text"
+either = true
+let point = Point { x: 1 }
+let x: number = point?.x
+print(either, x, maybe == 1)
+```
+
+```output
+true 1 false
+```
+
+```js
 fn find(id: number) -> record? {
     if id == 1 {
         return { name: "ana" }
@@ -486,6 +503,19 @@ A function without a declared result, or with an optional one, returns `none` wh
 ## Generics
 
 A function or method can name type parameters in angle brackets after its name: `fn first<T>(items: list<T>) -> T?`. At each call, the checker binds every parameter to the type of the first argument that mentions it, then checks the remaining arguments and the result with that binding. A parameter that no argument binds is `any`. An argument of type `any` binds the parameter to `any`, after which every later argument fits it.
+
+```js
+fn second<T>(a: T, b: T) -> T {
+    return b
+}
+
+let hidden: any = "x"
+print(second(hidden, 2), second(1, hidden))
+```
+
+```output
+2 x
+```
 
 ```js
 fn first<T>(items: list<T>) -> T? {
