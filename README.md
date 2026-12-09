@@ -100,13 +100,13 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 | 5. Tooling | `██████████` 8 / 8 |
 | 6. Concurrency | `██████████` 5 / 5 |
 | 7. Ecosystem | `██████████` 6 / 6 |
-| 8. Performance and final audit | `█████████░` 17 / 18 |
+| 8. Performance and final audit | `██████████` 18 / 18 |
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `██░░░░░░░░` 1 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 
-**Next up:** Competitive with Node on the benchmark suite (as of 2026-12-08: faster on 18 of 18, strings 1.2 to 1.4× faster; see docs/audit.md and experiments/6-strings-in-native-code.md)
+**Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which is issue #32; the full run on an idle machine is still owed)
 
 The full list is in [ROADMAP.md](ROADMAP.md). The progress bars update themselves on every commit.
 
