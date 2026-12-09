@@ -45,7 +45,7 @@ print(geometry)
 
 ## What a module exports
 
-A module's exports are every name bound at its top level, outside every block, by `let`, `fn`, `struct`, `enum` and `import`, with the value each has when the module finishes running. The record holds them in alphabetical order. Names bound inside a block are not exported. The built-in functions are not exported.
+A module's exports are every name bound at its top level, outside every block, by `let`, `fn`, `struct`, `enum` and `import`, with the value each has when the module finishes running. The record holds them in alphabetical order. Names bound inside a block are not exported. A name whose value is a built-in function is not exported either, so neither the built-ins nor a top-level `let p = print` appear in the record.
 
 The record is made once, when the module finishes. Its fields hold copies of the module's variables at that moment, not the variables themselves: when an exported function later changes a variable of its module, the function sees the change and the record does not.
 
@@ -125,7 +125,7 @@ A package name is 1 to 64 characters, each a lowercase ASCII letter, a digit, `-
 
 To find a package, Khipu looks for the project: the nearest folder, starting at the importing file's folder and going up, that holds a `khipu.json` and is not itself a package inside a store. It then looks for `.khipu/packages/<name>` in the importing file's folder and each parent up to and including the project folder, and takes the first one found. A package that is not there is `package '<name>' is not installed; add it with: khipu add <name> <git url>`. So imports of packages only look inside the project, and a package can import its own dependencies from its own store.
 
-The file a package import runs is the package's `main` from its own `khipu.json`, or `main.kp` when it has none. It must exist (`<package> has no <main>`) and must be inside the package's folder (`<package>: main file <main> is outside the package`).
+The file a package import runs is the package's `main` from its own `khipu.json`, or `main.kp` when it has none. It must exist (`<package> has no <main>`, where `<package>` is the package's full path in the store, such as `/home/me/app/.khipu/packages/colors has no main.kp`) and must be inside the package's folder (`<package>: main file <main> is outside the package`).
 
 ```js
 import colors from "colors"
@@ -180,7 +180,7 @@ Git runs with the `ext` protocol disabled and without any `GIT_` variables from 
 
 | Command | Does |
 |---|---|
-| `khipu init` | writes `khipu.json` with `name` (the folder's name, lowercased, with other characters turned into `-`, or `app`), `version` `0.1.0`, `main` `main.kp` and no dependencies; writes `main.kp` and a `.gitignore` holding `.khipu/` if they do not exist. Refuses with `khipu.json already exists here`. |
+| `khipu init` | writes `khipu.json` with `name` (the folder's name, lowercased, with other characters turned into `-`, or `app`), `version` `0.1.0`, `main` `main.kp` and no dependencies; writes `main.kp` and a `.gitignore` holding `.khipu/` if they do not exist. Prints `created khipu.json for <name>; run it with: khipu run`. Refuses with `khipu.json already exists here`. |
 | `khipu add <name> <source>` | checks the name, sets the dependency in `khipu.json`, forgets its lock entry and installs; if installing fails, restores `khipu.json` as it was |
 | `khipu remove <name>` | removes the dependency and installs; a name that is not a dependency is `'<name>' is not a dependency` |
 | `khipu install` | installs as described above |

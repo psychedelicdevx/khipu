@@ -12,15 +12,17 @@ A task is a function running at the same time as the rest of the program. Tasks 
 | `receive(ch)` | takes the oldest value from the queue, waiting until there is one | `fn(channel) -> any` |
 | `close(ch)` | closes the channel | `any` |
 
-A channel's queue has no limit. Channels are the one kind of value that is not copied: a channel sent over a channel, given to a task, or captured by a function a task runs, is the same channel.
+A channel's queue has no limit. Channels, like built-in functions, are not copied: a channel sent over a channel, given to a task, or captured by a function a task runs, is the same channel.
 
 | Case | Error |
 |---|---|
 | `channel` with arguments | `channel expects 0 arguments, got 1` |
 | `spawn` with nothing | `spawn needs a function to run` |
 | `spawn` with something other than a function | `spawn needs a function, got number` |
+| `send` with other than two arguments | `send expects 2 arguments, got 1` |
 | `send` or `receive` on something other than a channel | `argument 1 of 'send' should be channel, got number` from the checker; `send needs a channel, got number` or `receive needs a channel, got number` at run time |
 | `send` on a closed channel | `cannot send on a closed channel` |
+| `close` with no arguments | `close expects a channel, or a websocket and an optional code and reason` |
 | `close` on something other than a channel | `close needs a channel or a websocket, got number` |
 | `close` on a channel with more arguments | `close on a channel takes no code or reason` |
 
@@ -50,9 +52,33 @@ print(total)
 
 ## Running tasks
 
-The program's top level runs on its own thread. Spawned tasks run on a pool of worker threads, one per core the system reports (four when it reports none), started at the first `spawn`. A task goes to an idle worker, or waits in a queue until a worker is free. Each worker runs many tasks, taking turns: a task gives up its turn when it waits on a channel, and after every 10000 function calls or backward jumps of a loop. The order in which tasks run, and so the order of their output and of the values they send, is not fixed.
+The program's top level runs on its own thread. Spawned tasks run on a pool of worker threads, one per core the system reports (four when it reports none), started at the first `spawn`. A task goes to an idle worker, or waits in a queue until a worker is free. Each worker runs many tasks, taking turns: a task gives up its turn when it waits on a channel, and after every 10000 function calls or backward jumps of a loop that the virtual machine runs. The order in which tasks run, and so the order of their output and of the values they send, is not fixed.
 
-A task runs its function in the virtual machine, never as native code (see [the book's chapter on performance](../book/14-performance.md)). A task's calls nest up to the same limit as any other (see [Recursion](05-functions-and-contracts.md#recursion)).
+A task's loops are compiled to native code like any other loop (see [the book's chapter on performance](../book/14-performance.md)), each worker compiling its own copy, and give the same results as the virtual machine:
+
+```js
+fn count(limit: number) -> number {
+    let total = 0
+    let i = 0
+    while i < limit {
+        total = total + i % 7
+        i = i + 1
+    }
+    return total
+}
+
+let ch = channel()
+spawn(fn() {
+    send(ch, count(3000000))
+})
+print(receive(ch) == count(3000000))
+```
+
+```output
+true
+```
+
+ A task's calls nest up to the same limit as any other (see [Recursion](05-functions-and-contracts.md#recursion)).
 
 `spawn` does not check the function's parameters: the arguments are not checked against the parameter types, and a wrong number of arguments is an error in the task. `requires` clauses are checked as usual when the task starts.
 
@@ -134,7 +160,7 @@ arm    = [ name "=" ] "receive" "(" expression ")" "=>" ( block | statement ) ;
 
 `select` waits on several channels at once and runs one arm. `select` is a contextual word: it starts a select statement only when `{` follows, and is an ordinary name anywhere else. Each arm names one channel; arms may be separated by line breaks or commas.
 
-When it runs, `select` evaluates every arm's channel expression, in order, and then looks at the channels in the order of the arms. The first arm whose channel has a queued value, or is closed, is chosen: it takes the value (`none` from a closed, empty channel), binds it to the arm's name if there is one, and runs the arm's body. If no channel is ready, it waits until one of them gets a value or is closed, and then chooses that one.
+When it runs, `select` evaluates every arm's channel expression, in order, and then looks at the channels in the order of the arms. The first arm whose channel has a queued value, or is closed, is chosen: it takes the value (`none` from a closed, empty channel), binds it to the arm's name if there is one, and runs the arm's body. If no channel is ready, it waits until one of them gets a value or is closed, and then chooses again in arm order: if several became ready, the earliest arm wins, and if the value that woke it has already been taken by another task, it waits again.
 
 - There is no fairness: when several channels are ready, the earliest arm always wins, so a channel that is always ready can keep later arms from ever running.
 - There is no default arm and no timeout: `select` always waits for a channel.

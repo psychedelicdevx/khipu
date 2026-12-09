@@ -58,7 +58,7 @@ error: cannot use '<' on bool and number
   |         ^
 ```
 
-Operands are evaluated left to right, and the arguments of a call left to right. A callee that is a plain name is looked up after the arguments have been evaluated; any other callee expression, and the target of a method call, is evaluated before them:
+Operands are evaluated left to right, and the arguments of a call left to right. A callee that is a plain name and not a local variable is looked up after the arguments have been evaluated; a local or captured variable, any other callee expression, and the target of a method call are evaluated before them:
 
 ```js
 nope(print("arguments first"))

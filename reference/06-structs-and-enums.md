@@ -22,7 +22,7 @@ The name of a struct should start with an uppercase letter: a struct literal is 
 struct_literal = Name "{" [ name ":" expression { "," name ":" expression } [ "," ] ] "}" ;
 ```
 
-`Name { field: value, ... }` builds a new instance. Fields may be given in any order; the instance keeps the order of the declaration. Every field must be given, except one whose type is optional (`T?`), which is `none` when left out. Each value must fit its field's type. The errors, from the checker when it knows the struct and when the literal runs otherwise:
+`Name { field: value, ... }` builds a new instance. Fields may be given in any order; the instance keeps the order of the declaration. Every field must be given, except one whose type is optional (`T?`), which is `none` when left out. Each value must fit its field's type. The errors about which fields are given come from the checker when it knows the struct and when the literal runs otherwise; a value of the wrong type is found only by the checker:
 
 | Case | Error |
 |---|---|
@@ -79,7 +79,8 @@ A method whose first parameter is named `self` is an instance method: `value.met
 | a static method on an instance | `P.make has no 'self', call it as P.make(...)` |
 | an instance method on the type, or reading it from the type | `P.get needs a P, call it on a value instead` |
 | a method that does not exist | `P has no method 'nope'` |
-| the wrong number of arguments, not counting `self` | `P.show expects 1 argument, got 0` |
+| the wrong number of arguments, not counting `self` | `p.show expects 1 argument, got 0` from the checker, which names the call by its target when that is a plain name and by the method alone (`show expects ...`) otherwise; `P.show expects 1 argument, got 0` at run time |
+| an argument of the wrong type | `argument 1 of 'p.show' should be string, got number`, from the checker |
 
 Methods may change the instance through `self`, may have type parameters, and may carry contracts and examples like any function; their contract messages use the method's name.
 
@@ -251,4 +252,4 @@ error: match on Shape is missing Shape.Circle
   | ^^^^^^^^^
 ```
 
-When the matched value's type is `any`, nothing is checked before the program runs, and a variant pattern whose number of names differs from the value's is the error `<Enum>.<Variant> holds <n> values, but the pattern names <m>` when that arm is tried, with `values` even when `<n>` is 1, as in `A.X holds 1 values, but the pattern names 2`.
+When the matched value's type is `any`, the checker still checks a pattern that names its enum, such as `Shape.Circle(r)`: the variant must exist and the number of names must match. A pattern without the enum's name, such as `Circle(r)`, is not checked before the program runs, and one whose number of names differs from the value's is the error `<Enum>.<Variant> holds <n> values, but the pattern names <m>` when that arm is tried, with `values` even when `<n>` is 1, as in `A.X holds 1 values, but the pattern names 2`.
