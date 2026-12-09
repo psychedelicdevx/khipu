@@ -306,3 +306,12 @@ fn rejects_comparing_two_functions() {
         (8, "cannot use '==' on function and function")
     );
 }
+
+#[test]
+fn rejects_a_parameter_listed_twice() {
+    let error = error("fn f(a, a) {\n  return a\n}");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (1, "parameter 'a' is listed twice")
+    );
+}

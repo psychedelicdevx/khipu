@@ -105,7 +105,7 @@ error: field 'a' is listed twice
  --> main.kp:1
   |
 1 | print({ a: 1, a: 2 })
-  |         ^
+  |               ^
 ```
 
 A name starting with an uppercase letter and followed by `{` is a struct literal, except directly in the condition of `if` and `while`, the list of `for`, the value of `match`, and every `requires`, `ensures` and `example` clause, where `{` opens the block or the body. Wrap a struct literal there in parentheses:

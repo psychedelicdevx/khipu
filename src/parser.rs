@@ -710,7 +710,11 @@ impl Parser {
         let mut param_types = Vec::new();
         if self.peek() != Some(&Token::RightParen) {
             loop {
-                params.push(self.identifier()?);
+                let param = self.identifier()?;
+                if params.contains(&param) {
+                    return Err(self.error(format!("parameter '{param}' is listed twice")));
+                }
+                params.push(param);
                 param_types.push(if self.peek() == Some(&Token::Colon) {
                     self.pos += 1;
                     Some(self.parse_type()?)

@@ -95,14 +95,19 @@ pub fn underline(text: &str, message: &str) -> (usize, usize) {
     let target: Vec<char> = word.chars().collect();
     let is_name = |c: &char| c.is_alphanumeric() || *c == '_';
     let wordy = target.iter().all(is_name);
-    (0..chars.len())
-        .find(|&at| {
+    let found: Vec<usize> = (0..chars.len())
+        .filter(|&at| {
             chars[at..].starts_with(&target)
                 && (!wordy
                     || ((at == 0 || !is_name(&chars[at - 1]))
                         && chars.get(at + target.len()).is_none_or(|c| !is_name(c))))
         })
-        .map_or(whole, |at| (at, target.len()))
+        .collect();
+    let repeated = usize::from(message.ends_with(" twice"));
+    found
+        .get(repeated)
+        .or(found.first())
+        .map_or(whole, |&at| (at, target.len()))
 }
 
 #[cfg(test)]
@@ -129,6 +134,14 @@ mod tests {
     #[test]
     fn matches_whole_words_only() {
         assert_eq!(underline("let ab = a", "'a' is not defined"), (9, 1));
+    }
+
+    #[test]
+    fn points_at_the_second_of_a_name_listed_twice() {
+        assert_eq!(
+            underline("fn f(a, a) {", "parameter 'a' is listed twice"),
+            (8, 1)
+        );
     }
 
     #[test]
