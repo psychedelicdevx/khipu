@@ -830,7 +830,7 @@ impl Vm {
                                     enter!(function, argc + 1, target_at, target_at)
                                 }
                                 let field = proto.caches[ip - 1]
-                                    .position(&instance.def.fields, name)
+                                    .constant(&instance.def.fields, name)
                                     .and_then(|at| instance.field(at));
                                 if let Some(value) = field {
                                     self.stack[target_at] = value;
@@ -1031,7 +1031,7 @@ impl Vm {
                             }
                             Value::Instance(instance) => {
                                 if let Some(at) =
-                                    proto.caches[ip - 1].position(&instance.def.fields, name)
+                                    proto.caches[ip - 1].constant(&instance.def.fields, name)
                                 {
                                     instance.set(at, value);
                                 } else {
@@ -1316,7 +1316,18 @@ impl Vm {
                             fail!("internal error: field name is not a string");
                         };
                         let target = match op_code {
-                            Code::GetLocalField(..) => self.stack[base + slot as usize].clone(),
+                            Code::GetLocalField(..) => {
+                                let read = field_of(
+                                    &self.stack[base + slot as usize],
+                                    name,
+                                    &proto.caches[ip - 1],
+                                );
+                                match read {
+                                    Ok(value) => self.stack.push(value),
+                                    Err(message) => fail!(message),
+                                }
+                                continue;
+                            }
                             _ => {
                                 if let Some(value) = &closure.globals.borrow().values[slot as usize]
                                 {
@@ -1572,7 +1583,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
 fn field_of(target: &Value, name: &str, cache: &FieldCache) -> Result<Value, String> {
     match target {
         Value::Record(record) => get_field(record, name, cache),
-        Value::Instance(instance) => match cache.position(&instance.def.fields, name) {
+        Value::Instance(instance) => match cache.constant(&instance.def.fields, name) {
             Some(at) => Ok(instance.field(at).unwrap_or(Value::None)),
             None if instance.def.methods.iter().any(|(m, _)| &**m == name) => Err(format!(
                 "'{name}' is a method of {}, call it like value.{name}(...)",

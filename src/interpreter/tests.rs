@@ -903,6 +903,16 @@ fn one_field_access_serves_records_of_every_shape() {
 }
 
 #[test]
+fn a_field_site_keeps_each_shape_and_a_named_index_keeps_each_key() {
+    let program = "struct A {\n    x: number,\n    y: number,\n}\nstruct B {\n    y: number,\n    x: number,\n}\nlet items: list = [A { x: 1, y: 2 }, B { y: 30, x: 40 }, A { x: 5, y: 6 }]\nlet total = 0\nfor round in range(3) {\n    for v in items {\n        let w = v\n        w.y = w.y + w.x\n        total = total + w.x * 1000 + w.y\n    }\n}\nlet r = { a: 1, b: 20, c: 300 }\nlet keyed = 0\nfor key in [\"a\", \"b\", \"c\", \"b\", \"a\"] {\n    keyed = keyed + r[key]\n}\n\"${total} ${items[1].y} ${keyed}\"";
+    assert_eq!(string(program), "138390 150 342");
+    assert_eq!(
+        error("struct A {\n    x: number,\n}\nstruct B {\n    y: number,\n}\nlet items: list = [A { x: 1 }, B { y: 2 }]\nfor v in items {\n    let w = v\n    print(w.x)\n}").message,
+        "B has no field 'x'"
+    );
+}
+
+#[test]
 fn changes_existing_fields() {
     assert_eq!(
         number("let p = { age: 36 }\np.age = p.age + 1\np.age"),

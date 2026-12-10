@@ -57,6 +57,15 @@ impl Record {
 pub struct FieldCache(RefCell<Option<(Shape, u32)>>);
 
 impl FieldCache {
+    pub fn constant(&self, shape: &Shape, name: &str) -> Option<usize> {
+        if let Some((cached, at)) = &*self.0.borrow()
+            && Rc::ptr_eq(cached, shape)
+        {
+            return Some(*at as usize);
+        }
+        self.position(shape, name)
+    }
+
     pub fn position(&self, shape: &Shape, name: &str) -> Option<usize> {
         if let Some((cached, at)) = &*self.0.borrow()
             && Rc::ptr_eq(cached, shape)
