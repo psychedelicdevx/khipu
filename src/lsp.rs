@@ -6,7 +6,6 @@ use serde_json::{Value as Json, json};
 use crate::checker::Checker;
 use crate::error::{Error, underline};
 use crate::format::format;
-use crate::lexer::lex;
 use crate::parser::{Parser, Type};
 
 const KEYWORDS: [&str; 20] = [
@@ -24,8 +23,7 @@ struct Document {
 impl Document {
     fn new(text: String) -> Self {
         let mut checker = Checker::with_library();
-        let error = lex(&text)
-            .and_then(|tokens| Parser::new(tokens).parse_program())
+        let error = Parser::parse(&text)
             .and_then(|program| checker.check(&program))
             .err();
         Document {
@@ -62,7 +60,10 @@ impl Document {
         };
         let line = error.line.saturating_sub(1);
         let text = self.text.lines().nth(line).unwrap_or("");
-        let (start, width) = underline(text, &error.message);
+        let (start, width) = error
+            .column
+            .filter(|&(start, _)| start <= text.chars().count())
+            .unwrap_or_else(|| underline(text, &error.message));
         json!([{
             "range": {
                 "start": { "line": line, "character": start },
@@ -359,6 +360,11 @@ mod tests {
         assert_eq!(
             diagnostic["range"]["end"],
             json!({ "line": 1, "character": 5 })
+        );
+        let parsed = Document::new("let x = 1 let y = 2\n".to_string());
+        assert_eq!(
+            parsed.diagnostics()[0]["range"]["start"],
+            json!({ "line": 0, "character": 10 })
         );
         assert_eq!(Document::new(SOURCE.to_string()).diagnostics(), json!([]));
     }
