@@ -1259,6 +1259,11 @@ impl Compiler<'_> {
                 self.expression(inner)?;
                 self.emit(Code::Negate);
             }
+            Expr::Line(line, inner) => {
+                let outer = std::mem::replace(&mut self.line, *line as u32);
+                self.expression(inner)?;
+                self.line = outer;
+            }
             Expr::Not(inner) => {
                 self.expression(inner)?;
                 self.emit(Code::Not);
@@ -1502,7 +1507,8 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
         Expr::Field(inner, _)
         | Expr::OptionalField(inner, _)
         | Expr::Negate(inner)
-        | Expr::Not(inner) => walk_expr(inner, inside, names),
+        | Expr::Not(inner)
+        | Expr::Line(_, inner) => walk_expr(inner, inside, names),
         Expr::Call(callee, args) => {
             walk_expr(callee, inside, names);
             for arg in args {

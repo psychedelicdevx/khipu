@@ -23,6 +23,22 @@ fn logical_operators_name_what_they_need() {
 }
 
 #[test]
+fn an_item_on_a_later_line_has_its_own_line() {
+    let wrong = error("fn f(a: number, b: number) {\n  return a + b\n}\nf(\n  1,\n  \"x\",\n)");
+    assert_eq!(wrong.line, 6);
+    assert_eq!(
+        wrong.message,
+        "argument 2 of 'f' should be number, got string"
+    );
+    let inner = error("let xs = [\n  1,\n  [\n    \"a\" - 1,\n  ],\n]");
+    assert_eq!(inner.line, 4);
+    assert_eq!(
+        error("struct P { x: number }\nlet p = P {\n  x: \"s\",\n}").line,
+        3
+    );
+}
+
+#[test]
 fn accepts_type_annotations() {
     assert_eq!(number("let age: number = 36\nage + 1"), 37.0);
     assert_eq!(string("let name: string = \"Ada\"\nname"), "Ada");

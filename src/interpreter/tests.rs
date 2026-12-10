@@ -29,6 +29,13 @@ fn a_parse_error_points_at_the_token_it_names() {
 }
 
 #[test]
+fn a_run_time_error_points_at_the_item_that_failed() {
+    let failed = error("let xs: any = [1]\nlet r = [\n  xs[0],\n  xs[5],\n]");
+    assert_eq!(failed.message, "index 5 is out of range, the length is 1");
+    assert_eq!(failed.line, 4);
+}
+
+#[test]
 fn match_is_an_expression_anywhere() {
     let program = "fn f(n) {\n    let a = 10\n    let xs = [a, match n { 0 => 1, k => k + a }]\n    xs[0] = 2 * match n { 0 => 3, _ => 4 }\n    return xs[0] + xs[1] + match a { 10 => 100, _ => 0 }\n}\nlet total = 0\nfor i in [1, 2, 3] {\n    total = total + match i { 3 => { break }, k => k }\n}\nf(0) + f(5) + total";
     assert_eq!(

@@ -770,6 +770,12 @@ impl Checker {
                     found => self.erase(&found),
                 },
             },
+            Expr::Line(line, inner) => {
+                let outer = std::mem::replace(&mut self.line, *line);
+                let ty = self.expression(inner)?;
+                self.line = outer;
+                ty
+            }
             Expr::Negate(inner) => match self.expression(inner)? {
                 Type::Number | Type::Any | Type::Param(_) => Type::Number,
                 other => return self.fail(expected("'-'", "a number", &other.to_string())),
@@ -1047,7 +1053,7 @@ impl Checker {
                 {
                     message.push_str(" (it might be none, use ?? to give a fallback)");
                 }
-                return self.fail(message);
+                return self.fail(message).map_err(|error| placed(arg, error));
             }
         }
         Ok(substitute(returns, &bindings))
@@ -1067,9 +1073,14 @@ impl Checker {
                 Some((_, expected)) => {
                     self.expect(&actual, expected, || {
                         format!("'{name}.{field}' should be {expected}, got {actual}")
-                    })?;
+                    })
+                    .map_err(|error| placed(value, error))?;
                 }
-                None => return self.fail(format!("{name} has no field '{field}'")),
+                None => {
+                    return self
+                        .fail(format!("{name} has no field '{field}'"))
+                        .map_err(|error| placed(value, error));
+                }
             }
         }
         for (field, ty) in &info.fields {
@@ -1344,8 +1355,16 @@ fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
     }
 }
 
+fn placed(expr: &Expr, mut error: Error) -> Error {
+    if let Expr::Line(line, _) = expr {
+        error.line = *line;
+    }
+    error
+}
+
 fn label(callee: &Expr) -> String {
     match callee {
+        Expr::Line(_, inner) => label(inner),
         Expr::Variable(name) => name.clone(),
         Expr::Field(target, method) => match &**target {
             Expr::Variable(name) => format!("{name}.{method}"),

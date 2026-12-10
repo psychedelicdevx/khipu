@@ -56,11 +56,11 @@ Each part of Khipu gives its errors a line in its own way:
 | Found by | The line |
 |---|---|
 | the lexer and the parser | the line of the token being read when the problem was found ([Line numbers](01-lexical-structure.md#line-numbers)) |
-| the checker | the line where the statement being checked starts; for a `match` arm, the arm's line; inside a function value written over several lines, the line of the last statement of it that was checked ([What fits where](02-types.md#what-fits-where)) |
+| the checker | the line where the statement being checked starts, or the line of the item being checked when it starts on a later line (below); for a `match` arm, the arm's line; inside a function value written over several lines, the line of the last statement of it that was checked ([What fits where](02-types.md#what-fits-where)) |
 | the compiler: misplaced `break`, `continue` and `return` | the line of the statement; for `return`, the line of the token before it ([`return`](04-statements.md#return)) |
-| the program as it runs | the line where the running statement starts, or the running `match` arm's line |
+| the program as it runs | the line where the running statement starts, the line of the running item when it starts on a later line (below), or the running `match` arm's line |
 
-So at run time and in the checker an error inside a statement written over several lines points at its first line, not at the line of the part that failed:
+An item of a list, an argument of a call, or a field of a record or struct literal that starts on a later line than the bracket or brace that opens it carries its own line. So at run time and in the checker an error inside a statement written over several lines points at the line of the item that failed, and a wrong argument or field type at the line of that argument or field:
 
 ```js
 let items = [
@@ -71,17 +71,17 @@ let items = [
 
 ```error
 error: cannot use '-' on string and number
- --> main.kp:1
+ --> main.kp:3
   |
-1 | let items = [
-  | ^^^^^^^^^^^^^
+3 |     "a" - 1
+  |         ^
 ```
 
 A statement inside a function body is a statement of its own, so an error in a function points into the body, at the statement that was running there. The exceptions at run time are:
 
 - a failed `requires` points at the line of the call ([`requires`](05-functions-and-contracts.md#requires));
 - a failed `ensures` points at the `return`, or at the last statement of the body ([`ensures`](05-functions-and-contracts.md#ensures));
-- an error inside a standard library function written in Khipu, such as `list.map`, points at the statement of the program that called it;
+- an error inside a standard library function written in Khipu, such as `list.map`, points at the line of the program's call;
 - an error in a spawned task with no line of its own, such as a wrong number of arguments, has line 0 ([Errors in tasks](08-tasks-and-channels.md#errors-in-tasks)).
 
 ```js
@@ -94,10 +94,10 @@ print(
 
 ```error
 error: number is not a function
- --> main.kp:3
+ --> main.kp:4
   |
-3 | print(
-  | ^^^^^^
+4 |     xs.map(f)
+  |     ^^^^^^^^^
 ```
 
 ## When errors are found

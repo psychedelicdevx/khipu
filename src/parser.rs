@@ -145,6 +145,7 @@ pub enum Expr {
     Call(Box<Expr>, Vec<Expr>),
     StructLit(String, Vec<(String, Expr)>),
     Match(Box<Expr>, Vec<Arm>),
+    Line(usize, Box<Expr>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -697,15 +698,33 @@ impl Parser {
         }
     }
 
+    fn element(&mut self, opened: usize) -> Result<Expr, Error> {
+        let line = self.tokens.get(self.pos).map_or(opened, |(_, line)| *line);
+        let expr = self.free_expression()?;
+        Ok(match expr {
+            Expr::Function { .. } | Expr::Match(..) => expr,
+            expr if line != opened => Expr::Line(line, Box::new(expr)),
+            expr => expr,
+        })
+    }
+
+    fn opened(&self) -> usize {
+        self.pos
+            .checked_sub(1)
+            .and_then(|at| self.tokens.get(at))
+            .map_or(self.line, |(_, line)| *line)
+    }
+
     fn items(&mut self, closing: Token) -> Result<Vec<Expr>, Error> {
         let mut items = Vec::new();
+        let opened = self.opened();
         loop {
             self.skip_newlines();
             if self.peek() == Some(&closing) {
                 self.pos += 1;
                 return Ok(items);
             }
-            items.push(self.free_expression()?);
+            items.push(self.element(opened)?);
             self.skip_newlines();
             match self.advance() {
                 Some(Token::Comma) => {}
@@ -1199,6 +1218,7 @@ impl Parser {
 
     fn record(&mut self) -> Result<Expr, Error> {
         let mut fields: Vec<(String, Expr)> = Vec::new();
+        let opened = self.opened();
         loop {
             self.skip_newlines();
             if self.peek() == Some(&Token::RightBrace) {
@@ -1216,7 +1236,7 @@ impl Parser {
                 return Err(self.error(format!("field '{key}' is listed twice")));
             }
             self.expect(Token::Colon)?;
-            let value = named(self.free_expression()?, &key);
+            let value = named(self.element(opened)?, &key);
             fields.push((key, value));
             self.skip_newlines();
             match self.advance() {
@@ -1232,6 +1252,7 @@ impl Parser {
 
     fn struct_literal(&mut self, name: String) -> Result<Expr, Error> {
         let mut fields: Vec<(String, Expr)> = Vec::new();
+        let opened = self.opened();
         loop {
             self.skip_newlines();
             if self.peek() == Some(&Token::RightBrace) {
@@ -1243,7 +1264,7 @@ impl Parser {
                 return Err(self.error(format!("field '{field}' is listed twice")));
             }
             self.expect(Token::Colon)?;
-            let value = named(self.free_expression()?, &field);
+            let value = named(self.element(opened)?, &field);
             fields.push((field, value));
             self.skip_newlines();
             match self.advance() {
@@ -1397,6 +1418,7 @@ fn expr_with_ensures(expr: Expr, ensures: &[(Expr, String)]) -> Expr {
         Expr::Binary(left, op, right) => Expr::Binary(inner(left), op, inner(right)),
         Expr::Call(callee, args) => Expr::Call(inner(callee), all(args)),
         Expr::StructLit(name, entries) => Expr::StructLit(name, fields(entries)),
+        Expr::Line(line, value) => Expr::Line(line, inner(value)),
         other => other,
     }
 }

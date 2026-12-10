@@ -418,7 +418,8 @@ fn walk_expr(expr: &Ast, names: Names) {
         Ast::Field(inner, _)
         | Ast::OptionalField(inner, _)
         | Ast::Negate(inner)
-        | Ast::Not(inner) => walk_expr(inner, (used, called, bound)),
+        | Ast::Not(inner)
+        | Ast::Line(_, inner) => walk_expr(inner, (used, called, bound)),
         Ast::Function { body, .. } => walk_block(body, used, called, bound),
         Ast::Match(subject, arms) => {
             walk_expr(subject, (used, called, bound));
@@ -1296,6 +1297,7 @@ impl Lowering<'_> {
 
     fn expression(&mut self, expr: &Ast) -> Lowered<(Expr, Kind)> {
         Ok(match expr {
+            Ast::Line(_, inner) => self.expression(inner)?,
             Ast::Number(n) => (Expr::Num(*n), Kind::Num),
             Ast::Bool(b) => (Expr::Bool(*b), Kind::Bool),
             Ast::Variable(name) => match self.resolve_var(name) {
