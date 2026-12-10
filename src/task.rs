@@ -1103,7 +1103,6 @@ fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task
     program.wake.notify_all();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn still_waiting() -> Vec<Arc<str>> {
     let program = program();
