@@ -350,6 +350,24 @@ fn a_type_parameter_fits_only_itself_inside_its_function() {
 }
 
 #[test]
+fn a_generic_method_used_as_a_value_has_any_for_its_type_parameters() {
+    let boxed = "struct Box {\n  fn same<T>(x: T) -> T {\n    return x\n  }\n}\n";
+    assert_eq!(
+        number(&format!(
+            "{boxed}let g: fn(number) -> number = Box.same\ng(3)"
+        )),
+        3.0
+    );
+    assert_eq!(
+        number(&format!(
+            "{boxed}let xs: list<number> = [1, 2].map(Box.same)\nxs[1]"
+        )),
+        2.0
+    );
+    assert_eq!(number(&format!("{boxed}Box.same(4) + 1")), 5.0);
+}
+
+#[test]
 fn an_operator_with_any_blames_the_known_side() {
     let error = error("fn f(a: any) {\n  return \"x\" * a\n}");
     assert_eq!(error.message, "cannot use '*' on string");

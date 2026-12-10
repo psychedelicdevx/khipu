@@ -753,7 +753,8 @@ impl Checker {
             }
             Expr::Field(target, name) => {
                 let target = self.expression(target)?;
-                self.field(&target, name)?
+                let found = self.field(&target, name)?;
+                self.erase(&found)
             }
             Expr::OptionalField(target, name) => match self.expression(target)? {
                 Type::None | Type::Any | Type::Param(_) => Type::Any,
@@ -764,7 +765,7 @@ impl Checker {
                 },
                 other => match self.field(&other, name)? {
                     Type::Any => Type::Any,
-                    found => found,
+                    found => self.erase(&found),
                 },
             },
             Expr::Negate(inner) => match self.expression(inner)? {
