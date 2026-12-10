@@ -799,7 +799,7 @@ impl Parser {
                 }
                 "ensures" => ensures.push((condition, format!("{label} ensures {text}"))),
                 _ => {
-                    if self.function_depth > 0 {
+                    if self.blocks > 0 {
                         return Err(Error::new(
                             line,
                             "examples can only be written on top-level functions and methods",

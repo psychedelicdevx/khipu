@@ -162,6 +162,11 @@ fn reports_every_error_with_its_line() {
         ),
         ("let x = (1 + 2", 1, "expected ')', got end of input"),
         (
+            "if true {\n    fn f()\n        example f() == none\n    {\n    }\n}",
+            3,
+            "examples can only be written on top-level functions and methods",
+        ),
+        (
             "if true {\n    test \"t\" { assert_eq(1, 2) }\n}",
             2,
             "tests can only be written at the top level",
