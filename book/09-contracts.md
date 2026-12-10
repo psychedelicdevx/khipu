@@ -104,7 +104,7 @@ test "adds fractions" {
 }
 ```
 
-`assert_eq(actual, expected)` fails with `expected 2, got 1` on the line of the assertion, and `assert(condition, message)` fails with your message. A normal run of the file skips every `test` block, so tests can live right beside the code they check. `khipu test file.kp` runs them, counts passes and failures, and exits with an error if any failed, so it works as a step in a commit hook or a build.
+`assert_eq(actual, expected)` fails with `expected 2, got 1` on the line of the assertion, and `assert(condition, message)` fails with your message. A normal run of the file checks every `test` block but runs none, so tests can live right beside the code they check. `khipu test file.kp` runs them, counts passes and failures, and exits with an error if any failed, so it works as a step in a commit hook or a build.
 
 ## Exercises
 
