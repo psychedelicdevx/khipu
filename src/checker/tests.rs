@@ -390,6 +390,16 @@ fn infers_a_function_result_from_its_returns() {
 }
 
 #[test]
+fn infers_a_method_result_from_its_returns() {
+    let point = "struct P {\n  x: number\n  fn get(self) {\n    return 1\n  }\n  fn make() {\n    return P { x: 2 }\n  }\n}\nlet p = P { x: 0 }\n";
+    let wrong = error(&format!("{point}let s: string = p.get()"));
+    assert_eq!(wrong.message, "'s' should be string, got number");
+    let made = error(&format!("{point}let s: string = P.make()"));
+    assert_eq!(made.message, "'s' should be string, got P");
+    assert_eq!(number(&format!("{point}p.get() + P.make().x")), 3.0);
+}
+
+#[test]
 fn checks_the_arguments_of_spawn() {
     let arity = error(
         "fn two(a: number, b: number) {\n  print(a + b)\n}\nprint(\"before\")\nlet t = spawn(two, 1)",

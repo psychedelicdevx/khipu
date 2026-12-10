@@ -299,7 +299,7 @@ The rules for the type of a value:
 - `let x = none` gives `x` the type `any`, not `none`, so it can be assigned anything later.
 - A list literal whose items all have the same type `T` is `list<T>`. A list with items of different types, an empty list, and a list of `none`s are `list<any>`.
 - A record literal is `record`, and reading any field of a `record` gives `any`.
-- A function's parameters without an annotation are `any`. Its result without `-> T` is the type every `return` in its body gives, when they all give the same type and the body always ends in a `return` ([Results](#results)), and `any` otherwise. For a function bound with `fn` or `let name = fn`, code the checker reads before that statement, such as a function body above it, sees the result as `any`.
+- A function's or method's parameters without an annotation are `any`. Its result without `-> T` is the type every `return` in its body gives, when they all give the same type and the body always ends in a `return` ([Results](#results)), and `any` otherwise. For a function bound with `fn` or `let name = fn`, code the checker reads before that statement, such as a function body above it, sees the result as `any`, and the same holds for a method and its `struct` statement.
 - A call has the result type of the function; a call of an `any` value is `any`.
 - `a ?? b` where `a` is `T?` and `b` fits `T` is `T`; where `a` is `T?` and `b` does not fit `T` it is `any`, with no error; where `a` is `none` it is the type of `b`; where `a` is `any` it is `any`; where `a` is any other type it is the type of `a`.
 

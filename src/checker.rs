@@ -579,7 +579,7 @@ impl Checker {
                     } = function
                     {
                         let label = format!("{}.{method}", decl.name);
-                        self.function(
+                        let checked = self.function(
                             &label,
                             type_params,
                             params,
@@ -588,6 +588,14 @@ impl Checker {
                             body,
                             Some(&self_type),
                         )?;
+                        if let Type::Function(_, inferred) = checked
+                            && let Some(found) = self
+                                .structs
+                                .get_mut(&decl.name)
+                                .and_then(|info| info.methods.get_mut(method))
+                        {
+                            found.returns = *inferred;
+                        }
                     }
                 }
             }
