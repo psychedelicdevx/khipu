@@ -626,7 +626,7 @@ Conditions and the logical operators need a `bool`; Khipu has no truthiness. Ari
 
 | Code | Error |
 |---|---|
-| `if 1 { }` | `if needs true or false, got number` (also `while`) |
+| `if 1 { }` | `if needs true or false, got number` (also `while`, `requires` and `ensures`) |
 | `!1` | `'!' needs true or false, got number` |
 | `1 && true` | `'&&' needs true or false, got number` (also `\|\|`) |
 | `-"a"` | `'-' needs a number, got string` |

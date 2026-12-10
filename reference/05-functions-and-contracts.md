@@ -184,7 +184,7 @@ error: greet requires name.len() > 0 && times >= 1 (name = "", times = 2)
   | ^^^^^^^^^^^^
 ```
 
-A clause that is not a bool is reported as the negation the parser builds from it: `requires n` on a number is `'!' needs true or false, got number`, on the clause's line.
+A clause that is not a bool is an error naming the clause, `requires needs true or false, got number` for `requires n` on a number, or `ensures needs true or false, got <kind>`. The checker reports it before the program runs when it can see the clause's type; otherwise it is reported at run time, on the clause's line.
 
 ### `ensures`
 

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::compiler::Check;
 use crate::error::Error;
 use crate::lexer::{StringPart, Token, lex};
 
@@ -1236,11 +1237,24 @@ fn guard(condition: Expr, message: Expr) -> Stmt {
         Box::new(Expr::Variable("contract#".to_string())),
         vec![message],
     );
-    Stmt::If(
-        Expr::Not(Box::new(condition)),
-        vec![(0, Stmt::Expr(fail))],
-        None,
-    )
+    Stmt::If(condition, Vec::new(), Some(vec![(0, Stmt::Expr(fail))]))
+}
+
+#[must_use]
+pub fn clause(otherwise: Option<&Block>) -> Option<Check> {
+    let [(_, Stmt::Expr(Expr::Call(callee, args)))] = otherwise?.as_slice() else {
+        return None;
+    };
+    let (Expr::Variable(name), [Expr::Template(parts)]) = (&**callee, args.as_slice()) else {
+        return None;
+    };
+    if name != "contract#" {
+        return None;
+    }
+    match parts.first() {
+        Some(Expr::Str(text)) if text.starts_with('\u{1}') => Some(Check::Requires),
+        _ => Some(Check::Ensures),
+    }
 }
 
 fn returning(value: Option<Expr>, ensures: &[(Expr, String)], give_back: bool) -> Stmt {

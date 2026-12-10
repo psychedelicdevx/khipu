@@ -2,6 +2,14 @@ use crate::testing::{boolean, error, number, string};
 
 #[test]
 fn logical_operators_name_what_they_need() {
+    assert_eq!(
+        error("fn f(n: number) requires n { return n }").message,
+        "requires needs true or false, got number"
+    );
+    assert_eq!(
+        error("fn f() -> string ensures result { return \"a\" }").message,
+        "ensures needs true or false, got string"
+    );
     let and = error("1 && 2");
     assert_eq!(
         (and.line, and.message.as_str()),

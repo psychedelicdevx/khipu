@@ -15,6 +15,8 @@ pub enum Check {
     While,
     And,
     Or,
+    Requires,
+    Ensures,
 }
 
 impl Check {
@@ -25,6 +27,8 @@ impl Check {
             Check::While => "while",
             Check::And => "'&&'",
             Check::Or => "'||'",
+            Check::Requires => "requires",
+            Check::Ensures => "ensures",
         }
     }
 }
@@ -784,7 +788,8 @@ impl Compiler<'_> {
             }
             Stmt::If(condition, then_block, else_block) => {
                 self.expression(condition)?;
-                let to_else = self.jump_unless(Check::If);
+                let check = crate::parser::clause(else_block.as_ref()).unwrap_or(Check::If);
+                let to_else = self.jump_unless(check);
                 self.scoped(then_block)?;
                 match else_block {
                     Some(else_block) => {

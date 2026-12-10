@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::compiler::Check;
 use crate::error::Error;
 use crate::parser::{
     Arm, ArmBody, Block, EnumDecl, Expr, Import, Op, Pattern, Stmt, StructDecl, Type,
@@ -505,7 +506,8 @@ impl Checker {
                 }
             }
             Stmt::If(condition, then_block, else_block) => {
-                self.condition(condition, "if")?;
+                let check = crate::parser::clause(else_block.as_ref()).unwrap_or(Check::If);
+                self.condition(condition, check.label())?;
                 self.scoped(then_block)?;
                 if let Some(else_block) = else_block {
                     self.scoped(else_block)?;
