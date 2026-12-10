@@ -416,6 +416,13 @@ fn checks_the_arguments_of_spawn() {
 }
 
 #[test]
+fn names_a_spawned_method_like_a_call() {
+    let method =
+        error("struct Point {\n  fn make(a: number, b: number) {\n  }\n}\nspawn(Point.make, 1)");
+    assert_eq!(method.message, "Point.make expects 2 arguments, got 1");
+}
+
+#[test]
 fn checks_test_bodies_on_a_plain_run() {
     let error = error("print(1)\ntest \"broken\" {\n  let x: number = \"a\"\n}");
     assert_eq!(

@@ -903,10 +903,7 @@ impl Checker {
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Type, Error> {
         if let Expr::Field(target, method) = callee {
             let target_type = self.expression(target)?;
-            let label = match &**target {
-                Expr::Variable(name) => format!("{name}.{method}"),
-                _ => method.clone(),
-            };
+            let label = label(callee);
             match &target_type {
                 Type::Struct(owner) => {
                     let info = self.structs.get(owner).cloned().unwrap_or_default();
@@ -971,10 +968,7 @@ impl Checker {
             Expr::Variable(name) => self.variable(name)?,
             _ => self.expression(callee)?,
         };
-        let name = match callee {
-            Expr::Variable(name) => name.clone(),
-            _ => "this function".to_string(),
-        };
+        let name = label(callee);
         if let Expr::Variable(builtin) = callee
             && matches!(builtin.as_str(), "range" | "push" | "spawn")
             && self
@@ -987,10 +981,7 @@ impl Checker {
                 let Some((function, rest)) = args.split_first() else {
                     return self.fail("spawn needs a function to run");
                 };
-                let name = match function {
-                    Expr::Variable(name) => name.clone(),
-                    _ => "this function".to_string(),
-                };
+                let name = label(function);
                 if let Type::Function(params, returns) = self.expression(function)? {
                     self.check_args(&name, &params, &returns, rest)?;
                 } else {
@@ -1356,6 +1347,17 @@ fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
             Box::new(substitute(returns, bindings)),
         ),
         other => other.clone(),
+    }
+}
+
+fn label(callee: &Expr) -> String {
+    match callee {
+        Expr::Variable(name) => name.clone(),
+        Expr::Field(target, method) => match &**target {
+            Expr::Variable(name) => format!("{name}.{method}"),
+            _ => method.clone(),
+        },
+        _ => "this function".to_string(),
     }
 }
 
