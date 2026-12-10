@@ -154,6 +154,11 @@ fn reports_every_error_with_its_line() {
         ),
         ("let x = (1 + 2", 1, "expected ')', got end of input"),
         (
+            "if true {\n    test \"t\" { assert_eq(1, 2) }\n}",
+            2,
+            "tests can only be written at the top level",
+        ),
+        (
             "struct point { x: number }",
             1,
             "struct names start with a capital letter, so 'point' cannot be one",

@@ -170,6 +170,7 @@ pub struct Parser {
     pos: usize,
     line: usize,
     function_depth: usize,
+    blocks: usize,
     loop_depth: usize,
     no_struct: bool,
     examples: Block,
@@ -186,6 +187,7 @@ impl Parser {
             pos: 0,
             line: 1,
             function_depth: 0,
+            blocks: 0,
             loop_depth: 0,
             no_struct: false,
             examples: Vec::new(),
@@ -281,7 +283,7 @@ impl Parser {
                 let Some(Token::Str(title)) = self.advance() else {
                     unreachable!()
                 };
-                if self.function_depth > 0 || self.loop_depth > 0 {
+                if self.blocks > 0 {
                     return Err(
                         self.error("tests can only be written at the top level".to_string())
                     );
@@ -509,7 +511,9 @@ impl Parser {
     fn block(&mut self) -> Result<Block, Error> {
         self.expect(Token::LeftBrace)?;
         self.deeper()?;
+        self.blocks += 1;
         let block = self.statements(Some(Token::RightBrace));
+        self.blocks -= 1;
         self.nesting -= 1;
         block
     }
