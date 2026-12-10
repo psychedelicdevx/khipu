@@ -370,6 +370,23 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
                 List::Values(rows) if !rows.is_empty() && rows.iter().all(numbers) => {
                     Some(Kind::List(Elem::List))
                 }
+                List::Values(items) => {
+                    let Some(Value::Instance(first)) = items.first() else {
+                        return None;
+                    };
+                    let same = items.iter().all(|item| {
+                        matches!(item, Value::Instance(other) if Rc::ptr_eq(&other.def, &first.def))
+                    });
+                    let layout = layouts.iter().position(|(name, fields)| {
+                        *name == *first.def.name
+                            && fields.len() == first.def.fields.len()
+                            && fields
+                                .iter()
+                                .zip(first.def.fields.iter())
+                                .all(|((field, _), known)| field.as_str() == &**known)
+                    })?;
+                    same.then_some(Kind::List(Elem::Struct(layout as u32)))
+                }
                 _ => None,
             },
             Value::Record(record) => {
@@ -453,6 +470,7 @@ pub struct Held<'a> {
     lists: Vec<RefMut<'a, List>>,
     rows: Vec<Ref<'a, List>>,
     tables: Vec<Vec<[u64; 2]>>,
+    items: Vec<Vec<f64>>,
 }
 
 #[must_use]
@@ -594,7 +612,9 @@ pub fn run_loop(
     if matches!(outcome, Ok(None)) {
         return Ok(None);
     }
+    let tables = std::mem::take(&mut held.items);
     drop(held);
+    write_items(native, values, tables);
     let offsets = native.kernel.param_offsets();
     for ((value, kind), slot) in values
         .iter_mut()
@@ -685,6 +705,17 @@ pub fn arguments<'a>(
                 held.tables.push(table);
                 held.rows.push(list);
             }
+            (Value::List(items), Kind::List(Elem::Struct(index))) => {
+                if at + 3 > raw.len() {
+                    return None;
+                }
+                let table = items_table(&native.kernel.layouts[*index as usize], items)?;
+                raw[at] = 0.0;
+                raw[at + 1] = f64::from_bits(table.as_ptr() as u64);
+                raw[at + 2] = (table.len() / native.kernel.layouts[*index as usize].1.len()) as f64;
+                at += 3;
+                held.items.push(table);
+            }
             (Value::Number(n), Kind::Num) => {
                 raw[at] = *n;
                 at += 1;
@@ -770,6 +801,75 @@ pub fn arguments<'a>(
         }
     }
     Some(raw)
+}
+
+fn items_table(layout: &kernel::Layout, items: &Rc<RefCell<List>>) -> Option<Vec<f64>> {
+    let (name, fields) = layout;
+    let items = items.try_borrow().ok()?;
+    let List::Values(items) = &*items else {
+        return None;
+    };
+    let mut table = Vec::with_capacity(items.len() * fields.len());
+    let mut seen = Vec::with_capacity(items.len());
+    let mut known: Option<&Rc<crate::value::StructDef>> = None;
+    for item in items {
+        let Value::Instance(instance) = item else {
+            return None;
+        };
+        if !known.is_some_and(|def| Rc::ptr_eq(def, &instance.def)) {
+            let names = instance.def.fields.iter();
+            if *instance.def.name != **name
+                || instance.def.fields.len() != fields.len()
+                || !names
+                    .zip(fields)
+                    .all(|(known, (field, _))| &**known == field.as_str())
+            {
+                return None;
+            }
+            known = Some(&instance.def);
+        }
+        seen.push(Rc::as_ptr(instance));
+        for (value, (_, kind)) in instance.fields().iter().zip(fields) {
+            table.push(match (value, kind) {
+                (Value::Number(n), Kind::Num) => *n,
+                (Value::Bool(b), Kind::Bool) => f64::from(*b),
+                _ => return None,
+            });
+        }
+    }
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    Some(table)
+}
+
+fn write_items(native: &Native, values: &[Value], tables: Vec<Vec<f64>>) {
+    let mut tables = tables.into_iter();
+    for (value, kind) in values.iter().zip(&native.kernel.signature.params) {
+        let (Value::List(items), Kind::List(Elem::Struct(index))) = (value, kind) else {
+            continue;
+        };
+        let Some(table) = tables.next() else {
+            return;
+        };
+        let fields = &native.kernel.layouts[*index as usize].1;
+        let items = items.borrow();
+        let List::Values(items) = &*items else {
+            continue;
+        };
+        for (item, row) in items.iter().zip(table.chunks(fields.len())) {
+            let Value::Instance(instance) = item else {
+                continue;
+            };
+            for ((slot, (_, kind)), raw) in instance.fields_mut().iter_mut().zip(fields).zip(row) {
+                *slot = match kind {
+                    Kind::Bool => Value::Bool(*raw != 0.0),
+                    _ => Value::Number(*raw),
+                };
+            }
+        }
+    }
 }
 
 fn result(

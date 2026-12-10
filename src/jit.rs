@@ -185,6 +185,7 @@ fn size(elem: Elem) -> (types::Type, i64) {
         Elem::Num => (types::F64, 8),
         Elem::Bool => (types::I8, 1),
         Elem::List => (types::I64, 16),
+        Elem::Struct(_) => unreachable!("an item of a list of structs is read by its fields"),
     }
 }
 
@@ -654,12 +655,28 @@ impl Lowering<'_, '_> {
                     .store(MemFlagsData::trusted(), value, address, 0);
                 self.wrote();
             }
+            Stmt::SetItemField(list, index, offset, value, line) => {
+                let index = self.scalar(index);
+                let (address, kind) = self.item_address(*list, index, *offset, *line);
+                let value = self.scalar(value);
+                let raw = match kind {
+                    Kind::Bool => {
+                        let wide = self.b.ins().uextend(types::I32, value);
+                        self.b.ins().fcvt_from_uint(types::F64, wide)
+                    }
+                    _ => value,
+                };
+                self.b.ins().store(MemFlagsData::trusted(), raw, address, 0);
+                self.wrote();
+            }
             Stmt::Push(base, elem, value) => {
                 let value = self.scalar(value);
                 let (helper, value) = match elem {
                     Elem::Num => (self.push[0], value),
                     Elem::Bool => (self.push[1], self.b.ins().uextend(types::I64, value)),
-                    Elem::List => unreachable!("a list of lists is never pushed onto"),
+                    Elem::List | Elem::Struct(_) => {
+                        unreachable!("a list of lists or structs is never pushed onto")
+                    }
                 };
                 let handle = self.b.use_var(self.locals[*base as usize]);
                 let call = self.b.ins().call(helper, &[handle, value]);
@@ -690,14 +707,16 @@ impl Lowering<'_, '_> {
                 self.b.ins().brif(more, inner, &[], after, &[]);
                 self.b.switch_to_block(inner);
                 self.b.seal_block(inner);
-                let current = self.b.use_var(self.locals[*counter as usize]);
-                let (load, width) = size(*elem);
-                let whole = self.b.ins().fcvt_to_sint_sat(types::I64, current);
-                let bytes = self.b.ins().imul_imm_s(whole, width);
-                let data = self.b.use_var(self.locals[*list as usize + 1]);
-                let address = self.b.ins().iadd(data, bytes);
-                let item = self.b.ins().load(load, MemFlagsData::trusted(), address, 0);
-                self.b.def_var(self.locals[*var as usize], item);
+                if !matches!(elem, Elem::Struct(_)) {
+                    let current = self.b.use_var(self.locals[*counter as usize]);
+                    let (load, width) = size(*elem);
+                    let whole = self.b.ins().fcvt_to_sint_sat(types::I64, current);
+                    let bytes = self.b.ins().imul_imm_s(whole, width);
+                    let data = self.b.use_var(self.locals[*list as usize + 1]);
+                    let address = self.b.ins().iadd(data, bytes);
+                    let item = self.b.ins().load(load, MemFlagsData::trusted(), address, 0);
+                    self.b.def_var(self.locals[*var as usize], item);
+                }
                 self.loops.push((latch, after));
                 self.terminated = false;
                 self.block(body);
@@ -926,6 +945,30 @@ impl Lowering<'_, '_> {
         [data, len]
     }
 
+    fn item_address(
+        &mut self,
+        list: u32,
+        index: Value,
+        offset: u32,
+        line: Option<u32>,
+    ) -> (Value, Kind) {
+        let Kind::List(Elem::Struct(layout)) = self.kernel.locals[list as usize] else {
+            unreachable!("an item belongs to a list of structs")
+        };
+        let fields = &self.kernel.layouts[layout as usize].1;
+        let (width, kind) = (fields.len() as i64, fields[offset as usize].1);
+        let data = self.b.use_var(self.locals[list as usize + 1]);
+        if let Some(line) = line {
+            let len = self.b.use_var(self.locals[list as usize + 2]);
+            self.in_range(len, index, line);
+        }
+        let whole = self.b.ins().fcvt_to_sint_sat(types::I64, index);
+        let row = self.b.ins().imul_imm_s(whole, width * 8);
+        let row = self.b.ins().iadd(data, row);
+        let address = self.b.ins().iadd_imm_s(row, i64::from(offset) * 8);
+        (address, kind)
+    }
+
     fn checked_address(
         &mut self,
         data: Value,
@@ -934,6 +977,13 @@ impl Lowering<'_, '_> {
         index: Value,
         line: u32,
     ) -> Value {
+        self.in_range(len, index, line);
+        let whole = self.b.ins().fcvt_to_sint_sat(types::I64, index);
+        let bytes = self.b.ins().imul_imm_s(whole, size(elem).1);
+        self.b.ins().iadd(data, bytes)
+    }
+
+    fn in_range(&mut self, len: Value, index: Value, line: u32) {
         let zero = self.b.ins().f64const(0.0);
         let truncated = self.b.ins().trunc(index);
         let whole = self.b.ins().fcmp(FloatCC::Equal, index, truncated);
@@ -957,9 +1007,6 @@ impl Lowering<'_, '_> {
         self.b.ins().jump(self.propagate, &block_args(&failed));
         self.b.switch_to_block(good);
         self.b.seal_block(good);
-        let whole = self.b.ins().fcvt_to_sint_sat(types::I64, index);
-        let bytes = self.b.ins().imul_imm_s(whole, size(elem).1);
-        self.b.ins().iadd(data, bytes)
     }
 
     fn remainder(&mut self, left: Value, right: Value) -> Value {
@@ -1042,6 +1089,21 @@ impl Lowering<'_, '_> {
                 .use_var(self.locals[*base as usize + *offset as usize]),
             Expr::ListLen(base) => self.b.use_var(self.locals[*base as usize + 2]),
             Expr::TextLen(slot) => self.b.use_var(self.locals[*slot as usize + 1]),
+            Expr::ItemField(list, index, offset, line) => {
+                let index = self.scalar(index);
+                let (address, kind) = self.item_address(*list, index, *offset, *line);
+                let raw = self
+                    .b
+                    .ins()
+                    .load(types::F64, MemFlagsData::trusted(), address, 0);
+                match kind {
+                    Kind::Bool => {
+                        let zero = self.b.ins().f64const(0.0);
+                        self.b.ins().fcmp(FloatCC::NotEqual, raw, zero)
+                    }
+                    _ => raw,
+                }
+            }
             Expr::IndexList(base, Elem::List, index, line) => {
                 let index = self.scalar(index);
                 let [data, len] = self.row(*base, index, *line);
@@ -1530,11 +1592,52 @@ mod tests {
             &source,
             &kinds,
             &|name| sources.iter().find(|s| s.name == name).cloned(),
-            &[],
+            &crate::kernel::struct_layouts(&block),
             crate::kernel::Builtins::ALL,
             &|_| None,
             &[],
         )
+    }
+
+    #[test]
+    fn lists_of_structs_lower_by_field_and_refuse_the_rest() {
+        let header = "struct P {\n    x: number,\n    on: bool,\n}\nfn first(xs: list<number>) -> number {\n    return xs[0]\n}\nfn weigh(p: P) -> number {\n    return p.x\n}\n";
+        let ps = ("ps", Kind::List(Elem::Struct(0)));
+        let qs = ("qs", Kind::List(Elem::Struct(0)));
+        let total = ("total", Kind::Num);
+        let n = ("n", Kind::Num);
+        for body in [
+            "for p in ps {\n        if p.on {\n            total = total + p.x\n        }\n        p.x = total\n        p.on = !p.on\n    }",
+            "ps[i].x = ps[(i + 1) % len(ps)].x + total\n    ps[i].on = ps[i].x > 3",
+        ] {
+            let program = format!("{header}for i in range(n) {{\n    {body}\n}}");
+            let kernels = loop_kernels(&program, &[ps, total, n]).unwrap();
+            assert!(compile(&kernels).is_ok(), "{body}");
+        }
+        for body in [
+            "push(ps, P { x: 1, on: true })",
+            "ps[0] = ps[1]",
+            "let q = ps[0]",
+            "total = total + first(ps)",
+            "for p in ps {\n        let q = p\n    }",
+            "for p in ps {\n        p = ps[0]\n    }",
+            "for p in ps {\n        total = total + weigh(p)\n    }",
+            "total = total + weigh(ps[0])",
+            "total = total + ps[0].nope",
+            "ps[0].x = true",
+            "for p in ps {\n        p.on = 1\n    }",
+            "total = total + len(ps.pop())",
+            "ps = ps",
+        ] {
+            let program = format!("{header}for i in range(n) {{\n    {body}\n}}");
+            assert!(
+                loop_kernels(&program, &[ps, total, n]).is_err(),
+                "{body} must be refused"
+            );
+        }
+        let both =
+            format!("{header}for i in range(n) {{\n    total = total + ps[0].x + qs[0].x\n}}");
+        assert!(loop_kernels(&both, &[ps, qs, total, n]).is_err());
     }
 
     #[test]

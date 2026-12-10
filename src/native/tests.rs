@@ -477,3 +477,143 @@ fn loop_kernel_strings_match_the_interpreter_at_their_edges() {
     assert_eq!(native.message, interpreted.message);
     assert_eq!(native.line + 1, interpreted.line);
 }
+
+const PARTICLES: &str = "struct P {\n    x: number,\n    y: number,\n    vx: number,\n    on: bool,\n}\nstruct Q {\n    x: number,\n    y: number,\n    vx: number,\n    on: bool,\n}\nlet other = \"x\"\nfn make(n: number) {\n    let ps = []\n    for i in range(n) {\n        push(ps, P { x: i, y: i * 2, vx: i % 3 - 1, on: i % 2 == 0 })\n    }\n    return ps\n}\nfn sum(ps) {\n    let t = 0\n    for p in ps {\n        let copy = other\n        t = t + p.x * 3 + p.y * 7 + p.vx\n        if p.on {\n            t = t + 1\n        }\n    }\n    return t\n}\n";
+
+fn struct_loop(name: &str, body: &str, bytecode: bool, list: &str, steps: &str) -> String {
+    let mut lines = vec!["    for step in range(n) {".to_string()];
+    lines.extend(body.lines().map(str::to_string));
+    let mut kept = String::new();
+    for line in lines {
+        kept.push_str(&line);
+        kept.push('\n');
+        if bytecode && line.trim_start().starts_with("for ") {
+            let indent = line.len() - line.trim_start().len() + 4;
+            kept.push_str(&format!("{}let copy = other\n", " ".repeat(indent)));
+        }
+    }
+    format!(
+        "{PARTICLES}fn {name}(ps, n) {{\n    let total = 0\n{kept}    }}\n    return total\n}}\nlet ps = {list}\nlet t = {name}(ps, {steps})\n\"${{t}} ${{sum(ps)}} ${{len(ps)}}\""
+    )
+}
+
+#[test]
+fn native_loops_read_and_write_lists_of_structs_like_the_interpreter() {
+    let compiled = [
+        (
+            "walk",
+            "        for p in ps {\n            p.x = p.x + p.vx\n            if p.x < 0 || p.x > 20 {\n                p.vx = -p.vx\n            }\n            p.on = !p.on\n            if p.on {\n                total = total + p.x\n            }\n        }\n",
+        ),
+        (
+            "indexed",
+            "        for i in range(len(ps)) {\n            ps[i].y = ps[i].y + ps[(i + 1) % len(ps)].x\n            total = total + ps[i].y % 1000\n        }\n",
+        ),
+    ];
+    for (name, body) in compiled {
+        let native = struct_loop(&format!("structs_{name}"), body, false, "make(7)", "30");
+        let interpreted = struct_loop(&format!("bytecode_{name}"), body, true, "make(7)", "30");
+        let got = string(&native);
+        assert!(
+            crate::native::compiled(&format!("structs_{name}")),
+            "{name} ran on the bytecode"
+        );
+        assert!(!crate::native::compiled(&format!("bytecode_{name}")));
+        assert_eq!(got, string(&interpreted), "{name}");
+    }
+
+    let refused = [
+        (
+            "grown",
+            "        push(ps, P { x: step, y: 0, vx: 1, on: true })\n        total = total + ps[step].x\n",
+            "make(3)",
+        ),
+        (
+            "shrunk",
+            "        if len(ps) > 1 {\n            let gone = ps.pop()\n            total = total + gone.x\n        }\n        total = total + ps[0].y\n",
+            "make(9)",
+        ),
+        (
+            "handed",
+            "        for p in ps {\n            total = total + weigh(p)\n        }\n",
+            "make(4)",
+        ),
+    ];
+    let weigh = "fn weigh(p) {\n    return p.x + p.y\n}\n";
+    for (name, body, list) in refused {
+        let native = format!(
+            "{weigh}{}",
+            struct_loop(&format!("structs_{name}"), body, false, list, "8")
+        );
+        let interpreted = format!(
+            "{weigh}{}",
+            struct_loop(&format!("bytecode_{name}"), body, true, list, "8")
+        );
+        assert_eq!(string(&native), string(&interpreted), "{name}");
+        assert!(
+            !crate::native::compiled(&format!("structs_{name}")),
+            "{name} must stay on the bytecode"
+        );
+    }
+
+    let walk = compiled[0].1;
+    for (name, list) in [
+        (
+            "mixed",
+            "[P { x: 1, y: 2, vx: 1, on: true }, Q { x: 3, y: 4, vx: -1, on: false }]",
+        ),
+        (
+            "shared",
+            "make(2)\nlet one = ps[0]\npush(ps, one)\npush(ps, P { x: 5, y: 5, vx: 1, on: false })",
+        ),
+    ] {
+        let native = struct_loop(&format!("structs_{name}"), walk, false, list, "30");
+        let interpreted = struct_loop(&format!("bytecode_{name}"), walk, true, list, "30");
+        assert_eq!(string(&native), string(&interpreted), "{name}");
+    }
+}
+
+#[test]
+fn a_list_of_structs_out_of_range_fails_like_the_interpreter() {
+    let far = |name: &str, copy: &str| {
+        let mut interpreter = Interpreter::new();
+        run_in(
+            &mut interpreter,
+            &format!(
+                "{PARTICLES}fn {name}(ps, n) {{\n    let total = 0\n    for i in range(n) {{\n{copy}        ps[0].x = ps[0].x + 1\n        total = total + ps[i].y\n    }}\n    return total\n}}\nlet ps = make(7)\nlet fine = {name}(ps, 7)"
+            ),
+        )
+        .unwrap();
+        let wrote = run_in(&mut interpreter, &format!("{name}(ps, 8)")).unwrap_err();
+        let unwritten = run_in(
+            &mut interpreter,
+            "fn early(ps, n) {\n    let total = 0\n    for i in range(n) {\n        total = total + ps[i + 10].x\n    }\n    return total\n}\nearly(ps, 3)",
+        )
+        .unwrap_err();
+        let after = match run_in(&mut interpreter, "\"${ps[0].x} ${sum(ps)}\"").unwrap() {
+            Some(Value::Str(text)) => text.to_string(),
+            other => panic!("expected a string, got {other:?}"),
+        };
+        (wrote, unwritten, after)
+    };
+    let (native, early, after) = far("structs_far", "");
+    let (interpreted, early_bytecode, after_bytecode) =
+        far("bytecode_far", "        let copy = other\n");
+    assert!(crate::native::compiled("structs_far"));
+    assert!(!crate::native::compiled("bytecode_far"));
+    assert_eq!(
+        (native.line, native.message.as_str()),
+        (36, "index 7 is out of range, the length is 7")
+    );
+    assert_eq!(native.message, interpreted.message);
+    assert_eq!(native.line + 1, interpreted.line);
+    assert_eq!(
+        (early.line, early.message.as_str()),
+        (4, "index 10 is out of range, the length is 7")
+    );
+    assert_eq!(early.message, early_bytecode.message);
+    assert_eq!(after, after_bytecode);
+    assert!(
+        after.starts_with("15 "),
+        "ps[0].x went up once a round: {after}"
+    );
+}

@@ -24,6 +24,7 @@ pub enum Elem {
     Num,
     Bool,
     List,
+    Struct(u32),
 }
 
 impl Elem {
@@ -33,6 +34,7 @@ impl Elem {
             Elem::Num => Kind::Num,
             Elem::Bool => Kind::Bool,
             Elem::List => Kind::List(Elem::Num),
+            Elem::Struct(layout) => Kind::Struct(layout),
         }
     }
 }
@@ -153,6 +155,7 @@ pub enum Expr {
     Or(Box<Expr>, Box<Expr>),
     Call(u32, Vec<Expr>),
     TextLen(u32),
+    ItemField(u32, Box<Expr>, u32, Option<u32>),
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +192,7 @@ pub enum Stmt {
     MakeStruct(u32, Vec<Expr>),
     SetField(u32, u32, Expr),
     SetIndexList(u32, Elem, Box<Expr>, Expr, u32),
+    SetItemField(u32, Box<Expr>, u32, Expr, Option<u32>),
     Text(u32, Vec<Part>),
 }
 
@@ -621,9 +625,12 @@ struct Lowering<'a> {
     line: u32,
     captures: Option<&'a ClosureVar>,
     loop_root: bool,
+    items: HashMap<u32, (u32, u32)>,
 }
 
 type Lowered<T> = Result<T, Rejected>;
+
+type Item = (u32, Expr, u32, Option<u32>);
 
 fn unsupported<T>(what: &'static str) -> Lowered<T> {
     Err(Rejected::Unsupported(what))
@@ -657,6 +664,7 @@ pub fn lower(
         line: 0,
         captures: outer.closure(source),
         loop_root: false,
+        items: HashMap::new(),
     };
     for (index, (name, fields)) in structs.iter().enumerate() {
         lowering.struct_index.insert(name.clone(), index);
@@ -733,6 +741,7 @@ pub fn lower_loop(
         line: source.line as u32,
         captures: None,
         loop_root: true,
+        items: HashMap::new(),
     };
     for (index, (name, fields)) in structs.iter().enumerate() {
         lowering.struct_index.insert(name.clone(), index);
@@ -742,10 +751,17 @@ pub fn lower_loop(
             fields.iter().map(|(_, field)| *field).collect(),
         ));
     }
+    let struct_lists = kinds
+        .iter()
+        .filter(|kind| matches!(kind, Kind::List(Elem::Struct(_))))
+        .count();
+    if struct_lists > 1 {
+        return unsupported("two lists of structs, which may share an instance");
+    }
     for ((name, _), kind) in source.vars.iter().zip(kinds) {
         let base = match *kind {
-            Kind::List(Elem::List) => {
-                let base = lowering.declare_list(name, Elem::List);
+            Kind::List(elem @ (Elem::List | Elem::Struct(_))) => {
+                let base = lowering.declare_list(name, elem);
                 lowering.readonly.push(base);
                 base
             }
@@ -803,6 +819,8 @@ impl Lowering<'_> {
             .find_map(|scope| scope.get(name).copied())?;
         if self.kernel_structs.iter().any(|s| s.base == slot) {
             Some(Var::Struct(slot))
+        } else if self.items.contains_key(&slot) {
+            Some(Var::Item(slot))
         } else {
             Some(Var::Scalar(slot))
         }
@@ -841,7 +859,7 @@ impl Lowering<'_> {
 
     fn resolve(&self, name: &str) -> Option<u32> {
         match self.resolve_var(name)? {
-            Var::Scalar(slot) => Some(slot),
+            Var::Scalar(slot) | Var::Item(slot) => Some(slot),
             Var::Struct(_) => None,
         }
     }
@@ -929,8 +947,42 @@ impl Lowering<'_> {
                 Some(Kind::List(elem)) => Some((slot, *elem)),
                 _ => None,
             },
-            Var::Struct(_) => None,
+            Var::Struct(_) | Var::Item(_) => None,
         }
+    }
+
+    fn item(&mut self, target: &Ast, field: &str) -> Lowered<Option<Item>> {
+        let (list, index, line) = match target {
+            Ast::Variable(name) => match self.resolve_var(name) {
+                Some(Var::Item(slot)) => {
+                    let (list, counter) = self.items[&slot];
+                    (list, Expr::Local(counter), None)
+                }
+                _ => return Ok(None),
+            },
+            Ast::Index(list, index) => {
+                let Ast::Variable(name) = list.as_ref() else {
+                    return Ok(None);
+                };
+                let Some((list, Elem::Struct(_))) = self.list_base(name) else {
+                    return Ok(None);
+                };
+                let index = self.operand(index, Kind::Num, "a list index that is not a number")?;
+                (list, index, Some(self.line))
+            }
+            _ => return Ok(None),
+        };
+        let Kind::List(Elem::Struct(layout)) = self.locals[list as usize] else {
+            unreachable!("an item belongs to a list of structs")
+        };
+        let Some(offset) = self.struct_layouts[layout as usize]
+            .0
+            .iter()
+            .position(|known| known == field)
+        else {
+            return unsupported("unknown struct field");
+        };
+        Ok(Some((list, index, offset as u32, line)))
     }
 
     fn kernel_layouts(&self) -> Vec<(String, Vec<(String, Kind)>)> {
@@ -1053,7 +1105,7 @@ impl Lowering<'_> {
                 Stmt::Set(slot, value)
             }
             AstStmt::Assign(name, value) => {
-                if matches!(self.resolve_var(name), Some(Var::Struct(_))) {
+                if matches!(self.resolve_var(name), Some(Var::Struct(_) | Var::Item(_))) {
                     return unsupported("assigning a struct variable");
                 }
                 let Some(slot) = self.resolve(name) else {
@@ -1155,7 +1207,14 @@ impl Lowering<'_> {
                 }
                 let counter = self.declare("", Kind::Num);
                 self.scopes.push(HashMap::new());
-                let var = self.declare(name, elem.kind());
+                let var = match elem {
+                    Elem::Struct(_) => {
+                        let var = self.declare(name, Kind::Num);
+                        self.items.insert(var, (list, counter));
+                        var
+                    }
+                    _ => self.declare(name, elem.kind()),
+                };
                 self.loops += 1;
                 let lowered = self.block(body);
                 self.loops -= 1;
@@ -1231,6 +1290,21 @@ impl Lowering<'_> {
                 Stmt::SetIndexList(base, elem, Box::new(index), value, self.line)
             }
             AstStmt::SetField(target, field_name, value) => {
+                if let Some((list, index, offset, line)) = self.item(target, field_name)? {
+                    let Kind::List(Elem::Struct(layout)) = self.locals[list as usize] else {
+                        unreachable!("an item belongs to a list of structs")
+                    };
+                    let kind = self.struct_layouts[layout as usize].1[offset as usize];
+                    let value =
+                        self.operand(value, kind, "writing a value of another type into a field")?;
+                    return Ok(vec![Stmt::SetItemField(
+                        list,
+                        Box::new(index),
+                        offset,
+                        value,
+                        line,
+                    )]);
+                }
                 let Ast::Variable(var_name) = target else {
                     return unsupported("setting a field of something that is not a struct");
                 };
@@ -1305,6 +1379,11 @@ impl Lowering<'_> {
                     return unsupported("a string used other than by len");
                 }
                 Some(Var::Scalar(slot)) => (Expr::Local(slot), self.locals[slot as usize]),
+                Some(Var::Item(_)) => {
+                    return unsupported(
+                        "an item of a list of structs used other than by its fields",
+                    );
+                }
                 Some(Var::Struct(slot)) => {
                     let def = self
                         .kernel_structs
@@ -1464,6 +1543,11 @@ impl Lowering<'_> {
                 let Some((base, elem)) = self.list_base(name) else {
                     return unsupported("indexing something other than a list");
                 };
+                if matches!(elem, Elem::Struct(_)) {
+                    return unsupported(
+                        "an item of a list of structs used other than by its fields",
+                    );
+                }
                 let index = self.operand(index, Kind::Num, "a list index that is not a number")?;
                 (
                     Expr::IndexList(base, elem, Box::new(index), self.line),
@@ -1471,6 +1555,13 @@ impl Lowering<'_> {
                 )
             }
             Ast::Field(inner, name) => {
+                if let Some((list, index, offset, line)) = self.item(inner, name)? {
+                    let Kind::List(Elem::Struct(layout)) = self.locals[list as usize] else {
+                        unreachable!("an item belongs to a list of structs")
+                    };
+                    let kind = self.struct_layouts[layout as usize].1[offset as usize];
+                    return Ok((Expr::ItemField(list, Box::new(index), offset, line), kind));
+                }
                 let Ast::Variable(var_name) = inner.as_ref() else {
                     return unsupported("a record or struct");
                 };
@@ -1507,6 +1598,7 @@ impl Lowering<'_> {
 enum Var {
     Scalar(u32),
     Struct(u32),
+    Item(u32),
 }
 
 type Callees<'a> = dyn Fn(&str) -> Option<(u32, Signature)> + 'a;

@@ -193,6 +193,40 @@ fn a_loop_over_a_list_of_lists_is_refused_rather_than_emitted() {
 }
 
 #[test]
+fn a_loop_over_a_list_of_structs_is_refused_rather_than_emitted() {
+    let program = "for p in ps {\n    p.x = p.x + 1\n    total = total + p.x\n}";
+    let block = Parser::new(lex(program).unwrap()).parse_program().unwrap();
+    let (line, stmt) = block[0].clone();
+    let source = LoopSource {
+        owner: "main".to_string(),
+        line,
+        index: 0,
+        stmt,
+        vars: vec![
+            ("ps".to_string(), Place::Local(0)),
+            ("total".to_string(), Place::Local(1)),
+        ],
+        tier: std::cell::Cell::new(khipu::native::Tier::default()),
+    };
+    let layouts = [("P".to_string(), vec![("x".to_string(), Kind::Num)])];
+    let kinds = [Kind::List(Elem::Struct(0)), Kind::Num];
+    let kernels = group_loop(
+        &source,
+        &kinds,
+        &|_| None,
+        &layouts,
+        khipu::kernel::Builtins::ALL,
+        &|_| None,
+        &[],
+    )
+    .unwrap();
+    assert!(
+        module(&kernels).is_err(),
+        "a list of structs must be refused by the WebAssembly backend"
+    );
+}
+
+#[test]
 fn a_loop_that_calls_a_closure_is_refused_rather_than_emitted() {
     let maker = "let tick = fn() {\n    count = count + 1\n    return count\n}";
     let block = Parser::new(lex(maker).unwrap()).parse_program().unwrap();

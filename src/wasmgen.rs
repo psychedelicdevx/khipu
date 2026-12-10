@@ -206,6 +206,7 @@ fn unsupported_kernel(kernel: &Kernel) -> bool {
             Stmt::MakeStruct(..)
             | Stmt::SetField(..)
             | Stmt::SetIndexList(..)
+            | Stmt::SetItemField(..)
             | Stmt::Push(..)
             | Stmt::ForList { .. }
             | Stmt::Text(..) => true,
@@ -611,6 +612,7 @@ impl Emitter<'_> {
             Stmt::MakeStruct(..)
             | Stmt::SetField(..)
             | Stmt::SetIndexList(..)
+            | Stmt::SetItemField(..)
             | Stmt::Push(..)
             | Stmt::ForList { .. }
             | Stmt::Text(..)
@@ -710,6 +712,7 @@ impl Emitter<'_> {
             | Expr::TextLen(..)
             | Expr::IndexList(..)
             | Expr::IndexRow(..)
+            | Expr::ItemField(..)
             | Expr::Global(..) => {
                 unreachable!()
             }

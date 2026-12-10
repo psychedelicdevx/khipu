@@ -47,4 +47,22 @@ fn crossing_into_native_code_does_not_grow_memory() {
         after < before + 8 * 1024,
         "resident memory grew from {before} KB to {after} KB over 500 000 loops over a list of lists"
     );
+
+    let particles = |rounds: usize| {
+        format!(
+            "let r = 0\nwhile r < {rounds} {{\n    let label = \"round\"\n    for p in particles {{\n        p.x = p.x + p.vx\n        p.vx = -p.vx\n    }}\n    r = r + 1\n}}"
+        )
+    };
+    run(
+        &mut interpreter,
+        "struct Particle {\n    x: number,\n    vx: number,\n}\nlet particles = [Particle { x: 1, vx: 2 }, Particle { x: 3, vx: -1 }, Particle { x: 0, vx: 1 }]",
+    );
+    run(&mut interpreter, &particles(50_000));
+    let before = resident_kb();
+    run(&mut interpreter, &particles(500_000));
+    let after = resident_kb();
+    assert!(
+        after < before + 8 * 1024,
+        "resident memory grew from {before} KB to {after} KB over 500 000 loops over a list of structs"
+    );
 }
