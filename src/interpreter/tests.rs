@@ -146,6 +146,8 @@ fn reports_every_error_with_its_line() {
             "match can only be used as a statement, or right after let, = or return",
         ),
         ("let x = (1 + 2", 1, "expected ')', got end of input"),
+        ("let x = (1 +\nlet y = 2", 1, "unexpected end of line"),
+        ("let x = (\"a\" \"b\")", 1, "expected ')', got string"),
         (
             "fn f(a: number) { return a",
             1,

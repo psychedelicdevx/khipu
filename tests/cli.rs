@@ -44,10 +44,7 @@ fn the_command_line_names_what_went_wrong() {
     let (code, _, err) = khipu(&["broken.kp"], &dir);
     assert_eq!(code, 1);
     assert!(err.contains("broken.kp:1"), "{err}");
-    assert!(
-        err.contains("expected ')', got the end of the line"),
-        "{err}"
-    );
+    assert!(err.contains("expected ')', got end of line"), "{err}");
 
     let (code, _, err) = khipu(&["run"], &dir);
     assert_eq!(code, 1);

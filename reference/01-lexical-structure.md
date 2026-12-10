@@ -313,7 +313,7 @@ let total = 1 +
 ```
 
 ```error
-error: unexpected the end of the line
+error: unexpected end of line
  --> main.kp:1
   |
 1 | let total = 1 +
@@ -339,7 +339,7 @@ A line feed is skipped in these places, so they may be split across lines:
 - between the arguments of a call and the items of a list, before and after each comma, including a trailing comma;
 - between the fields of a record or struct literal, and between the names of `import { ... }`;
 - between the statements of a block, and between the fields and methods of a `struct`, the variants of an `enum`, and the arms of `match` and `select`;
-- before each `requires`, `ensures` and `example` clause of a function, and between the last clause and the body. A function without clauses must open its body on the line of its signature: `fn f()` followed by `{` on the next line is the error `expected '{', got the end of the line`.
+- before each `requires`, `ensures` and `example` clause of a function, and between the last clause and the body. A function without clauses must open its body on the line of its signature: `fn f()` followed by `{` on the next line is the error `expected '{', got end of line`.
 
 ```js
 let point = {

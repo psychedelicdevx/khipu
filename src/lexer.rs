@@ -66,9 +66,9 @@ impl std::fmt::Display for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let symbol = match self {
             Token::Number(value) => return write!(f, "'{value}'"),
-            Token::Str(_) | Token::Template(_) => return write!(f, "a string"),
+            Token::Str(_) | Token::Template(_) => return write!(f, "string"),
             Token::Ident(name) => return write!(f, "'{name}'"),
-            Token::Newline => return write!(f, "the end of the line"),
+            Token::Newline => return write!(f, "end of line"),
             Token::Let => "let",
             Token::Fn => "fn",
             Token::Return => "return",

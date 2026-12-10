@@ -29,7 +29,7 @@ When standard error is a terminal, `error:` is bold red, the message bold, the g
 
 The carets under the source line are chosen from the message alone:
 
-1. If the message contains `end of the line` or `end of input`, one caret is placed just past the last character of the line.
+1. If the message contains `end of line` or `end of input`, one caret is placed just past the last character of the line.
 2. Otherwise the message's quoted word is looked for: the text between `got '` and the next `'` if the message has `got '`, else the text between its first two `'`. If that word is made only of letters, digits and `_`, it must appear in the line as a whole word; otherwise anywhere. The carets mark its first appearance on the line.
 3. If there is no quoted word, or it is not on the line, the carets mark the whole line from its first non-space character.
 

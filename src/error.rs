@@ -86,7 +86,7 @@ pub fn underline(text: &str, message: &str) -> (usize, usize) {
     let chars: Vec<char> = text.chars().collect();
     let indent = chars.iter().take_while(|c| c.is_whitespace()).count();
     let whole = (indent, chars.len().saturating_sub(indent).max(1));
-    if message.contains("end of the line") || message.contains("end of input") {
+    if message.contains("end of line") || message.contains("end of input") {
         return (chars.len(), 1);
     }
     let Some(word) = quoted(message) else {
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn points_past_a_line_that_stops_early() {
         assert_eq!(
-            underline("let x = (1", "expected ')', got the end of the line"),
+            underline("let x = (1", "expected ')', got end of line"),
             (10, 1)
         );
     }
