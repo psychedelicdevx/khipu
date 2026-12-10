@@ -72,3 +72,34 @@ fn a_kernel_fault_inside_a_spawned_task_is_the_task_error() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-waiting-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.kp"),
+        "fn waiter() {\n    let c = channel()\n    receive(c)\n}\nlet t = spawn(waiter)\nspawn(fn() {\n    receive(channel())\n})\nprint(\"top done\")\n",
+    )
+    .unwrap();
+    for _ in 0..5 {
+        assert_eq!(
+            khipu(&["main.kp"], &dir),
+            (
+                0,
+                "top done\n".to_string(),
+                "warning: the program ended while 2 tasks were still waiting on a channel: waiter, anonymous\n".to_string()
+            )
+        );
+    }
+    std::fs::write(
+        dir.join("main.kp"),
+        "fn waiter() {\n    receive(channel())\n}\nspawn(waiter)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        khipu(&["main.kp"], &dir).2,
+        "warning: the program ended while 1 task was still waiting on a channel: waiter\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

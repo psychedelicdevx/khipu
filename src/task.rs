@@ -769,9 +769,7 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         }
         if counted {
             world.waiting.insert(task);
-            if world.blocked >= world.live {
-                program.wake.notify_all();
-            }
+            program.wake.notify_all();
         }
         return Err(BLOCKED.to_string());
     }
@@ -1104,9 +1102,21 @@ fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task
 }
 
 #[must_use]
-pub fn still_waiting() -> Vec<Arc<str>> {
+pub fn still_waiting(within: std::time::Duration) -> Vec<Arc<str>> {
     let program = program();
-    let world = lock(&program.world);
+    let deadline = std::time::Instant::now() + within;
+    let mut world = lock(&program.world);
+    while world.names.keys().any(|task| !world.waiting.contains(task)) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        world = program
+            .wake
+            .wait_timeout(world, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+    }
     let mut tasks: Vec<u64> = world.waiting.iter().copied().collect();
     tasks.sort_unstable();
     tasks

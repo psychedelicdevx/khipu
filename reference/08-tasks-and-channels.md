@@ -257,4 +257,4 @@ When the top level finishes without an error while tasks started with `spawn` ar
 warning: the program ended while 1 task was still waiting on a channel: waiter
 ```
 
-or `2 tasks were` and a list such as `waiter, anonymous`. Only waiting on a channel counts: a task that has not started yet or is still running when the top level finishes is stopped without a warning, so whether a task that would wait forever is reported depends on whether it had reached its `receive`. Waiting on a websocket's channel, and the tasks that answer a server's requests, are not reported.
+or `2 tasks were` and a list such as `waiter, anonymous`. Before deciding, the program waits up to 50 milliseconds for every spawned task to either finish or wait on a channel, so a task that has not started yet gets to run up to its `receive`, and the report is the same on every run when the remaining tasks all end up waiting. A task still running after those 50 milliseconds is stopped without a warning. Waiting on a websocket's channel, and the tasks that answer a server's requests, are not reported.

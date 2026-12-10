@@ -97,7 +97,7 @@ fn run_file(path: &str) {
         eprintln!("{}", error.render(path, &source));
         process::exit(1);
     }
-    let waiting = khipu::task::still_waiting();
+    let waiting = khipu::task::still_waiting(std::time::Duration::from_millis(50));
     if !waiting.is_empty() {
         let tasks = match waiting.len() {
             1 => "1 task was".to_string(),
