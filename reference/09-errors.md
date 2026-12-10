@@ -57,7 +57,7 @@ Each part of Khipu gives its errors a line in its own way:
 |---|---|
 | the lexer and the parser | the line of the token being read when the problem was found ([Line numbers](01-lexical-structure.md#line-numbers)) |
 | the checker | the line where the statement being checked starts; for a `match` arm, the arm's line; inside a function value written over several lines, the line of the last statement of it that was checked ([What fits where](02-types.md#what-fits-where)) |
-| the compiler: misplaced `match`, `break`, `continue` and `return` | the line of the statement; for `return`, the line of the token before it ([`match`](03-expressions.md#match), [`return`](04-statements.md#return)) |
+| the compiler: misplaced `break`, `continue` and `return` | the line of the statement; for `return`, the line of the token before it ([`return`](04-statements.md#return)) |
 | the program as it runs | the line where the running statement starts, or the running `match` arm's line |
 
 So at run time and in the checker an error inside a statement written over several lines points at its first line, not at the line of the part that failed:
