@@ -199,13 +199,24 @@ That was a program that sent one value on `ch` but received two. The error means
 
 An error in a spawned task stops the whole program at once, with exit status 1, whatever the main program is doing at that moment. The message starts with `in a spawned task: ` and points at the line in the task's function:
 
-```text
+```js
+fn add_one(value: any) {
+    let n = value + 1
+}
+
+spawn(add_one, "a")
+receive(channel())
+```
+
+```error
 error: in a spawned task: cannot use '+' on string and number, use "${...}" to put values inside a string
- --> t.kp:3
+ --> main.kp:2
   |
-3 |     let n = value + 1
+2 |     let n = value + 1
   |                   ^
 ```
+
+Here the main program is waiting in `receive` when the task fails, and it is stopped there.
 
 There is no way to catch it in the main program, and the other tasks are stopped too. Errors the checker can see, such as a wrong type in a task's function, stop the program before any task starts.
 
