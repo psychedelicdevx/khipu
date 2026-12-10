@@ -61,6 +61,12 @@
       "sustained": 2000000
     },
     {
+      "name": "struct_list",
+      "path": "collections/struct_list",
+      "cold": 50,
+      "sustained": 500
+    },
+    {
       "name": "strings",
       "path": "strings/strings",
       "cold": 200000,

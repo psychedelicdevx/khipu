@@ -1,0 +1,36 @@
+let N = 50
+
+struct Particle {
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+}
+
+let particles = []
+let i = 0
+while i < 2000 {
+    push(particles, Particle { x: i % 1000, y: (i * 7) % 1000, vx: i % 7 - 3, vy: i % 5 - 2 })
+    i = i + 1
+}
+
+let step = 0
+while step < N {
+    for p in particles {
+        p.x = p.x + p.vx
+        p.y = p.y + p.vy
+        if p.x < 0 || p.x > 1000 {
+            p.vx = -p.vx
+        }
+        if p.y < 0 || p.y > 1000 {
+            p.vy = -p.vy
+        }
+    }
+    step = step + 1
+}
+
+let total = 0
+for p in particles {
+    total = total + p.x + p.y
+}
+print(total)
