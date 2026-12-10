@@ -180,7 +180,7 @@ count 3, doubled 6, items [1, "two"], nothing none, a record {name: "ana"}
 
 The rules for what may go between `${` and `}`:
 
-- The lexer finds the end by counting braces: each `{` opens one more level and each `}` closes one. It does not look at quotes while counting, so a string inside the expression may contain balanced braces but not an unbalanced one. `"${"}"}"` is cut short at the first `}` and fails.
+- The lexer finds the end by counting braces: each `{` opens one more level and each `}` closes one. A string inside the expression is skipped whole, with its own escapes and templates, so braces and quotes inside it do not count: `"${"}"}"` is the text `}`.
 - The expression must end on the same line; a line feed or the end of the file first is the error `'${' is never closed`.
 - The text between the braces is lexed and parsed again as exactly one expression. An empty `${}` is the error `unexpected end of input`, and anything left after the expression is `unexpected <token> inside ${...}`.
 - Escapes are not processed in the expression text before it is lexed; a string inside the expression has its own escapes.

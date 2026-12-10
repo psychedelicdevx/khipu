@@ -313,6 +313,16 @@ fn lex_string(chars: &[char], start: usize, line: usize) -> Result<(Token, usize
                         None | Some('\n') => return Err(unterminated("'${'")),
                         Some('{') => depth += 1,
                         Some('}') => depth -= 1,
+                        Some('"') => {
+                            pos = match lex_string(chars, pos, line) {
+                                Ok((_, end)) => end,
+                                Err(error) if error.message.ends_with("never closed") => {
+                                    return Err(unterminated("'${'"));
+                                }
+                                Err(error) => return Err(error),
+                            };
+                            continue;
+                        }
                         _ => {}
                     }
                     pos += 1;
@@ -426,6 +436,22 @@ mod tests {
                 StringPart::Code("price + tax".to_string()),
                 StringPart::Text("!".to_string()),
             ])]
+        );
+    }
+
+    #[test]
+    fn skips_strings_inside_interpolation() {
+        assert_eq!(
+            tokens("\"${\"}\"}\"")[0],
+            Token::Template(vec![
+                StringPart::Text(String::new()),
+                StringPart::Code("\"}\"".to_string()),
+                StringPart::Text(String::new()),
+            ])
+        );
+        assert_eq!(
+            lex("\"hello ${name\")").unwrap_err().message,
+            "'${' is never closed"
         );
     }
 
