@@ -19,7 +19,7 @@ Judged as in Experiments 2 to 6: a slice is kept only if at least one benchmark 
 | | |
 |---|---|
 | date | 2026-12-10 |
-| branch | `claude/exp7-flat-structs-7272ee` from `main` (4e3f4dc) |
+| branch | `exp7-flat-structs` from `main` (4e3f4dc) |
 | cpu | Apple M5 |
 | os | macOS-27.2.1-arm64-arm-64bit-Mach-O |
 | python | Python 3.15.2 |
