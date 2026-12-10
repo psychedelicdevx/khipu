@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -98,7 +98,9 @@ struct Waiter {
 impl Waiter {
     fn woken(&self) {
         if self.counted {
-            lock(&self.program.world).blocked -= 1;
+            let mut world = lock(&self.program.world);
+            world.blocked -= 1;
+            world.waiting.remove(&self.task);
         }
         match self.worker {
             Some(worker) => wake(worker, self.task),
@@ -656,6 +658,8 @@ pub const YIELDED: &str = "\u{0}yielded";
 struct World {
     live: usize,
     blocked: usize,
+    names: HashMap<u64, Arc<str>>,
+    waiting: HashSet<u64>,
 }
 
 struct Bookkeeping {
@@ -680,6 +684,8 @@ fn program() -> Program {
                 world: Mutex::new(World {
                     live: 1,
                     blocked: 0,
+                    names: HashMap::new(),
+                    waiting: HashSet::new(),
                 }),
                 wake: Condvar::new(),
             })
@@ -761,8 +767,11 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
             drop(world);
             return received(index, value);
         }
-        if counted && world.blocked >= world.live {
-            program.wake.notify_all();
+        if counted {
+            world.waiting.insert(task);
+            if world.blocked >= world.live {
+                program.wake.notify_all();
+            }
         }
         return Err(BLOCKED.to_string());
     }
@@ -1013,21 +1022,32 @@ pub fn spawn(args: &[Value]) -> Result<Value, String> {
             function.type_name()
         ));
     }
-    enqueue(pack(args), None);
+    let name = match function {
+        Value::Function(closure) => closure.proto.label(),
+        Value::Native(native) => native.name,
+        _ => unreachable!("checked above"),
+    };
+    enqueue(pack(args), None, Some(Arc::from(name)));
     Ok(Value::None)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_with(values: &[Value], done: Done) {
-    enqueue(pack(values), Some(done));
+    enqueue(pack(values), Some(done), None);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn enqueue(values: Graph, done: Option<Done>) {
+fn enqueue(values: Graph, done: Option<Done>, name: Option<Arc<str>>) {
     let dir = program_dir();
     let program = program();
-    lock(&program.world).live += 1;
     let task = next_id();
+    {
+        let mut world = lock(&program.world);
+        world.live += 1;
+        if let Some(name) = name {
+            world.names.insert(task, name);
+        }
+    }
     let workers = workers();
     let idle = {
         let mut pool = lock(&POOL);
@@ -1056,7 +1076,7 @@ fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
     let function = values.remove(0);
     let mut vm = crate::vm::Vm::task(&job.dir);
     if let Err(error) = vm.prepare(function, values) {
-        finish(Err(error), job.done, &job.program);
+        finish(Err(error), job.done, &job.program, job.task);
         return;
     }
     tasks.insert(job.task, (vm, job.done, job.program, job.request));
@@ -1064,7 +1084,7 @@ fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program) {
+fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task: u64) {
     match (result, done) {
         (Err(error), None) => report(error),
         (Err(error), Some(done)) => {
@@ -1074,14 +1094,30 @@ fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program) {
         (Ok(()), Some(done)) => done(true),
         (Ok(()), None) => {}
     }
-    lock(&program.world).live -= 1;
+    {
+        let mut world = lock(&program.world);
+        world.live -= 1;
+        world.names.remove(&task);
+        world.waiting.remove(&task);
+    }
     program.wake.notify_all();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_worker(index: usize) {
-    use std::collections::HashSet;
+#[must_use]
+pub fn still_waiting() -> Vec<Arc<str>> {
+    let program = program();
+    let world = lock(&program.world);
+    let mut tasks: Vec<u64> = world.waiting.iter().copied().collect();
+    tasks.sort_unstable();
+    tasks
+        .iter()
+        .filter_map(|task| world.names.get(task).cloned())
+        .collect()
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+fn run_worker(index: usize) {
     let me = &workers()[index];
     let mut tasks: Running = HashMap::new();
     let mut parked: HashSet<u64> = HashSet::new();
@@ -1135,7 +1171,7 @@ fn run_worker(index: usize) {
             Err(error) if error.message == YIELDED => ready.push_back(task),
             result => {
                 if let Some((_, done, program, _)) = tasks.remove(&task) {
-                    finish(result.map(drop), done, &program);
+                    finish(result.map(drop), done, &program, task);
                 }
             }
         }

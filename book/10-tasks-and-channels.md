@@ -67,6 +67,9 @@ let results = channel()
 fn worker() {
     while true {
         let n = receive(jobs)
+        if n == none {
+            return
+        }
         send(results, n * n)
     }
 }
@@ -78,6 +81,7 @@ for _ in range(3) {
 for n in range(1, 7) {
     send(jobs, n)
 }
+close(jobs)
 
 let answers = []
 for _ in range(6) {
@@ -90,7 +94,7 @@ print(answers.sorted())
 [1, 4, 9, 16, 25, 36]
 ```
 
-The program ends when the main program ends, even though the workers are still waiting for jobs. The answers come back in any order, so the program sorts them before printing.
+The answers come back in any order, so the program sorts them before printing. `close(jobs)`, described [below](#closing-a-channel), tells the workers there are no more jobs: `receive` then gives `none` and each worker returns. The program ends when the main program ends, whatever its tasks are doing, so without the `close` the workers would be stopped while still waiting for jobs, and Khipu would print a warning naming them, such as `warning: the program ended while 3 tasks were still waiting on a channel: worker, worker, worker`.
 
 ## select
 

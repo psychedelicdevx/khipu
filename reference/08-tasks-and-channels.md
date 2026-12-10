@@ -202,7 +202,7 @@ When the program's top level waits on a channel, in `receive` or `select`, and e
 error: deadlock: every task is waiting on a channel that will never get a value
 ```
 
-pointing at the line where the top level waits. Only the top level reports a deadlock. Tasks waiting forever while the top level is still running are not an error; they are stopped with the program when it ends. Waiting on a websocket's channel is not counted as a deadlock, because the other side may still send.
+pointing at the line where the top level waits. Only the top level reports a deadlock. Tasks waiting forever while the top level is still running are not an error; they are stopped with the program when it ends, with the warning described in [When the program ends](#when-the-program-ends). Waiting on a websocket's channel is not counted as a deadlock, because the other side may still send.
 
 ```js
 let a = channel()
@@ -249,4 +249,12 @@ When the error has no line, as for a wrong number of arguments to a spawned func
 
 ## When the program ends
 
-The program ends when its top level finishes or stops with an error. Tasks still running or waiting at that moment are stopped without notice: their remaining output never appears, and an error they would have hit is not reported. To wait for a task, receive from a channel it sends to when it is done. An error that stops the top level does the same: tasks are stopped, not waited for.
+The program ends when its top level finishes or stops with an error. Tasks still running or waiting at that moment are stopped: their remaining output never appears, and an error they would have hit is not reported. To wait for a task, receive from a channel it sends to when it is done. An error that stops the top level does the same: tasks are stopped, not waited for.
+
+When the top level finishes without an error while tasks started with `spawn` are waiting on a channel, in `receive` or `select`, the program prints a warning on standard error naming the function each of them runs, in the order they were spawned, and still exits with status 0:
+
+```text
+warning: the program ended while 1 task was still waiting on a channel: waiter
+```
+
+or `2 tasks were` and a list such as `waiter, anonymous`. Only waiting on a channel counts: a task that has not started yet or is still running when the top level finishes is stopped without a warning, so whether a task that would wait forever is reported depends on whether it had reached its `receive`. Waiting on a websocket's channel, and the tasks that answer a server's requests, are not reported.

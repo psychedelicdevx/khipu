@@ -97,6 +97,17 @@ fn run_file(path: &str) {
         eprintln!("{}", error.render(path, &source));
         process::exit(1);
     }
+    let waiting = khipu::task::still_waiting();
+    if !waiting.is_empty() {
+        let tasks = match waiting.len() {
+            1 => "1 task was".to_string(),
+            count => format!("{count} tasks were"),
+        };
+        eprintln!(
+            "warning: the program ended while {tasks} still waiting on a channel: {}",
+            waiting.join(", ")
+        );
+    }
 }
 
 fn format_files(args: &[String]) {

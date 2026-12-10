@@ -105,3 +105,15 @@ fn runs_tasks_that_talk_over_channels() {
         (2, "select can only receive from a channel, got number")
     );
 }
+
+#[test]
+fn a_task_waiting_on_a_channel_is_named_when_the_program_ends() {
+    let program =
+        "fn waiter() {\n    receive(channel())\n}\nfn done() {\n}\nspawn(waiter)\nspawn(done)";
+    crate::testing::run(program).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while super::still_waiting().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(super::still_waiting(), vec![std::sync::Arc::from("waiter")]);
+}
