@@ -4,7 +4,6 @@ use crate::checker::Checker;
 use crate::error::{Error, underline};
 use crate::format::format;
 use crate::interpreter::Interpreter;
-use crate::lexer::lex;
 use crate::parser::{Block, Parser};
 use crate::value::OUTPUT;
 
