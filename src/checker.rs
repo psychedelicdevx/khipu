@@ -992,7 +992,7 @@ impl Checker {
             }
             if let [Type::List(item), value] = &arg_types[..] {
                 self.expect(value, item, || {
-                    format!("cannot push {value} into list<{item}>")
+                    format!("argument 2 of 'push' should be {item}, got {value}")
                 })?;
             }
             if arg_types.len() != 2 {

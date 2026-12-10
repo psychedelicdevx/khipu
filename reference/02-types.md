@@ -324,11 +324,11 @@ push(numbers, "three")
 ```
 
 ```error
-error: cannot push string into list<number>
+error: argument 2 of 'push' should be number, got string
  --> main.kp:2
   |
 2 | push(numbers, "three")
-  | ^^^^^^^^^^^^^^^^^^^^^^
+  | ^^^^
 ```
 
 Setting an item of a typed list has its own message:

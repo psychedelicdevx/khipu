@@ -255,7 +255,11 @@ fn checks_generic_lists_and_functions() {
     );
     assert_eq!(
         error("let names: list<string> = [\"a\"]\npush(names, 5)").message,
-        "cannot push number into list<string>"
+        "argument 2 of 'push' should be string, got number"
+    );
+    assert_eq!(
+        error("let xs = [1]\npush(xs, xs)").message,
+        "argument 2 of 'push' should be number, got list<number>"
     );
     assert_eq!(
         error("let xs: list<number> = [\"a\", \"b\"]").message,
