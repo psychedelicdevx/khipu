@@ -838,9 +838,12 @@ impl Parser {
                     if !params.is_empty() {
                         message.push(Expr::Str(")".to_string()));
                     }
-                    checks.push((line, lined(guard(condition, Expr::Template(message)), line)));
+                    checks.push((
+                        line,
+                        lined(guard(condition, Expr::Template(message), 0), line),
+                    ));
                 }
-                "ensures" => ensures.push((condition, format!("{label} ensures {text}"))),
+                "ensures" => ensures.push((line, condition, format!("{label} ensures {text}"))),
                 _ => {
                     if self.blocks > 0 {
                         return Err(Error::new(
@@ -869,7 +872,7 @@ impl Parser {
             let end = body.last().map_or(self.line, |(line, _)| *line);
             body = with_ensures(body, &ensures);
             if returns.is_none() {
-                body.push((end, lined(returning(None, &ensures, false), end)));
+                body.push((end, lined(returning(None, &ensures, false, end), end)));
             }
         }
         checks.append(&mut body);
@@ -1300,12 +1303,12 @@ impl Parser {
     }
 }
 
-fn guard(condition: Expr, message: Expr) -> Stmt {
+fn guard(condition: Expr, message: Expr, at: usize) -> Stmt {
     let fail = Expr::Call(
         Box::new(Expr::Variable("contract#".to_string())),
         vec![message],
     );
-    Stmt::If(condition, Vec::new(), Some(vec![(0, Stmt::Expr(fail))]))
+    Stmt::If(condition, Vec::new(), Some(vec![(at, Stmt::Expr(fail))]))
 }
 
 #[must_use]
@@ -1325,12 +1328,12 @@ pub fn clause(otherwise: Option<&Block>) -> Option<Check> {
     }
 }
 
-fn returning(value: Option<Expr>, ensures: &[(Expr, String)], give_back: bool) -> Stmt {
+fn returning(value: Option<Expr>, ensures: &[Ensures], give_back: bool, at: usize) -> Stmt {
     let mut block = vec![(
         0,
         Stmt::Let("result".to_string(), None, value.unwrap_or(Expr::None)),
     )];
-    for (condition, text) in ensures {
+    for (line, condition, text) in ensures {
         let message = Expr::Template(vec![
             Expr::Str(format!("{text}, but it returned ")),
             Expr::Call(
@@ -1338,7 +1341,7 @@ fn returning(value: Option<Expr>, ensures: &[(Expr, String)], give_back: bool) -
                 vec![Expr::Variable("result".to_string())],
             ),
         ]);
-        block.push((0, guard(condition.clone(), message)));
+        block.push((*line, guard(condition.clone(), message, at)));
     }
     if give_back {
         block.push((0, Stmt::Return(Some(Expr::Variable("result".to_string())))));
@@ -1346,13 +1349,15 @@ fn returning(value: Option<Expr>, ensures: &[(Expr, String)], give_back: bool) -
     Stmt::If(Expr::Bool(true), block, None)
 }
 
-fn with_ensures(block: Block, ensures: &[(Expr, String)]) -> Block {
+type Ensures = (usize, Expr, String);
+
+fn with_ensures(block: Block, ensures: &[Ensures]) -> Block {
     let expr = |expr| expr_with_ensures(expr, ensures);
     block
         .into_iter()
         .map(|(line, stmt)| {
             let stmt = match stmt {
-                Stmt::Return(value) => returning(value.map(expr), ensures, true),
+                Stmt::Return(value) => returning(value.map(expr), ensures, true, line),
                 Stmt::If(condition, then, otherwise) => Stmt::If(
                     expr(condition),
                     with_ensures(then, ensures),
@@ -1380,7 +1385,7 @@ fn with_ensures(block: Block, ensures: &[(Expr, String)]) -> Block {
         .collect()
 }
 
-fn expr_with_ensures(expr: Expr, ensures: &[(Expr, String)]) -> Expr {
+fn expr_with_ensures(expr: Expr, ensures: &[Ensures]) -> Expr {
     let inner = |expr: Box<Expr>| Box::new(expr_with_ensures(*expr, ensures));
     let all = |exprs: Vec<Expr>| {
         exprs

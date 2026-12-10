@@ -58,6 +58,9 @@ fn checks_contracts() {
     let untyped = error("fn f(n) requires n { return n }\n\nf(1)");
     assert_eq!(untyped.message, "requires needs true or false, got number");
     assert_eq!(untyped.line, 1);
+    let after = error("fn f(n)\n    ensures n\n{\n    return 1\n}\nf(1)");
+    assert_eq!(after.message, "ensures needs true or false, got number");
+    assert_eq!(after.line, 2);
     assert_eq!(
         error("fn f(s: string) requires s == \"a\" { return s }\nf(\"b c\")").message,
         "f requires s == \"a\" (s = \"b c\")"
