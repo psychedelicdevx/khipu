@@ -839,6 +839,11 @@ impl Parser {
 
     fn struct_decl(&mut self) -> Result<Stmt, Error> {
         let name = self.identifier()?;
+        if !name.starts_with(char::is_uppercase) {
+            return Err(self.error(format!(
+                "struct names start with a capital letter, so '{name}' cannot be one"
+            )));
+        }
         self.expect(Token::LeftBrace)?;
         let mut fields: Vec<(String, Type)> = Vec::new();
         let mut methods: Vec<(String, Expr)> = Vec::new();
