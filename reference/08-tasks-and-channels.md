@@ -245,7 +245,7 @@ error: in a spawned task: cannot use '+' on number and string, use "${...}" to p
   |             ^
 ```
 
-When the error has no line, as for a wrong number of arguments to the spawned function, it is shown as line 0, without the source line.
+When the error has no line, as for a wrong number of arguments to a spawned function whose type the checker cannot see, such as an `any` value or a record field, it is shown as line 0, without the source line.
 
 ## When the program ends
 
