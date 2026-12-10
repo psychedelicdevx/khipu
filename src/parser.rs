@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::compiler::Check;
 use crate::error::Error;
-use crate::lexer::{StringPart, Token, lex};
+use crate::lexer::{StringPart, Token, lex, scan};
 
 pub type Block = Vec<(usize, Stmt)>;
 
@@ -167,6 +167,7 @@ pub enum Op {
 
 pub struct Parser {
     tokens: Vec<(Token, usize)>,
+    columns: Vec<(usize, usize)>,
     pos: usize,
     line: usize,
     function_depth: usize,
@@ -184,6 +185,7 @@ impl Parser {
     pub fn new(tokens: Vec<(Token, usize)>) -> Self {
         Parser {
             tokens,
+            columns: Vec::new(),
             pos: 0,
             line: 1,
             function_depth: 0,
@@ -197,6 +199,28 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Block, Error> {
         self.statements(None)
+    }
+
+    pub fn parse(source: &str) -> Result<Block, Error> {
+        let (tokens, spans) = scan(source)?;
+        let mut starts = vec![0];
+        starts.extend(
+            source
+                .chars()
+                .enumerate()
+                .filter(|&(_, c)| c == '\n')
+                .map(|(at, _)| at + 1),
+        );
+        let columns = spans
+            .iter()
+            .map(|&(start, end)| {
+                let line = starts.partition_point(|&begin| begin <= start) - 1;
+                (start - starts[line], end - start)
+            })
+            .collect();
+        let mut parser = Parser::new(tokens);
+        parser.columns = columns;
+        parser.parse_program()
     }
 
     fn statements(&mut self, closing: Option<Token>) -> Result<Block, Error> {
@@ -1135,7 +1159,10 @@ impl Parser {
         let expr = parser.expression()?;
         match parser.peek() {
             None => Ok(expr),
-            Some(token) => Err(self.error(format!("unexpected {token} inside ${{...}}"))),
+            Some(token) => Err(Error::new(
+                line,
+                format!("unexpected {token} inside ${{...}}"),
+            )),
         }
     }
 
@@ -1156,7 +1183,18 @@ impl Parser {
     }
 
     fn error(&self, message: String) -> Error {
-        Error::new(self.line, message)
+        let named = |at: usize| {
+            self.tokens
+                .get(at)
+                .filter(|(token, line)| *line == self.line && message.contains(&token.to_string()))
+                .and(self.columns.get(at).copied())
+        };
+        let column = self
+            .pos
+            .checked_sub(1)
+            .and_then(named)
+            .or_else(|| named(self.pos));
+        Error::new(self.line, message).at(column)
     }
 
     fn record(&mut self) -> Result<Expr, Error> {

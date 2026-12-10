@@ -18,6 +18,17 @@ fn runs_a_multi_line_program() {
 }
 
 #[test]
+fn a_parse_error_points_at_the_token_it_names() {
+    let twice =
+        crate::parser::Parser::parse("let x = 1\nlet p = { x: 1, y: 2, x: 3 }").unwrap_err();
+    assert_eq!((twice.line, twice.column), (2, Some((22, 1))));
+    let ahead = crate::parser::Parser::parse("let x = 1 let y = 2").unwrap_err();
+    assert_eq!(ahead.column, Some((10, 3)));
+    let unnamed = crate::parser::Parser::parse("1 + 2 = 3").unwrap_err();
+    assert_eq!(unnamed.column, None);
+}
+
+#[test]
 fn match_is_an_expression_anywhere() {
     let program = "fn f(n) {\n    let a = 10\n    let xs = [a, match n { 0 => 1, k => k + a }]\n    xs[0] = 2 * match n { 0 => 3, _ => 4 }\n    return xs[0] + xs[1] + match a { 10 => 100, _ => 0 }\n}\nlet total = 0\nfor i in [1, 2, 3] {\n    total = total + match i { 3 => { break }, k => k }\n}\nf(0) + f(5) + total";
     assert_eq!(

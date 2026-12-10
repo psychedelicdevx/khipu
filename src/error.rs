@@ -7,6 +7,7 @@ pub struct Error {
     pub line: usize,
     pub message: String,
     pub file: Option<PathBuf>,
+    pub column: Option<(usize, usize)>,
 }
 
 impl Error {
@@ -15,7 +16,14 @@ impl Error {
             line,
             message: message.into(),
             file: None,
+            column: None,
         }
+    }
+
+    #[must_use]
+    pub fn at(mut self, column: Option<(usize, usize)>) -> Self {
+        self.column = column;
+        self
     }
 
     #[must_use]
@@ -56,7 +64,10 @@ impl Error {
         };
         let number = self.line.to_string();
         let pad = " ".repeat(number.len());
-        let (start, width) = underline(text, &self.message);
+        let (start, width) = self
+            .column
+            .filter(|&(start, _)| start <= text.chars().count())
+            .unwrap_or_else(|| underline(text, &self.message));
         let bar = paint("1;34", "|");
         let _ = writeln!(out, "{pad}{} {path}:{}", paint("1;34", "-->"), self.line);
         let _ = writeln!(out, "{pad} {bar}");
@@ -103,11 +114,7 @@ pub fn underline(text: &str, message: &str) -> (usize, usize) {
                         && chars.get(at + target.len()).is_none_or(|c| !is_name(c))))
         })
         .collect();
-    let repeated = usize::from(message.ends_with(" twice"));
-    found
-        .get(repeated)
-        .or(found.first())
-        .map_or(whole, |&at| (at, target.len()))
+    found.first().map_or(whole, |&at| (at, target.len()))
 }
 
 #[cfg(test)]
@@ -137,10 +144,12 @@ mod tests {
     }
 
     #[test]
-    fn points_at_the_second_of_a_name_listed_twice() {
-        assert_eq!(
-            underline("fn f(a, a) {", "parameter 'a' is listed twice"),
-            (8, 1)
+    fn a_column_wins_over_the_quoted_name() {
+        let error = Error::new(1, "parameter 'a' is listed twice").at(Some((8, 1)));
+        assert!(
+            error
+                .render("main.kp", "fn f(a, a) {")
+                .ends_with("|         ^")
         );
     }
 

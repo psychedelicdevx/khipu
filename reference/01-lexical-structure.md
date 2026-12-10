@@ -104,7 +104,7 @@ error: expected ',' or ')', got 'e3'
  --> main.kp:1
   |
 1 | print(1e3)
-  | ^^^^^^^^^^
+  |        ^^
 ```
 
 How numbers print is described in [Types](02-types.md#numbers).
@@ -302,7 +302,7 @@ error: unexpected 'let'
  --> main.kp:1
   |
 1 | let x = 1 let y = 2
-  | ^^^
+  |           ^^^
 ```
 
 An expression cannot continue onto the next line, because a line feed is not skipped inside an expression, not even inside parentheses. A binary operator at the end of a line is an error, an operator at the start of the next line begins a new statement, and so does a `.` that starts a method chain on a new line:

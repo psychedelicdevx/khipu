@@ -27,13 +27,13 @@ When standard error is a terminal, `error:` is bold red, the message bold, the g
 
 ### The carets
 
-The carets under the source line are chosen from the message alone:
+An error from the parser carries the position of the token it names: the token just read, or the next one, whichever the message shows, as in `unexpected 'let'` or `parameter 'a' is listed twice`. The carets mark that token, and for `end of line` the place just past the last character of the line. Every other error, from the lexer, the parser when its message names no token, the checker or the running program, has only a line, and its carets are chosen from the message alone:
 
 1. If the message contains `end of line` or `end of input`, one caret is placed just past the last character of the line.
 2. Otherwise the message's quoted word is looked for: the text between `got '` and the next `'` if the message has `got '`, else the text between its first two `'`. If that word is made only of letters, digits and `_`, it must appear in the line as a whole word; otherwise anywhere. The carets mark its first appearance on the line.
 3. If there is no quoted word, or it is not on the line, the carets mark the whole line from its first non-space character.
 
-Because only the first appearance is marked, the carets can point at an earlier, innocent use of the same word or operator.
+Because only the first appearance is marked, the carets of such an error can point at an earlier, innocent use of the same word or operator.
 
 ```js
 let total = 1

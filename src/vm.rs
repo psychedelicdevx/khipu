@@ -8,7 +8,6 @@ use std::rc::Rc;
 use crate::compiler::{Capture, Code, PatternTest, Proto};
 use crate::error::Error;
 use crate::interpreter::Interpreter;
-use crate::lexer::lex;
 use crate::parser::{Op, Parser};
 use crate::task;
 use crate::value::{
@@ -1513,7 +1512,7 @@ impl Vm {
     }
 
     fn run_module(&self, file: &Path, source: &str) -> Result<Fields, Error> {
-        let program = Parser::new(lex(source)?).parse_program()?;
+        let program = Parser::parse(source)?;
         let dir = file.parent().unwrap_or(Path::new("."));
         let mut module =
             Interpreter::with_modules(dir, Rc::clone(&self.modules), Rc::clone(&self.loading));

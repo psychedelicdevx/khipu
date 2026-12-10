@@ -3,7 +3,7 @@ use crate::interpreter::{Interpreter, Value};
 use crate::{lexer::lex, parser::Parser};
 
 pub(crate) fn run(source: &str) -> Result<Option<Value>, Error> {
-    let program = Parser::new(lex(source)?).parse_program()?;
+    let program = Parser::parse(source)?;
     Interpreter::new().run_main(&program)
 }
 

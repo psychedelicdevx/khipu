@@ -76,7 +76,7 @@ fn main() {
 }
 
 fn parse(source: &str) -> Result<parser::Block, Error> {
-    Parser::new(lexer::lex(source)?).parse_program()
+    Parser::parse(source)
 }
 
 fn run_file(path: &str) {
@@ -155,12 +155,12 @@ fn test_files(paths: &[String]) {
                 process::exit(1);
             }
         };
-        let lex = if source == khipu::stdlib::PRELUDE {
-            lexer::lex_prelude
+        let parsed = if source == khipu::stdlib::PRELUDE {
+            lexer::lex_prelude(&source).and_then(|tokens| Parser::new(tokens).parse_program())
         } else {
-            lexer::lex
+            Parser::parse(&source)
         };
-        let program = match lex(&source).and_then(|tokens| Parser::new(tokens).parse_program()) {
+        let program = match parsed {
             Ok(program) => program,
             Err(error) => {
                 eprintln!("{}", error.render(path, &source));

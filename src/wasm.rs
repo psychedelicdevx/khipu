@@ -27,7 +27,7 @@ fn finish(text: String) -> usize {
 }
 
 fn parse(source: &str) -> Result<Block, Error> {
-    Parser::new(lex(source)?).parse_program()
+    Parser::parse(source)
 }
 
 // SAFETY: `input_ptr` is unique in this module and is the name the page looks up.
