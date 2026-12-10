@@ -477,13 +477,14 @@ impl Checker {
                 self.declare(name, ty);
             }
             Stmt::Assign(name, expr) => {
-                let expected = self.variable(name).map_err(|mut error| {
-                    if !error.message.contains("until") {
-                        error.message =
-                            format!("'{name}' is not defined, use 'let {name} = ...' first");
+                let expected = match self.variable(name) {
+                    Err(_) if !self.later.contains_key(name) => {
+                        return self.fail(format!(
+                            "'{name}' is not defined, use 'let {name} = ...' first"
+                        ));
                     }
-                    error
-                })?;
+                    found => found?,
+                };
                 let actual = self.expression(expr)?;
                 self.expect(&actual, &expected, || {
                     format!("'{name}' should be {expected}, got {actual}")
