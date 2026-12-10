@@ -573,6 +573,68 @@ fn native_loops_read_and_write_lists_of_structs_like_the_interpreter() {
 }
 
 #[test]
+fn a_list_of_structs_writes_back_through_aliases_and_bools_and_refuses_other_fields() {
+    let walk = "        for p in ps {\n            p.x = p.x + p.vx\n            p.on = !p.on\n            total = total + p.x\n        }\n";
+    let seen = "\n\"${t} ${one.x} ${one.on} ${ps[0].on} ${sum(ps)}\"";
+    let native = struct_loop(
+        "structs_alias",
+        walk,
+        false,
+        "make(5)\nlet one = ps[0]",
+        "7",
+    ) + seen;
+    let interpreted = struct_loop(
+        "bytecode_alias",
+        walk,
+        true,
+        "make(5)\nlet one = ps[0]",
+        "7",
+    ) + seen;
+    let got = string(&native);
+    assert!(crate::native::compiled("structs_alias"));
+    assert_eq!(got, string(&interpreted));
+    let words: Vec<&str> = got.split(' ').collect();
+    assert_eq!(words[1], "-7", "the alias saw the writes: {got}");
+    assert_eq!((words[2], words[3]), ("false", "false"), "{got}");
+
+    let shapes = "struct T {\n    x: number,\n    y: number,\n    vx: number,\n    on: bool,\n    tag: string,\n}\nstruct U {\n    x: number,\n    y: number,\n    vx: number,\n    on: bool,\n    at: P,\n}\nstruct M {\n    x: number,\n    y: number?,\n    vx: number,\n    on: bool,\n}\n";
+    let fill = "        for p in ps {\n            p.y = p.x + step\n            total = total + p.y\n        }\n";
+    for (name, list, native) in [
+        ("plain", "make(3)", true),
+        (
+            "worded",
+            "[T { x: 1, y: 2, vx: 1, on: true, tag: \"a\" }, T { x: 2, y: 3, vx: 0, on: false, tag: \"b\" }]",
+            false,
+        ),
+        (
+            "nested",
+            "[U { x: 1, y: 2, vx: 1, on: true, at: P { x: 0, y: 0, vx: 0, on: false } }]",
+            false,
+        ),
+        (
+            "empty",
+            "[M { x: 1, y: none, vx: 1, on: true }, M { x: 2, y: 3, vx: 0, on: false }]",
+            false,
+        ),
+    ] {
+        let compiled = format!(
+            "{shapes}{}",
+            struct_loop(&format!("structs_{name}"), fill, false, list, "4")
+        );
+        let interpreted = format!(
+            "{shapes}{}",
+            struct_loop(&format!("bytecode_{name}"), fill, true, list, "4")
+        );
+        assert_eq!(string(&compiled), string(&interpreted), "{name}");
+        assert_eq!(
+            crate::native::compiled(&format!("structs_{name}")),
+            native,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_list_of_structs_out_of_range_fails_like_the_interpreter() {
     let far = |name: &str, copy: &str| {
         let mut interpreter = Interpreter::new();
