@@ -166,7 +166,7 @@ not round
 
 ### Where match can go
 
-`match` can be a statement, or it can follow `let`, `=` or `return`. It cannot sit inside a bigger expression: `1 + match ...` or `print(match ...)` is an error (`match can only be used as a statement, or right after let, = or return`). Assign the result to a variable first.
+`match` can be a statement, or it can sit anywhere a value can: after `let`, `=` or `return`, or inside a bigger expression such as `1 + match ...` or `print(match ...)`.
 
 As a statement, arms run code, so they use braces, or a single expression, and need no commas:
 

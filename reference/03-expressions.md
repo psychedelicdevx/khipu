@@ -388,7 +388,7 @@ pattern = "_" | name | number | "-" number | string | "true" | "false" | "none" 
 | a number, `-` number, string, `true`, `false`, `none` | a value equal to it; a value of another kind simply does not match |
 | `Enum.Variant`, `Variant(a, b)` | an enum variant, described in Structs and enums |
 
-An arm whose body is an expression gives that expression's value; an arm whose body is a block gives `none`. `match` may be used only as a statement on its own, or as the whole value right after `let`, after `=` whose target is a plain name, or after `return`; `items[0] = match ...` and `r.f = match ...` are errors too, and anywhere else, such as inside a call, is the error `match can only be used as a statement, or right after let, = or return`, raised before the program starts.
+An arm whose body is an expression gives that expression's value; an arm whose body is a block gives `none`. `match` is an expression and may be used wherever an expression may, inside a call, an operator, a list or an index target among them; as a statement on its own its value is dropped.
 
 ```js
 fn describe(n: number) -> string {
@@ -415,17 +415,15 @@ zero minus one the number 7 yes
 ```
 
 ```js
-print(match 1 {
-    _ => 1
-})
+let n = 3
+print(1 + match n {
+    0 => 0
+    _ => 10
+}, [match n % 2 { 0 => "even", _ => "odd" }])
 ```
 
-```error
-error: match can only be used as a statement, or right after let, = or return
- --> main.kp:1
-  |
-1 | print(match 1 {
-  | ^^^^^^^^^^^^^^^
+```output
+11 ["odd"]
 ```
 
 The checker requires a `match` to cover every value: a `_` or name arm, both `true` and `false` on a bool, or every variant on an enum. Otherwise it is `match on number needs a '_' arm for the other values`, `match on bool needs both true and false, or a '_' arm`, or `match on <Enum> is missing <Enum>.<Variant>`, reported on the `match` line. A literal pattern of another kind than the value's known type is `this match is on string, but the pattern is a number`, on the arm's line. When the value's type is `any` the checker cannot tell, and a value that no arm matches stops the program with `no match arm for <value>`:

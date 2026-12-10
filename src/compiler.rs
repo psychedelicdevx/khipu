@@ -335,6 +335,7 @@ struct FnState {
     capture_names: Vec<String>,
     loops: Vec<Loop>,
     label: usize,
+    temps: usize,
 }
 
 impl FnState {
@@ -347,6 +348,7 @@ impl FnState {
             capture_names: Vec::new(),
             loops: Vec::new(),
             label: 0,
+            temps: 0,
         }
     }
 
@@ -775,14 +777,11 @@ impl Compiler<'_> {
                 self.set_variable(name)?;
             }
             Stmt::SetIndex(target, index, value) => {
-                self.expression(target)?;
-                self.expression(index)?;
-                self.expression(value)?;
+                self.operands([target, index, value])?;
                 self.emit(Code::SetIndex);
             }
             Stmt::SetField(target, name, value) => {
-                self.expression(target)?;
-                self.expression(value)?;
+                self.operands([target, value])?;
                 let name = self.name_constant(name);
                 self.emit(Code::SetField(name));
             }
@@ -1173,6 +1172,7 @@ impl Compiler<'_> {
         let skip = usize::from(!first.is_empty() || pieces.is_empty());
         let first = self.name_constant(&first);
         self.emit(Code::TextStart(first, capacity as u32));
+        self.current().temps += 1;
         for piece in pieces.into_iter().skip(skip) {
             match piece {
                 Ok(text) => {
@@ -1185,6 +1185,18 @@ impl Compiler<'_> {
                 }
             }
         }
+        self.current().temps -= 1;
+        Ok(())
+    }
+
+    fn operands<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) -> Result<(), Error> {
+        let mut held = 0;
+        for expr in exprs {
+            self.expression(expr)?;
+            self.current().temps += 1;
+            held += 1;
+        }
+        self.current().temps -= held;
         Ok(())
     }
 
@@ -1212,15 +1224,11 @@ impl Compiler<'_> {
                 self.template(&text_parts(expr).expect("checked by the guard"))?;
             }
             Expr::List(items) => {
-                for item in items {
-                    self.expression(item)?;
-                }
+                self.operands(items)?;
                 self.emit(Code::List(items.len() as u32));
             }
             Expr::Record(fields) => {
-                for (_, value) in fields {
-                    self.expression(value)?;
-                }
+                self.operands(fields.iter().map(|(_, value)| value))?;
                 let shape: Rc<[Rc<str>]> = fields
                     .iter()
                     .map(|(name, _)| Rc::from(name.as_str()))
@@ -1231,8 +1239,7 @@ impl Compiler<'_> {
                 self.emit(Code::Record(index));
             }
             Expr::Index(target, index) => {
-                self.expression(target)?;
-                self.expression(index)?;
+                self.operands([&**target, &**index])?;
                 self.emit(Code::Index);
             }
             Expr::Field(target, name) => {
@@ -1291,8 +1298,7 @@ impl Compiler<'_> {
                 });
             }
             Expr::Binary(left, op, right) => {
-                self.expression(left)?;
-                self.expression(right)?;
+                self.operands([&**left, &**right])?;
                 self.emit(match op {
                     Op::Add => Code::Add,
                     Op::Sub => Code::Sub,
@@ -1316,17 +1322,23 @@ impl Compiler<'_> {
                 body,
                 ..
             } => self.function(name, params, param_types, returns.as_ref(), body)?,
-            Expr::Match(..) => {
-                return Err(Error::new(
-                    self.line as usize,
-                    "match can only be used as a statement, or right after let, = or return",
-                ));
+            Expr::Match(scrutinee, arms) => {
+                let state = self.current();
+                let held = std::mem::take(&mut state.temps);
+                let keep = state.locals.len();
+                for _ in 0..held {
+                    self.declare_local("", false);
+                }
+                self.match_expr(scrutinee, arms, true)?;
+                let state = self.current();
+                state.locals.truncate(keep);
+                state.temps = held;
             }
             Expr::StructLit(name, fields) => {
                 self.get_variable(name)?;
-                for (_, value) in fields {
-                    self.expression(value)?;
-                }
+                self.current().temps += 1;
+                self.operands(fields.iter().map(|(_, value)| value))?;
+                self.current().temps -= 1;
                 let shape: Rc<[Rc<str>]> = fields
                     .iter()
                     .map(|(field, _)| Rc::from(field.as_str()))
@@ -1340,10 +1352,7 @@ impl Compiler<'_> {
                 let Expr::Field(target, method) = &**callee else {
                     unreachable!("checked by the guard")
                 };
-                self.expression(target)?;
-                for arg in args {
-                    self.expression(arg)?;
-                }
+                self.operands(std::iter::once(&**target).chain(args))?;
                 let name = self.name_constant(method);
                 self.emit(Code::Invoke(name, args.len() as u32));
             }
@@ -1351,16 +1360,11 @@ impl Compiler<'_> {
                 if let Expr::Variable(name) = &**callee
                     && let Var::Global(slot) = self.resolve(name)?
                 {
-                    for arg in args {
-                        self.expression(arg)?;
-                    }
+                    self.operands(args)?;
                     self.emit(Code::CallGlobal(slot, args.len() as u32));
                     return Ok(());
                 }
-                self.expression(callee)?;
-                for arg in args {
-                    self.expression(arg)?;
-                }
+                self.operands(std::iter::once(&**callee).chain(args))?;
                 self.emit(Code::Call(args.len() as u32));
             }
         }

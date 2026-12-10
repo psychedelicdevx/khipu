@@ -225,7 +225,7 @@ error: halve ensures result * 2 == n, but it returned 3
   |     ^^^^^^^^^^^^
 ```
 
-The parser adds the check to every `return` written in the function's body and in the blocks of its `if`, `else`, `while` and `for` statements, and of a `match` that is a statement or the value of a `let`. A `return` inside the block arm of a `match` used any other way, such as the value of an assignment, is not checked:
+The parser adds the check to every `return` written in the function's body, in the blocks of its `if`, `else`, `while` and `for` statements, and in the block arms of every `match` in them, wherever the `match` stands:
 
 ```js
 fn sign(n: number) -> number
@@ -241,11 +241,16 @@ fn sign(n: number) -> number
     return s
 }
 
+print(sign(1))
 print(sign(0))
 ```
 
-```output
-0
+```error
+error: sign ensures result != 0, but it returned 0
+ --> main.kp:7
+  |
+7 |             return 0
+  |             ^^^^^^^^
 ```
 
 ### `example`

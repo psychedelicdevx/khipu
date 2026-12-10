@@ -1288,26 +1288,32 @@ fn returning(value: Option<Expr>, ensures: &[(Expr, String)], give_back: bool) -
 }
 
 fn with_ensures(block: Block, ensures: &[(Expr, String)]) -> Block {
+    let expr = |expr| expr_with_ensures(expr, ensures);
     block
         .into_iter()
         .map(|(line, stmt)| {
             let stmt = match stmt {
-                Stmt::Return(value) => returning(value, ensures, true),
+                Stmt::Return(value) => returning(value.map(expr), ensures, true),
                 Stmt::If(condition, then, otherwise) => Stmt::If(
-                    condition,
+                    expr(condition),
                     with_ensures(then, ensures),
                     otherwise.map(|block| with_ensures(block, ensures)),
                 ),
-                Stmt::While(condition, body) => Stmt::While(condition, with_ensures(body, ensures)),
-                Stmt::For(name, items, body) => Stmt::For(name, items, with_ensures(body, ensures)),
-                Stmt::Let(name, ty, Expr::Match(subject, arms)) => Stmt::Let(
-                    name,
-                    ty,
-                    Expr::Match(subject, arms_with_ensures(arms, ensures)),
-                ),
-                Stmt::Expr(Expr::Match(subject, arms)) => {
-                    Stmt::Expr(Expr::Match(subject, arms_with_ensures(arms, ensures)))
+                Stmt::While(condition, body) => {
+                    Stmt::While(expr(condition), with_ensures(body, ensures))
                 }
+                Stmt::For(name, items, body) => {
+                    Stmt::For(name, expr(items), with_ensures(body, ensures))
+                }
+                Stmt::Let(name, ty, value) => Stmt::Let(name, ty, expr(value)),
+                Stmt::Assign(name, value) => Stmt::Assign(name, expr(value)),
+                Stmt::SetIndex(target, index, value) => {
+                    Stmt::SetIndex(expr(target), expr(index), expr(value))
+                }
+                Stmt::SetField(target, field, value) => {
+                    Stmt::SetField(expr(target), field, expr(value))
+                }
+                Stmt::Expr(value) => Stmt::Expr(expr(value)),
                 other => other,
             };
             (line, lined(stmt, line))
@@ -1315,16 +1321,46 @@ fn with_ensures(block: Block, ensures: &[(Expr, String)]) -> Block {
         .collect()
 }
 
-fn arms_with_ensures(arms: Vec<Arm>, ensures: &[(Expr, String)]) -> Vec<Arm> {
-    arms.into_iter()
-        .map(|arm| Arm {
-            body: match arm.body {
-                ArmBody::Block(block) => ArmBody::Block(with_ensures(block, ensures)),
-                ArmBody::Expr(expr) => ArmBody::Expr(expr),
-            },
-            ..arm
-        })
-        .collect()
+fn expr_with_ensures(expr: Expr, ensures: &[(Expr, String)]) -> Expr {
+    let inner = |expr: Box<Expr>| Box::new(expr_with_ensures(*expr, ensures));
+    let all = |exprs: Vec<Expr>| {
+        exprs
+            .into_iter()
+            .map(|expr| expr_with_ensures(expr, ensures))
+            .collect()
+    };
+    let fields = |fields: Vec<(String, Expr)>| {
+        fields
+            .into_iter()
+            .map(|(name, expr)| (name, expr_with_ensures(expr, ensures)))
+            .collect()
+    };
+    match expr {
+        Expr::Match(subject, arms) => Expr::Match(
+            inner(subject),
+            arms.into_iter()
+                .map(|arm| Arm {
+                    body: match arm.body {
+                        ArmBody::Block(block) => ArmBody::Block(with_ensures(block, ensures)),
+                        ArmBody::Expr(expr) => ArmBody::Expr(expr_with_ensures(expr, ensures)),
+                    },
+                    ..arm
+                })
+                .collect(),
+        ),
+        Expr::Template(parts) => Expr::Template(all(parts)),
+        Expr::List(items) => Expr::List(all(items)),
+        Expr::Index(target, index) => Expr::Index(inner(target), inner(index)),
+        Expr::Record(entries) => Expr::Record(fields(entries)),
+        Expr::Field(target, name) => Expr::Field(inner(target), name),
+        Expr::OptionalField(target, name) => Expr::OptionalField(inner(target), name),
+        Expr::Negate(value) => Expr::Negate(inner(value)),
+        Expr::Not(value) => Expr::Not(inner(value)),
+        Expr::Binary(left, op, right) => Expr::Binary(inner(left), op, inner(right)),
+        Expr::Call(callee, args) => Expr::Call(inner(callee), all(args)),
+        Expr::StructLit(name, entries) => Expr::StructLit(name, fields(entries)),
+        other => other,
+    }
 }
 
 fn lined(stmt: Stmt, line: usize) -> Stmt {

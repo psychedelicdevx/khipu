@@ -18,12 +18,25 @@ fn runs_a_multi_line_program() {
 }
 
 #[test]
+fn match_is_an_expression_anywhere() {
+    let program = "fn f(n) {\n    let a = 10\n    let xs = [a, match n { 0 => 1, k => k + a }]\n    xs[0] = 2 * match n { 0 => 3, _ => 4 }\n    return xs[0] + xs[1] + match a { 10 => 100, _ => 0 }\n}\nlet total = 0\nfor i in [1, 2, 3] {\n    total = total + match i { 3 => { break }, k => k }\n}\nf(0) + f(5) + total";
+    assert_eq!(
+        number(program),
+        6.0 + 1.0 + 100.0 + 8.0 + 15.0 + 100.0 + 3.0
+    );
+}
+
+#[test]
 fn checks_contracts() {
     let divide = "fn divide(a: number, b: number) -> number\n    requires b != 0\n    ensures result * b == a\n    example divide(6, 3) == 2\n{\n    return a / b\n}\n";
     assert_eq!(number(&format!("{divide}divide(9, 3)")), 3.0);
     let broken = error(&format!("{divide}let x = 1\ndivide(x, 0)"));
     assert_eq!(broken.message, "divide requires b != 0 (a = 1, b = 0)");
     assert_eq!(broken.line, 9);
+    assert_eq!(
+        error("fn g(n) ensures result > 5 {\n    print(match n { _ => { return 1 } })\n    return 9\n}\ng(1)").message,
+        "g ensures result > 5, but it returned 1"
+    );
     let untyped = error("fn f(n) requires n { return n }\n\nf(1)");
     assert_eq!(untyped.message, "requires needs true or false, got number");
     assert_eq!(untyped.line, 1);
@@ -146,11 +159,6 @@ fn reports_every_error_with_its_line() {
             "let b = true\nmatch b {\n    true => print(1),\n}",
             2,
             "match on bool needs both true and false, or a '_' arm",
-        ),
-        (
-            "let n = 1\nlet x = 1 + match n {\n    _ => 2,\n}",
-            2,
-            "match can only be used as a statement, or right after let, = or return",
         ),
         ("let x = (1 + 2", 1, "expected ')', got end of input"),
         (
