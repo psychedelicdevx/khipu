@@ -430,3 +430,18 @@ fn checks_test_bodies_on_a_plain_run() {
         (3, "'x' should be number, got string")
     );
 }
+
+#[test]
+fn keeps_what_only_run_time_can_decide() {
+    let closure = "let c = channel()\nlet n = 2\nspawn(fn() {\n  send(c, n + 1)\n})\nreceive(c)";
+    assert_eq!(number(closure), 3.0);
+    let any = "let c = channel()\nfn work(c) {\n  send(c, 4)\n}\nlet f: any = work\nspawn(f, c)\nreceive(c)";
+    assert_eq!(number(any), 4.0);
+    let early = error("let p = P { x: 1 }\nstruct P {\n  x: number\n}");
+    assert_eq!(
+        (early.line, early.message.as_str()),
+        (1, "'P' is not defined until line 2")
+    );
+    let later = "test \"uses a later global\" {\n  assert_eq(total, 1)\n}\nlet total = 1\ntotal";
+    assert_eq!(number(later), 1.0);
+}

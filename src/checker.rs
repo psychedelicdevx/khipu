@@ -338,24 +338,10 @@ impl Checker {
                 _ => {}
             }
         }
-        for (line, stmt) in block.iter().filter(|_| top) {
-            if let Stmt::Let(
-                name,
-                None,
-                Expr::Function {
-                    type_params,
-                    param_types,
-                    returns,
-                    ..
-                },
-            ) = stmt
-            {
+        if top {
+            for (line, stmt) in block {
                 self.line = *line;
-                self.generics.push(type_params.clone());
-                let signature = self.signature(param_types, returns);
-                self.generics.pop();
-                let signature = signature?;
-                self.declare(name, signature);
+                self.predeclare(stmt)?;
             }
         }
         for (line, stmt) in block {
@@ -440,26 +426,31 @@ impl Checker {
         Ok(())
     }
 
+    fn predeclare(&mut self, stmt: &Stmt) -> Result<(), Error> {
+        if let Stmt::Let(
+            name,
+            None,
+            Expr::Function {
+                type_params,
+                param_types,
+                returns,
+                ..
+            },
+        ) = stmt
+        {
+            self.generics.push(type_params.clone());
+            let signature = self.signature(param_types, returns);
+            self.generics.pop();
+            self.declare(name, signature?);
+        }
+        Ok(())
+    }
+
     fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
         match stmt {
-            Stmt::Let(
-                name,
-                None,
-                Expr::Function {
-                    type_params,
-                    param_types,
-                    returns,
-                    ..
-                },
-            ) if self.scopes.len() > 1 => {
-                self.generics.push(type_params.clone());
-                let signature = self.signature(param_types, returns);
-                self.generics.pop();
-                self.declare(name, signature?);
-                let Stmt::Let(_, _, expr) = stmt else {
-                    unreachable!()
-                };
-                let actual = self.expression(expr)?;
+            Stmt::Let(name, None, function @ Expr::Function { .. }) if self.scopes.len() > 1 => {
+                self.predeclare(stmt)?;
+                let actual = self.expression(function)?;
                 self.declare(name, widen(actual));
             }
             Stmt::Let(name, annotation, expr) => {
