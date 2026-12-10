@@ -106,7 +106,7 @@ A program goes through four stages, and an error in one stops it before the next
 
 1. The lexer reads the whole file ([Lexical structure](01-lexical-structure.md)).
 2. The parser reads the whole file ([Statements](04-statements.md#grammar)).
-3. The checker checks the whole file, including code that never runs but not the bodies of tests and examples ([When the checker runs](02-types.md#when-the-checker-runs)).
+3. The checker checks the whole file, including code that never runs and the bodies of tests and examples ([When the checker runs](02-types.md#when-the-checker-runs)).
 4. The compiler turns the whole file into bytecode, and the program runs.
 
 The first three stages stop at the first error, so a file with two mistakes reports only the first. Names that are bound nowhere and assignments to names that are not declared are found by the checker; a global used by a function before its binding has run, and every error that depends on a value, are found only when the code runs ([Names](03-expressions.md#names), [Assignment](04-statements.md#assignment)). An imported module goes through the same stages when its `import` runs.

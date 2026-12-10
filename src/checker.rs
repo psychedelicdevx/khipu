@@ -591,7 +591,10 @@ impl Checker {
                     }
                 }
             }
-            Stmt::Enum(_) | Stmt::Break | Stmt::Continue | Stmt::Test(..) => {}
+            Stmt::Test(title, body) => {
+                self.function(title, &[], &[], &[], &None, body, None)?;
+            }
+            Stmt::Enum(_) | Stmt::Break | Stmt::Continue => {}
             Stmt::Expr(expr) => {
                 self.expression(expr)?;
             }

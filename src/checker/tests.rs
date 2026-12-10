@@ -386,3 +386,12 @@ fn checks_the_arguments_of_spawn() {
         (3, "argument 1 of 'one' should be number, got string")
     );
 }
+
+#[test]
+fn checks_test_bodies_on_a_plain_run() {
+    let error = error("print(1)\ntest \"broken\" {\n  let x: number = \"a\"\n}");
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (3, "'x' should be number, got string")
+    );
+}

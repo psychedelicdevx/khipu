@@ -242,7 +242,7 @@ text
 
 ## When the checker runs
 
-The checker reads the whole file before the first statement runs, including code that never runs, except the bodies of `test` blocks and `example` clauses, which it checks only when `khipu test` runs them (see [Tests](05-functions-and-contracts.md#tests)). Struct and enum declarations in a block are known to the checker everywhere in that block. Every name bound at the top level of the file is known inside function bodies from the start of the file, since a function runs only when it is called; code outside every function may use a name only after the statement that binds it, as [Statements](04-statements.md#scope) shows.
+The checker reads the whole file before the first statement runs, including code that never runs and the bodies of `test` blocks and `example` clauses, which a plain run checks but does not run (see [Tests](05-functions-and-contracts.md#tests)). Struct and enum declarations in a block are known to the checker everywhere in that block. Every name bound at the top level of the file is known inside function bodies from the start of the file, since a function runs only when it is called; code outside every function may use a name only after the statement that binds it, as [Statements](04-statements.md#scope) shows.
 
 ```js
 print("never printed")
