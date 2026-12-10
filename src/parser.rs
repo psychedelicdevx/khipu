@@ -782,7 +782,10 @@ impl Parser {
                     for (index, param) in params.iter().enumerate() {
                         let lead = if index == 0 { " (" } else { ", " };
                         message.push(Expr::Str(format!("{lead}{param} = ")));
-                        message.push(Expr::Variable(param.clone()));
+                        message.push(Expr::Call(
+                            Box::new(Expr::Variable("show#".to_string())),
+                            vec![Expr::Variable(param.clone())],
+                        ));
                     }
                     if !params.is_empty() {
                         message.push(Expr::Str(")".to_string()));
@@ -1248,7 +1251,10 @@ fn returning(value: Option<Expr>, ensures: &[(Expr, String)], give_back: bool) -
     for (condition, text) in ensures {
         let message = Expr::Template(vec![
             Expr::Str(format!("{text}, but it returned ")),
-            Expr::Variable("result".to_string()),
+            Expr::Call(
+                Box::new(Expr::Variable("show#".to_string())),
+                vec![Expr::Variable("result".to_string())],
+            ),
         ]);
         block.push((0, guard(condition.clone(), message)));
     }

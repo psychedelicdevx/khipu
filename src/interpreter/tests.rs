@@ -24,6 +24,10 @@ fn checks_contracts() {
     let broken = error(&format!("{divide}let x = 1\ndivide(x, 0)"));
     assert_eq!(broken.message, "divide requires b != 0 (a = 1, b = 0)");
     assert_eq!(broken.line, 9);
+    assert_eq!(
+        error("fn f(s: string) requires s == \"a\" { return s }\nf(\"b c\")").message,
+        "f requires s == \"a\" (s = \"b c\")"
+    );
 
     let wrong = error(
         "fn up(n: number) -> number\n    ensures result > n\n{\n    if n > 0 {\n        return n + 1\n    }\n    return n\n}\nup(1) + up(-1)",

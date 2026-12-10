@@ -5,7 +5,7 @@ use crate::value::{Native, Value, equal, expect_number as number, expect_text as
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
-pub static NATIVES: [Native; 48] = [
+pub static NATIVES: [Native; 49] = [
     native("upper#", upper),
     native("lower#", lower),
     native("trim#", trim),
@@ -54,6 +54,7 @@ pub static NATIVES: [Native; 48] = [
     native("now#", now),
     native("exit#", exit),
     native("contract#", contract),
+    native("show#", show),
 ];
 
 static ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -577,6 +578,10 @@ fn exit(args: &[Value]) -> Result<Value, String> {
 
 fn contract(args: &[Value]) -> Result<Value, String> {
     Err(text(&args[0], "contract")?.clone())
+}
+
+fn show(args: &[Value]) -> Result<Value, String> {
+    Ok(Value::Str(format!("{:?}", args[0]).into()))
 }
 
 #[cfg(test)]

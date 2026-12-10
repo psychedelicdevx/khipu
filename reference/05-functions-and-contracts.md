@@ -127,7 +127,7 @@ Each `requires` is checked when the function is called, before its body runs, in
 <name> requires <condition> (<param> = <value>, ...)
 ```
 
-where `<name>` is the name after `fn` for a declared function or method, and `this function` for every other function, `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` would show it, so a string appears without quotes. The error points at the line of the call, not at the clause.
+where `<name>` is the name after `fn` for a declared function or method, and `this function` for every other function, `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` shows it inside a list, so a string appears in quotes. The error points at the line of the call, not at the clause.
 
 ```js
 fn divide(a: number, b: number) -> number
@@ -177,7 +177,7 @@ greet("", 2)
 ```
 
 ```error
-error: greet requires name.len() > 0 && times >= 1 (name = , times = 2)
+error: greet requires name.len() > 0 && times >= 1 (name = "", times = 2)
  --> main.kp:7
   |
 7 | greet("", 2)
@@ -188,7 +188,7 @@ A clause that is not a bool is reported as the negation the parser builds from i
 
 ### `ensures`
 
-Each `ensures` is checked when the function returns, with the parameters still bound and the returned value bound to the name `result`. If one is `false` the program stops with `<name> ensures <condition>, but it returned <value>`, on the line of the `return`. A function without a declared result type is also checked when it reaches the end of its body, with `result` being `none`, and the error then points at the last statement of the body, or at the line of the body's `{` when the body is empty.
+Each `ensures` is checked when the function returns, with the parameters still bound and the returned value bound to the name `result`. If one is `false` the program stops with `<name> ensures <condition>, but it returned <value>`, with the value shown as in a `requires` failure, on the line of the `return`. A function without a declared result type is also checked when it reaches the end of its body, with `result` being `none`, and the error then points at the last statement of the body, or at the line of the body's `{` when the body is empty.
 
 ```js
 fn absolute(n: number) -> number
