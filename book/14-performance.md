@@ -104,7 +104,7 @@ print(primes)
 
 ## What does not qualify, and why
 
-Strings, enums, closures, lists of anything but numbers or bools (lists of lists and lists of structs included), a list made inside the function, writing a field of a record, `print`, and calls to functions that do not qualify all stay on the bytecode. A function that does that is not wrong or slow in an absolute sense, it is simply interpreted. Compare:
+Enums, lists of strings or records, a list made inside the function, writing a field of a record, `print`, calls to functions that do not qualify, and most uses of strings and closures all stay on the bytecode. A function that does that is not wrong or slow in an absolute sense, it is simply interpreted. Compare:
 
 ```js
 fn sum_list(items: list<number>) -> number {
@@ -136,7 +136,7 @@ print(count_long(["a", "tree", "house"]))
 
 `sum_list` qualifies; `count_long` reads strings, so it runs on the interpreter. Both give the right answer, and both are fine for small inputs.
 
-The reason is that native code is only safe where the compiler knows the exact shape of every value. Numbers and bools have one. A list of numbers or bools is a block of memory the compiled code can index directly, and a record's fields are checked against the shape the code was compiled for each time it is entered. Strings are left out on purpose: a program that builds strings spends most of its time allocating and copying them, which native code would still have to do, so compiling it gains little for a lot of care. Closures that outlive the function that made them, like the counter in the `closures` benchmark, keep their captured variables in shared cells that the compiled code cannot see yet.
+The reason is that native code is only safe where the compiler knows the exact shape of every value. Numbers and bools have one. A list of numbers or bools is a block of memory the compiled code can index directly, and a list of lists is read through a table of its rows. A list of instances of one struct whose fields hold numbers and bools is copied into a table, one row per instance, when the loop starts, and the fields the loop wrote are copied back when it ends. A record's fields are checked against the shape the code was compiled for each time it is entered. Strings have one narrow case: a loop that builds a string from literals and numbers and only asks for its `len` keeps it in a native buffer. A string that comes into the loop, like each `word` in `count_long`, keeps the loop on the interpreter. A closure kept in a variable and called in a loop is compiled too, with the numbers and bools it captured loaded before the loop and stored back after; a closure that captured anything else stays on the bytecode.
 
 ## Falling back
 
