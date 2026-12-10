@@ -98,7 +98,7 @@ The answers come back in any order, so the program sorts them before printing. `
 
 ## select
 
-`select` waits on several channels at once and runs the arm of whichever has a value first. An arm can bind the value (`name = receive(ch) => ...`) or ignore it:
+`select` waits on several channels at once and runs one arm. It looks at the channels in the order of the arms and takes the first one that has a value queued, or is closed; if none has, it waits until one does and looks again in the same order. So when several channels have values, the earliest arm always wins, not the channel whose value arrived first. An arm can bind the value (`name = receive(ch) => ...`) or ignore it:
 
 ```js
 let numbers = channel()
@@ -194,6 +194,20 @@ error: deadlock: every task is waiting on a channel that will never get a value
 ```
 
 That was a program that sent one value on `ch` but received two. The error means no task could ever make progress, which almost always means a `send` is missing or a `receive` is one too many.
+
+## Errors in tasks
+
+An error in a spawned task stops the whole program at once, with exit status 1, whatever the main program is doing at that moment. The message starts with `in a spawned task: ` and points at the line in the task's function:
+
+```text
+error: in a spawned task: cannot use '+' on string and number, use "${...}" to put values inside a string
+ --> t.kp:3
+  |
+3 |     let n = value + 1
+  |                   ^
+```
+
+There is no way to catch it in the main program, and the other tasks are stopped too. Errors the checker can see, such as a wrong type in a task's function, stop the program before any task starts.
 
 ## Tasks run bytecode
 

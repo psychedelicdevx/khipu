@@ -140,6 +140,8 @@ If every task ends up waiting on a channel that nothing will ever send to, Khipu
 | `let count = 0` then `count = "zero"` is fine | A type error, *'count' should be number, got string*, caught before the program runs |
 | `user.name` crashes at runtime when `user` is `null` | `find_user()` returning `record?` must be handled with `?.` or `??` first |
 
+Every error in this table is found by the checker, so the program stops before its first line runs.
+
 ## Packages
 
 Packages come straight from git, with no central registry. A project is a folder with a `khipu.json`:
