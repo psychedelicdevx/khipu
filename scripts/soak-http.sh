@@ -10,8 +10,14 @@ URL=${URL:-http://127.0.0.1:$PORT}
 DURATION=${DURATION:-1h}
 THREADS=${THREADS:-4}
 CONNECTIONS=${CONNECTIONS:-100}
+RATE=${RATE:-}
 OUT=${OUT:-benchmarks/results/soak}
 KHIPU=${KHIPU:-./target/release/khipu}
+
+if [ -n "$RATE" ] && ! wrk --help 2>&1 | grep -q -- '--rate'; then
+    echo "RATE needs the wrk2 build of wrk, the one with --rate; the installed wrk has no such flag" >&2
+    exit 1
+fi
 
 mkdir -p "$OUT"
 cargo build --quiet --release
@@ -29,7 +35,7 @@ RSS="$OUT/rss.log"
 : > "$RSS"
 printf 'epoch_s rss_kb\n' > "$RSS"
 
-wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" "$URL/hello" > "$OUT/wrk.txt" &
+wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" ${RATE:+-R"$RATE"} "$URL/hello" > "$OUT/wrk.txt" &
 WRK=$!
 
 while kill -0 "$WRK" 2>/dev/null; do

@@ -13,10 +13,16 @@ URL=${URL:-http://127.0.0.1:$PORT}
 DURATION=${DURATION:-1h}
 THREADS=${THREADS:-4}
 CONNECTIONS=${CONNECTIONS:-100}
+RATE=${RATE:-}
 OUT=${OUT:-benchmarks/results/soak-backend}
 KHIPU=${KHIPU:-./target/release/khipu}
 AUDIT_DB="$OUT/audit.sqlite"
 export AUDIT_DB
+
+if [ -n "$RATE" ] && ! wrk --help 2>&1 | grep -q -- '--rate'; then
+    echo "RATE needs the wrk2 build of wrk, the one with --rate; the installed wrk has no such flag" >&2
+    exit 1
+fi
 
 mkdir -p "$OUT"
 rm -f "$AUDIT_DB"
@@ -41,7 +47,7 @@ curl -fsS -H "authorization: Bearer $TOKEN" -X POST "$URL/api/notes" -d "a note 
 RSS="$OUT/rss.log"
 printf 'epoch_s rss_kb\n' > "$RSS"
 
-wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" -s scripts/soak-backend.lua "$URL" > "$OUT/wrk.txt" &
+wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" ${RATE:+-R"$RATE"} -s scripts/soak-backend.lua "$URL" > "$OUT/wrk.txt" &
 WRK=$!
 
 while kill -0 "$WRK" 2>/dev/null; do
