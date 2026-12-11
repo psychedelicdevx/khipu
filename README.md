@@ -83,6 +83,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 
 - [The Khipu Book](book/README.md): the language, chapter by chapter, with examples that run
 - [The Khipu Language Reference](reference/README.md): exactly how everything behaves, every rule from the implementation, every example run
+- [Khipu Internals](internals/README.md): how the implementation works, for reviewing a change to it: the scheduler, tasks and channels
 - [A tour of Khipu](docs/tour.md): the short reference: contracts, the standard library, tasks, packages, and where Khipu is strict
 - [Tooling](docs/tooling.md): editor support, native code, `khipu web` and the playground
 - [docs/benchmarks.md](docs/benchmarks.md): every measurement and how it was taken
