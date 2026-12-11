@@ -26,7 +26,7 @@ def snippets(path=README):
         info, body = match.group(1).split(), match.group(2)
         lang, name = (info + [""])[0], (info + ["", ""])[1]
         line = text[: match.start()].count("\n") + 2
-        runnable = lang == "js" or (path.parent.name not in ("book", "reference") and lang == "" and re.match(r"^(fn|let|struct|enum) ", body))
+        runnable = lang == "js" or (path.parent.name not in ("book", "reference", "internals") and lang == "" and re.match(r"^(fn|let|struct|enum) ", body))
         if runnable:
             after = re.match(r"\s*```(output|error)\n(.*?)^```", text[match.end() :], flags=re.M | re.S)
             found.append((line, body, name, after.groups() if after else None))
@@ -163,6 +163,9 @@ class Checker:
     def reference(self):
         self.docs(sorted(ROOT.glob("reference/*.md")))
 
+    def internals(self):
+        self.docs(sorted(ROOT.glob("internals/*.md")))
+
     def examples(self):
         for path in sorted(ROOT.glob("examples/**/*.kp")):
             if path.parent.name == "modules" and path.name != "main.kp":
@@ -200,6 +203,7 @@ def main():
     checker.readme()
     checker.book()
     checker.reference()
+    checker.internals()
     checker.examples()
     print(f"\n{checker.checked} snippets and examples ran, {len(checker.skipped)} skipped")
     for skipped in checker.skipped:
