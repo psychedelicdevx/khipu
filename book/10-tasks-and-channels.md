@@ -30,7 +30,7 @@ print(total)
 
 Ten tasks run `square` in whatever order the cores get to them. The main program waits at `receive` until ten answers have arrived. The sum does not depend on the order, but the order of arrival does, so do not rely on it.
 
-Tasks are cheap: fifty thousand can be waiting at once in about 100 MB. A long-running task gives the others a turn, in loops and in deep recursion alike.
+Tasks are cheap: fifty thousand can be waiting at once in about 100 MB. A long-running task gives the others a turn as it calls functions and goes round loops on the bytecode. A loop compiled to native code, described [below](#loops-in-tasks-run-natively), runs to its end before the task gives up its turn.
 
 ## Values are copied
 
@@ -220,9 +220,9 @@ Here the main program is waiting in `receive` when the task fails, and it is sto
 
 There is no way to catch it in the main program, and the other tasks are stopped too. Errors the checker can see, such as a wrong type in a task's function, stop the program before any task starts.
 
-## Tasks run bytecode
+## Loops in tasks run natively
 
-Functions that work only with numbers can be compiled to machine code (chapter 14), but spawned tasks keep running ordinary bytecode, so they can pause and take turns with each other. Tasks are about doing several things at once, not about making a single numeric function faster.
+A loop inside a spawned task is compiled to machine code like any other loop (chapter 14), so a task that crunches numbers runs as fast as the same loop in the main program. While such a loop runs, its task keeps its worker thread and the tasks waiting for that worker wait until the loop ends; a loop that receives, sends or sleeps stays on the bytecode and takes turns as before. A task's functions are not compiled as whole functions, so a task deep in recursion still gives the others a turn.
 
 ## Exercises
 
