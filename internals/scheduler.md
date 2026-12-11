@@ -1,0 +1,284 @@
+# 1. The scheduler, tasks and channels
+
+This chapter describes how Khipu runs tasks: what `spawn` copies, where a task runs, how it waits on a channel and is woken, how a deadlock is found, and what happens to tasks when the program ends. It rests on `src/task.rs`, with the time slices and the loop gate in `src/vm.rs` and the end of the program in `src/main.rs`. The rules a program sees are stated in [the reference's chapter on tasks and channels](../reference/08-tasks-and-channels.md); this chapter is about the machinery behind them, and ends with what to check when that machinery changes.
+
+Every `excerpt` block below is copied from the file it names, and `python3 scripts/check-docs.py` fails if the file no longer contains it as written, so the code shown here is the code that runs.
+
+## The pieces
+
+A running program has three kinds of thread. The thread that runs the top level is started by `main` in `src/main.rs`. The workers are started at the first `spawn`. Other threads, such as the HTTP server's, can deliver values into channels from outside.
+
+```text
+ top-level thread                worker 0          worker 1   ...   worker N-1
+ ----------------                --------          --------         ----------
+ runs the program                tasks: {3, 7}     tasks: {4}
+ waits on wake  <-- Program -->  ready: [7]        ready: []
+                     World       parked: {3}       parked: {4}
+                     live,       inbox  <--- wake(worker, task) from a sender
+                     blocked,
+                     names,          ^
+                     waiting         |  jobs not yet started
+                                 POOL: jobs [5, 6], idle [1]
+```
+
+Four structures hold the state.
+
+- A `Channel` is a mutex over a `ChannelState`: a queue of packed values, a queue of `Waiter`s, a `closed` flag and an optional `failure`. A channel made by `channel()` has no `port`; one made by `endpoint`, such as a websocket or a Redis subscription, carries one.
+- `POOL` is one static queue of `Job`s, tasks spawned and not yet started, with the list of workers that are idle.
+- Each `Worker` has an `inbox` (the tasks to wake, and a `poked` flag for new jobs) and a `signal` condvar. Everything else a worker owns, the VMs of its tasks and its `ready` and `parked` sets, lives on its own stack in `run_worker` and is touched by no other thread.
+- A `Program` is an `Arc<Bookkeeping>`: the `World` behind a mutex, and the `wake` condvar the top level sleeps on.
+
+```excerpt src/task.rs
+struct World {
+    live: usize,
+    blocked: usize,
+    names: HashMap<u64, Arc<str>>,
+    waiting: HashSet<u64>,
+}
+```
+
+`live` counts the top level and every task spawned and not finished, started or not. `blocked` counts those of them waiting on channels that only the program can send to. `names` maps each task started by `spawn` to the name of its function, and `waiting` holds the tasks that are blocked right now; both serve the warning at the end of the program.
+
+## Spawning a task
+
+`spawn(f, args...)` in `src/task.rs` checks that `f` is a function or a built-in, takes its name from `Proto::label` (or the built-in's name), and passes the whole argument list to `pack`. `enqueue` then does four things in this order:
+
+1. takes the spawning thread's `Program` and a fresh task number from `NEXT`, one atomic counter for the process, so task numbers grow in the order tasks are spawned;
+2. under the `World` lock, adds 1 to `live` and records the name;
+3. pushes a `Job` onto `POOL` carrying the packed values, the program's folder, the `Program`, the request id of the log line in force, and the optional callback `done`;
+4. pops one idle worker, if there is one, sets its `poked` flag and signals it.
+
+`live` goes up before the job can be seen by any worker, so no worker can finish a task whose start was never counted, and the top level cannot see `blocked >= live` while a job sits in the queue.
+
+The workers are started by `workers()` the first time `enqueue` runs: one per core that `std::thread::available_parallelism` reports, or 4 when it reports none, each named `khipu-worker-N` with a 16 MiB stack. They live as long as the process.
+
+### What is copied
+
+`pack` turns values into a `Graph`, a list of `Node`s and the `Slot`s of the roots, which owns no `Rc` and so may cross to another thread. A number, bool, `none`, string or bytes value becomes a `Slot` holding its own copy. A built-in becomes a `&'static Native` and a channel an `Arc<Channel>`, so both stay the same object on the other side. Everything else, a list, record, cell, function, struct type, instance, enum type or enum value, becomes a node, and `Packer::node` remembers each one by its address: a value reached twice is packed once, and a value that reaches itself is found as `Node::Pending` while it is still being built, so cycles pack without recursing forever.
+
+A function packs as its `PortableProto`, the cells it captured and a node for its module's globals. That last node is why a task sees a copy of every global as it was at the `spawn`. `pack_proto` copies the bytecode, constants, inner functions, struct and enum tables and patterns, and, since Experiment 4, the loop sources, the function's source, the struct layouts and the top-level flag, which a native kernel needs (see [Loops inside tasks](#loops-inside-tasks)). Protos are cached per thread in `PACKED` and `UNPACKED`, keyed by address, so a function spawned a thousand times is packed once on the spawning thread and unpacked once on each worker, and every task of that function on a worker shares one `Proto`.
+
+`unpack` works in passes so that shared and cyclic values come back shared and cyclic: it first makes an empty list, record or cell for each such node, `build` then makes every function, type, instance and enum value, and `fill` puts the contents into the lists, records, cells, globals and instances. `send` uses the same `pack`, and `receive` the same `unpack`, so a value sent on a channel is copied exactly as an argument to `spawn` is.
+
+### Where a task runs
+
+A worker loops in `run_worker`. Each time round it drains its inbox, moving every woken task that it has parked into `ready`. If `ready` is empty it takes the next job from `POOL` and starts it, or, if there is none, puts itself on the idle list and sleeps on its `signal` until a task is woken or it is poked. Otherwise it resumes the first ready task.
+
+`start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks the arity; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker only takes a new job when none of its own tasks is ready.
+
+Before resuming a task the worker sets two thread-locals, `CURRENT` to the worker and task numbers and `RUNNING` to the task's `Program`, and clears both afterwards. Everything a task does that touches the scheduler, `spawn`, `receive`, `select`, reads them, so a task spawned from a task belongs to the same program as its spawner.
+
+`Vm::resume` returns in one of three ways. The error `BLOCKED` means the task is waiting on a channel, and the worker puts it in `parked`. The error `YIELDED` means its time slice is over, and it goes to the back of `ready`. Anything else means the task finished, by returning or by failing, and goes to `finish`.
+
+### Taking turns
+
+A task's VM is made with `preemptive` set. `budget` starts at `SLICE` in `src/vm.rs`, 10,000, and goes down by one on every call of a Khipu function and every backward jump, which is every turn of a loop running on the bytecode. When it reaches zero it is set back to `SLICE` and a preemptive VM pushes its current frame with the instruction pointer one back, then returns `YIELDED`, so the call or jump runs again when the task resumes. A blocking built-in uses the same trick: when `receive` or `select` returns `BLOCKED`, the VM saves the frame one instruction back, so on resume the whole call runs again from the start. A built-in that blocks must therefore be safe to call twice.
+
+## Waiting on a channel
+
+`send` packs its value and calls `push`. `push` takes the channel's lock, refuses a closed channel, appends the value, and pops waiters until it finds one still armed. Once it has let go of the channel's lock it wakes that one. `send` never waits, and the queue has no limit.
+
+`receive(ch)` is `wait_for(&[ch])`, and the statement `select { ... }` becomes a call to the built-in `select#` with the list of the arms' channels, which is `wait_for` over all of them, returning the index of the arm chosen and its value. There is one waiting path for both.
+
+### The armed flag
+
+A wait is one `Arc<AtomicBool>`, `armed`, set to true when the wait begins. `take_or_wait` walks the channels in order. On each it takes the oldest queued value if there is one, returns the channel's failure if it has one, or returns `none` if it is closed; otherwise it drops the disarmed waiters from that channel and appends a new `Waiter` sharing the same `armed`. Whoever swaps `armed` from true to false first owns the wait:
+
+```excerpt src/task.rs
+                Some(waiter) if waiter.armed.swap(false, Ordering::AcqRel) => break Some(waiter),
+```
+
+So one value wakes one wait, however many channels the wait is registered on, and a `select` that registered on three channels is woken by whichever is sent to first. The waiters it left on the other two stay in their queues disarmed. `push` skips them, and the next `take_or_wait` on that channel drops them.
+
+```text
+ select over a, b, c, none ready:
+
+ a.waiters: [.. W]   b.waiters: [.. W]   c.waiters: [.. W]      W.armed = true
+                          |
+           send(b, v):  push finds W, swaps armed to false, wakes it
+                          |
+ a.waiters: [.. w]   b.queue: [v]        c.waiters: [.. w]      w = disarmed, skipped later
+                          |
+           the task resumes, select# runs again, takes v from b, returns [1, v]
+```
+
+The woken task does not receive the value it was woken by. It runs `wait_for` again from the start, as described in [Taking turns](#taking-turns), and walks the channels in arm order. That is why the earliest ready arm always wins, and why a task whose value was taken by another receiver in the meantime simply registers and waits again.
+
+### Counting the wait
+
+`wait_for` decides first whether this wait counts as blocked:
+
+```excerpt src/task.rs
+    let counted = channels.iter().all(|channel| channel.port.is_none());
+```
+
+Under the `World` lock it adds that count to `blocked` before it looks at any channel, then calls `take_or_wait`. If a channel was ready, it swaps `armed` to false, and if that swap found `armed` still true, it takes the count back off. If the swap found it false, a sender got to one of the waiters registered earlier in the same walk, and that sender's `Waiter::woken` has already taken it off. The increment is undone exactly once, by whichever side disarmed the wait.
+
+When nothing was ready, a task inserts its number into `waiting`, notifies `wake` so the top level can look at the counts again, and returns `BLOCKED`. When a sender later wins the swap, `Waiter::woken` subtracts from `blocked`, removes the task from `waiting`, and calls `wake(worker, task)`, which pushes the task number onto that worker's inbox and signals it. The worker moves the task from `parked` to `ready` the next time round its loop.
+
+The worker cannot miss this wake-up. The task is put in `parked` by the same thread that ran it, right after `resume` returns, and that thread only reads its inbox at the top of its loop, after that. A wake-up for a task the worker has not parked is dropped, which happens only when the task had already found a value on a later channel of its own walk and carried on.
+
+### Why socket waits are not counted
+
+A channel with a `port` is fed from outside the program: a websocket by the server's event loop, a Redis subscription by its reader thread. Nothing the program does decides whether a value will come, so a task waiting on one is not stuck even if every other task is. `counted` is false when any channel in the wait has a port, so a `select` over a plain channel and a socket is not counted either. An uncounted wait still registers its `Waiter` and is woken the same way; it only leaves `blocked` and `waiting` alone, which keeps it out of the deadlock check and out of the warning at the end.
+
+## The top level waits differently
+
+The top level is not a task: `CURRENT` is empty on its thread, and it has no worker to park on. `wait_for` sends it down a second path, which registers a `Waiter` with no worker and then sleeps on the program's `wake` condvar under the `World` lock:
+
+```excerpt src/task.rs
+        while armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
+```
+
+It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
+
+### Detecting a deadlock
+
+`live` starts at 1, for the top level, when `program()` makes the `World`. When the top level is in a counted wait, it is counted in `blocked` too, so `blocked >= live` means the top level and every task spawned and not finished are all waiting on channels only the program could send to. No send can ever happen. The loop above then ends with `armed` still true, and `wait_for` disarms the wait, takes the top level back off `blocked`, and returns
+
+```text
+deadlock: every task is waiting on a channel that will never get a value
+```
+
+which the VM raises as an error on the line of the `receive` or `select`. A task still in `POOL` counts in `live` and not in `blocked`, a running task likewise, and a task in an uncounted wait likewise, so any of them keeps the check from firing.
+
+```js
+let a = channel()
+let b = channel()
+spawn(fn() {
+    receive(b)
+    send(a, 1)
+})
+receive(a)
+```
+
+```error
+error: deadlock: every task is waiting on a channel that will never get a value
+ --> main.kp:7
+  |
+7 | receive(a)
+  | ^^^^^^^^^^
+```
+
+Here `live` is 2 and both the top level and the task are counted in `blocked`. If the task blocks first, the top level finds `blocked` at 2 as soon as it counts itself. If the top level blocks first, it sleeps with `blocked` at 1 and is notified when the task blocks.
+
+Only the top level detects a deadlock. A task in a counted wait returns `BLOCKED` and is parked whatever the counts say, so tasks that wait on each other while the top level is busy elsewhere are not reported until the top level waits too, and not at all if it never does; they are named by the warning at the end.
+
+### Why the counts are per program
+
+The counts belong to a `Program`, not to the process. `RUNNING` is a thread-local, and `program()` makes a fresh `World` the first time a thread that is not running a task asks for one. A task gets its `Program` from the thread that spawned it, and a waiter records its `Program` so a send from any thread credits the right one.
+
+They were once one `World` for the process, and that was issue #31. The test binary runs many programs at once on many threads, each with its own top level. Each of them added itself to `blocked` when it waited, while `live` counted only one top level. Two tests waiting at the same moment pushed `blocked` past what any one program had, and a program whose answer was a microsecond away was told it had deadlocked. The fix in 7bbe861 gave each program its own counts, so two programs in one process cannot see each other; the account of the measurements is under "The false deadlock" in [the audit](../docs/audit.md). For `khipu` running one file, there is one program and nothing changed.
+
+## When a task fails
+
+`finish` is the one way a task ends, whether it returned, raised an error, or failed in `prepare`. It takes 1 off `live`, removes the task's name and its place in `waiting`, and notifies `wake`, since a smaller `live` can complete a deadlock the top level is waiting for.
+
+What happens to the error depends on how the task was started. A task from `spawn` has no `done` callback, and `report` prefixes the message with `in a spawned task: `, prints it against the program's source on standard error, and calls `std::process::exit(1)` from the worker. The whole program stops at once, whatever the top level is doing:
+
+```js
+let done = channel()
+
+fn work(item: any) {
+    print(1 + item)
+}
+
+spawn(work, "x")
+receive(done)
+```
+
+```error
+error: in a spawned task: cannot use '+' on number and string, use "${...}" to put values inside a string
+ --> main.kp:4
+  |
+4 |     print(1 + item)
+  |             ^
+```
+
+A task from `spawn_with` carries a `done` callback. The websocket server starts each connection's handler this way. Its error is printed without the prefix, `done(false)` is called, which closes that socket with code 1011, and the program goes on. A handler that returns calls `done(true)`, which closes the socket with 1000.
+
+## When the program ends
+
+When the top level of a file run by `khipu` finishes without an error, `run_file` in `src/main.rs` calls `still_waiting` with 50 milliseconds:
+
+```excerpt src/main.rs
+    let waiting = khipu::task::still_waiting(std::time::Duration::from_millis(50));
+```
+
+`still_waiting` sleeps on `wake` for up to that long, for as long as some task in `names` is not in `waiting`, that is, until every task started by `spawn` has either finished or blocked on a counted wait. It then returns the names of the tasks in `waiting`, in the order of their task numbers, which is the order they were spawned. If there are any, `run_file` prints the warning on standard error and the program still exits with status 0:
+
+```js
+fn waiter() {
+    receive(channel())
+}
+
+spawn(waiter)
+print("done")
+```
+
+```output
+done
+```
+
+```text
+warning: the program ended while 1 task was still waiting on a channel: waiter
+```
+
+The 50 milliseconds are a grace for tasks that have not reached their `receive` yet, often because a worker has not even started them, and they make the warning the same on every run when the remaining tasks all end up waiting. A task still computing when the time is up is stopped without a warning, as is any task in an uncounted wait. Tasks from `spawn_with` have no name, so they neither hold up the grace nor appear in it. When the top level stops with an error, `run_file` exits before this check. In every case the worker threads are not joined: the process exits and takes them with it.
+
+## Loops inside tasks
+
+A loop in a task's function compiles to a native kernel like a loop in the top level, which is what Experiment 4 ([experiments/4-kernels-inside-tasks.md](../experiments/4-kernels-inside-tasks.md)) changed. The `Loop` instruction in `src/vm.rs` asks one flag:
+
+```excerpt src/vm.rs
+                        if self.budgeted || proto.loops.get(index as usize).is_none() {
+```
+
+`budgeted` is set only by `run_with_budget`, the caller that must be able to stop a program that never ends. A task's VM is preemptive but not budgeted, so its loops compile, each worker compiling its own copy, since the unpacked `Proto` and its tiers belong to the worker's thread. Function kernels are still gated on `!self.preemptive`, so a task's functions run on the bytecode and a task recursing deep still yields in the middle, as `tasks_take_turns_inside_deep_recursion` in `src/interpreter/tests.rs` requires.
+
+A kernel does not count down `budget` and cannot yield. While a loop runs as a kernel its task holds the worker, and the worker's other ready tasks wait until the loop ends. The loop's variables are then written back to the task's locals and globals, the VM jumps past the loop, and the task takes turns again at its next call or backward jump on the bytecode. A loop that receives, sends or sleeps never becomes a kernel, since no kernel lowers those calls, so a task waiting inside a loop still parks and frees its worker. A loop with no exit at all does become one, and holds its worker for ever. Experiment 4 records that as a known cost rather than keeping such loops on the bytecode.
+
+```js
+fn crunch(limit: number, out: channel) {
+    let total = 0
+    let i = 0
+    while i < limit {
+        total = total + i % 7
+        i = i + 1
+    }
+    send(out, total)
+}
+
+let out = channel()
+for _ in range(4) {
+    spawn(crunch, 1000000, out)
+}
+let sum = 0
+for _ in range(4) {
+    sum = sum + receive(out)
+}
+print(sum)
+```
+
+```output
+11999988
+```
+
+Each task's `while` loop runs as a kernel on its worker. The function as a whole cannot become one, since it ends with `send`, so the call stays on the bytecode and the send blocks or wakes as described above.
+
+## Reviewing a change to `src/task.rs`
+
+A change to the scheduler is safe when every one of these still holds. Each comes from a bug that was found, or from the reasoning above.
+
+- **Every increment of `blocked` is undone exactly once.** `wait_for` adds before it looks; the undo belongs to whichever side swaps `armed` from true to false, the waiter itself or `Waiter::woken`. A new way to end a wait, a timeout for instance, must win that swap before it touches `blocked`, or the count drifts and a later program reports a deadlock that is not there, or never reports a real one.
+- **Locks are taken `World` first, then a channel, never the other way.** `wait_for` holds the `World` lock while `take_or_wait` locks each channel. `push`, `seal` and `fail` collect their waiters under the channel's lock and call `woken`, which takes the `World` lock, only after letting the channel's go. A change that wakes a waiter while still holding a channel's lock can deadlock the scheduler itself.
+- **Anything that can make `blocked >= live` true notifies `wake`.** Today that is a task blocking on a counted wait and a task finishing. Waking a waiter with no worker takes the `World` lock before notifying, as `Waiter::woken` does.
+- **`live` goes up before a job is visible.** `enqueue` counts the task before pushing the job onto `POOL`. Swapping those two lets the top level see every live thing blocked while a job that could send is still queued.
+- **A task is woken only on its own worker, after it is parked.** `wake` addresses the worker recorded in the `Waiter`; the worker parks a task before it next reads its inbox. Moving tasks between workers, or reading the inbox from another place, breaks that ordering.
+- **A wait on anything fed from outside the program is not counted.** A new kind of `endpoint` gets this for free through `port`; a new way of waiting that is not a channel has to make the same decision.
+- **State per program stays per program.** A new count or set belongs in `World`, reached through `program()` or the `Waiter`'s `Program`, not in a static. Issue #31 is what a process-wide count does to the test binary.
+- **A blocking built-in can run twice.** The VM re-runs the whole call after `BLOCKED`, so a built-in must not do anything before it blocks that it would do again on resume.
+- **Nothing new holds a worker without yielding.** A kernel, a long native call or a new loop gate decides how long a worker's other tasks wait. Experiment 4 is the record of the one such decision taken so far.
+- **What crosses threads is a `Graph`.** A new kind of value needs a `Node` or `Slot` in `pack` and `unpack`, packed once per address so sharing and cycles survive. An `Rc` must never reach a `Slot`.
+
+The tests that pin this behaviour are in `src/task/tests.rs` (`runs_tasks_that_talk_over_channels` includes the deadlock cases, `a_closed_channel_drains_then_gives_none`, `a_task_waiting_on_a_channel_is_named_when_the_program_ends`), `src/interpreter/tests.rs` (`tasks_take_turns_inside_deep_recursion`), `src/native/tests.rs` (`native_loops_run_inside_spawned_tasks_like_the_interpreter`) and `tests/cli.rs` (`a_kernel_fault_inside_a_spawned_task_is_the_task_error`, `a_program_that_ends_with_tasks_waiting_on_a_channel_names_them`). A change that alters a count or a wake-up should be run with the whole library suite many times under load, as #31 was, since the races it guards against do not show in a single run.
