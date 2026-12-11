@@ -93,6 +93,14 @@ fn runs_tasks_that_talk_over_channels() {
         error("send(1, 2)").message,
         "argument 1 of 'send' should be channel, got number"
     );
+    let built_in = error("let x = 1\nspawn(print, \"x\")");
+    assert_eq!(
+        (built_in.line, built_in.message.as_str()),
+        (
+            2,
+            "spawn needs a function written in Khipu, got the built-in 'print'"
+        )
+    );
     let runtime_send = error("fn f(x) {\n    send(x, 1)\n}\nf(1)");
     assert_eq!(
         (runtime_send.line, runtime_send.message.as_str()),

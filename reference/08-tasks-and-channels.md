@@ -19,6 +19,7 @@ A channel's queue has no limit. Channels, like built-in functions, are not copie
 | `channel` with arguments | `channel expects 0 arguments, got 1` |
 | `spawn` with nothing | `spawn needs a function to run` |
 | `spawn` with something other than a function | `spawn needs a function, got number` |
+| `spawn` with a built-in function | `spawn needs a function written in Khipu, got the built-in 'print'` |
 | `send` with other than two arguments | `send expects 2 arguments, got 1` |
 | `send` or `receive` on something other than a channel | `argument 1 of 'send' should be channel, got number` from the checker; `send needs a channel, got number` or `receive needs a channel, got number` at run time |
 | `send` on a closed channel | `cannot send on a closed channel` |

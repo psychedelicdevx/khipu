@@ -1014,18 +1014,19 @@ pub fn spawn(args: &[Value]) -> Result<Value, String> {
     let Some(function) = args.first() else {
         return Err("spawn needs a function to run".to_string());
     };
-    if !matches!(function, Value::Function(_) | Value::Native(_)) {
-        return Err(format!(
-            "spawn needs a function, got {}",
-            function.type_name()
-        ));
-    }
-    let name = match function {
-        Value::Function(closure) => closure.proto.label(),
-        Value::Native(native) => native.name,
-        _ => unreachable!("checked above"),
+    let closure = match function {
+        Value::Function(closure) => closure,
+        Value::Native(native) => {
+            return Err(format!(
+                "spawn needs a function written in Khipu, got the built-in '{}'",
+                native.name
+            ));
+        }
+        other => {
+            return Err(format!("spawn needs a function, got {}", other.type_name()));
+        }
     };
-    enqueue(pack(args), None, Some(Arc::from(name)));
+    enqueue(pack(args), None, Some(Arc::from(closure.proto.label())));
     Ok(Value::None)
 }
 
