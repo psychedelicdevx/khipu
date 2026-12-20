@@ -113,3 +113,55 @@ fn reports_module_mistakes() {
             .contains("a.kp is part of an import loop")
     );
 }
+
+#[test]
+fn a_runtime_error_lists_the_calls_that_led_to_it() {
+    let shown = |error: crate::error::Error| {
+        error.calls.map_or_else(Vec::new, |calls| {
+            calls.shown.iter().map(ToString::to_string).collect()
+        })
+    };
+    let error = crate::testing::error(
+        "fn pick(xs: list<number>, i: number) -> number {\n    return xs[i]\n}\n\
+         fn first(name: string) -> number {\n    return pick([1], 3)\n}\n\
+         print([1].map(fn(x: number) -> number { return first(\"a\") }))",
+    );
+    assert_eq!(
+        shown(error),
+        [
+            "in pick(xs = [1], i = 3), called on line 5",
+            "in first(name = \"a\"), called on line 7",
+            "in anonymous(x = 1), called on line 7",
+        ]
+    );
+
+    let error = crate::testing::error(
+        "fn divide(a: number, b: number) -> number\n    requires b != 0\n{\n    return a / b\n}\n\
+         fn half(n: number) -> number {\n    return divide(n, 0)\n}\nprint(half(4))",
+    );
+    assert_eq!(shown(error), ["in half(n = 4), called on line 9"]);
+
+    let error = crate::testing::error(
+        "fn down(n: number) -> number {\n    return down(n + 1)\n}\nprint(down(0))",
+    );
+    assert_eq!(
+        shown(error),
+        [
+            "in down(n = 9998), called on line 2, after 9997 more calls to down from line 2",
+            "in down(n = 0), called on line 4",
+        ]
+    );
+
+    let long = "x".repeat(100);
+    let error = crate::testing::error(&format!(
+        "fn f(s: any) {{\n    print(s - 1)\n}}\nf(\"{long}\")"
+    ));
+    assert_eq!(
+        shown(error),
+        [format!(
+            "in f(s = \"{}...), called on line 4",
+            "x".repeat(59)
+        )]
+    );
+    assert!(crate::testing::error("print(1 - \"a\")").calls.is_none());
+}

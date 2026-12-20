@@ -1,6 +1,6 @@
 # 9. Errors
 
-Khipu has no exceptions: a program cannot catch an error. Every error stops the program, or the test it is in, with a message on standard error. This chapter gives the shape of that message, the rule for the line it points at, and every way a program stops. The messages themselves are listed in the chapters on the constructs that raise them. It rests on `src/error.rs`, `src/main.rs`, the `fail!` macro in `src/vm.rs`, `report` in `src/task.rs` and `exit` in `src/stdlib.rs`.
+Khipu has no exceptions: a program cannot catch an error. Every error stops the program, or the test it is in, with a message on standard error. This chapter gives the shape of that message, the rule for the line it points at, and every way a program stops. The messages themselves are listed in the chapters on the constructs that raise them. It rests on `src/error.rs`, `src/main.rs`, the `fail!` macro and `with_calls` in `src/vm.rs`, `report` in `src/task.rs` and `exit` in `src/stdlib.rs`.
 
 ## How an error is shown
 
@@ -14,7 +14,7 @@ error: <message>
 
 The gutter is as wide as the line number, so with line 10 and up every line after the first shifts right by one column. `<path>` is the path the program was started with, or, for an error in an imported module, the module's path relative to the current folder ([Running a module](07-modules-and-packages.md#running-a-module)).
 
-When the line number is 0 or past the end of the file, only the first two lines are printed, with `  --> ` always indented by two spaces:
+When the line number is 0 or past the end of the file, only the first two lines are printed, with `  --> ` always indented by two spaces, followed by the calls described in [The calls that led to it](#the-calls-that-led-to-it):
 
 ```text
 error: <message>
@@ -48,6 +48,43 @@ error: cannot use '+' on number and string, use "${...}" to put values inside a 
 3 | total = total + total + x
   |               ^
 ```
+
+### The calls that led to it
+
+An error raised while the program runs inside a function is followed by one line per call it was raised in, from the innermost out, each starting with ` = ` after the gutter's width of spaces. A line names the function, gives each parameter's value as it is when the error is raised, and the line of the call:
+
+```js
+fn average(xs: list<number>) -> number {
+    return xs[0] / len(xs) + xs[5]
+}
+
+fn report(name: string, scores: list<number>) -> string {
+    return "${name}: ${average(scores)}"
+}
+
+print(report("ana", [1, 2, 3]))
+```
+
+```error
+error: index 5 is out of range, the length is 3
+ --> main.kp:2
+  |
+2 |     return xs[0] / len(xs) + xs[5]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = in average(xs = [1, 2, 3]), called on line 6
+  = in report(name = "ana", scores = [1, 2, 3]), called on line 9
+```
+
+Values are shown as a failed `requires` shows them, strings in double quotes, and a value longer than 60 characters is cut there and ends in `...`. A function with no name is `anonymous`. The rules for which calls are listed:
+
+- a call into a standard library function written in Khipu, such as `list.map`, is not listed, and a call made from one gets the line of the program's call to it;
+- the body of a test or an example is not listed;
+- a failed `requires` does not list the function whose `requires` failed, since its message already names it and its values and the error points at its call;
+- a call made where the program starts a task, by `spawn` or by the server for a request, has no `, called on line` part;
+- calls in a row to the same function from the same line are one line, the innermost, ending in `, after <n> more calls to <function> from line <line>`, so a recursion that goes too deep takes one or two lines;
+- after 10 lines, the rest are counted in a last line, `= and <n> more calls`.
+
+An error found before the program runs, by the lexer, parser, checker or compiler, has no calls.
 
 ## Which line an error points at
 

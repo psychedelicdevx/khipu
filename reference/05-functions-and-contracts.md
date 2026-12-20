@@ -113,6 +113,8 @@ error: too much recursion: more than 10000 calls deep
   |
 2 |     return forever(n + 1)
   |     ^^^^^^^^^^^^^^^^^^^^^
+  = in forever(n = 9998), called on line 2, after 9997 more calls to forever from line 2
+  = in forever(n = 0), called on line 5
 ```
 
 ## Contracts
@@ -223,6 +225,7 @@ error: halve ensures result * 2 == n, but it returned 3
   |
 4 |     return n - 1
   |     ^^^^^^^^^^^^
+  = in halve(n = 4), called on line 7
 ```
 
 The parser adds the check to every `return` written in the function's body, in the blocks of its `if`, `else`, `while` and `for` statements, and in the block arms of every `match` in them, wherever the `match` stands:
@@ -251,6 +254,7 @@ error: sign ensures result != 0, but it returned 0
   |
 7 |             return 0
   |             ^^^^^^^^
+  = in sign(n = 0), called on line 15
 ```
 
 ### `example`

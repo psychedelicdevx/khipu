@@ -196,7 +196,7 @@ fn test_files(paths: &[String]) {
             };
             let call = Expr::Call(
                 Box::new(Expr::Function {
-                    name: title.clone(),
+                    name: format!("test {title}"),
                     type_params: Vec::new(),
                     params: Vec::new(),
                     param_types: Vec::new(),

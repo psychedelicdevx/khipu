@@ -618,6 +618,7 @@ error: cannot use '+' on bool and bool
   |
 2 |     return a + b
   |              ^
+  = in add(a = true, b = false), called on line 5
 ```
 
 ## Checks on bool and number operations

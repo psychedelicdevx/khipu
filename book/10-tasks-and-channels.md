@@ -214,6 +214,7 @@ error: in a spawned task: cannot use '+' on string and number, use "${...}" to p
   |
 2 |     let n = value + 1
   |                   ^
+  = in add_one(value = "a")
 ```
 
 Here the main program is waiting in `receive` when the task fails, and it is stopped there.

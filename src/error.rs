@@ -8,6 +8,52 @@ pub struct Error {
     pub message: String,
     pub file: Option<PathBuf>,
     pub column: Option<(usize, usize)>,
+    pub calls: Option<Box<Calls>>,
+}
+
+#[derive(Debug, Default)]
+pub struct Calls {
+    pub shown: Vec<Call>,
+    pub more: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub function: String,
+    pub args: Vec<(Option<String>, String)>,
+    pub line: usize,
+    pub repeats: usize,
+}
+
+impl std::fmt::Display for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "in {}(", self.function)?;
+        for (index, (name, value)) in self.args.iter().enumerate() {
+            let comma = if index == 0 { "" } else { ", " };
+            match name {
+                Some(name) => write!(f, "{comma}{name} = {value}")?,
+                None => write!(f, "{comma}{value}")?,
+            }
+        }
+        write!(f, ")")?;
+        if self.line > 0 {
+            write!(f, ", called on line {}", self.line)?;
+        }
+        if self.repeats > 0 {
+            let place = if self.line > 0 {
+                format!(" from line {}", self.line)
+            } else {
+                String::new()
+            };
+            let calls = if self.repeats == 1 { "call" } else { "calls" };
+            write!(
+                f,
+                ", after {} more {calls} to {}{place}",
+                self.repeats, self.function
+            )?;
+        }
+        Ok(())
+    }
 }
 
 impl Error {
@@ -17,6 +63,7 @@ impl Error {
             message: message.into(),
             file: None,
             column: None,
+            calls: None,
         }
     }
 
@@ -36,6 +83,21 @@ impl Error {
     }
 
     pub fn render(&self, path: &str, source: &str) -> String {
+        let mut out = self.render_place(path, source);
+        let pad = " ".repeat(self.line.to_string().len());
+        let Some(calls) = &self.calls else {
+            return out;
+        };
+        for call in &calls.shown {
+            let _ = write!(out, "\n{pad} = {call}");
+        }
+        if calls.more > 0 {
+            let _ = write!(out, "\n{pad} = and {} more calls", calls.more);
+        }
+        out
+    }
+
+    fn render_place(&self, path: &str, source: &str) -> String {
         let module = self
             .file
             .as_ref()

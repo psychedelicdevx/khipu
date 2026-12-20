@@ -218,6 +218,7 @@ error: in a spawned task: cannot use '+' on number and string, use "${...}" to p
   |
 4 |     print(1 + item)
   |             ^
+  = in work(item = "x")
 ```
 
 A task from `spawn_with` carries a `done` callback. The websocket server starts each connection's handler this way. Its error is printed without the prefix, `done(false)` is called, which closes that socket with code 1011, and the program goes on. A handler that returns calls `done(true)`, which closes the socket with 1000.

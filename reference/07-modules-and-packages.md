@@ -117,6 +117,7 @@ print(geometry.area("x"))
 ```error
 error: cannot use '*' on number and string
   --> main.kp:4
+  = in area(r = "x"), called on line 2
 ```
 
 ## Packages

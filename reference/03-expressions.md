@@ -74,6 +74,7 @@ error: 'later' is not defined
   |
 2 |     later(print("arguments first"))
   |     ^^^^^
+  = in call(), called on line 4
 ```
 
 (`arguments first` has been printed to standard output by then.)

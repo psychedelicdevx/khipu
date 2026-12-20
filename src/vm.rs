@@ -252,6 +252,78 @@ impl Vm {
         result
     }
 
+    #[cold]
+    fn with_calls(
+        &self,
+        mut error: Error,
+        current: &Closure,
+        base: usize,
+        skip_current: bool,
+    ) -> Error {
+        const SHOWN: usize = 10;
+        let mut chain = vec![(&*current.proto, base, 0)];
+        chain.extend(self.frames.iter().rev().map(|frame| {
+            let line = frame
+                .ip
+                .checked_sub(1)
+                .and_then(|at| frame.closure.proto.lines.get(at));
+            (
+                &*frame.closure.proto,
+                frame.base,
+                line.map_or(0, |&line| line as usize),
+            )
+        }));
+        let caller_line = |at: usize| {
+            chain[at + 1..]
+                .iter()
+                .find(|(proto, ..)| !proto.builtin)
+                .map_or(0, |&(.., line)| line)
+        };
+        let mut calls = crate::error::Calls::default();
+        for (at, &(proto, base, _)) in chain.iter().enumerate() {
+            let Some(source) = proto.source.as_deref() else {
+                continue;
+            };
+            if proto.builtin
+                || (at == 0 && skip_current)
+                || source.name.contains(char::is_whitespace)
+            {
+                continue;
+            }
+            let line = caller_line(at);
+            if let Some(last) = calls.shown.last_mut()
+                && last.function == proto.label()
+                && last.line == line
+            {
+                last.repeats += 1;
+                continue;
+            }
+            if calls.shown.len() == SHOWN {
+                calls.more += 1;
+                continue;
+            }
+            let values = self
+                .stack
+                .get(base..base + proto.arity as usize)
+                .unwrap_or_default();
+            let args = values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| (source.params.get(index).cloned(), shown(value)))
+                .collect();
+            calls.shown.push(crate::error::Call {
+                function: proto.label().to_string(),
+                args,
+                line,
+                repeats: 0,
+            });
+        }
+        if !calls.shown.is_empty() {
+            error.calls = Some(Box::new(calls));
+        }
+        error
+    }
+
     fn execute(&mut self) -> Result<Value, Error> {
         let first = self.frames.pop().expect("run pushes the first frame");
         let mut closure = first.closure;
@@ -278,7 +350,8 @@ impl Vm {
                     } else {
                         proto.lines[ip - 1] as usize
                     };
-                    return Err(Error::new(line, message.trim_start_matches('\u{1}')));
+                    let error = Error::new(line, message.trim_start_matches('\u{1}'));
+                    return Err(self.with_calls(error, &closure, base, blame_caller));
                 }};
             }
 
@@ -286,7 +359,10 @@ impl Vm {
                 ($fault:expr) => {{
                     let fault: crate::native::Fault = $fault;
                     match fault.line {
-                        Some(line) => return Err(Error::new(line, fault.message)),
+                        Some(line) => {
+                            let error = Error::new(line, fault.message);
+                            return Err(self.with_calls(error, &closure, base, false));
+                        }
                         None => fail!(fault.message),
                     }
                 }};
@@ -1664,6 +1740,19 @@ fn op_code_constant(code: &Code) -> Option<u32> {
         Code::UpdateGlobalConst(_, _, c) => Some(*c),
         _ => None,
     }
+}
+
+fn shown(value: &Value) -> String {
+    const LONGEST: usize = 60;
+    let text = match value {
+        Value::Cell(cell) => format!("{:?}", cell.borrow()),
+        other => format!("{other:?}"),
+    };
+    if text.chars().count() <= LONGEST {
+        return text;
+    }
+    let cut: String = text.chars().take(LONGEST).collect();
+    format!("{cut}...")
 }
 
 #[cfg(test)]
