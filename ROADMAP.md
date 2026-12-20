@@ -17,6 +17,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `████░░░░░░` 2 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
+| 13. Read by other programs | `██████████` 3 / 3 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which is issue #32; the full run on an idle machine is still owed)
 
@@ -219,6 +220,16 @@ Khipu has no package ecosystem and will not have one for years, so a backend can
 - [x] Auth primitives: password hashing with a memory-hard function and a constant-time check, random tokens, JSON Web Tokens signed and verified with HMAC and ECDSA, and a bearer-token check a route can ask for in one line
 - [x] Rate limiting: a token bucket per key shared across the workers answering 429 with `Retry-After`, and the same bucket kept in Redis so several machines share one limit
 - [x] An example backend under `examples/` that uses every module above, runs in CI against the services, is soaked like the HTTP server was, and gets a chapter in the book
+
+---
+
+## Phase 13: Read by other programs ✅
+
+A program that writes Khipu, an editor, a commit hook or a script, works from what `khipu` prints. Each item makes that output something it can act on in one step, without guessing at prose or running the program again.
+
+- [x] A run-time error inside a function lists the calls that led to it, innermost first, with each parameter's value and the line of the call, a recursion folded into one line
+- [x] `khipu check` reads, checks and compiles a file without running it, and `--json` prints every error, failure and test result as one line of JSON with its kind, place, line text and calls
+- [x] `khipu api` prints the standard library, or a program's own file, as signatures with their contracts and examples and without bodies, whole or one name at a time
 
 ---
 
