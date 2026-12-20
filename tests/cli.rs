@@ -21,6 +21,7 @@ fn the_command_line_names_what_went_wrong() {
     for (args, usage) in [
         (vec!["fmt"], "usage: khipu fmt [--check] <file.kp>...\n"),
         (vec!["test"], "usage: khipu test <file.kp>...\n"),
+        (vec!["check"], "usage: khipu check <file.kp>...\n"),
         (vec!["web"], "usage: khipu web <file.kp> [-o page.html]\n"),
     ] {
         assert_eq!(khipu(&args, &dir), (2, String::new(), usage.to_string()));
@@ -30,6 +31,7 @@ fn the_command_line_names_what_went_wrong() {
         vec!["missing.kp"],
         vec!["fmt", "missing.kp"],
         vec!["test", "missing.kp"],
+        vec!["check", "missing.kp"],
     ] {
         let (code, out, err) = khipu(&args, &dir);
         assert_eq!((code, out.as_str()), (1, ""), "{args:?}");
@@ -101,5 +103,83 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
         khipu(&["main.kp"], &dir).2,
         "warning: the program ended while 1 task was still waiting on a channel: waiter\n"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn check_and_json_give_what_a_tool_can_read() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-json-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let parse = |text: &str| -> Vec<serde_json::Value> {
+        text.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+
+    std::fs::write(
+        dir.join("typed.kp"),
+        "print(\"ran\")\nlet total: number = \"x\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("fine.kp"), "print(\"ran\")\n").unwrap();
+    std::fs::write(dir.join("loop.kp"), "fn f() {\n    break\n}\n").unwrap();
+    assert_eq!(
+        khipu(&["check", "fine.kp"], &dir),
+        (0, String::new(), String::new())
+    );
+    let (code, out, err) = khipu(&["check", "typed.kp"], &dir);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(
+        err.starts_with("error: 'total' should be number, got string\n --> typed.kp:2"),
+        "{err}"
+    );
+    let (code, out, err) = khipu(&["check", "--json", "fine.kp", "typed.kp", "loop.kp"], &dir);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!(
+        parse(&err),
+        [
+            serde_json::json!({
+                "kind": "type", "message": "'total' should be number, got string", "file": "typed.kp",
+                "line": 2, "column": 5, "width": 5, "source": "let total: number = \"x\"",
+            }),
+            serde_json::json!({
+                "kind": "syntax", "message": "'break' can only be used inside a loop", "file": "loop.kp",
+                "line": 2, "column": 5, "width": 5, "source": "    break",
+            }),
+        ]
+    );
+
+    std::fs::write(
+        dir.join("fails.kp"),
+        "fn pick(xs: list<number>, i: number) -> number\n    example pick([1], 0) == 1\n{\n    return xs[i]\n}\ntest \"far\" {\n    pick([1, 2], 9)\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("runtime.kp"),
+        "print(Process.args())\nprint([1][3])\n",
+    )
+    .unwrap();
+    let (code, out, err) = khipu(&["--json", "runtime.kp", "word"], &dir);
+    assert_eq!((code, out.as_str()), (1, "[\"word\"]\n"));
+    assert_eq!(parse(&err)[0]["kind"], "runtime");
+    let (code, out, err) = khipu(&["test", "--json", "fails.kp"], &dir);
+    assert_eq!((code, err.as_str()), (1, ""));
+    let results = parse(&out);
+    assert_eq!(
+        results[0],
+        serde_json::json!({ "file": "fails.kp", "test": "pick: pick([1], 0) == 1", "passed": true })
+    );
+    assert_eq!(results[1]["test"], "far");
+    assert_eq!(results[1]["error"]["line"], 4);
+    assert_eq!(
+        results[1]["error"]["calls"],
+        serde_json::json!([{ "function": "pick", "line": 7, "repeats": 0,
+            "args": [{ "name": "xs", "value": "[1, 2]" }, { "name": "i", "value": "9" }] }])
+    );
+    assert_eq!(results[2], serde_json::json!({ "passed": 1, "failed": 1 }));
+
+    let (code, _, err) = khipu(&["--json", "missing.kp"], &dir);
+    assert_eq!(code, 1);
+    assert_eq!(parse(&err)[0]["kind"], "error");
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -86,6 +86,25 @@ Values are shown as a failed `requires` shows them, strings in double quotes, an
 
 An error found before the program runs, by the lexer, parser, checker or compiler, has no calls.
 
+### As JSON
+
+With `--json` anywhere before the file's name, as in `khipu --json main.kp`, `khipu run --json`, `khipu check --json main.kp` or `khipu test --json main.kp`, every error Khipu prints is one line of JSON instead, on the same stream. The words after the file still go to the program. An error is an object with:
+
+| Field | Holds |
+|---|---|
+| `kind` | `syntax` (the lexer or parser), `type` (the checker), `compile` (the compiler: misplaced `break`, `continue` and `return` found after parsing) or `runtime` (everything found while the program runs, including failed contracts and asserts) |
+| `message` | the message, as after `error: ` |
+| `file` | the path, as after `-->` |
+| `line` | the line number |
+| `column`, `width` | where the carets start, counting characters from 1, and how many there are; left out when the line does not exist, as for line 0 |
+| `source` | the text of the line; left out with `column` |
+| `calls` | only for an error with calls: one object per line of [the calls that led to it](#the-calls-that-led-to-it), innermost first, with `function`, `args` (a list of objects with `name`, `null` when it is not known, and `value`, shown as in the text), `line` (0 when the call has no line) and `repeats` (the calls folded into it) |
+| `more_calls` | with `calls`: how many calls past the tenth were left out |
+
+A failure that is not an error in a program, such as a file that cannot be read, a usage line or an error from the package commands, is `{"kind":"error","message":"<the text>"}` with the text that would have been printed, without `error: `. The warning about tasks still waiting when a program ends is `{"kind":"warning","message":"<the text after warning: >"}`. Output the program prints itself is not changed, and an error from a request handler is a log line as it is without `--json` ([Log](../book/11-standard-library.md#log)).
+
+`khipu test --json` prints one object per test on standard output instead of the file's name and the `✓` and `✗` lines: `{"file": <path>, "test": <name>, "passed": true}`, or `"passed": false` with the error under `"error"`. A file that fails to parse or to run its setup is one object with `"test": null`. The last line is `{"passed": <n>, "failed": <n>}`.
+
 ## Which line an error points at
 
 Each part of Khipu gives its errors a line in its own way:
@@ -173,6 +192,7 @@ Other commands:
 | Command | Exit status |
 |---|---|
 | `khipu test <files>` | 0 when every test passed; 1 when any test failed, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
+| `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. 0 when every file passed; 1 when any failed, each error printed as it would be for a run; 1 at once when a file cannot be read; 2 with no files. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
 | `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure; 2 for any other words |

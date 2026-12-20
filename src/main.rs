@@ -5,22 +5,32 @@ use std::process;
 use std::sync::Arc;
 use std::thread;
 
-use khipu::error::Error;
+use khipu::error::{self, Error};
 use khipu::interpreter::{Interpreter, Value};
 use khipu::parser::{Expr, Parser, Stmt};
 use khipu::{format, lexer, lsp, parser};
+use serde_json::json;
 
 const STACK_SIZE: usize = 256 * 1024 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    let first_file = args
+        .iter()
+        .position(|arg| arg.ends_with(".kp"))
+        .unwrap_or(args.len());
+    if let Some(at) = args[..first_file].iter().position(|arg| arg == "--json") {
+        args.remove(at);
+        error::set_json(true);
+    }
 
     let khipu = thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(move || match args.get(1).map(String::as_str) {
             Some("fmt") => format_files(&args[2..]),
             Some("test") => test_files(&args[2..]),
+            Some("check") => check_files(&args[2..]),
             Some("lsp") => lsp::serve(),
             #[cfg(not(target_arch = "wasm32"))]
             Some(word @ ("init" | "add" | "remove" | "install")) => {
@@ -28,7 +38,7 @@ fn main() {
                 let mut words = vec![word.to_string()];
                 words.extend_from_slice(&args[2..]);
                 if let Err(message) = khipu::package::command(&words, &cwd) {
-                    eprintln!("error: {message}");
+                    complain(&message);
                     process::exit(1);
                 }
             }
@@ -45,11 +55,11 @@ fn main() {
                 match khipu::web::build(Path::new(path), output) {
                     Ok(page) => println!("wrote {}", page.display()),
                     Err(khipu::web::Failure::Program(error, source)) => {
-                        eprintln!("{}", error.render(path, &source));
+                        eprintln!("{}", error.report(path, &source));
                         process::exit(1);
                     }
                     Err(khipu::web::Failure::Other(message)) => {
-                        eprintln!("error: {message}");
+                        complain(&message);
                         process::exit(1);
                     }
                 }
@@ -58,14 +68,14 @@ fn main() {
             Some("run") => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 match khipu::package::main_file(&cwd) {
-                    Ok(main) => run_file(&main.display().to_string()),
+                    Ok(main) => run_file(&main.display().to_string(), &args[2..]),
                     Err(message) => {
-                        eprintln!("error: {message}");
+                        complain(&message);
                         process::exit(1);
                     }
                 }
             }
-            Some(path) => run_file(path),
+            Some(path) => run_file(path, &args[2..]),
             None => repl(),
         })
         .expect("could not start the interpreter thread");
@@ -79,22 +89,37 @@ fn parse(source: &str) -> Result<parser::Block, Error> {
     Parser::parse(source)
 }
 
-fn run_file(path: &str) {
-    let source = match fs::read_to_string(path) {
+fn complain(message: &str) {
+    if error::json() {
+        eprintln!("{}", error::plain(message));
+    } else {
+        eprintln!("error: {message}");
+    }
+}
+
+fn read(path: &str) -> String {
+    match fs::read_to_string(path) {
         Ok(source) => source,
-        Err(error) => {
-            eprintln!("could not read {path}: {error}");
+        Err(reason) => {
+            eprintln!(
+                "{}",
+                error::plain(&format!("could not read {path}: {reason}"))
+            );
             process::exit(1);
         }
-    };
+    }
+}
+
+fn run_file(path: &str, program_args: &[String]) {
+    let source = read(path);
 
     khipu::task::set_program(path, &source);
-    khipu::stdlib::set_args(std::env::args().skip(2).collect());
+    khipu::stdlib::set_args(program_args.to_vec());
     let dir = Path::new(path).parent().unwrap_or(Path::new("."));
     if let Err(error) =
         parse(&source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
     {
-        eprintln!("{}", error.render(path, &source));
+        eprintln!("{}", error.report(path, &source));
         process::exit(1);
     }
     let waiting = khipu::task::still_waiting(std::time::Duration::from_millis(50));
@@ -103,10 +128,15 @@ fn run_file(path: &str) {
             1 => "1 task was".to_string(),
             count => format!("{count} tasks were"),
         };
-        eprintln!(
-            "warning: the program ended while {tasks} still waiting on a channel: {}",
+        let message = format!(
+            "the program ended while {tasks} still waiting on a channel: {}",
             waiting.join(", ")
         );
+        if error::json() {
+            eprintln!("{}", json!({ "kind": "warning", "message": message }));
+        } else {
+            eprintln!("warning: {message}");
+        }
     }
 }
 
@@ -119,17 +149,11 @@ fn format_files(args: &[String]) {
     }
     let mut failed = false;
     for path in paths {
-        let source = match fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(error) => {
-                eprintln!("could not read {path}: {error}");
-                process::exit(1);
-            }
-        };
+        let source = read(path);
         let formatted = match format::format(&source) {
             Ok(formatted) => formatted,
             Err(error) => {
-                eprintln!("{}", error.render(path, &source));
+                eprintln!("{}", error.report(path, &source));
                 failed = true;
                 continue;
             }
@@ -152,20 +176,52 @@ fn format_files(args: &[String]) {
     }
 }
 
-fn test_files(paths: &[String]) {
+fn check_files(paths: &[String]) {
     if paths.is_empty() {
-        eprintln!("usage: khipu test <file.kp>...");
+        eprintln!("{}", error::plain("usage: khipu check <file.kp>..."));
         process::exit(2);
     }
+    let mut failed = false;
+    for path in paths {
+        let source = read(path);
+        let dir = Path::new(path).parent().unwrap_or(Path::new("."));
+        let checked = Parser::parse(&source)
+            .and_then(|program| Interpreter::in_dir(dir).check_and_compile(&program));
+        if let Err(error) = checked {
+            eprintln!("{}", error.report(path, &source));
+            failed = true;
+        }
+    }
+    if failed {
+        process::exit(1);
+    }
+}
+
+fn test_failed(path: &str, title: Option<&str>, error: &Error, source: &str) {
+    if error::json() {
+        println!(
+            "{}",
+            json!({ "file": path, "test": title, "passed": false, "error": error.to_json(path, source) })
+        );
+        return;
+    }
+    if let Some(title) = title {
+        println!("  ✗ {title}");
+        eprintln!("{}\n", error.render(path, source));
+    } else {
+        eprintln!("{}", error.render(path, source));
+    }
+}
+
+fn test_files(paths: &[String]) {
+    if paths.is_empty() {
+        eprintln!("{}", error::plain("usage: khipu test <file.kp>..."));
+        process::exit(2);
+    }
+    let json = error::json();
     let (mut passed, mut failed) = (0, 0);
     for path in paths {
-        let source = match fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(error) => {
-                eprintln!("could not read {path}: {error}");
-                process::exit(1);
-            }
-        };
+        let source = read(path);
         let parsed = if source == khipu::stdlib::PRELUDE {
             lexer::lex_prelude(&source).and_then(|tokens| Parser::new(tokens).parse_program())
         } else {
@@ -174,7 +230,7 @@ fn test_files(paths: &[String]) {
         let program = match parsed {
             Ok(program) => program,
             Err(error) => {
-                eprintln!("{}", error.render(path, &source));
+                test_failed(path, None, &error, &source);
                 failed += 1;
                 continue;
             }
@@ -185,11 +241,13 @@ fn test_files(paths: &[String]) {
         let dir = Path::new(path).parent().unwrap_or(Path::new("."));
         let mut interpreter = Interpreter::in_dir(dir);
         if let Err(error) = interpreter.run(&setup) {
-            eprintln!("{}", error.render(path, &source));
+            test_failed(path, None, &error, &source);
             failed += 1;
             continue;
         }
-        println!("{path}");
+        if !json {
+            println!("{path}");
+        }
         for (line, stmt) in tests {
             let Stmt::Test(title, body) = stmt else {
                 unreachable!()
@@ -206,19 +264,26 @@ fn test_files(paths: &[String]) {
                 Vec::new(),
             );
             match interpreter.run(&vec![(line, Stmt::Expr(call))]) {
+                Ok(_) if json => {
+                    passed += 1;
+                    println!("{}", json!({ "file": path, "test": title, "passed": true }));
+                }
                 Ok(_) => {
                     passed += 1;
                     println!("  ✓ {title}");
                 }
                 Err(error) => {
                     failed += 1;
-                    println!("  ✗ {title}");
-                    eprintln!("{}\n", error.render(path, &source));
+                    test_failed(path, Some(&title), &error, &source);
                 }
             }
         }
     }
-    println!("\n{passed} passed, {failed} failed");
+    if json {
+        println!("{}", json!({ "passed": passed, "failed": failed }));
+    } else {
+        println!("\n{passed} passed, {failed} failed");
+    }
     if failed > 0 {
         process::exit(1);
     }

@@ -1,6 +1,6 @@
 # Tooling
 
-The editor support, the native tier, web pages and the playground. Installing the `khipu` command itself is in the [README](../README.md#getting-started).
+The editor support, output for other programs, the native tier, web pages and the playground. Installing the `khipu` command itself is in the [README](../README.md#getting-started).
 
 ## Editor support
 
@@ -22,6 +22,10 @@ code --install-extension khipu-*.vsix
 If you use the Symbols icon theme, run `editors/vscode/patch-symbols.sh` to give `.kp` files the KP icon there too.
 
 `editors/tree-sitter-khipu` is a tree-sitter grammar with highlight queries, for Zed, Neovim, Helix and anything else built on tree-sitter. It parses every example and benchmark in this repository; run its tests with `npx tree-sitter-cli test` in that folder.
+
+## Output for other programs
+
+`khipu check main.kp` reads, type-checks and compiles a file without running it, so a script that serves or reads input can be checked from another program or a commit hook. `--json` before the file's name, as in `khipu check --json main.kp`, `khipu test --json main.kp` or `khipu --json main.kp`, prints every error as one line of JSON: its kind (`syntax`, `type`, `compile` or `runtime`), message, file, line, column and the text of the line, and for an error raised inside a function the calls that led to it with each parameter's value. `khipu test --json` prints one line per test and a last line with the counts. The fields are in [Errors](../reference/09-errors.md#as-json).
 
 ## Native code
 
