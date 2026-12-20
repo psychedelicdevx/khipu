@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use crate::checker::Checker;
 use crate::compiler::{Globals, compile_script, mark_builtin};
-use crate::error::Error;
+use crate::error::{Error, Stage};
 use crate::lexer::lex_prelude;
 use crate::parser::Block;
 use crate::parser::Parser;
@@ -76,6 +76,19 @@ impl Interpreter {
         interpreter
     }
 
+    pub fn check(&mut self, program: &Block) -> Result<(), Error> {
+        self.checker
+            .check(program)
+            .map_err(|error| error.found_by(Stage::Type))
+    }
+
+    pub fn check_and_compile(&mut self, program: &Block) -> Result<(), Error> {
+        self.check(program)?;
+        compile_script(program, &mut self.globals, true)
+            .map(|_| ())
+            .map_err(|error| error.found_by(Stage::Compile))
+    }
+
     pub fn run(&mut self, program: &Block) -> Result<Option<Value>, Error> {
         self.execute(program, false, false)
     }
@@ -115,8 +128,9 @@ impl Interpreter {
         promote: bool,
         builtin: bool,
     ) -> Result<Option<Value>, Error> {
-        self.checker.check(program)?;
-        let (mut proto, ends_with_value) = compile_script(program, &mut self.globals, promote)?;
+        self.check(program)?;
+        let (mut proto, ends_with_value) = compile_script(program, &mut self.globals, promote)
+            .map_err(|error| error.found_by(Stage::Compile))?;
         if builtin {
             mark_builtin(&mut proto);
         }

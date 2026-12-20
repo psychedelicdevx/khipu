@@ -137,6 +137,10 @@ pub fn scan(source: &str) -> Result<(Tokens, Vec<Span>), Error> {
 }
 
 fn scan_with(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error> {
+    scan_tokens(source, hidden).map_err(|error| error.found_by(crate::error::Stage::Syntax))
+}
+
+fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error> {
     let chars: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
     let mut spans = Vec::new();

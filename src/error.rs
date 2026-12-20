@@ -1,6 +1,29 @@
 use std::fmt::Write;
 use std::io::IsTerminal;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde_json::json;
+
+static JSON: AtomicBool = AtomicBool::new(false);
+
+pub fn set_json(on: bool) {
+    JSON.store(on, Ordering::Relaxed);
+}
+
+#[must_use]
+pub fn json() -> bool {
+    JSON.load(Ordering::Relaxed)
+}
+
+#[must_use]
+pub fn plain(message: &str) -> String {
+    if json() {
+        json!({ "kind": "error", "message": message }).to_string()
+    } else {
+        message.to_string()
+    }
+}
 
 #[derive(Debug)]
 pub struct Error {
@@ -9,6 +32,14 @@ pub struct Error {
     pub file: Option<PathBuf>,
     pub column: Option<(usize, usize)>,
     pub calls: Option<Box<Calls>>,
+    pub stage: Option<Stage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Syntax,
+    Type,
+    Compile,
 }
 
 #[derive(Debug, Default)]
@@ -64,7 +95,90 @@ impl Error {
             file: None,
             column: None,
             calls: None,
+            stage: None,
         }
+    }
+
+    #[must_use]
+    pub fn found_by(mut self, stage: Stage) -> Self {
+        if self.stage.is_none() {
+            self.stage = Some(stage);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self.stage {
+            Some(Stage::Syntax) => "syntax",
+            Some(Stage::Type) => "type",
+            Some(Stage::Compile) => "compile",
+            None => "runtime",
+        }
+    }
+
+    pub fn report(&self, path: &str, source: &str) -> String {
+        if json() {
+            self.to_json(path, source).to_string()
+        } else {
+            self.render(path, source)
+        }
+    }
+
+    pub fn to_json(&self, path: &str, source: &str) -> serde_json::Value {
+        let (path, source) = self.source_of(path, source);
+        let text = source.lines().nth(self.line.wrapping_sub(1));
+        let mut out = json!({
+            "kind": self.kind(),
+            "message": self.message,
+            "file": path,
+            "line": self.line,
+        });
+        if let Some(text) = text {
+            let (start, width) = self.span(text);
+            out["column"] = json!(start + 1);
+            out["width"] = json!(width);
+            out["source"] = json!(text);
+        }
+        if let Some(calls) = &self.calls {
+            let shown: Vec<_> = calls
+                .shown
+                .iter()
+                .map(|call| {
+                    let args: Vec<_> = call
+                        .args
+                        .iter()
+                        .map(|(name, value)| json!({ "name": name, "value": value }))
+                        .collect();
+                    json!({
+                        "function": call.function,
+                        "args": args,
+                        "line": call.line,
+                        "repeats": call.repeats,
+                    })
+                })
+                .collect();
+            out["calls"] = json!(shown);
+            out["more_calls"] = json!(calls.more);
+        }
+        out
+    }
+
+    fn source_of(&self, path: &str, source: &str) -> (String, std::borrow::Cow<'_, str>) {
+        let module = self
+            .file
+            .as_ref()
+            .and_then(|file| Some((display(file), std::fs::read_to_string(file).ok()?)));
+        match module {
+            Some((path, source)) => (path, source.into()),
+            None => (path.to_string(), source.to_string().into()),
+        }
+    }
+
+    fn span(&self, text: &str) -> (usize, usize) {
+        self.column
+            .filter(|&(start, _)| start <= text.chars().count())
+            .unwrap_or_else(|| underline(text, &self.message))
     }
 
     #[must_use]
@@ -98,14 +212,7 @@ impl Error {
     }
 
     fn render_place(&self, path: &str, source: &str) -> String {
-        let module = self
-            .file
-            .as_ref()
-            .and_then(|file| Some((display(file), std::fs::read_to_string(file).ok()?)));
-        let (path, source) = match &module {
-            Some((path, source)) => (path.as_str(), source.as_str()),
-            None => (path, source),
-        };
+        let (path, source) = self.source_of(path, source);
         let color = std::io::stderr().is_terminal();
         let paint = |code: &str, text: &str| {
             if color {
@@ -126,10 +233,7 @@ impl Error {
         };
         let number = self.line.to_string();
         let pad = " ".repeat(number.len());
-        let (start, width) = self
-            .column
-            .filter(|&(start, _)| start <= text.chars().count())
-            .unwrap_or_else(|| underline(text, &self.message));
+        let (start, width) = self.span(text);
         let bar = paint("1;34", "|");
         let _ = writeln!(out, "{pad}{} {path}:{}", paint("1;34", "-->"), self.line);
         let _ = writeln!(out, "{pad} {bar}");

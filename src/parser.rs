@@ -200,6 +200,7 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Block, Error> {
         self.statements(None)
+            .map_err(|error| error.found_by(crate::error::Stage::Syntax))
     }
 
     pub fn parse(source: &str) -> Result<Block, Error> {

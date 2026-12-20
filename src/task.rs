@@ -1198,7 +1198,8 @@ fn report(mut error: Error) {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn render(error: &Error) -> String {
     match PROGRAM.get() {
-        Some((path, source)) => error.render(path, source),
+        Some((path, source)) => error.report(path, source),
+        None if crate::error::json() => error.to_json("", "").to_string(),
         None => format!("error: {}", error.message),
     }
 }
