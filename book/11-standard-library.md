@@ -1,6 +1,6 @@
 # 11. The standard library tour
 
-Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath.
+Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath. `khipu api` prints all of it without the bodies, each function's signature with its contracts and examples, and `khipu api Json` prints one group.
 
 ## Math
 

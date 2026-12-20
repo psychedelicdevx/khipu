@@ -193,6 +193,7 @@ Other commands:
 |---|---|
 | `khipu test <files>` | 0 when every test passed; 1 when any test failed, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
 | `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. 0 when every file passed; 1 when any failed, each error printed as it would be for a run; 1 at once when a file cannot be read; 2 with no files. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
+| `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name; 2 for more words |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
 | `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure; 2 for any other words |

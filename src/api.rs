@@ -1,0 +1,195 @@
+pub const BUILTINS: &[(&str, &str)] = &[
+    ("print", "fn print(values: any...)"),
+    (
+        "len",
+        "fn len(value: string | list | record | bytes) -> number",
+    ),
+    ("push", "fn push(list: list<T>, item: T)"),
+    (
+        "range",
+        "fn range(end: number) -> list<number>\nfn range(start: number, end: number) -> list<number>",
+    ),
+    ("keys", "fn keys(value: record) -> list<string>"),
+    (
+        "assert",
+        "fn assert(condition: bool)\nfn assert(condition: bool, message: string)",
+    ),
+    ("assert_eq", "fn assert_eq(actual: any, expected: any)"),
+    ("spawn", "fn spawn(function: fn, args: any...)"),
+    ("channel", "fn channel() -> channel"),
+    ("send", "fn send(channel: channel, value: any)"),
+    ("receive", "fn receive(channel: channel) -> any"),
+    (
+        "close",
+        "fn close(channel: channel)\nfn close(socket: channel, code: number, reason: string)",
+    ),
+];
+
+pub struct Item {
+    pub name: String,
+    pub text: String,
+}
+
+#[must_use]
+pub fn outline(source: &str) -> Vec<Item> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut items = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
+        if line.starts_with("fn ") {
+            let (header, next) = header(&lines, at, "");
+            items.push(Item {
+                name: declared(&header[0]),
+                text: header.join("\n"),
+            });
+            at = next;
+        } else if (line.starts_with("struct ") || line.starts_with("enum ")) && line.ends_with('{')
+        {
+            let mut text = vec![line.to_string()];
+            at += 1;
+            while at < lines.len() && lines[at] != "}" {
+                let inner = lines[at];
+                if inner.starts_with("    fn ") {
+                    let (header, next) = header(&lines, at, "    ");
+                    text.extend(header);
+                    at = next;
+                } else {
+                    if !inner.trim().is_empty() {
+                        text.push(inner.to_string());
+                    }
+                    at += 1;
+                }
+            }
+            text.push("}".to_string());
+            items.push(Item {
+                name: declared(line),
+                text: text.join("\n"),
+            });
+            at += 1;
+        } else if line.starts_with("struct ") || line.starts_with("enum ") {
+            items.push(Item {
+                name: declared(line),
+                text: line.to_string(),
+            });
+            at += 1;
+        } else {
+            at += 1;
+        }
+    }
+    items
+}
+
+fn header(lines: &[&str], start: usize, indent: &str) -> (Vec<String>, usize) {
+    let mut out = Vec::new();
+    let mut at = start;
+    while at < lines.len() {
+        let line = lines[at];
+        let first = at == start;
+        at += 1;
+        if line == format!("{indent}{{") {
+            break;
+        }
+        if let Some(open) = line.strip_suffix(" {").filter(|_| first) {
+            out.push(open.to_string());
+            break;
+        }
+        if let Some(open) = line.strip_suffix(" {}").filter(|_| first) {
+            out.push(open.to_string());
+            return (methods_dotted(out), at);
+        }
+        out.push(line.to_string());
+    }
+    let close = format!("{indent}}}");
+    while at < lines.len() && lines[at] != close {
+        at += 1;
+    }
+    (methods_dotted(out), at + 1)
+}
+
+fn methods_dotted(mut header: Vec<String>) -> Vec<String> {
+    if let Some(first) = header.first_mut()
+        && let Some(paren) = first.find('(')
+    {
+        *first = format!("{}{}", first[..paren].replace('#', "."), &first[paren..]);
+    }
+    header
+}
+
+fn declared(line: &str) -> String {
+    let words = line
+        .trim_start()
+        .split_once(' ')
+        .map_or("", |(_, rest)| rest);
+    let end = words
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(words.len());
+    words[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_signatures_and_clauses_and_drops_bodies() {
+        let source = "fn string#len(self: string) -> number\n    example \"abc\".len() == 3\n{\n    return len(self)\n}\n\nlet hidden = 1\n\nstruct Json {\n    depth: number,\n\n    fn parse(text: string) -> any\n        requires text != \"\"\n    {\n        return json_parse#(text)\n    }\n\n    fn empty() -> any {\n        return {}\n    }\n}\n\nfn add(a: number, b: number) -> number {\n    return a + b\n}\n\nenum Shade { Light, Dark }\n";
+        let items = outline(source);
+        let shown: Vec<(&str, &str)> = items
+            .iter()
+            .map(|item| (item.name.as_str(), item.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "string",
+                    "fn string.len(self: string) -> number\n    example \"abc\".len() == 3"
+                ),
+                (
+                    "Json",
+                    "struct Json {\n    depth: number,\n    fn parse(text: string) -> any\n        requires text != \"\"\n    fn empty() -> any\n}"
+                ),
+                ("add", "fn add(a: number, b: number) -> number"),
+                ("Shade", "enum Shade { Light, Dark }"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_whole_prelude_outlines_with_every_function_kept() {
+        let items = outline(crate::stdlib::PRELUDE);
+        let functions = crate::stdlib::PRELUDE
+            .lines()
+            .filter(|line| line.trim_start().starts_with("fn "))
+            .count();
+        let kept: usize = items
+            .iter()
+            .map(|item| {
+                item.text
+                    .lines()
+                    .filter(|line| line.trim_start().starts_with("fn "))
+                    .count()
+            })
+            .sum();
+        assert_eq!(kept, functions);
+        assert!(
+            items
+                .iter()
+                .flat_map(|item| item.text.lines())
+                .all(|line| !line.trim_start().starts_with("return "))
+        );
+        assert!(items.iter().any(|item| item.name == "Http"));
+    }
+
+    #[test]
+    fn every_builtin_is_listed_once() {
+        let natives: Vec<&str> = crate::value::NATIVES
+            .iter()
+            .map(|native| native.name)
+            .filter(|name| !name.ends_with('#'))
+            .collect();
+        let listed: Vec<&str> = BUILTINS.iter().map(|&(name, _)| name).collect();
+        assert_eq!(listed, natives);
+    }
+}

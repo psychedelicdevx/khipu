@@ -183,3 +183,52 @@ fn check_and_json_give_what_a_tool_can_read() {
     assert_eq!(parse(&err)[0]["kind"], "error");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn api_lists_signatures_contracts_and_examples_without_bodies() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-api-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (code, out, _) = khipu(&["api", "Json"], &dir);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            "struct Json {\n    fn parse(text: string) -> any\n        example Json.parse(\"{\\\"a\\\": 1}\").a == 1\n    fn stringify(value: any) -> string\n        example Json.stringify([1, 2]) == \"[1,2]\"\n}\n"
+        )
+    );
+    let (code, out, _) = khipu(&["api"], &dir);
+    assert_eq!(code, 0);
+    assert!(
+        out.starts_with("fn print(values: any...)\n\nfn len("),
+        "{out}"
+    );
+    assert!(
+        out.contains("fn string.len(self: string) -> number\n    example \"abc\".len() == 3\n")
+    );
+
+    std::fs::write(
+        dir.join("shapes.kp"),
+        "fn area(w: number, h: number) -> number\n    requires w >= 0\n{\n    return w * h\n}\nprint(area(1, 2))\n",
+    )
+    .unwrap();
+    assert_eq!(
+        khipu(&["api", "shapes.kp"], &dir),
+        (
+            0,
+            "fn area(w: number, h: number) -> number\n    requires w >= 0\n".to_string(),
+            String::new()
+        )
+    );
+    let (code, out, err) = khipu(&["api", "shapes.kp", "volume"], &dir);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "error: no 'volume' in shapes.kp; it has area\n")
+    );
+    let (code, out, _) = khipu(&["--json", "api", "shapes.kp"], &dir);
+    assert_eq!(code, 0);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(out.trim()).unwrap(),
+        serde_json::json!({ "name": "area", "text": "fn area(w: number, h: number) -> number\n    requires w >= 0" })
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

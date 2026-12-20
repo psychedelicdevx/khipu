@@ -31,6 +31,7 @@ fn main() {
             Some("fmt") => format_files(&args[2..]),
             Some("test") => test_files(&args[2..]),
             Some("check") => check_files(&args[2..]),
+            Some("api") => api(&args[2..]),
             Some("lsp") => lsp::serve(),
             #[cfg(not(target_arch = "wasm32"))]
             Some(word @ ("init" | "add" | "remove" | "install")) => {
@@ -174,6 +175,64 @@ fn format_files(args: &[String]) {
     if failed {
         process::exit(1);
     }
+}
+
+fn api(args: &[String]) {
+    let (file, name) = match args {
+        [] => (None, None),
+        [one] if one.ends_with(".kp") => (Some(one), None),
+        [one] => (None, Some(one)),
+        [file, name] if file.ends_with(".kp") => (Some(file), Some(name)),
+        _ => {
+            eprintln!("{}", error::plain("usage: khipu api [file.kp] [name]"));
+            process::exit(2);
+        }
+    };
+    let mut items = match file {
+        Some(path) => {
+            let source = read(path);
+            match format::format(&source) {
+                Ok(formatted) => khipu::api::outline(&formatted),
+                Err(error) => {
+                    eprintln!("{}", error.report(path, &source));
+                    process::exit(1);
+                }
+            }
+        }
+        None => khipu::api::BUILTINS
+            .iter()
+            .map(|&(name, text)| khipu::api::Item {
+                name: name.to_string(),
+                text: text.to_string(),
+            })
+            .chain(khipu::api::outline(khipu::stdlib::PRELUDE))
+            .collect(),
+    };
+    if let Some(name) = name {
+        let mut names: Vec<&str> = Vec::new();
+        for item in &items {
+            if !names.contains(&item.name.as_str()) {
+                names.push(&item.name);
+            }
+        }
+        if !names.contains(&name.as_str()) {
+            let place = file.map_or("the standard library".to_string(), Clone::clone);
+            complain(&format!(
+                "no '{name}' in {place}; it has {}",
+                names.join(", ")
+            ));
+            process::exit(1);
+        }
+        items.retain(|item| item.name == *name);
+    }
+    if error::json() {
+        for item in &items {
+            println!("{}", json!({ "name": item.name, "text": item.text }));
+        }
+        return;
+    }
+    let texts: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
+    println!("{}", texts.join("\n\n"));
 }
 
 fn check_files(paths: &[String]) {
