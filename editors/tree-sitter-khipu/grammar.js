@@ -176,6 +176,7 @@ module.exports = grammar({
         $.list,
         $.record,
         $.struct_literal,
+        $.hole,
         $.function_expression,
         $.match_expression,
         $.parenthesized_expression,
@@ -185,6 +186,8 @@ module.exports = grammar({
         $.index_expression,
         $.field_expression,
       ),
+
+    hole: ($) => '?',
 
     binary_expression: ($) =>
       choice(

@@ -10,6 +10,7 @@
 
 [(true) (false)] @boolean
 (none) @constant.builtin
+(hole) @constant.builtin
 
 ((identifier) @variable.builtin
   (#eq? @variable.builtin "self"))

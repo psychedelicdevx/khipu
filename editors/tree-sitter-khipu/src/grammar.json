@@ -1109,6 +1109,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "hole"
+        },
+        {
+          "type": "SYMBOL",
           "name": "function_expression"
         },
         {
@@ -1140,6 +1144,10 @@
           "name": "field_expression"
         }
       ]
+    },
+    "hole": {
+      "type": "STRING",
+      "value": "?"
     },
     "binary_expression": {
       "type": "CHOICE",

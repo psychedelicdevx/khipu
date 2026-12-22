@@ -114,3 +114,27 @@ let r = { name: "k", "two words": [1, 2] }
         value: (list
           (number)
           (number))))))
+
+==================
+A hole beside an optional type
+==================
+
+let a: string? = ?
+print(?, b ?? ?)
+
+---
+
+(source_file
+  (let_statement
+    (identifier)
+    (optional_type
+      (type_identifier))
+    (hole))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (hole)
+        (binary_expression
+          (identifier)
+          (hole))))))
