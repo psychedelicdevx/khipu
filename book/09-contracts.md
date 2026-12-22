@@ -198,6 +198,8 @@ File.delete("notes.txt")
 
 Once one function in a file has a `uses`, the checker holds every other one to it: if `longest` read a file, or called `load`, it would be an error until its signature said so. That keeps the part of a program that computes apart from the part that touches the world, and the part that computes is the one that is easy to test. `uses none` is for a file where nothing should touch it at all.
 
+`uses` tells a reader. To hold a program to it, start it with a list: `khipu --allow file=notes.txt main.kp` can reach that one file and nothing else, whatever its signatures say, and `khipu --allow none main.kp` nothing at all.
+
 ## test blocks
 
 For anything bigger than a one-liner, write a `test` block. It has a name and a body, and uses `assert` and `assert_eq`:

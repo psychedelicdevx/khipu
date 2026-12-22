@@ -212,6 +212,28 @@ A program goes through four stages, and an error in one stops it before the next
 
 The first three stages stop at the first error, so a file with two mistakes reports only the first. Names that are bound nowhere and assignments to names that are not declared are found by the checker; a global used by a function before its binding has run, and every error that depends on a value, are found only when the code runs ([Names](03-expressions.md#names), [Assignment](04-statements.md#assignment)). An imported module goes through the same stages when its `import` runs.
 
+## What a program may reach
+
+A program may read, write and connect to whatever the person who started it can. `--allow` before the file's name, as in `khipu --allow net=api.example.com,file=data main.kp`, `khipu run --allow none` or `khipu test --allow file=data main.kp`, gives it only what is listed; everything else in the table is refused when the program tries it, with [K804](10-error-codes.md#k804-something-the-program-was-not-given):
+
+| In the list | Gives |
+|---|---|
+| `net=<host>`, `net=<host>:<port>` | connecting to that host, on any port or on that one: `Http`, websockets, `Postgres` and `Redis` |
+| `file=<path>` | that file, or that folder and everything in it: `File`, `Response.file`, `Sqlite` and the certificates and keys a program names |
+| `serve=<port>` | listening on that port |
+| `env=<name>` | reading that variable with `Process.env` |
+| `net`, `file`, `serve`, `env` | all of that kind |
+| `none` | nothing; it stands alone |
+
+Items are separated by commas, and `--allow` can be given more than once. It has to come before the file: words after the file go to the program, `--allow` among them, and then nothing is refused.
+
+- A host is compared as the program wrote it, without regard to case: `net=localhost` does not give `127.0.0.1`, and `net=example.com` does not give `www.example.com`. A redirect to another host needs that host in the list too. The proxy named by `HTTP_PROXY` and similar variables is not used.
+- A path is followed to where it really leads, so neither `..` nor a symbolic link gets out of a folder. A path that ends in a link to nothing is refused. Anyone else who can change the links in the folder while the program runs can still lead it elsewhere.
+- With `--allow`, an SQLite database cannot `ATTACH` another one, nor run `VACUUM`, which attaches one itself: both fail with `too many attached databases - max 0`. `:memory:` needs nothing.
+- Printing, `input`, `Process.args`, `Process.now` and `Process.exit` are always given, and so are the program's own files and the modules they import.
+
+A refusal is an error like any other: it stops the program, or the task or request it happened in.
+
 ## Every way a program stops
 
 `khipu <file.kp>` and `khipu run`:

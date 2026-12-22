@@ -343,7 +343,7 @@ What counts:
 
 What does not count: `print`, `Log` and `Metrics`, which only tell someone what the program does, so one can be added anywhere to look into a problem; tasks and channels; the clock and random numbers of `Auth`, `Jwt`, `Session` and `Math`; and `Limit`, even when its counts are shared through Redis.
 
-The checker sees only what it knows the type of. A function imported from another file, a parameter that is a function, and a method of a value of type `any` are not followed, so what they use is not reported. `uses` is for the reader; what a program may really reach is set when it is run.
+The checker sees only what it knows the type of. A function imported from another file, a parameter that is a function, and a method of a value of type `any` are not followed, so what they use is not reported. `uses` is for the reader; what a program may really reach is set when it is started, with [`--allow`](09-errors.md#what-a-program-may-reach).
 
 ### Functions without a body
 
