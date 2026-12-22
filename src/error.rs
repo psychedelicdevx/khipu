@@ -100,6 +100,13 @@ impl Error {
     }
 
     #[must_use]
+    pub fn needs(&self) -> Option<&str> {
+        self.message
+            .strip_suffix(crate::parser::UNWRITTEN)
+            .filter(|name| !name.contains(' '))
+    }
+
+    #[must_use]
     pub fn found_by(mut self, stage: Stage) -> Self {
         if self.stage.is_none() {
             self.stage = Some(stage);

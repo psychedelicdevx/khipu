@@ -8,7 +8,8 @@ use std::thread;
 use khipu::error::{self, Error};
 use khipu::interpreter::{Interpreter, Value};
 use khipu::parser::{Expr, Parser, Stmt};
-use khipu::{format, lexer, lsp, parser};
+use khipu::property::Outcome;
+use khipu::{format, lexer, lsp, parser, property};
 use serde_json::json;
 
 const STACK_SIZE: usize = 256 * 1024 * 1024;
@@ -272,6 +273,43 @@ fn test_failed(path: &str, title: Option<&str>, error: &Error, source: &str) {
     }
 }
 
+fn contract_tried(path: &str, name: &str, outcome: &Outcome, source: &str) {
+    if error::json() {
+        let mut line = json!({ "file": path, "function": name });
+        match outcome {
+            Outcome::Held(calls) => {
+                line["passed"] = json!(true);
+                line["calls"] = json!(calls);
+            }
+            Outcome::Broke { call, error } => {
+                line["passed"] = json!(false);
+                line["call"] = json!(call);
+                line["error"] = error.to_json(path, source);
+            }
+            Outcome::Needs(needed) => {
+                line["passed"] = json!(null);
+                line["needs"] = json!(needed);
+            }
+            Outcome::Skipped(reason) => {
+                line["passed"] = json!(null);
+                line["skipped"] = json!(reason);
+            }
+        }
+        println!("{line}");
+        return;
+    }
+    match outcome {
+        Outcome::Held(1) => println!("  ✓ {name}: 1 random call"),
+        Outcome::Held(calls) => println!("  ✓ {name}: {calls} random calls"),
+        Outcome::Broke { call, error } => {
+            println!("  ✗ {name}: {call}");
+            eprintln!("{}\n", error.render(path, source));
+        }
+        Outcome::Needs(needed) => println!("  ○ {name}: random calls, which needs {needed}"),
+        Outcome::Skipped(reason) => println!("  - {name}: no random calls, {reason}"),
+    }
+}
+
 fn test_files(paths: &[String]) {
     if paths.is_empty() {
         eprintln!("{}", error::plain("usage: khipu test <file.kp>..."));
@@ -295,6 +333,7 @@ fn test_files(paths: &[String]) {
             }
         };
         let unwritten = parser::unwritten_functions(&program);
+        let whole = (source != khipu::stdlib::PRELUDE).then(|| program.clone());
         let (tests, setup): (Vec<_>, Vec<_>) = program
             .into_iter()
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
@@ -344,9 +383,7 @@ fn test_files(paths: &[String]) {
                     println!("  ✓ {title}");
                 }
                 Err(error) => {
-                    if let Some(needed) = error.message.strip_suffix(parser::UNWRITTEN)
-                        && !needed.contains(' ')
-                    {
+                    if let Some(needed) = error.needs() {
                         if json {
                             println!(
                                 "{}",
@@ -361,6 +398,17 @@ fn test_files(paths: &[String]) {
                     test_failed(path, Some(&title), &error, &source);
                 }
             }
+        }
+        for (name, outcome) in whole
+            .iter()
+            .flat_map(|program| property::check_contracts(program, &mut interpreter))
+        {
+            match outcome {
+                Outcome::Held(_) => passed += 1,
+                Outcome::Broke { .. } => failed += 1,
+                Outcome::Needs(_) | Outcome::Skipped(_) => {}
+            }
+            contract_tried(path, &name, &outcome, &source);
         }
     }
     if json {

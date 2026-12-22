@@ -89,6 +89,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 |---|---|
 | `src/lexer.rs` | Turns source text into tokens |
 | `src/error.rs` | Errors that show the line and point at the problem, the calls that led to a run-time error, the stage that found it, and the same error as one line of JSON for `--json` |
+| `src/property.rs` | The random calls of `khipu test`: which functions are safe to call, making up arguments of a type, and shrinking a failure to the smallest call that still fails |
 | `src/api.rs` | `khipu api`: the outline of the standard library or a file, signatures with their contracts and examples and without bodies |
 | `src/format.rs` | `khipu fmt`: one canonical layout, comments kept |
 | `src/lsp.rs` | `khipu lsp`: the language server behind editor support |

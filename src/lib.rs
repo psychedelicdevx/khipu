@@ -47,6 +47,7 @@ pub mod parser;
 pub mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
+pub mod property;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redis;
 pub mod session;

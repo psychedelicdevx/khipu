@@ -12,6 +12,8 @@ pub use crate::value::Value;
 use crate::value::{Fields, NATIVES};
 use crate::vm::{Loading, Modules, Vm};
 
+pub const OUT_OF_TIME: &str = "out of time";
+
 pub struct Interpreter {
     checker: Checker,
     globals: Globals,
@@ -117,7 +119,7 @@ impl Interpreter {
         self.vm.budgeted = false;
         if matches!(&result, Err(error) if error.message == crate::task::YIELDED) {
             self.vm.resume_abandon();
-            return Err(Error::new(0, "out of time"));
+            return Err(Error::new(0, OUT_OF_TIME));
         }
         result
     }
