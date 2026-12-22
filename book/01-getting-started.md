@@ -48,7 +48,20 @@ error: 'total' should be number, got string
   |     ^^^^^
 ```
 
-Many mistakes like this one are found before the first line runs, because Khipu checks the whole program first. Chapter 6 explains how.
+Many mistakes like this one are found before the first line runs, because Khipu checks the whole program first. Chapter 6 explains how. `khipu check shop.kp` does only that checking, without running anything, which is handy for a program that serves or waits for input.
+
+A mistake found while the program runs, inside a function, also shows the calls that led to it, with the value each parameter had:
+
+```text
+error: index 5 is out of range, the length is 3
+ --> shop.kp:2
+  |
+2 |     return prices[5]
+  |     ^^^^^^^^^^^^^^^^
+  = in last_price(prices = [1, 2, 3]), called on line 6
+```
+
+Another program can read the same errors as JSON: `khipu --json shop.kp` prints each one as a line of JSON instead.
 
 ## The prompt
 

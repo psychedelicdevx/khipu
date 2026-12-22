@@ -4,7 +4,7 @@ A tour of Khipu for someone who knows a little JavaScript. Each chapter teaches 
 
 Every `js` code block in this book is a complete program. `python3 scripts/check-docs.py` runs all of them, so the examples shown here run as written.
 
-1. [Getting started](01-getting-started.md): install, run a file, the prompt, `khipu fmt`
+1. [Getting started](01-getting-started.md): install, run a file, errors and `khipu check`, the prompt, `khipu fmt`
 2. [Values and variables](02-values-and-variables.md): numbers, strings, bools, `none`, `let`, scope
 3. [Control flow](03-control-flow.md): `if`, `while`, `for`, `range`, `break`, `continue`
 4. [Functions](04-functions.md): declarations, closures, functions as values

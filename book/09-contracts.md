@@ -78,6 +78,8 @@ file.kp
 3 passed, 0 failed
 ```
 
+`khipu test --json file.kp` prints the same results as one line of JSON per test, for an editor or a script to read.
+
 A failing example shows what it expected:
 
 ```text
