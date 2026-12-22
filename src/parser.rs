@@ -739,6 +739,7 @@ impl Parser {
     }
 
     fn function(&mut self, name: String) -> Result<Expr, Error> {
+        let declared_at = self.line;
         let mut type_params = Vec::new();
         if self.peek() == Some(&Token::Less) {
             self.pos += 1;
@@ -806,22 +807,29 @@ impl Parser {
                 .collect();
             clauses.push((line, word, condition, crate::format::tokens_text(&words)));
         }
+        let signature_end = self.pos;
         if !clauses.is_empty() {
             self.skip_newlines();
         }
-
-        let outer_loops = std::mem::replace(&mut self.loop_depth, 0);
-        self.function_depth += 1;
-        let body = self.block();
-        self.function_depth -= 1;
-        self.loop_depth = outer_loops;
-        let mut body = body?;
 
         let label = if name.is_empty() {
             "this function"
         } else {
             name.as_str()
         };
+        let may_be_unwritten = !clauses.is_empty() && !name.is_empty() && self.blocks == 0;
+        let mut body = if may_be_unwritten && self.peek() != Some(&Token::LeftBrace) {
+            self.pos = signature_end;
+            unwritten(label, returns.clone(), declared_at)
+        } else {
+            let outer_loops = std::mem::replace(&mut self.loop_depth, 0);
+            self.function_depth += 1;
+            let body = self.block();
+            self.function_depth -= 1;
+            self.loop_depth = outer_loops;
+            body?
+        };
+
         let mut ensures = Vec::new();
         let mut checks = Vec::new();
         for (line, kind, condition, text) in clauses {
@@ -1304,12 +1312,61 @@ impl Parser {
     }
 }
 
-fn guard(condition: Expr, message: Expr, at: usize) -> Stmt {
-    let fail = Expr::Call(
+fn contract_fails(message: Expr) -> Expr {
+    Expr::Call(
         Box::new(Expr::Variable("contract#".to_string())),
         vec![message],
-    );
+    )
+}
+
+fn guard(condition: Expr, message: Expr, at: usize) -> Stmt {
+    let fail = contract_fails(message);
     Stmt::If(condition, Vec::new(), Some(vec![(at, Stmt::Expr(fail))]))
+}
+
+pub const UNWRITTEN: &str = " has no body yet";
+const UNWRITTEN_RESULT: &str = "result#";
+
+fn unwritten(label: &str, returns: Option<Type>, line: usize) -> Block {
+    let missing = contract_fails(Expr::Str(format!("\u{1}{label}{UNWRITTEN}")));
+    vec![
+        (
+            line,
+            Stmt::Let(UNWRITTEN_RESULT.to_string(), returns, missing),
+        ),
+        (
+            line,
+            Stmt::Return(Some(Expr::Variable(UNWRITTEN_RESULT.to_string()))),
+        ),
+    ]
+}
+
+#[must_use]
+pub fn unwritten_functions(program: &Block) -> Vec<(usize, String)> {
+    let line_of = |function: &Expr| {
+        let Expr::Function { body, .. } = function else {
+            return None;
+        };
+        body.iter().find_map(|(line, stmt)| {
+            matches!(stmt, Stmt::Let(name, ..) if name == UNWRITTEN_RESULT).then_some(*line)
+        })
+    };
+    let mut found = Vec::new();
+    for (_, stmt) in program {
+        match stmt {
+            Stmt::Let(name, _, function) => {
+                found.extend(line_of(function).map(|line| (line, name.clone())));
+            }
+            Stmt::Struct(decl) => {
+                for (method, function) in &decl.methods {
+                    let name = format!("{}.{method}", decl.name);
+                    found.extend(line_of(function).map(|line| (line, name)));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 #[must_use]

@@ -3,6 +3,50 @@ use crate::testing::{boolean, error, number, run, string};
 use crate::{lexer::lex, parser::Parser};
 
 #[test]
+fn a_function_with_clauses_can_leave_out_its_body() {
+    let half = "fn half(n: number) -> number\n    requires n > 0\n    ensures result * 2 == n\n";
+    assert_eq!(number(&format!("{half}\n1 + 1")), 2.0);
+    let called = error(&format!("{half}\nlet x = 1\nhalf(4)"));
+    assert_eq!(
+        (called.line, called.message.as_str()),
+        (6, "half has no body yet")
+    );
+    assert_eq!(
+        error(&format!("{half}\nhalf(0)")).message,
+        "half requires n > 0 (n = 0)"
+    );
+    let looped = error(&format!(
+        "{half}\nfn all(n: number) -> number {{\n    let total = 0\n    for i in range(n) {{\n        total = total + half(i + 1)\n    }}\n    return total\n}}\nall(1000)"
+    ));
+    assert_eq!(
+        (looped.line, looped.message.as_str()),
+        (8, "half has no body yet")
+    );
+    assert_eq!(
+        error(&format!("{half}\nlet s: string = half(4)")).message,
+        "'s' should be string, got number"
+    );
+    let clause = error("fn name() -> string\n    ensures result > 1\n");
+    assert_eq!(
+        (clause.line, clause.message.as_str()),
+        (2, "cannot use '>' on string and number")
+    );
+    let bare = error("fn f()\n\n1");
+    assert_eq!(
+        (bare.line, bare.message.as_str()),
+        (1, "expected '{', got end of line")
+    );
+    assert_eq!(
+        error("fn outer() {\n    fn inner(n: number)\n        requires n > 0\n}").message,
+        "expected '{', got '}'"
+    );
+    assert_eq!(
+        error("let f = fn(n: number)\n    requires n > 0\nlet g = 1").message,
+        "expected '{', got 'let'"
+    );
+}
+
+#[test]
 fn respects_precedence_and_parentheses() {
     assert_eq!(number("2 + 3 * 4"), 14.0);
     assert_eq!(number("(2 + 3) * 4"), 20.0);

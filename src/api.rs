@@ -83,6 +83,26 @@ pub fn outline(source: &str) -> Vec<Item> {
 fn header(lines: &[&str], start: usize, indent: &str) -> (Vec<String>, usize) {
     let mut out = Vec::new();
     let mut at = start;
+    let clause = format!("{indent}    ");
+    let unwritten = !lines[start].ends_with(['{', '}'])
+        && lines[start + 1..]
+            .iter()
+            .find(|line| {
+                let text = line.trim_start();
+                !(text.is_empty() || text.starts_with("//") || line.starts_with(&clause))
+            })
+            .is_none_or(|line| *line != format!("{indent}{{"));
+    if unwritten {
+        out.push(lines[start].to_string());
+        out.extend(
+            lines[start + 1..]
+                .iter()
+                .take_while(|line| line.starts_with(&clause))
+                .map(ToString::to_string),
+        );
+        let next = start + out.len();
+        return (methods_dotted(out), next);
+    }
     while at < lines.len() {
         let line = lines[at];
         let first = at == start;
@@ -152,6 +172,22 @@ mod tests {
                 ),
                 ("add", "fn add(a: number, b: number) -> number"),
                 ("Shade", "enum Shade { Light, Dark }"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_function_without_a_body_ends_with_its_clauses() {
+        let source = "fn half(n: number) -> number\n    requires n > 0\n    example half(4) == 2\n\n// next\nfn one() -> number {\n    return 1\n}\n\nstruct P {\n    fn a(self) -> number\n        ensures result > 0\n    fn b(self) -> number\n        requires true\n    {\n        return 1\n    }\n    fn c(self)\n        requires true\n}\n\nfn last(n: number)\n    requires n > 0\n";
+        let items = outline(source);
+        let shown: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            shown,
+            [
+                "fn half(n: number) -> number\n    requires n > 0\n    example half(4) == 2",
+                "fn one() -> number",
+                "struct P {\n    fn a(self) -> number\n        ensures result > 0\n    fn b(self) -> number\n        requires true\n    fn c(self)\n        requires true\n}",
+                "fn last(n: number)\n    requires n > 0",
             ]
         );
     }
