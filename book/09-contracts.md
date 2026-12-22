@@ -87,6 +87,37 @@ A failing example shows what it expected:
 error: expected 11, got 10
 ```
 
+## Holes
+
+A `?` stands for an expression you have not written yet. The rest of the file is still checked, and `khipu check` tells you what belongs there:
+
+```js
+fn shipping(weight: number, express: bool) -> number
+    requires weight > 0
+    ensures result >= 5
+{
+    if express {
+        return 20 + weight
+    }
+    return ?
+}
+
+print(shipping(2, true))
+```
+
+```text
+hole: this should be number
+ --> shipping.kp:8
+  |
+8 |     return ?
+  |            ^
+  = shipping requires weight > 0
+  = shipping ensures result >= 5
+  = in scope: weight: number
+```
+
+The program above prints `22`, since that call never reaches the hole. One that does stops with `reached a '?'`, and a test that does is listed as waiting for it.
+
 ## Random calls
 
 Examples check the inputs you thought of. For a function with `requires` or `ensures`, `khipu test` also makes up a hundred inputs of the right types and checks that the contract holds:

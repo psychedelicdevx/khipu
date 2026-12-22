@@ -444,3 +444,62 @@ error: no match arm for 7
 2 | let name = match hidden {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
+
+## Holes
+
+A `?` where an expression goes is a hole: code that is not written yet. It fits any type, so the rest of the program is checked around it, and `khipu check` lists each hole with what belongs there:
+
+```js
+fn divide(a: number, b: number) -> number
+    requires b != 0
+    ensures result <= a
+{
+    if a == 0 {
+        return 0
+    }
+    ?
+}
+
+print(divide(0, 4))
+```
+
+```output
+0
+```
+
+```text
+hole: this should be number
+ --> main.kp:8
+  |
+8 |     ?
+  |     ^
+  = divide requires b != 0
+  = divide ensures result <= a
+  = in scope: a: number, b: number
+```
+
+- **The type** is the one the place asks for: a parameter, a field, a `let` with a type, an assignment, a declared return type, a condition, an operator or the other side of `==`. Items of a list and arms of a `match` take it from the list or `match`, or else from an earlier item or arm. Where any value would do, as in `let x = ?`, the line is `this can be any type`.
+- **The contracts** are those of the function around the hole, and for a hole that is an argument, the `requires` of the function called.
+- **The names in scope** are those with a type that fits, nearest first, and the fields of structs in scope written as `self.width`. Functions are listed only where a function is needed.
+
+A `?` that is a whole statement inside a function stands for the rest of its body, as `return ?` does, so the function is not told that it can reach its end.
+
+Holes are not errors: `khipu check` exits with status 0 when they are all it finds, and the program runs until it reaches one:
+
+```js
+fn area(width: number, height: number) -> number {
+    return width * ?
+}
+print(area(2, 3))
+```
+
+```error
+error: reached a '?', which stands for code that is not written yet
+ --> main.kp:2
+  |
+2 |     return width * ?
+  |                    ^
+  = in area(width = 2, height = 3), called on line 4
+```
+
+`khipu test` lists a test that reached a hole as waiting for it, `○ area, which needs the '?' on line 2`, not as a failure.

@@ -53,7 +53,7 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `<` `>` | comparison; also the brackets of type parameters, as in `list<number>` and `fn first<T>(...)` |
 | `!` | not |
 | `=` | binding and assignment |
-| `?` | after a type, makes it optional: `number?` |
+| `?` | after a type, makes it optional: `number?`; where an expression goes, a [hole](03-expressions.md#holes) |
 | `(` `)` `[` `]` `{` `}` | grouping, calls, lists, indexing, blocks, records |
 | `,` `:` `.` | separators, annotations, fields and methods |
 
