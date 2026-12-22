@@ -916,9 +916,9 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
         rustls::pki_types::PrivateKeyDer::from_pem_file(&key_path)
             .map_err(|error| format!("cannot read key {key_path}: {error}"))?
     };
-    let _ =
-        rustls::crypto::CryptoProvider::install_default(rustls::crypto::ring::default_provider());
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(super::tls::crypto())
+        .with_safe_default_protocol_versions()
+        .map_err(|error| format!("cannot build TLS config: {error}"))?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|error| format!("cannot build TLS config: {error}"))?;

@@ -78,12 +78,14 @@ impl Stream for rustls::StreamOwned<rustls::ClientConnection, Patient> {
         self.sock.wait = wait;
     }
 }
+pub(super) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 pub(crate) fn client_tls(
     host: &str,
     certificate: Option<String>,
 ) -> Result<rustls::ClientConnection, String> {
-    let _ =
-        rustls::crypto::CryptoProvider::install_default(rustls::crypto::ring::default_provider());
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     if let Some(path) = certificate {
@@ -97,7 +99,9 @@ pub(crate) fn client_tls(
                 .map_err(|error| format!("cannot use certificate {path}: {error}"))?;
         }
     }
-    let config = rustls::ClientConfig::builder()
+    let config = rustls::ClientConfig::builder_with_provider(crypto())
+        .with_safe_default_protocol_versions()
+        .map_err(|error| format!("cannot start TLS with {host}: {error}"))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     let name = rustls::pki_types::ServerName::try_from(host.to_string())

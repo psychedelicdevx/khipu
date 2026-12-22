@@ -57,8 +57,8 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | Crate | Used for |
 |---|---|
 | `serde_json` | JSON parsing and serialising for `Http` and `Json` |
-| `rustls` | TLS for the HTTP server and client |
-| `ring` | Crypto primitives rustls depends on |
+| `rustls` | TLS for the HTTP server and client, with its default provider, `aws-lc-rs`, for the cryptography and the post-quantum key exchange |
+| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
 | `signal-hook` | Graceful shutdown on SIGINT/SIGTERM |
 | `cranelift-codegen` | Native code generation |
 | `cranelift-frontend` | Cranelift IR builder |
