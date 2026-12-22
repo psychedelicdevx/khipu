@@ -79,7 +79,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 - Add a test for every new user-facing error message, checking its wording and the line it points at.
 - An error starts with a lowercase word and ends without a period.
 - It names the value that was wrong and the line it happened on.
-- A mismatch reads `expected X, got Y` when it is about the source, as the parser's are, and `'name' should be X, got Y` when it is about a value with a name, as the checker's are; a reason that is not a mismatch names what is missing in the same voice.
+- A mismatch reads `expected X, got Y` when it is about the source, as the parser's are, and `'name' should be X, got Y` when it is about a value with a name, as the checker's are; a reason that is not a mismatch names what is missing in the same voice. A new message needs an error code: the test `every_message_in_the_source_has_a_code` fails for a text it can see until a pattern in `src/codes.rs` matches it, and a new code needs a section in `reference/10-error-codes.md`. A code never changes its meaning.
 - Every snippet in the README, `docs/` and `book/` is run by `scripts/check-docs.py`, so an example that stops working fails the commit. Write examples as complete programs.
 - Benchmarks are rerun with `python3 scripts/bench.py`, which rewrites the tables in the README and docs/benchmarks.md. Do not edit those tables by hand.
 
@@ -90,6 +90,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/lexer.rs` | Turns source text into tokens |
 | `src/error.rs` | Errors that show the line and point at the problem, the calls that led to a run-time error, the stage that found it, and the same error as one line of JSON for `--json` |
 | `src/property.rs` | The random calls of `khipu test`: which functions are safe to call, making up arguments of a type, and shrinking a failure to the smallest call that still fails |
+| `src/codes.rs` | The code of every error message, the edits suggested in JSON, and `khipu explain`, which prints from `reference/10-error-codes.md` |
 | `src/api.rs` | `khipu api`: the outline of the standard library or a file, signatures with their contracts and examples and without bodies |
 | `src/format.rs` | `khipu fmt`: one canonical layout, comments kept |
 | `src/lsp.rs` | `khipu lsp`: the language server behind editor support |
