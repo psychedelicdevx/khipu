@@ -130,6 +130,7 @@ pub enum Expr {
     Field(Box<Expr>, String),
     OptionalField(Box<Expr>, String),
     None,
+    Hole(usize, Option<(usize, usize)>),
     Variable(String),
     Negate(Box<Expr>),
     Not(Box<Expr>),
@@ -413,6 +414,9 @@ impl Parser {
             _ => {
                 let target = self.expression()?;
                 if self.peek() != Some(&Token::Equals) {
+                    if self.function_depth > 0 && matches!(target, Expr::Hole(..)) {
+                        return Ok(Stmt::Return(Some(target)));
+                    }
                     return Ok(Stmt::Expr(target));
                 }
                 self.pos += 1;
@@ -1140,6 +1144,10 @@ impl Parser {
             Some(Token::True) => Ok(Expr::Bool(true)),
             Some(Token::False) => Ok(Expr::Bool(false)),
             Some(Token::NoneKeyword) => Ok(Expr::None),
+            Some(Token::Question) => Ok(Expr::Hole(
+                self.line,
+                self.columns.get(self.pos - 1).copied(),
+            )),
             Some(Token::Str(text)) => Ok(Expr::Str(text)),
             Some(Token::Template(parts)) => self.template(parts),
             Some(Token::Ident(name))
@@ -1324,6 +1332,46 @@ fn guard(condition: Expr, message: Expr, at: usize) -> Stmt {
     Stmt::If(condition, Vec::new(), Some(vec![(at, Stmt::Expr(fail))]))
 }
 
+pub const HOLE: &str = "reached a '?', which stands for code that is not written yet";
+
+#[must_use]
+pub fn hole_reached() -> Expr {
+    contract_fails(Expr::Str(HOLE.to_string()))
+}
+
+#[must_use]
+pub fn requirements(body: &Block) -> Vec<String> {
+    body.iter()
+        .map_while(|(_, stmt)| match stmt {
+            Stmt::If(_, _, Some(fail)) => match fail.as_slice() {
+                [(_, Stmt::Expr(fail))] => contract_text(fail),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn contract_text(fail: &Expr) -> Option<String> {
+    let Expr::Call(callee, args) = fail else {
+        return None;
+    };
+    let (Expr::Variable(name), [Expr::Template(parts)]) = (&**callee, args.as_slice()) else {
+        return None;
+    };
+    let Some(Expr::Str(text)) = parts.first() else {
+        return None;
+    };
+    (name == "contract#").then(|| {
+        text.trim_start_matches('\u{1}')
+            .trim_end_matches(RETURNED)
+            .to_string()
+    })
+}
+
+const RETURNED: &str = ", but it returned ";
+
 pub const UNWRITTEN: &str = " has no body yet";
 const UNWRITTEN_RESULT: &str = "result#";
 
@@ -1393,7 +1441,7 @@ fn returning(value: Option<Expr>, ensures: &[Ensures], give_back: bool, at: usiz
     )];
     for (line, condition, text) in ensures {
         let message = Expr::Template(vec![
-            Expr::Str(format!("{text}, but it returned ")),
+            Expr::Str(format!("{text}{RETURNED}")),
             Expr::Call(
                 Box::new(Expr::Variable("show#".to_string())),
                 vec![Expr::Variable("result".to_string())],

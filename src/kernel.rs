@@ -404,7 +404,7 @@ fn walk_expr(expr: &Ast, names: Names) {
                 walk_expr(arg, (used, called, bound));
             }
         }
-        Ast::Number(_) | Ast::Bool(_) | Ast::Str(_) | Ast::None => {}
+        Ast::Number(_) | Ast::Bool(_) | Ast::Str(_) | Ast::None | Ast::Hole(..) => {}
         Ast::Template(items) | Ast::List(items) => {
             for item in items {
                 walk_expr(item, (used, called, bound));
@@ -1590,6 +1590,7 @@ impl Lowering<'_> {
             Ast::None => return unsupported("none"),
             Ast::Function { .. } => return unsupported("a nested function"),
             Ast::Match(..) => return unsupported("match"),
+            Ast::Hole(..) => return unsupported("a hole"),
         })
     }
 }

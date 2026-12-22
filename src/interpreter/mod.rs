@@ -15,7 +15,7 @@ use crate::vm::{Loading, Modules, Vm};
 pub const OUT_OF_TIME: &str = "out of time";
 
 pub struct Interpreter {
-    checker: Checker,
+    pub checker: Checker,
     globals: Globals,
     vm: Vm,
     builtins: usize,

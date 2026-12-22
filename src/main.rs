@@ -245,11 +245,18 @@ fn check_files(paths: &[String]) {
     for path in paths {
         let source = read(path);
         let dir = Path::new(path).parent().unwrap_or(Path::new("."));
-        let checked = Parser::parse(&source)
-            .and_then(|program| Interpreter::in_dir(dir).check_and_compile(&program));
+        let mut interpreter = Interpreter::in_dir(dir);
+        let checked =
+            Parser::parse(&source).and_then(|program| interpreter.check_and_compile(&program));
         if let Err(error) = checked {
-            eprintln!("{}", error.report(path, &source));
             failed = true;
+            eprintln!("{}", error.report(path, &source));
+            for error in &interpreter.checker.more {
+                eprintln!("{}", error.report(path, &source));
+            }
+        }
+        for hole in &interpreter.checker.holes {
+            eprintln!("{}", hole.report(path, &source));
         }
     }
     if failed {

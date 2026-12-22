@@ -40,6 +40,7 @@ pub enum Stage {
     Syntax,
     Type,
     Compile,
+    Hole,
 }
 
 #[derive(Debug, Default)]
@@ -100,10 +101,14 @@ impl Error {
     }
 
     #[must_use]
-    pub fn needs(&self) -> Option<&str> {
+    pub fn needs(&self) -> Option<String> {
+        if self.message == crate::parser::HOLE {
+            return Some(format!("the '?' on line {}", self.line));
+        }
         self.message
             .strip_suffix(crate::parser::UNWRITTEN)
             .filter(|name| !name.contains(' '))
+            .map(str::to_string)
     }
 
     #[must_use]
@@ -120,6 +125,7 @@ impl Error {
             Some(Stage::Syntax) => "syntax",
             Some(Stage::Type) => "type",
             Some(Stage::Compile) => "compile",
+            Some(Stage::Hole) => "hole",
             None => "runtime",
         }
     }
@@ -231,7 +237,11 @@ impl Error {
 
         let mut out = format!(
             "{} {}\n",
-            paint("1;31", "error:"),
+            if self.stage == Some(Stage::Hole) {
+                paint("1;33", "hole:")
+            } else {
+                paint("1;31", "error:")
+            },
             paint("1", &self.message)
         );
         let Some(text) = source.lines().nth(self.line.wrapping_sub(1)) else {

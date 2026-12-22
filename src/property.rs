@@ -203,7 +203,7 @@ impl<'a> World<'a> {
                 Called::Untyped(message) => return Outcome::Skipped(message),
                 Called::Broke(error) => {
                     if let Some(needed) = error.needs() {
-                        return Outcome::Needs(needed.to_string());
+                        return Outcome::Needs(needed);
                     }
                     let (args, error) = self.shrink(target, &types, args, error, interpreter);
                     return Outcome::Broke {
@@ -674,7 +674,7 @@ fn source(value: &Expr) -> String {
     }
 }
 
-enum Node<'a> {
+pub(crate) enum Node<'a> {
     Expr(&'a Expr),
     Stmt(&'a Stmt),
     Pattern(&'a Pattern),
@@ -728,7 +728,7 @@ fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
     }
 }
 
-fn visit_block<'a>(block: &'a Block, see: &mut dyn FnMut(Node<'a>) -> bool) {
+pub(crate) fn visit_block<'a>(block: &'a Block, see: &mut dyn FnMut(Node<'a>) -> bool) {
     for (_, stmt) in block {
         visit_stmt(stmt, see);
     }
@@ -817,7 +817,12 @@ fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
                 }
             }
         }
-        Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None | Expr::Variable(_) => {}
+        Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Str(_)
+        | Expr::None
+        | Expr::Hole(..)
+        | Expr::Variable(_) => {}
     }
 }
 

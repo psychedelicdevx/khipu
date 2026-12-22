@@ -280,6 +280,58 @@ fn test_calls_functions_with_contracts_with_random_inputs() {
 }
 
 #[test]
+fn check_lists_every_error_and_every_hole() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-holes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("holes.kp"),
+        "fn half(n: number) -> number\n    requires n > 0\n{\n    return ?\n}\n\ntest \"half\" {\n    assert_eq(half(4), 2)\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("wrong.kp"),
+        "let a: number = \"x\"\nlet b = ?\nlet c = missing\n",
+    )
+    .unwrap();
+    let hole = "hole: this should be number\n --> holes.kp:4\n  |\n4 |     return ?\n  |            ^\n  = half requires n > 0\n  = in scope: n: number\n";
+    assert_eq!(
+        khipu(&["check", "holes.kp"], &dir),
+        (0, String::new(), hole.to_string())
+    );
+    assert_eq!(
+        khipu(&["test", "holes.kp"], &dir),
+        (
+            0,
+            "holes.kp\n  ○ half, which needs the '?' on line 4\n  ○ half: random calls, which needs the '?' on line 4\n\n0 passed, 0 failed\n".to_string(),
+            String::new()
+        )
+    );
+    let (code, out, err) = khipu(&["check", "--json", "wrong.kp"], &dir);
+    assert_eq!((code, out.as_str()), (1, ""));
+    let lines: Vec<serde_json::Value> = err
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let brief: Vec<_> = lines
+        .iter()
+        .map(|line| {
+            (
+                line["kind"].as_str().unwrap(),
+                line["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(brief, [("type", 1), ("type", 3), ("hole", 2)]);
+    assert_eq!(lines[2]["expected"], "any");
+    assert_eq!(
+        lines[2]["names"],
+        serde_json::json!([{ "name": "a", "type": "number" }])
+    );
+    assert_eq!(lines[2]["contracts"], serde_json::json!([]));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn api_lists_signatures_contracts_and_examples_without_bodies() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-api-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

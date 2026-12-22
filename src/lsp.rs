@@ -15,7 +15,7 @@ const KEYWORDS: [&str; 20] = [
 
 struct Document {
     text: String,
-    error: Option<Error>,
+    errors: Vec<Error>,
     latest: Checker,
     good: Option<Checker>,
 }
@@ -23,12 +23,15 @@ struct Document {
 impl Document {
     fn new(text: String) -> Self {
         let mut checker = Checker::with_library();
-        let error = Parser::parse(&text)
+        let mut errors: Vec<Error> = Parser::parse(&text)
             .and_then(|program| checker.check(&program))
-            .err();
+            .err()
+            .into_iter()
+            .collect();
+        errors.append(&mut checker.more);
         Document {
             text,
-            error,
+            errors,
             latest: checker,
             good: None,
         }
@@ -36,11 +39,11 @@ impl Document {
 
     fn update(&mut self, text: String) {
         let next = Document::new(text);
-        let good = match (&next.error, self.good.take()) {
-            (None, _) => None,
-            (Some(_), good) => good.or_else(|| {
-                self.error
-                    .is_none()
+        let good = match (next.errors.is_empty(), self.good.take()) {
+            (true, _) => None,
+            (false, good) => good.or_else(|| {
+                self.errors
+                    .is_empty()
                     .then(|| std::mem::replace(&mut self.latest, Checker::with_library()))
             }),
         };
@@ -48,31 +51,42 @@ impl Document {
     }
 
     fn checker(&self) -> &Checker {
-        match (&self.error, &self.good) {
-            (Some(_), Some(good)) => good,
+        match (self.errors.is_empty(), &self.good) {
+            (false, Some(good)) => good,
             _ => &self.latest,
         }
     }
 
     fn diagnostics(&self) -> Json {
-        let Some(error) = &self.error else {
-            return json!([]);
-        };
+        let errors = self
+            .errors
+            .iter()
+            .map(|error| self.diagnostic(error, 1, &error.message));
+        let holes = self.latest.holes.iter().map(|hole| {
+            let found = hole.found();
+            let mut lines = vec![found.message.clone()];
+            lines.extend(hole.notes());
+            self.diagnostic(&found, 2, &lines.join("\n"))
+        });
+        errors.chain(holes).collect()
+    }
+
+    fn diagnostic(&self, error: &Error, severity: u8, message: &str) -> Json {
         let line = error.line.saturating_sub(1);
         let text = self.text.lines().nth(line).unwrap_or("");
         let (start, width) = error
             .column
             .filter(|&(start, _)| start <= text.chars().count())
             .unwrap_or_else(|| underline(text, &error.message));
-        json!([{
+        json!({
             "range": {
                 "start": { "line": line, "character": start },
                 "end": { "line": line, "character": start + width },
             },
-            "severity": 1,
+            "severity": severity,
             "source": "khipu",
-            "message": error.message,
-        }])
+            "message": message,
+        })
     }
 
     fn type_of(&self, name: &str, line: usize) -> Option<Type> {
@@ -349,6 +363,38 @@ mod tests {
     const SOURCE: &str = "struct Point {\n    x: number,\n    y: number,\n\n    fn length(self) -> number {\n        return self.x + self.y\n    }\n}\n\nlet p = Point { x: 1, y: 2 }\nlet total: number = 3\n";
 
     #[test]
+    fn every_error_and_hole_is_a_diagnostic() {
+        let document = Document::new(
+            "let a: number = \"x\"\nlet b: number = ?\nlet c = missing\n".to_string(),
+        );
+        let found = document.diagnostics();
+        let brief: Vec<_> = found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| {
+                (
+                    one["range"]["start"]["line"].clone(),
+                    one["severity"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                (json!(0), json!(1)),
+                (json!(2), json!(1)),
+                (json!(1), json!(2))
+            ]
+        );
+        assert_eq!(
+            found[2]["message"],
+            "this should be number\nin scope: a: number"
+        );
+        assert_eq!(found[2]["range"]["start"]["character"], 16);
+    }
+
+    #[test]
     fn reports_the_problem_with_its_range() {
         let document = Document::new("let a = 1\nlet b: string = a\n".to_string());
         let diagnostic = &document.diagnostics()[0];
@@ -391,7 +437,7 @@ mod tests {
     fn completes_members_even_while_the_line_is_broken() {
         let mut document = Document::new(SOURCE.to_string());
         document.update(format!("{SOURCE}p.\n"));
-        assert!(document.error.is_some());
+        assert!(!document.errors.is_empty());
         let labels: Vec<String> = document
             .completions(11, 2)
             .iter()

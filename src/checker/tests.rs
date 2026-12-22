@@ -1,3 +1,4 @@
+use super::{Checker, Hole};
 use crate::testing::{boolean, error, number, string};
 
 #[test]
@@ -472,4 +473,154 @@ fn keeps_what_only_run_time_can_decide() {
     );
     let later = "test \"uses a later global\" {\n  assert_eq(total, 1)\n}\nlet total = 1\ntotal";
     assert_eq!(number(later), 1.0);
+}
+
+fn checked(source: &str) -> (Vec<String>, Vec<Hole>) {
+    let mut checker = Checker::with_library();
+    let first = checker.check(&crate::parser::Parser::parse(source).unwrap());
+    let errors = first
+        .err()
+        .iter()
+        .chain(&checker.more)
+        .map(|error| format!("{}: {}", error.line, error.message))
+        .collect();
+    (errors, checker.holes)
+}
+
+fn wanted(body: &str) -> String {
+    let source = format!(
+        "struct Point {{\n    x: number,\n    name: string?,\n\n    fn scaled(self, by: number) -> Point {{\n        return self\n    }}\n}}\nenum Shape {{\n    Circle(number),\n    Named(string),\n}}\nfn half(n: number, s: string) -> number {{\n    return n / 2\n}}\nfn tried(p: Point, xs: list<string>, r: record, maybe: bool?, flag: bool) -> list<number> {{\n    let n = 1\n    {body}\n    return []\n}}"
+    );
+    let (errors, holes) = checked(&source);
+    assert_eq!(errors, Vec::<String>::new(), "{body}");
+    let [hole] = &holes[..] else {
+        panic!("{} holes in {body}", holes.len());
+    };
+    hole.expected.to_string()
+}
+
+#[test]
+fn a_hole_knows_the_type_its_place_needs() {
+    for (body, expected) in [
+        ("return ?", "list<number>"),
+        ("return [1, ?]", "number"),
+        ("?", "list<number>"),
+        ("let s: string = ?", "string"),
+        ("let s: string? = ?", "string?"),
+        ("let s = ?", "any"),
+        ("n = ?", "number"),
+        ("p.name = ?", "string?"),
+        ("xs[0] = ?", "string"),
+        ("xs[?] = \"a\"", "number"),
+        ("print(r[?])", "string"),
+        ("print(half(?, \"a\"))", "number"),
+        ("print(half(\n        1,\n        ?,\n    ))", "string"),
+        ("print(p.scaled(?))", "number"),
+        ("print(Shape.Named(?))", "string"),
+        ("print(Point { x: ? })", "number"),
+        ("print(xs.contains(?))", "string"),
+        ("push(xs, ?)", "string"),
+        ("print(range(?))", "number"),
+        ("print([true, ?])", "bool"),
+        ("for x in ? {\n    }", "list"),
+        ("while ? {\n    }", "bool"),
+        ("print(flag && ?)", "bool"),
+        ("print(!?)", "bool"),
+        ("print(-?)", "number"),
+        ("print(n * ?)", "number"),
+        ("print(? < n)", "number"),
+        ("print(\"a\" + ?)", "string"),
+        ("print(? == p)", "Point"),
+        ("print(maybe ?? ?)", "bool"),
+        ("assert(?, \"m\")", "bool"),
+        ("assert_eq(n, ?)", "number"),
+        (
+            "let s: string = match flag {\n        true => ?\n        false => \"b\"\n    }",
+            "string",
+        ),
+        (
+            "let s = match flag {\n        true => \"b\"\n        false => ?\n    }",
+            "string",
+        ),
+        (
+            "print(xs.map(fn(x: string) -> number {\n        ?\n    }))",
+            "number",
+        ),
+        ("print(\"${?}\")", "any"),
+    ] {
+        assert_eq!(wanted(body), expected, "{body}");
+    }
+}
+
+#[test]
+fn a_hole_lists_the_names_that_fit_and_the_contracts_that_apply() {
+    let (errors, holes) = checked(
+        "let limit = 10\nlet title = \"t\"\nstruct Box {\n    width: number,\n    label: string,\n\n    fn grow(self, by: number) -> Box\n        requires by > 0\n    {\n        return Box { width: ?, label: \"\" }\n    }\n}\nfn half(n: number, text: string) -> number\n    requires n > 0\n    ensures result < n\n{\n    if n == 1 {\n        let limit = \"shadowed\"\n        return ?\n    }\n    return half(?, text)\n}\nlet box = Box { width: 1, label: \"\" }\nlet grown = box.grow(?)",
+    );
+    assert_eq!(errors, Vec::<String>::new());
+    let notes: Vec<String> = holes.iter().map(|hole| hole.notes().join("; ")).collect();
+    assert_eq!(
+        notes,
+        [
+            "grow requires by > 0; in scope: by: number, self.width: number, limit: number",
+            "half requires n > 0; half ensures result < n; in scope: n: number",
+            "half requires n > 0; half ensures result < n; in scope: n: number, limit: number",
+            "grow requires by > 0; in scope: box.width: number, limit: number",
+        ]
+    );
+}
+
+#[test]
+fn a_hole_in_a_promise_is_listed_once_and_sees_the_result() {
+    let (_, holes) = checked(
+        "fn f(n: number) -> number\n    ensures result > ?\n{\n    if n > 1 {\n        return 1\n    }\n    return 2\n}",
+    );
+    assert_eq!(holes.len(), 1);
+    assert_eq!(
+        holes[0].notes(),
+        [
+            "f ensures result > ?",
+            "in scope: result: number, n: number"
+        ]
+    );
+}
+
+#[test]
+fn every_wrong_statement_is_reported_and_none_because_of_another() {
+    let (errors, holes) = checked(
+        "let a: number = \"x\"\nlet b = a + 1\nlet c = missing\nlet d = c + 1\nfn f(n: number) -> number {\n    let s = n + \"a\"\n    if n {\n        return \"b\"\n    }\n    return s\n}\nfn g(n: Missing) -> number {\n    return ?\n}\nprint(f(1) + 1)\nprint(f(\"a\"))",
+    );
+    assert_eq!(
+        errors,
+        [
+            "12: unknown type 'Missing'",
+            "1: 'a' should be number, got string",
+            "3: 'missing' is not defined",
+            "6: cannot use '+' on number and string, use \"${...}\" to put values inside a string",
+            "7: if needs true or false, got number",
+            "16: argument 1 of 'f' should be number, got string",
+        ]
+    );
+    assert!(holes.is_empty());
+}
+
+#[test]
+fn a_program_with_a_hole_runs_until_it_gets_there() {
+    assert_eq!(
+        number(
+            "fn f(n: number) -> number {\n    if n > 0 {\n        return n\n    }\n    ?\n}\nf(3)"
+        ),
+        3.0
+    );
+    let stopped = error(
+        "fn f(n: number) -> number {\n    if n > 0 {\n        return n\n    }\n    ?\n}\nf(0)",
+    );
+    assert_eq!(
+        (stopped.line, stopped.message.as_str(), stopped.kind()),
+        (
+            5,
+            "reached a '?', which stands for code that is not written yet",
+            "runtime"
+        )
+    );
 }

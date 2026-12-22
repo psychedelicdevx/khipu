@@ -1215,6 +1215,7 @@ impl Compiler<'_> {
             Expr::None => {
                 self.emit(Code::None);
             }
+            Expr::Hole(..) => self.expression(&crate::parser::hole_reached())?,
             Expr::Str(text) => {
                 let index = self.name_constant(text);
                 self.emit(Code::Constant(index));
@@ -1489,7 +1490,7 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
             }
         }
         Expr::Function { body, .. } => walk_block(body, true, names),
-        Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None => {}
+        Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None | Expr::Hole(..) => {}
         Expr::Template(items) | Expr::List(items) => {
             for item in items {
                 walk_expr(item, inside, names);

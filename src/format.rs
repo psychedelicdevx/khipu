@@ -21,7 +21,7 @@ pub fn format(source: &str) -> Result<String, Error> {
         }
 
         let closing = tokens.iter().take_while(|token| closes(token)).count();
-        let clause = matches!(tokens.first(), Some(Token::Ident(word)) if matches!(word.as_str(), "requires" | "ensures" | "example"))
+        let clause = matches!(tokens.first(), Some(Token::Ident(word)) if is_clause(word))
             && !matches!(
                 tokens.get(1),
                 None | Some(
@@ -70,6 +70,10 @@ pub fn format(source: &str) -> Result<String, Error> {
     Ok(out)
 }
 
+fn is_clause(word: &str) -> bool {
+    matches!(word, "requires" | "ensures" | "example")
+}
+
 fn opens(token: &Token) -> bool {
     matches!(
         token,
@@ -107,6 +111,7 @@ enum Role {
     Unary,
     GenericOpen,
     GenericClose,
+    Hole,
 }
 
 fn roles(tokens: &[Token], spans: &[(usize, usize)]) -> Vec<Role> {
@@ -125,6 +130,14 @@ fn roles(tokens: &[Token], spans: &[(usize, usize)]) -> Vec<Role> {
             Token::Greater if generic > 0 => {
                 generic -= 1;
                 Role::GenericClose
+            }
+            Token::Question
+                if !prev.is_some_and(is_value_end)
+                    && index.checked_sub(1).map(|at| roles[at]) != Some(Role::GenericClose)
+                    || index == 1
+                        && matches!(prev, Some(Token::Ident(word)) if is_clause(word)) =>
+            {
+                Role::Hole
             }
             _ => Role::Plain,
         };
@@ -193,8 +206,9 @@ fn spaced(prev: &Token, prev_role: Role, next: &Token, next_role: Role) -> bool 
     }
     if matches!(
         next,
-        RightParen | RightBracket | Comma | Colon | Dot | QuestionDot | Question
-    ) || matches!(prev, LeftParen | LeftBracket | Dot | QuestionDot)
+        RightParen | RightBracket | Comma | Colon | Dot | QuestionDot
+    ) || matches!(next, Question) && next_role != Role::Hole
+        || matches!(prev, LeftParen | LeftBracket | Dot | QuestionDot)
     {
         return false;
     }
@@ -239,6 +253,14 @@ mod tests {
         same("fn largest<T>(items: list<T>, score: fn(T) -> number) -> T? {\n    return none\n}\n");
         same("let p = Point { x: 1, y: -2 }\nlet empty = {}\n");
         same("if !done && a < b {\n    print(\"${a} < ${b}\")\n}\n");
+    }
+
+    #[test]
+    fn a_hole_is_spaced_like_a_value_and_an_optional_type_is_not() {
+        assert_eq!(
+            format("fn f(a:string ?,b:list<T> ?)->T ?\nrequires  ?\n{\nlet x=?\nlet y=a>?&&f(?,[ ? ],{a:?})??  ?\nreturn  ?\n}\n").unwrap(),
+            "fn f(a: string?, b: list<T>?) -> T?\n    requires ?\n{\n    let x = ?\n    let y = a > ? && f(?, [?], { a: ? }) ?? ?\n    return ?\n}\n"
+        );
     }
 
     #[test]
