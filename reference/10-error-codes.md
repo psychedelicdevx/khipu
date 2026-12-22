@@ -568,6 +568,66 @@ struct Point {
 let p = Point { x: 1, y: 0 }
 ```
 
+### K212: a function that uses something its signature does not say
+
+A function that reads a file, or calls one that does, says so with [`uses`](05-functions-and-contracts.md#uses). This is checked in a file where at least one function has a `uses`.
+
+```js
+fn load(path: string) -> string uses File {
+    return File.read(path)
+}
+
+fn count(path: string) -> number {
+    return load(path).lines().len()
+}
+```
+
+```error
+error[K212]: 'load' uses File, so the signature of count should say 'uses File'
+ --> main.kp:6
+  |
+6 |     return load(path).lines().len()
+  |            ^^^^
+```
+
+Right:
+
+```js
+fn load(path: string) -> string uses File {
+    return File.read(path)
+}
+
+fn count(path: string) -> number uses File {
+    return load(path).lines().len()
+}
+```
+
+### K213: a `uses` of something that does not exist
+
+The things a function can use are `File`, `Http`, `Process`, `Database` and `Redis`; `uses none` says that it uses none of them.
+
+```js
+fn load(path: string) -> string uses Files {
+    return File.read(path)
+}
+```
+
+```error
+error[K213]: unknown effect 'Files', a function can use File, Http, Process, Database, Redis or none
+ --> main.kp:1
+  |
+1 | fn load(path: string) -> string uses Files {
+  |                                      ^^^^^
+```
+
+Right:
+
+```js
+fn load(path: string) -> string uses File {
+    return File.read(path)
+}
+```
+
 ## Types
 
 ### K301: a value of another type than its name says

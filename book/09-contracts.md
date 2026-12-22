@@ -173,6 +173,31 @@ shop.kp
 
 Write the body, and the example starts to count. A program that calls the function before then stops with `discount has no body yet`.
 
+## What a function uses
+
+A contract says what a function gives back. `uses` says what it reaches on the way: `File`, `Http`, `Process`, `Database` or `Redis`.
+
+```js
+fn load(path: string) -> list<string> uses File {
+    return File.read(path).lines()
+}
+
+fn longest(lines: list<string>) -> number {
+    let sizes = lines.map(fn(line: string) -> number { return line.len() })
+    return sizes.max() ?? 0
+}
+
+File.write("notes.txt", "one\nthree\n")
+print(longest(load("notes.txt")))
+File.delete("notes.txt")
+```
+
+```output
+5
+```
+
+Once one function in a file has a `uses`, the checker holds every other one to it: if `longest` read a file, or called `load`, it would be an error until its signature said so. That keeps the part of a program that computes apart from the part that touches the world, and the part that computes is the one that is easy to test. `uses none` is for a file where nothing should touch it at all.
+
 ## test blocks
 
 For anything bigger than a one-liner, write a `test` block. It has a name and a body, and uses `assert` and `assert_eq`:

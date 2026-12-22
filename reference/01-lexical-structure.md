@@ -274,6 +274,7 @@ Some words mean something only where the parser looks for them and are ordinary 
 | `select` | at the start of a statement, followed by `{` | waiting on several channels |
 | `receive` | at the start of a `select` arm | the channel an arm waits on |
 | `requires` `ensures` `example` | after a function's signature, before its body | contract clauses |
+| `uses` | in the same place | [what the function uses](05-functions-and-contracts.md#uses) |
 | `self` | as the first parameter of a method | the value the method was called on |
 | `_` | as a `match` pattern | matches anything, binds nothing |
 | `number` `bool` `string` `any` `list` `record` `bytes` `channel` | in a type | the built-in types |
@@ -339,7 +340,7 @@ A line feed is skipped in these places, so they may be split across lines:
 - between the arguments of a call and the items of a list, before and after each comma, including a trailing comma;
 - between the fields of a record or struct literal, and between the names of `import { ... }`;
 - between the statements of a block, and between the fields and methods of a `struct`, the variants of an `enum`, and the arms of `match` and `select`;
-- before each `requires`, `ensures` and `example` clause of a function, and between the last clause and the body, which a declaration with clauses [may leave out](05-functions-and-contracts.md#functions-without-a-body). A function without clauses must open its body on the line of its signature: `fn f()` followed by `{` on the next line is the error `expected '{', got end of line`.
+- before each `uses`, `requires`, `ensures` and `example` clause of a function, and between the last clause and the body, which a declaration with clauses [may leave out](05-functions-and-contracts.md#functions-without-a-body). A function without clauses must open its body on the line of its signature: `fn f()` followed by `{` on the next line is the error `expected '{', got end of line`.
 
 ```js
 let point = {

@@ -624,3 +624,141 @@ fn a_program_with_a_hole_runs_until_it_gets_there() {
         )
     );
 }
+
+#[test]
+fn a_function_says_what_it_uses_once_one_in_the_file_does() {
+    let found = |source: &str| -> Vec<String> {
+        let errors = checked(source).0;
+        errors
+            .iter()
+            .map(|error| error.split_once(": ").unwrap().1.to_string())
+            .collect()
+    };
+    let quiet = "fn load() -> string { return File.read(\"a\") }";
+    assert!(found(quiet).is_empty());
+    let opted = |rest: &str| found(&format!("fn quiet() uses none {{}}\n{rest}"));
+    for (source, name, uses, label, says) in [
+        (quiet, "File.read", "File", "load", "File"),
+        (
+            "fn a() -> any { return [\"x\"].map(fn(p: string) -> string { return File.read(p) }) }",
+            "File.read",
+            "File",
+            "a",
+            "File",
+        ),
+        (
+            "fn a() -> any { return File.read }",
+            "File.read",
+            "File",
+            "a",
+            "File",
+        ),
+        (
+            "fn b() uses File, Http {}\nfn a() uses Process { b() }",
+            "b",
+            "File, Http",
+            "a",
+            "Process, File, Http",
+        ),
+        (
+            "fn b() uses Redis {}\nfn a() -> any { return b }",
+            "b",
+            "Redis",
+            "a",
+            "Redis",
+        ),
+        (
+            "fn b() uses Redis {}\nfn a() { spawn(b) }",
+            "b",
+            "Redis",
+            "a",
+            "Redis",
+        ),
+        (
+            "struct S {\n    fn save(self) uses File {}\n    fn twice(self) { self.save() }\n}",
+            "S.save",
+            "File",
+            "S.twice",
+            "File",
+        ),
+        (
+            "let db = Sqlite.connect(\":memory:\")\nfn a() { db.close() }",
+            "Database.close",
+            "Database",
+            "a",
+            "Database",
+        ),
+        (
+            "fn a() { let ask = fn() -> string? { return input(\"\") } }",
+            "input",
+            "Process",
+            "a",
+            "Process",
+        ),
+    ] {
+        assert_eq!(
+            opted(source),
+            [format!(
+                "'{name}' uses {uses}, so the signature of {label} should say 'uses {says}'"
+            )],
+            "{source}"
+        );
+    }
+    for source in [
+        "fn a() uses File { File.write(\"a\", File.read(\"b\")) }",
+        "fn a() { print(\"x\")\n Log.info(\"x\", {}) }",
+        "fn b() uses File {}\nfn a(b: number) -> number { return b }",
+        "print(File.exists(\"a\"))\n[1].map(fn(n: number) -> bool { return File.exists(\"a\") })",
+        "test \"t\" { File.read(\"a\") }",
+        "fn a() uses Http, File",
+    ] {
+        assert!(opted(source).is_empty(), "{source}: {:?}", opted(source));
+    }
+    assert_eq!(
+        error("fn a() uses Files {}").message,
+        "unknown effect 'Files', a function can use File, Http, Process, Database, Redis or none"
+    );
+    assert_eq!(
+        error("fn a() uses File, File {}").message,
+        "effect 'File' is listed twice"
+    );
+}
+
+#[test]
+fn every_library_function_that_reaches_outside_says_so() {
+    let mut name = "";
+    let mut says = "";
+    for line in crate::stdlib::PRELUDE.lines() {
+        if let Some(rest) = line.trim_start().strip_prefix("fn ") {
+            name = rest;
+            says = rest.split_once(" uses ").map_or("", |(_, says)| says);
+            continue;
+        }
+        for (natives, effect) in [
+            (
+                &[
+                    "read_file#",
+                    "write_file#",
+                    "read_bytes#",
+                    "write_bytes#",
+                    "append_file#",
+                    "file_exists#",
+                    "delete_file#",
+                    "list_dir#",
+                ][..],
+                "File",
+            ),
+            (
+                &["fetch#", "websocket_connect#", " serve#", "serve_tls#"],
+                "Http",
+            ),
+            (&["args#", "env#", "now#", " exit#", "input#"], "Process"),
+            (&["db_run#", "db_begin#", "db_commit#"], "Database"),
+            (&["redis_run#", "redis_subscribe#"], "Redis"),
+        ] {
+            if natives.iter().any(|native| line.contains(native)) {
+                assert_eq!(says, effect, "{name}");
+            }
+        }
+    }
+}

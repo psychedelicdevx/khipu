@@ -514,55 +514,55 @@ struct Math {
 }
 
 struct File {
-    fn read(path: string) -> string
+    fn read(path: string) -> string uses File
         example File.read("src/prelude.kp").len() > 0
     {
         return read_file#(path)
     }
 
-    fn lines(path: string) -> list<string>
+    fn lines(path: string) -> list<string> uses File
         example File.lines("src/prelude.kp").len() > 0
     {
         return read_file#(path).lines()
     }
 
-    fn write(path: string, text: string)
+    fn write(path: string, text: string) uses File
         example File.write != none
     {
         write_file#(path, text)
     }
 
-    fn read_bytes(path: string) -> bytes
+    fn read_bytes(path: string) -> bytes uses File
         example File.read_bytes("src/prelude.kp").len() > 0
     {
         return read_bytes#(path)
     }
 
-    fn write_bytes(path: string, data: bytes)
+    fn write_bytes(path: string, data: bytes) uses File
         example File.write_bytes != none
     {
         write_bytes#(path, data)
     }
 
-    fn append(path: string, text: string)
+    fn append(path: string, text: string) uses File
         example File.append != none
     {
         append_file#(path, text)
     }
 
-    fn exists(path: string) -> bool
+    fn exists(path: string) -> bool uses File
         example File.exists(".") == true
     {
         return file_exists#(path)
     }
 
-    fn delete(path: string)
+    fn delete(path: string) uses File
         example File.delete != none
     {
         delete_file#(path)
     }
 
-    fn list(folder: string) -> list<string>
+    fn list(folder: string) -> list<string> uses File
         example File.list(".").len() > 0
     {
         return list_dir#(folder)
@@ -570,32 +570,32 @@ struct File {
 }
 
 struct Process {
-    fn args() -> list<string>
+    fn args() -> list<string> uses Process
         example Process.args().len() >= 0
     {
         return args#()
     }
 
-    fn env(name: string) -> string?
+    fn env(name: string) -> string? uses Process
         example Process.env("KHIPU_NO_SUCH_VARIABLE") == none
     {
         return env#(name)
     }
 
-    fn now() -> number
+    fn now() -> number uses Process
         example Process.now() > 1700000000
     {
         return now#()
     }
 
-    fn exit(code: number)
+    fn exit(code: number) uses Process
         example Process.exit != none
     {
         exit#(code)
     }
 }
 
-fn input(prompt: string) -> string?
+fn input(prompt: string) -> string? uses Process
     example input != none
 {
     return input#(prompt)
@@ -629,25 +629,25 @@ struct Database {
     guard: channel?,
     owner: channel?,
 
-    fn query(self, sql: string, params: list) -> list<record>
+    fn query(self, sql: string, params: list) -> list<record> uses Database
         example fn(db: Database) -> list<record> { return db.query("select $1 as n", [1]) } != none
     {
         return db_run#(self.pool, self.lease, sql, params, "rows")
     }
 
-    fn execute(self, sql: string, params: list) -> number
+    fn execute(self, sql: string, params: list) -> number uses Database
         example fn(db: Database) -> number { return db.execute("delete from t where id = $1", [1]) } != none
     {
         return db_run#(self.pool, self.lease, sql, params, "count")
     }
 
-    fn one(self, sql: string, params: list) -> record
+    fn one(self, sql: string, params: list) -> record uses Database
         example fn(db: Database) -> record { return db.one("select $1 as n", [1]) } != none
     {
         return db_run#(self.pool, self.lease, sql, params, "one")
     }
 
-    fn transaction(self, body: fn(Database) -> any) -> any
+    fn transaction(self, body: fn(Database) -> any) -> any uses Database
         example fn(db: Database) -> any { return db.transaction(fn(inside: Database) -> any { return inside.execute("delete from t", []) }) } != none
     {
         let lease = db_begin#(self.pool, self.lease)
@@ -657,7 +657,7 @@ struct Database {
         return result
     }
 
-    fn close(self)
+    fn close(self) uses Database
         example fn(db: Database) { db.close() } != none
     {
         db_close#(self.pool)
@@ -665,7 +665,7 @@ struct Database {
 }
 
 struct Postgres {
-    fn connect(url: string) -> Database
+    fn connect(url: string) -> Database uses Database
         example Postgres.connect != none
     {
         let opened = db_connect#("postgres", url)
@@ -674,7 +674,7 @@ struct Postgres {
 }
 
 struct Sqlite {
-    fn connect(path: string) -> Database
+    fn connect(path: string) -> Database uses Database
         example Sqlite.connect(":memory:").one("select $1 + $2 as n", [1, 2]).n == 3
     {
         let opened = db_connect#("sqlite", path)
@@ -685,139 +685,139 @@ struct Sqlite {
 struct Redis {
     pool: number,
 
-    fn connect(url: string) -> Redis
+    fn connect(url: string) -> Redis uses Redis
         example Redis.connect != none
     {
         return Redis { pool: db_connect#("redis", url)[0] }
     }
 
-    fn get(self, key: string) -> string?
+    fn get(self, key: string) -> string? uses Redis
         example fn(r: Redis) -> string? { return r.get("k") } != none
     {
         return redis_run#(self.pool, "GET", { key: key }, "value")
     }
 
-    fn set(self, key: string, value: any)
+    fn set(self, key: string, value: any) uses Redis
         example fn(r: Redis) { r.set("k", "v") } != none
     {
         redis_run#(self.pool, "SET", { key: key, value: value }, "value")
     }
 
-    fn set_for(self, key: string, value: any, seconds: number)
+    fn set_for(self, key: string, value: any, seconds: number) uses Redis
         example fn(r: Redis) { r.set_for("k", "v", 60) } != none
     {
         redis_run#(self.pool, "SET", { key: key, value: value, ex: "EX", seconds: seconds }, "value")
     }
 
-    fn del(self, key: string) -> number
+    fn del(self, key: string) -> number uses Redis
         example fn(r: Redis) -> number { return r.del("k") } != none
     {
         return redis_run#(self.pool, "DEL", { key: key }, "value")
     }
 
-    fn incr(self, key: string) -> number
+    fn incr(self, key: string) -> number uses Redis
         example fn(r: Redis) -> number { return r.incr("hits") } != none
     {
         return redis_run#(self.pool, "INCR", { key: key }, "value")
     }
 
-    fn expire(self, key: string, seconds: number) -> bool
+    fn expire(self, key: string, seconds: number) -> bool uses Redis
         example fn(r: Redis) -> bool { return r.expire("k", 60) } != none
     {
         return redis_run#(self.pool, "EXPIRE", { key: key, seconds: seconds }, "value") == 1
     }
 
-    fn ttl(self, key: string) -> number
+    fn ttl(self, key: string) -> number uses Redis
         example fn(r: Redis) -> number { return r.ttl("k") } != none
     {
         return redis_run#(self.pool, "TTL", { key: key }, "value")
     }
 
-    fn exists(self, key: string) -> bool
+    fn exists(self, key: string) -> bool uses Redis
         example fn(r: Redis) -> bool { return r.exists("k") } != none
     {
         return redis_run#(self.pool, "EXISTS", { key: key }, "value") == 1
     }
 
-    fn hget(self, key: string, field: string) -> string?
+    fn hget(self, key: string, field: string) -> string? uses Redis
         example fn(r: Redis) -> string? { return r.hget("user:1", "name") } != none
     {
         return redis_run#(self.pool, "HGET", { key: key, field: field }, "value")
     }
 
-    fn hset(self, key: string, field: string, value: any) -> number
+    fn hset(self, key: string, field: string, value: any) -> number uses Redis
         example fn(r: Redis) -> number { return r.hset("user:1", "name", "Ada") } != none
     {
         return redis_run#(self.pool, "HSET", { key: key, field: field, value: value }, "value")
     }
 
-    fn hgetall(self, key: string) -> record
+    fn hgetall(self, key: string) -> record uses Redis
         example fn(r: Redis) -> record { return r.hgetall("user:1") } != none
     {
         return redis_run#(self.pool, "HGETALL", { key: key }, "record")
     }
 
-    fn hdel(self, key: string, field: string) -> number
+    fn hdel(self, key: string, field: string) -> number uses Redis
         example fn(r: Redis) -> number { return r.hdel("user:1", "name") } != none
     {
         return redis_run#(self.pool, "HDEL", { key: key, field: field }, "value")
     }
 
-    fn lpush(self, key: string, value: any) -> number
+    fn lpush(self, key: string, value: any) -> number uses Redis
         example fn(r: Redis) -> number { return r.lpush("jobs", "a") } != none
     {
         return redis_run#(self.pool, "LPUSH", { key: key, value: value }, "value")
     }
 
-    fn rpush(self, key: string, value: any) -> number
+    fn rpush(self, key: string, value: any) -> number uses Redis
         example fn(r: Redis) -> number { return r.rpush("jobs", "a") } != none
     {
         return redis_run#(self.pool, "RPUSH", { key: key, value: value }, "value")
     }
 
-    fn lpop(self, key: string) -> string?
+    fn lpop(self, key: string) -> string? uses Redis
         example fn(r: Redis) -> string? { return r.lpop("jobs") } != none
     {
         return redis_run#(self.pool, "LPOP", { key: key }, "value")
     }
 
-    fn rpop(self, key: string) -> string?
+    fn rpop(self, key: string) -> string? uses Redis
         example fn(r: Redis) -> string? { return r.rpop("jobs") } != none
     {
         return redis_run#(self.pool, "RPOP", { key: key }, "value")
     }
 
-    fn lrange(self, key: string, start: number, stop: number) -> list
+    fn lrange(self, key: string, start: number, stop: number) -> list uses Redis
         example fn(r: Redis) -> list { return r.lrange("jobs", 0, -1) } != none
     {
         return redis_run#(self.pool, "LRANGE", { key: key, start: start, stop: stop }, "value")
     }
 
-    fn llen(self, key: string) -> number
+    fn llen(self, key: string) -> number uses Redis
         example fn(r: Redis) -> number { return r.llen("jobs") } != none
     {
         return redis_run#(self.pool, "LLEN", { key: key }, "value")
     }
 
-    fn publish(self, channel: string, message: any) -> number
+    fn publish(self, channel: string, message: any) -> number uses Redis
         example fn(r: Redis) -> number { return r.publish("news", "hi") } != none
     {
         return redis_run#(self.pool, "PUBLISH", { channel: channel, message: message }, "value")
     }
 
-    fn subscribe(self, channels: list<string>) -> channel
+    fn subscribe(self, channels: list<string>) -> channel uses Redis
         example fn(r: Redis) -> channel { return r.subscribe(["news"]) } != none
     {
         return redis_subscribe#(self.pool, channels)
     }
 
-    fn command(self, name: string, args: list) -> any
+    fn command(self, name: string, args: list) -> any uses Redis
         example fn(r: Redis) -> any { return r.command("PING", []) } != none
     {
         return redis_run#(self.pool, name, args, "value")
     }
 
-    fn close(self)
+    fn close(self) uses Redis
         example fn(r: Redis) { r.close() } != none
     {
         db_close#(self.pool)
@@ -1088,7 +1088,7 @@ struct Response {
         return Response { status: 200, body: json_stringify#(value), headers: { "content-type": "application/json" } }
     }
 
-    fn file(path: string) -> Response
+    fn file(path: string) -> Response uses File
         example Response.file("src/prelude.kp").status == 200
     {
         return Response { status: 200, body: read_bytes#(path), headers: { "content-type": "application/octet-stream" } }
@@ -1188,56 +1188,56 @@ struct Route {
 }
 
 struct Http {
-    fn request(method: string, url: string, body: string, headers: record) -> Response
+    fn request(method: string, url: string, body: string, headers: record) -> Response uses Http
         example Http.request != none
     {
         let parts = fetch#(method, url, body, headers)
         return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
     }
 
-    fn get(url: string) -> Response
+    fn get(url: string) -> Response uses Http
         example Http.get != none
     {
         return Http.request("GET", url, "", {})
     }
 
-    fn post(url: string, body: string) -> Response
+    fn post(url: string, body: string) -> Response uses Http
         example Http.post != none
     {
         return Http.request("POST", url, body, {})
     }
 
-    fn post_json(url: string, value: any) -> Response
+    fn post_json(url: string, value: any) -> Response uses Http
         example Http.post_json != none
     {
         return Http.request("POST", url, json_stringify#(value), { "content-type": "application/json" })
     }
 
-    fn websocket(url: string) -> channel
+    fn websocket(url: string) -> channel uses Http
         example Http.websocket != none
     {
         return websocket_connect#(url, {})
     }
 
-    fn websocket_with(url: string, options: record) -> channel
+    fn websocket_with(url: string, options: record) -> channel uses Http
         example Http.websocket_with != none
     {
         return websocket_connect#(url, options)
     }
 
-    fn serve(port: number, handler: fn(Request) -> Response)
+    fn serve(port: number, handler: fn(Request) -> Response) uses Http
         example Http.serve != none
     {
         serve#(port, handler)
     }
 
-    fn serve_with(port: number, handler: fn(Request) -> Response, options: record)
+    fn serve_with(port: number, handler: fn(Request) -> Response, options: record) uses Http
         example Http.serve_with != none
     {
         serve#(port, handler, options)
     }
 
-    fn serve_tls(port: number, cert_path: string, key_path: string, handler: fn(Request) -> Response)
+    fn serve_tls(port: number, cert_path: string, key_path: string, handler: fn(Request) -> Response) uses Http
         example Http.serve_tls != none
     {
         serve_tls#(port, cert_path, key_path, handler)

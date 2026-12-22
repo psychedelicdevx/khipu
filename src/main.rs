@@ -418,6 +418,7 @@ fn test_files(paths: &[String]) {
                     params: Vec::new(),
                     param_types: Vec::new(),
                     returns: None,
+                    uses: None,
                     body: Arc::new(body),
                 }),
                 Vec::new(),

@@ -15,6 +15,7 @@ struct Function {
     name: String,
     returns: Option<Type>,
     returned: Vec<Type>,
+    used: Vec<(usize, String)>,
 }
 
 #[derive(Clone)]
@@ -114,6 +115,8 @@ pub struct Checker {
     wanted: Option<Type>,
     given_back: Option<Type>,
     requires: HashMap<String, Vec<String>>,
+    uses: HashMap<String, Vec<String>>,
+    strict: bool,
     pub names: Vec<(usize, String, Type)>,
     pub more: Vec<Error>,
     pub holes: Vec<Hole>,
@@ -190,6 +193,8 @@ impl Checker {
             wanted: None,
             given_back: None,
             requires: HashMap::new(),
+            uses: HashMap::new(),
+            strict: false,
             names: Vec::new(),
             more: Vec::new(),
             holes: Vec::new(),
@@ -202,6 +207,7 @@ impl Checker {
             structs: self.structs.clone(),
             enums: self.enums.clone(),
         };
+        self.strict = says_what_it_uses(program);
         self.names.clear();
         self.more.clear();
         self.holes.clear();
@@ -584,12 +590,17 @@ impl Checker {
                 params,
                 param_types,
                 returns,
+                uses,
                 body,
                 ..
             } = function
             else {
                 continue;
             };
+            self.uses.insert(
+                format!("{}.{method}", decl.name),
+                uses.clone().unwrap_or_default(),
+            );
             self.requires
                 .insert(format!("{}.{method}", decl.name), requirements(body));
             if info.fields.iter().any(|(field, _)| field == method) {
@@ -641,6 +652,7 @@ impl Checker {
                 type_params,
                 param_types,
                 returns,
+                uses,
                 body,
                 ..
             },
@@ -648,6 +660,8 @@ impl Checker {
         {
             if self.scopes.len() == 1 {
                 self.requires.insert(name.clone(), requirements(body));
+                self.uses
+                    .insert(name.clone(), uses.clone().unwrap_or_default());
             }
             self.generics.push(type_params.clone());
             let signature = self.signature(param_types, returns);
@@ -795,6 +809,7 @@ impl Checker {
                         params,
                         param_types,
                         returns,
+                        uses,
                         body,
                         ..
                     } = function
@@ -806,6 +821,7 @@ impl Checker {
                             params,
                             param_types,
                             returns,
+                            Some(uses.as_deref().unwrap_or_default()),
                             body,
                             Some(&self_type),
                         )?;
@@ -821,7 +837,7 @@ impl Checker {
                 }
             }
             Stmt::Test(title, body) => {
-                self.function(title, &[], &[], &[], &None, body, None)?;
+                self.function(title, &[], &[], &[], &None, None, body, None)?;
             }
             Stmt::Enum(_) | Stmt::Break | Stmt::Continue => {}
             Stmt::Expr(expr) => {
@@ -864,21 +880,25 @@ impl Checker {
         params: &[String],
         param_types: &[Option<Type>],
         returns: &Option<Type>,
+        uses: Option<&[String]>,
         body: &Block,
         self_type: Option<&Type>,
     ) -> Result<Type, Error> {
         self.generics.push(type_params.to_vec());
-        let result = self.function_inner(label, params, param_types, returns, body, self_type);
+        let result =
+            self.function_inner(label, params, param_types, returns, uses, body, self_type);
         self.generics.pop();
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn function_inner(
         &mut self,
         label: &str,
         params: &[String],
         param_types: &[Option<Type>],
         returns: &Option<Type>,
+        uses: Option<&[String]>,
         body: &Block,
         self_type: Option<&Type>,
     ) -> Result<Type, Error> {
@@ -900,9 +920,15 @@ impl Checker {
             name: label.to_string(),
             returns: returns.clone(),
             returned: Vec::new(),
+            used: Vec::new(),
         });
         let result = self.block(body);
-        let returned = self.functions.pop().map(|f| f.returned).unwrap_or_default();
+        let (returned, used) = self
+            .functions
+            .pop()
+            .map(|f| (f.returned, f.used))
+            .unwrap_or_default();
+        self.account(label, uses, used);
         self.scopes.pop();
         result?;
         if self.holes.len() > earlier {
@@ -930,6 +956,55 @@ impl Checker {
             signature,
             Box::new(returns.unwrap_or(inferred)),
         ))
+    }
+
+    fn mark(&mut self, name: &str) {
+        let line = self.line;
+        if let Some(function) = self.functions.last_mut()
+            && self.uses.get(name).is_some_and(|uses| !uses.is_empty())
+        {
+            function.used.push((line, name.to_string()));
+        }
+    }
+
+    fn mark_global(&mut self, name: &str) {
+        if self.scopes[1..]
+            .iter()
+            .all(|scope| !scope.contains_key(name))
+        {
+            self.mark(name);
+        }
+    }
+
+    fn account(&mut self, label: &str, uses: Option<&[String]>, used: Vec<(usize, String)>) {
+        if !self.strict {
+            return;
+        }
+        if let Some(uses) = uses {
+            let mut says = uses.to_vec();
+            for (line, name) in &used {
+                let uses = self.uses.get(name).cloned().unwrap_or_default();
+                let missing = uses.iter().any(|effect| !says.contains(effect));
+                for effect in &uses {
+                    if !says.contains(effect) {
+                        says.push(effect.clone());
+                    }
+                }
+                if missing {
+                    self.note(Error::new(
+                        *line,
+                        format!(
+                            "'{name}' uses {}, so the signature of {label} should say 'uses {}'",
+                            uses.join(", "),
+                            says.join(", ")
+                        ),
+                    ));
+                }
+            }
+        }
+        if let Some(outer) = self.functions.last_mut() {
+            outer.used.extend(used);
+        }
     }
 
     fn expression(&mut self, expr: &Expr) -> Result<Type, Error> {
@@ -977,6 +1052,7 @@ impl Checker {
             }
             Expr::Variable(name) => {
                 let ty = self.variable(name)?;
+                self.mark_global(name);
                 self.erase(&ty)
             }
             Expr::Index(target, index) => {
@@ -1003,6 +1079,9 @@ impl Checker {
             Expr::Field(target, name) => {
                 let target = self.expression(target)?;
                 let found = self.field(&target, name)?;
+                if let Type::StructDef(owner) = &target {
+                    self.mark(&format!("{owner}.{name}"));
+                }
                 self.erase(&found)
             }
             Expr::OptionalField(target, name) => match self.expression(target)? {
@@ -1078,6 +1157,7 @@ impl Checker {
                 params,
                 param_types,
                 returns,
+                uses,
                 body,
             } => {
                 let label = if name.is_empty() {
@@ -1085,7 +1165,18 @@ impl Checker {
                 } else {
                     name.as_str()
                 };
-                self.function(label, type_params, params, param_types, returns, body, None)?
+                let checked = !name.is_empty() && self.functions.is_empty();
+                let uses = uses.as_deref().or(checked.then_some(&[]));
+                self.function(
+                    label,
+                    type_params,
+                    params,
+                    param_types,
+                    returns,
+                    uses,
+                    body,
+                    None,
+                )?
             }
             Expr::Call(callee, args) => self.call(callee, args)?,
             Expr::StructLit(name, fields) => self.struct_literal(name, fields)?,
@@ -1178,6 +1269,7 @@ impl Checker {
                         }
                         let returned =
                             self.check_args(&label, &found.params, &found.returns, args)?;
+                        self.mark(&format!("{owner}.{method}"));
                         self.hold(args, &format!("{owner}.{method}"));
                         return Ok(returned);
                     }
@@ -1227,6 +1319,7 @@ impl Checker {
                     let field = self.field(&target_type, method)?;
                     let returned = self.call_value(&label, field, args)?;
                     if let Type::StructDef(owner) = &target_type {
+                        self.mark(&format!("{owner}.{method}"));
                         self.hold(args, &format!("{owner}.{method}"));
                     }
                     return Ok(returned);
@@ -1235,7 +1328,10 @@ impl Checker {
         }
 
         let callee_type = match callee {
-            Expr::Variable(name) => self.variable(name)?,
+            Expr::Variable(name) => {
+                self.mark_global(name);
+                self.variable(name)?
+            }
             _ => self.expression(callee)?,
         };
         let name = label(callee);
@@ -1601,6 +1697,15 @@ fn gives_back(block: &Block) -> bool {
             Some((_, Stmt::Return(Some(Expr::Variable(given)))))
         ) if kept == given
     )
+}
+
+fn says_what_it_uses(program: &Block) -> bool {
+    let mut found = false;
+    visit_block(program, &mut |node| {
+        found |= matches!(node, Node::Expr(Expr::Function { uses: Some(_), .. }));
+        !found
+    });
+    found
 }
 
 fn contracts(body: &Block) -> Vec<String> {

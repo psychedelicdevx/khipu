@@ -182,3 +182,38 @@ print(half(1))
           (identifier)
           (arguments
             (number)))))))
+
+================================================================================
+What a function uses
+================================================================================
+
+fn load(path: string) -> string uses File, Http {
+    return path
+}
+fn pure() uses none {
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (contract
+      (identifier)
+      (identifier)
+      (identifier))
+    (block
+      (return_statement
+        (identifier))))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (contract
+      (identifier)
+      (none))
+    (block)))

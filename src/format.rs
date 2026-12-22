@@ -72,7 +72,7 @@ pub fn format(source: &str) -> Result<String, Error> {
 }
 
 fn is_clause(word: &str) -> bool {
-    matches!(word, "requires" | "ensures" | "example")
+    matches!(word, "uses" | "requires" | "ensures" | "example")
 }
 
 fn opens(token: &Token) -> bool {
@@ -267,8 +267,8 @@ mod tests {
     #[test]
     fn indents_contracts() {
         assert_eq!(
-            format("fn half(n: number) -> number\nrequires n >= 0\n  example half(4) == 2\n{\nreturn n / 2\n}\nlet example = 1\n").unwrap(),
-            "fn half(n: number) -> number\n    requires n >= 0\n    example half(4) == 2\n{\n    return n / 2\n}\nlet example = 1\n"
+            format("fn half(n: number) -> number\n uses  File ,Http\nrequires n >= 0\n  example half(4) == 2\n{\nreturn n / 2\n}\nlet example = 1\n").unwrap(),
+            "fn half(n: number) -> number\n    uses File, Http\n    requires n >= 0\n    example half(4) == 2\n{\n    return n / 2\n}\nlet example = 1\n"
         );
     }
 

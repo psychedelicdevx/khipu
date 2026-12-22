@@ -73,9 +73,18 @@ module.exports = grammar({
       ),
 
     contract: ($) =>
-      seq(
-        field('keyword', alias(choice('requires', 'ensures', 'example'), $.identifier)),
-        field('condition', $._expression),
+      choice(
+        seq(
+          field('keyword', alias(choice('requires', 'ensures', 'example'), $.identifier)),
+          field('condition', $._expression),
+        ),
+        seq(
+          field('keyword', alias('uses', $.identifier)),
+          choice(
+            field('effect', $.none),
+            prec.right(seq(field('effect', $.identifier), repeat(seq(',', field('effect', $.identifier))))),
+          ),
+        ),
       ),
 
     type_parameters: ($) => seq('<', commaSep1($.identifier), '>'),

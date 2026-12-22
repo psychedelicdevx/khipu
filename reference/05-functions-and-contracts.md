@@ -283,6 +283,68 @@ main.kp
 2 passed, 0 failed
 ```
 
+### `uses`
+
+`uses` says what a function reaches outside the program, so a caller can tell from the signature. It comes after the result type, on the same line or among the other clauses, at most once, and lists one or more of these, or says `none`:
+
+| `uses` | What it covers |
+|---|---|
+| `File` | every function of `File`, and `Response.file` |
+| `Http` | every function of `Http` except `Http.router` |
+| `Process` | every function of `Process`, and `input` |
+| `Database` | `Postgres`, `Sqlite` and the methods of `Database` |
+| `Redis` | `Redis.connect` and the methods of `Redis` |
+
+```js
+fn load(path: string) -> list<string> uses File {
+    return File.read(path).lines()
+}
+
+fn longest(lines: list<string>) -> number {
+    let sizes = lines.map(fn(line: string) -> number { return line.len() })
+    return sizes.max() ?? 0
+}
+
+File.write("notes.txt", "one\nthree\n")
+print(longest(load("notes.txt")))
+File.delete("notes.txt")
+```
+
+```output
+5
+```
+
+A file where no function has a `uses` is not checked for it. As soon as one has, every function in the file declared with a name, and every method, must say all it uses, and one without a `uses` must use nothing in the table. So a signature without `uses` in such a file is a promise too:
+
+```js
+fn load(path: string) -> string uses File {
+    return File.read(path)
+}
+
+fn count(path: string) -> number {
+    return load(path).len()
+}
+```
+
+```error
+error[K212]: 'load' uses File, so the signature of count should say 'uses File'
+ --> main.kp:6
+  |
+6 |     return load(path).len()
+  |            ^^^^
+```
+
+What counts:
+
+- calling a function, or only naming it, as in `paths.map(load)`, counts as using what its signature says;
+- a function written inside another counts for the one around it, whether or not it is ever called;
+- code outside every function, a function without a name written there, such as a handler given to `Http.serve`, and the body of a `test` or an `example` may use anything;
+- a `uses` that lists more than the function needs is not an error.
+
+What does not count: `print`, `Log` and `Metrics`, which only tell someone what the program does, so one can be added anywhere to look into a problem; tasks and channels; the clock and random numbers of `Auth`, `Jwt`, `Session` and `Math`; and `Limit`, even when its counts are shared through Redis.
+
+The checker sees only what it knows the type of. A function imported from another file, a parameter that is a function, and a method of a value of type `any` are not followed, so what they use is not reported. `uses` is for the reader; what a program may really reach is set when it is run.
+
 ### Functions without a body
 
 A function declared with `fn name` at the top level, or a method of a struct there, may leave out its body when it has at least one clause. Its signature and clauses are checked like any other function's, with `result` having the declared result type, so a file of such functions says what is to be written and can be checked before any of it is. Calling one checks its `requires` clauses and then stops with `<name> has no body yet`, on the line of the call:

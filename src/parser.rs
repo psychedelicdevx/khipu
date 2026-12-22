@@ -141,6 +141,7 @@ pub enum Expr {
         params: Vec<String>,
         param_types: Vec<Option<Type>>,
         returns: Option<Type>,
+        uses: Option<Vec<String>>,
         body: Arc<Block>,
     },
     Call(Box<Expr>, Vec<Expr>),
@@ -790,6 +791,7 @@ impl Parser {
         };
 
         let mut clauses: Vec<(usize, String, Expr, String)> = Vec::new();
+        let mut uses = None;
         loop {
             let mut ahead = self.pos;
             while matches!(self.tokens.get(ahead), Some((Token::Newline, _))) {
@@ -798,11 +800,18 @@ impl Parser {
             let Some((Token::Ident(word), line)) = self.tokens.get(ahead).cloned() else {
                 break;
             };
-            if !matches!(word.as_str(), "requires" | "ensures" | "example") {
+            if !matches!(word.as_str(), "uses" | "requires" | "ensures" | "example") {
                 break;
             }
             self.pos = ahead + 1;
             self.line = line;
+            if word == "uses" {
+                if uses.is_some() {
+                    return Err(self.error("'uses' is listed twice".to_string()));
+                }
+                uses = Some(self.effects()?);
+                continue;
+            }
             let start = self.pos;
             let condition = self.restricted_expression()?;
             let words: Vec<Token> = self.tokens[start..self.pos]
@@ -812,7 +821,8 @@ impl Parser {
             clauses.push((line, word, condition, crate::format::tokens_text(&words)));
         }
         let signature_end = self.pos;
-        if !clauses.is_empty() {
+        let has_clause = uses.is_some() || !clauses.is_empty();
+        if has_clause {
             self.skip_newlines();
         }
 
@@ -821,7 +831,7 @@ impl Parser {
         } else {
             name.as_str()
         };
-        let may_be_unwritten = !clauses.is_empty() && !name.is_empty() && self.blocks == 0;
+        let may_be_unwritten = has_clause && !name.is_empty() && self.blocks == 0;
         let mut body = if may_be_unwritten && self.peek() != Some(&Token::LeftBrace) {
             self.pos = signature_end;
             unwritten(label, returns.clone(), declared_at)
@@ -896,8 +906,34 @@ impl Parser {
             params,
             param_types,
             returns,
+            uses,
             body: Arc::new(checks),
         })
+    }
+
+    fn effects(&mut self) -> Result<Vec<String>, Error> {
+        if self.peek() == Some(&Token::NoneKeyword) {
+            self.pos += 1;
+            return Ok(Vec::new());
+        }
+        let mut effects = Vec::new();
+        loop {
+            let effect = self.identifier()?;
+            if !EFFECTS.contains(&effect.as_str()) {
+                return Err(self.error(format!(
+                    "unknown effect '{effect}', a function can use {} or none",
+                    EFFECTS.join(", ")
+                )));
+            }
+            if effects.contains(&effect) {
+                return Err(self.error(format!("effect '{effect}' is listed twice")));
+            }
+            effects.push(effect);
+            if self.peek() != Some(&Token::Comma) {
+                return Ok(effects);
+            }
+            self.pos += 1;
+        }
     }
 
     fn struct_decl(&mut self) -> Result<Stmt, Error> {
@@ -1372,6 +1408,8 @@ pub fn contract_text(fail: &Expr) -> Option<String> {
 
 const RETURNED: &str = ", but it returned ";
 
+pub const EFFECTS: [&str; 5] = ["File", "Http", "Process", "Database", "Redis"];
+
 pub const UNWRITTEN: &str = " has no body yet";
 const UNWRITTEN_RESULT: &str = "result#";
 
@@ -1563,6 +1601,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             params,
             param_types,
             returns,
+            uses,
             body,
         } if name.is_empty() => Expr::Function {
             name: new_name.to_string(),
@@ -1570,6 +1609,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             params,
             param_types,
             returns,
+            uses,
             body,
         },
         other => other,

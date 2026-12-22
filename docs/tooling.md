@@ -29,7 +29,7 @@ If you use the Symbols icon theme, run `editors/vscode/patch-symbols.sh` to give
 
 `khipu explain K201` prints what an error code means, with a program that is wrong and the same program put right, and `khipu explain` lists every code. The codes stay the same from version to version; the words of a message may not.
 
-`khipu api` prints the standard library as signatures: every built-in function, then every function and struct of `src/prelude.kp` with its `requires`, `ensures` and `example` lines and without its body, about 540 lines in all. `khipu api Http` prints only what is named `Http`, a struct, a function or the methods of a type such as `string`; a name that is not there is an error listing the names that are. `khipu api main.kp` does the same for a program's own top-level functions, structs and enums, formatted first, and `khipu api main.kp area` for one of them. With `--json` each declaration is one line, `{"name": ..., "text": ...}`.
+`khipu api` prints the standard library as signatures: every built-in function, then every function and struct of `src/prelude.kp` with its `uses`, `requires`, `ensures` and `example` lines and without its body, about 540 lines in all. `khipu api Http` prints only what is named `Http`, a struct, a function or the methods of a type such as `string`; a name that is not there is an error listing the names that are. `khipu api main.kp` does the same for a program's own top-level functions, structs and enums, formatted first, and `khipu api main.kp area` for one of them. With `--json` each declaration is one line, `{"name": ..., "text": ...}`.
 
 ## Native code
 
