@@ -75,6 +75,13 @@ Run a file:
 khipu examples/primes.kp
 ```
 
+Check it without running it, or see the standard library's signatures, contracts and examples:
+
+```bash
+khipu check examples/primes.kp
+khipu api Json
+```
+
 The other programs in `examples/` are one feature each, and `examples/backend/main.kp` is a whole service, users to metrics, that [chapter 15 of the book](book/15-a-whole-backend.md) walks route by route.
 
 New to the language? [The Khipu Book](book/README.md) teaches it chapter by chapter, with examples that run.
@@ -85,7 +92,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 - [The Khipu Language Reference](reference/README.md): exactly how everything behaves, every rule from the implementation, every example run
 - [Khipu Internals](internals/README.md): how the implementation works, for reviewing a change to it: the scheduler, tasks and channels
 - [A tour of Khipu](docs/tour.md): the short reference: contracts, the standard library, tasks, packages, and where Khipu is strict
-- [Tooling](docs/tooling.md): editor support, native code, `khipu web` and the playground
+- [Tooling](docs/tooling.md): editor support, `khipu check`, `khipu api` and JSON output for other programs, native code, `khipu web` and the playground
 - [docs/benchmarks.md](docs/benchmarks.md): every measurement and how it was taken
 - [ROADMAP.md](ROADMAP.md): what is done, what is next, and the experiments
 - [docs/audit.md](docs/audit.md): the Phase 8 audit and independent review
@@ -107,7 +114,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `████░░░░░░` 2 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
-| 13. Read by other programs | `██████████` 3 / 3 |
+| 13. Read by other programs | `██░░░░░░░░` 3 / 12 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which is issue #32; the full run on an idle machine is still owed)
 
