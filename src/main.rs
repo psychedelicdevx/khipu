@@ -278,7 +278,7 @@ fn test_files(paths: &[String]) {
         process::exit(2);
     }
     let json = error::json();
-    let (mut passed, mut failed) = (0, 0);
+    let (mut passed, mut failed, mut unimplemented) = (0, 0, 0);
     for path in paths {
         let source = read(path);
         let parsed = if source == khipu::stdlib::PRELUDE {
@@ -294,6 +294,7 @@ fn test_files(paths: &[String]) {
                 continue;
             }
         };
+        let unwritten = parser::unwritten_functions(&program);
         let (tests, setup): (Vec<_>, Vec<_>) = program
             .into_iter()
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
@@ -306,6 +307,17 @@ fn test_files(paths: &[String]) {
         }
         if !json {
             println!("{path}");
+        }
+        unimplemented += unwritten.len();
+        for (line, name) in unwritten {
+            if json {
+                println!(
+                    "{}",
+                    json!({ "file": path, "function": name, "line": line, "unimplemented": true })
+                );
+            } else {
+                println!("  ○ {name} is unimplemented");
+            }
         }
         for (line, stmt) in tests {
             let Stmt::Test(title, body) = stmt else {
@@ -332,6 +344,19 @@ fn test_files(paths: &[String]) {
                     println!("  ✓ {title}");
                 }
                 Err(error) => {
+                    if let Some(needed) = error.message.strip_suffix(parser::UNWRITTEN)
+                        && !needed.contains(' ')
+                    {
+                        if json {
+                            println!(
+                                "{}",
+                                json!({ "file": path, "test": title, "passed": null, "needs": needed })
+                            );
+                        } else {
+                            println!("  ○ {title}, which needs {needed}");
+                        }
+                        continue;
+                    }
                     failed += 1;
                     test_failed(path, Some(&title), &error, &source);
                 }
@@ -339,7 +364,12 @@ fn test_files(paths: &[String]) {
         }
     }
     if json {
-        println!("{}", json!({ "passed": passed, "failed": failed }));
+        println!(
+            "{}",
+            json!({ "passed": passed, "failed": failed, "unimplemented": unimplemented })
+        );
+    } else if unimplemented > 0 {
+        println!("\n{passed} passed, {failed} failed, {unimplemented} unimplemented");
     } else {
         println!("\n{passed} passed, {failed} failed");
     }

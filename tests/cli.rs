@@ -176,11 +176,67 @@ fn check_and_json_give_what_a_tool_can_read() {
         serde_json::json!([{ "function": "pick", "line": 7, "repeats": 0,
             "args": [{ "name": "xs", "value": "[1, 2]" }, { "name": "i", "value": "9" }] }])
     );
-    assert_eq!(results[2], serde_json::json!({ "passed": 1, "failed": 1 }));
+    assert_eq!(
+        results[2],
+        serde_json::json!({ "passed": 1, "failed": 1, "unimplemented": 0 })
+    );
 
     let (code, _, err) = khipu(&["--json", "missing.kp"], &dir);
     assert_eq!(code, 1);
     assert_eq!(parse(&err)[0]["kind"], "error");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn test_lists_functions_without_a_body_as_unimplemented() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-unwritten-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("spec.kp"),
+        "fn half(n: number) -> number\n    requires n > 0\n    ensures result * 2 == n\n    example half(4) == 2\n\nfn quarter(n: number) -> number\n    example quarter(8) == 2\n{\n    return half(half(n))\n}\n\nstruct Box {\n    side: number\n\n    fn area(self) -> number\n        ensures result >= 0\n}\n\nfn one() -> number\n    example one() == 1\n{\n    return 1\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        khipu(&["check", "spec.kp"], &dir),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(
+        khipu(&["test", "spec.kp"], &dir),
+        (
+            0,
+            "spec.kp\n  ○ half is unimplemented\n  ○ Box.area is unimplemented\n  ○ half: half(4) == 2, which needs half\n  ○ quarter: quarter(8) == 2, which needs half\n  ✓ one: one() == 1\n\n1 passed, 0 failed, 2 unimplemented\n".to_string(),
+            String::new()
+        )
+    );
+    let (code, out, _) = khipu(&["test", "--json", "spec.kp"], &dir);
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(code, 0);
+    assert_eq!(
+        lines[1],
+        serde_json::json!({ "file": "spec.kp", "function": "Box.area", "line": 15, "unimplemented": true })
+    );
+    assert_eq!(
+        lines[3],
+        serde_json::json!({ "file": "spec.kp", "test": "quarter: quarter(8) == 2", "passed": null, "needs": "half" })
+    );
+    assert_eq!(
+        lines[5],
+        serde_json::json!({ "passed": 1, "failed": 0, "unimplemented": 2 })
+    );
+    std::fs::write(
+        dir.join("broken.kp"),
+        "fn half(n: number) -> number\n    requires n > 0\n    example half(0) == 0\ntest \"says so\" {\n    assert(false, \"it has no body yet\")\n}\n",
+    )
+    .unwrap();
+    let (code, out, _) = khipu(&["test", "broken.kp"], &dir);
+    assert_eq!(code, 1);
+    assert!(
+        out.ends_with("0 passed, 2 failed, 1 unimplemented\n"),
+        "{out}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
