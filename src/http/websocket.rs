@@ -472,6 +472,16 @@ pub(super) fn websocket(
     upgrade: Upgrade,
     hub: &Hub,
 ) {
+    if crate::record::replaying() {
+        let _ = crate::record::ordered("socket", |recorded| {
+            if let Some(task) = recorded.as_u64() {
+                let values = [handler, crate::record::channel()];
+                crate::task::spawn_with(task, &values, Box::new(|_| ()));
+            }
+            (Ok(Value::None), serde_json::Value::Null)
+        });
+        return;
+    }
     let mut head = format!(
         "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n",
         accept_key(&upgrade.key)
@@ -490,6 +500,7 @@ pub(super) fn websocket(
             .and_then(|()| out.flush())
             .is_err()
         {
+            crate::record::did("socket");
             return;
         }
         out.wait(None);
@@ -522,14 +533,16 @@ pub(super) fn websocket(
     };
     open.reader.deflate = upgrade.deflate;
     open.heard(hub, true);
-    crate::task::spawn_with(
-        &[handler, Value::Channel(channel)],
-        Box::new(move |ok| {
-            let status: u16 = if ok { 1000 } else { 1011 };
-            socket.shut(Some(&status.to_be_bytes()), true);
-            ACTIVE.fetch_sub(1, Ordering::SeqCst);
-        }),
-    );
+    let done = Box::new(move |ok| {
+        let status: u16 = if ok { 1000 } else { 1011 };
+        socket.shut(Some(&status.to_be_bytes()), true);
+        ACTIVE.fetch_sub(1, Ordering::SeqCst);
+    });
+    let _ = crate::record::ordered("socket", |recorded| {
+        let task = crate::task::numbered(recorded);
+        crate::task::spawn_with(task, &[handler, Value::Channel(channel)], done);
+        (Ok(Value::None), task.into())
+    });
 }
 
 pub(super) fn random<const N: usize>() -> [u8; N] {

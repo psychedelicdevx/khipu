@@ -195,7 +195,7 @@ impl Vm {
 
     pub fn call(&mut self, function: Value, args: Vec<Value>) -> Result<Value, Error> {
         if let Value::Native(native) = &function {
-            return (native.function)(&args).map_err(|message| Error::new(0, message));
+            return native.call(&args).map_err(|message| Error::new(0, message));
         }
         self.prepare(function, args)?;
         self.resume()
@@ -516,8 +516,8 @@ impl Vm {
                             enter!(function, argc, callee_at + 1, callee_at)
                         }
                         Value::Native(native) => {
-                            let function = native.function;
-                            match function(&self.stack[callee_at + 1..]) {
+                            let native: &'static crate::value::Native = native;
+                            match native.call(&self.stack[callee_at + 1..]) {
                                 Ok(value) => {
                                     self.stack.truncate(callee_at);
                                     self.stack.push(value);
@@ -756,12 +756,12 @@ impl Vm {
                         let argc = match code {
                             Code::CallGlobalLocal(_, local) => {
                                 let native = match &closure.globals.borrow().values[slot as usize] {
-                                    Some(Value::Native(native)) => Some(native.function),
+                                    Some(Value::Native(native)) => Some(*native),
                                     _ => None,
                                 };
                                 let argument = &self.stack[base + local as usize];
-                                if let Some(function) = native {
-                                    match function(std::slice::from_ref(argument)) {
+                                if let Some(native) = native {
+                                    match native.call(std::slice::from_ref(argument)) {
                                         Ok(value) => {
                                             self.stack.push(value);
                                             continue;
@@ -796,8 +796,7 @@ impl Vm {
                         match callee {
                             Some(Value::Function(_)) => unreachable!("handled above"),
                             Some(Value::Native(native)) => {
-                                let function = native.function;
-                                match function(&self.stack[args_at..]) {
+                                match native.call(&self.stack[args_at..]) {
                                     Ok(value) => {
                                         self.stack.truncate(args_at);
                                         self.stack.push(value);
@@ -1623,14 +1622,31 @@ impl Vm {
     }
 
     fn load_module(&mut self, path: &str) -> Result<Rc<RefCell<Record>>, Error> {
-        let file = if path.ends_with(".kp") {
-            self.dir
-                .join(path)
-                .canonicalize()
-                .map_err(|_| Error::new(0, format!("cannot find {path}")))?
-        } else {
-            crate::package::locate(&self.dir, path).map_err(|message| Error::new(0, message))?
+        let locate = || {
+            if path.ends_with(".kp") {
+                self.dir
+                    .join(path)
+                    .canonicalize()
+                    .map_err(|_| format!("cannot find {path}"))
+            } else {
+                crate::package::locate(&self.dir, path)
+            }
         };
+        let read = |file: &Path| {
+            fs::read_to_string(file).map_err(|error| format!("cannot read {path}: {error}"))
+        };
+        let failed = |message| Error::new(0, message);
+        let (file, recorded) = if crate::record::on() {
+            crate::record::module(&self.dir, path, || {
+                let file = locate()?;
+                let source = read(&file)?;
+                Ok((file, source))
+            })
+            .map(|(file, source)| (file, Some(source)))
+        } else {
+            locate().map(|file| (file, None))
+        }
+        .map_err(failed)?;
 
         if let Some(module) = self.modules.borrow().get(&file) {
             return Ok(Rc::clone(module));
@@ -1639,8 +1655,10 @@ impl Vm {
             return Err(Error::new(0, format!("{path} is part of an import loop")));
         }
 
-        let source = fs::read_to_string(&file)
-            .map_err(|error| Error::new(0, format!("cannot read {path}: {error}")))?;
+        let source = match recorded {
+            Some(source) => source,
+            None => read(&file).map_err(failed)?,
+        };
         self.loading.borrow_mut().push(file.clone());
         let result = self.run_module(&file, &source);
         self.loading.borrow_mut().pop();

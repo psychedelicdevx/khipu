@@ -20,6 +20,19 @@ pub struct Channel {
     port: Option<Arc<dyn Endpoint>>,
 }
 
+impl Channel {
+    #[must_use]
+    pub fn outside(&self) -> bool {
+        self.port.is_some()
+    }
+
+    #[must_use]
+    pub fn next(&self) -> Value {
+        let queued = lock(&self.state).queue.pop_front();
+        queued.map_or(Value::None, |graph| unpack(graph).remove(0))
+    }
+}
+
 pub trait Endpoint: Send + Sync {
     fn send(&self, value: &Value) -> Result<(), String>;
     fn close(&self, code: u16, reason: &str);
@@ -696,7 +709,12 @@ fn program() -> Program {
     })
 }
 
-fn next_id() -> u64 {
+#[must_use]
+pub fn running() -> Option<(usize, u64)> {
+    CURRENT.get()
+}
+
+pub fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::SeqCst) + 1
 }
 
@@ -749,16 +767,20 @@ fn take_or_wait(
     None
 }
 
-fn received(index: usize, graph: Result<Graph, String>) -> Result<(usize, Value), String> {
-    Ok((index, unpack(graph?).remove(0)))
-}
-
 pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
+    if crate::record::replaying() {
+        return crate::record::receive(channels);
+    }
+    let received = |tape, index, graph: Result<Graph, String>| {
+        let value = graph.map(|graph| unpack(graph).remove(0));
+        crate::record::received(tape, channels, index, value)
+    };
     let counted = channels.iter().all(|channel| channel.port.is_none());
     let count = usize::from(counted);
     let program = program();
     if let Some((worker, task)) = CURRENT.get() {
         let armed = Arc::new(AtomicBool::new(true));
+        let tape = crate::record::hold();
         let mut world = lock(&program.world);
         world.blocked += count;
         if let Some((index, value)) =
@@ -768,7 +790,7 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
                 world.blocked -= count;
             }
             drop(world);
-            return received(index, value);
+            return received(tape, index, value);
         }
         if counted {
             world.waiting.insert(task);
@@ -779,6 +801,7 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
     loop {
         let me = next_id();
         let armed = Arc::new(AtomicBool::new(true));
+        let tape = crate::record::hold();
         let mut world = lock(&program.world);
         world.blocked += count;
         if let Some((index, value)) = take_or_wait(channels, &armed, None, me, counted, &program) {
@@ -786,8 +809,9 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
                 world.blocked -= count;
             }
             drop(world);
-            return received(index, value);
+            return received(tape, index, value);
         }
+        drop(tape);
         while armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
             world = program
                 .wake
@@ -796,9 +820,14 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         }
         if armed.swap(false, Ordering::AcqRel) {
             world.blocked -= 1;
-            return Err(
-                "deadlock: every task is waiting on a channel that will never get a value"
-                    .to_string(),
+            drop(world);
+            let deadlock =
+                "deadlock: every task is waiting on a channel that will never get a value";
+            return crate::record::received(
+                crate::record::hold(),
+                channels,
+                0,
+                Err(deadlock.to_string()),
             );
         }
     }
@@ -985,7 +1014,7 @@ struct Worker {
 
 static WORKERS: OnceLock<Box<[Worker]>> = OnceLock::new();
 
-fn wake(worker: usize, task: u64) {
+pub fn wake(worker: usize, task: u64) {
     if let Some(workers) = WORKERS.get() {
         lock(&workers[worker].inbox).woken.push(task);
         workers[worker].signal.notify_one();
@@ -1029,20 +1058,29 @@ pub fn spawn(args: &[Value]) -> Result<Value, String> {
             return Err(format!("spawn needs a function, got {}", other.type_name()));
         }
     };
-    enqueue(pack(args), None, Some(Arc::from(closure.proto.label())));
-    Ok(Value::None)
+    let name = Arc::from(closure.proto.label());
+    crate::record::ordered("spawn", |recorded| {
+        let task = numbered(recorded);
+        enqueue(task, pack(args), None, Some(name));
+        (Ok(Value::None), task.into())
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn spawn_with(values: &[Value], done: Done) {
-    enqueue(pack(values), Some(done), None);
+#[must_use]
+pub fn numbered(recorded: &serde_json::Value) -> u64 {
+    recorded.as_u64().unwrap_or_else(next_id)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn enqueue(values: Graph, done: Option<Done>, name: Option<Arc<str>>) {
+pub fn spawn_with(task: u64, values: &[Value], done: Done) {
+    enqueue(task, pack(values), Some(done), None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>) {
     let dir = program_dir();
     let program = program();
-    let task = next_id();
     {
         let mut world = lock(&program.world);
         world.live += 1;
@@ -1135,6 +1173,7 @@ fn run_worker(index: usize) {
     let mut tasks: Running = HashMap::new();
     let mut parked: HashSet<u64> = HashSet::new();
     let mut ready: VecDeque<u64> = VecDeque::new();
+    let mut failed: HashMap<u64, Error> = HashMap::new();
     loop {
         {
             let mut inbox = lock(&me.inbox);
@@ -1173,7 +1212,10 @@ fn run_worker(index: usize) {
         CURRENT.set(Some((index, task)));
         RUNNING.with(|running| *running.borrow_mut() = Some(Arc::clone(program)));
         crate::log::enter(request.clone());
-        let result = vm.resume();
+        let result = match failed.remove(&task) {
+            Some(error) => Err(error),
+            None => vm.resume(),
+        };
         crate::log::enter(None);
         RUNNING.with(|running| *running.borrow_mut() = None);
         CURRENT.set(None);
@@ -1183,6 +1225,17 @@ fn run_worker(index: usize) {
             }
             Err(error) if error.message == YIELDED => ready.push_back(task),
             result => {
+                let result = match result {
+                    Err(error)
+                        if tasks.get(&task).is_some_and(|(_, done, ..)| done.is_none())
+                            && crate::record::failing(task, index).is_err() =>
+                    {
+                        failed.insert(task, error);
+                        parked.insert(task);
+                        continue;
+                    }
+                    result => result,
+                };
                 if let Some((_, done, program, _)) = tasks.remove(&task) {
                     finish(result.map(drop), done, &program, task);
                 }

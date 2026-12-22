@@ -186,9 +186,7 @@ pub fn listen(args: &[Value]) -> Result<Value, String> {
             ));
         }
     };
-    crate::allow::serve(port)?;
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
+    let listener = bind(port)?;
     Ok(Value::Number(store(&LISTENERS, listener) as f64))
 }
 
@@ -324,10 +322,20 @@ pub fn accept(args: &[Value]) -> Result<Value, String> {
     result
 }
 
+fn tell(message: &str, fields: &[(String, serde_json::Value)]) {
+    let _ = crate::record::ordered("log#", |_| {
+        crate::log::write(
+            crate::log::ERROR,
+            &format!("in a request handler: {message}"),
+            fields,
+        );
+        (Ok(Value::None), serde_json::Value::Null)
+    });
+}
+
 pub(super) fn raised(error: &crate::error::Error) {
-    crate::log::write(
-        crate::log::ERROR,
-        &format!("in a request handler: {}", error.message),
+    tell(
+        &error.message,
         &[
             crate::log::field("code", error.code().unwrap_or_default()),
             crate::log::field("line", crate::task::place(error)),
@@ -374,10 +382,9 @@ fn answer(
                     .as_ref()
                     .is_some_and(|name| !upgrade.protocols.contains(name)) =>
             {
-                crate::log::write(
-                    crate::log::ERROR,
+                tell(
                     &format!(
-                        "in a request handler: the client did not offer the websocket protocol '{}'",
+                        "the client did not offer the websocket protocol '{}'",
                         protocol.unwrap_or_default()
                     ),
                     &[],
@@ -417,11 +424,7 @@ fn answer(
     let (status, response_body, response_headers) = match response_parts(&returned) {
         Ok(response) => response,
         Err(message) => {
-            crate::log::write(
-                crate::log::ERROR,
-                &format!("in a request handler: {message}"),
-                &[],
-            );
+            tell(&message, &[]);
             (
                 500,
                 INTERNAL_ERROR.as_bytes().to_vec(),
@@ -476,6 +479,16 @@ pub(super) struct Job {
     keep_alive: bool,
 }
 
+fn upgrade(incoming: &Raw, leftover: impl FnOnce() -> Vec<u8>) -> Option<Upgrade> {
+    let found = incoming.headers();
+    upgrade_key(incoming.text(&incoming.head.method), &found).map(|key| Upgrade {
+        key,
+        leftover: leftover(),
+        protocols: offered(&found, "sec-websocket-protocol"),
+        deflate: offers_deflate(&offered(&found, "sec-websocket-extensions").join(",")),
+    })
+}
+
 fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<StructDef>>, hub: &Hub) {
     let Job {
         mut conn,
@@ -495,13 +508,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
                     .find(|(name, _)| name.eq_ignore_ascii_case("x-request-id"))
                     .map(|(_, value)| *value),
             );
-            let upgrade =
-                upgrade_key(incoming.text(&incoming.head.method), &found).map(|key| Upgrade {
-                    key,
-                    leftover: std::mem::take(&mut conn.buf),
-                    protocols: offered(&found, "sec-websocket-protocol"),
-                    deflate: offers_deflate(&offered(&found, "sec-websocket-extensions").join(",")),
-                });
+            let upgrade = upgrade(&incoming, || std::mem::take(&mut conn.buf));
             (upgrade, id, ip)
         };
         let access = crate::log::requests().then(|| {
@@ -529,8 +536,17 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         let status = if scrape {
             scraped(&conn, more)
         } else {
+            crate::record::asked(|| {
+                serde_json::json!({
+                    "raw": crate::encoding::base64(&incoming.buf),
+                    "id": &*id,
+                    "ip": ip.to_string(),
+                })
+            });
             let request = build_request(request_def, incoming, &id, ip);
-            answer(vm, handler, request, &conn, more, upgrade, hub)
+            let status = answer(vm, handler, request, &conn, more, upgrade, hub);
+            crate::record::did("answered");
+            status
         };
         if let Some((method, started)) = metered {
             crate::metrics::finished(&method, status, started.elapsed().as_secs_f64());
@@ -584,25 +600,49 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
     ACTIVE.fetch_sub(1, Ordering::SeqCst);
 }
 
-fn http_worker(packed: crate::task::Graph, jobs: Arc<Mutex<Receiver<Job>>>, hub: Arc<Hub>) {
-    let handler = crate::task::unpack(packed).remove(0);
-    let handler_globals = match &handler {
-        Value::Function(closure) => Some(Rc::clone(&closure.globals)),
-        _ => None,
-    };
-    let mut vm = Vm::task(&crate::task::program_dir());
-    vm.preemptive = false;
-    if let Some(globals) = &handler_globals {
-        vm.globals = Rc::clone(globals);
+struct Ready {
+    vm: Vm,
+    handler: Value,
+    request_def: Option<Rc<StructDef>>,
+}
+
+impl Ready {
+    fn new(packed: crate::task::Graph) -> Ready {
+        let handler = crate::task::unpack(packed).remove(0);
+        let mut vm = Vm::task(&crate::task::program_dir());
+        vm.preemptive = false;
+        let mut request_def = None;
+        if let Value::Function(closure) = &handler {
+            vm.globals = Rc::clone(&closure.globals);
+            request_def = struct_def(&closure.globals, "Request");
+        }
+        Ready {
+            vm,
+            handler,
+            request_def,
+        }
     }
-    let request_def = handler_globals
-        .as_ref()
-        .and_then(|g| struct_def(g, "Request"));
+}
+
+fn http_worker(
+    task: u64,
+    packed: crate::task::Graph,
+    jobs: Arc<Mutex<Receiver<Job>>>,
+    hub: Arc<Hub>,
+) {
+    crate::record::serve_as(task);
+    let mut ready = Ready::new(packed);
     loop {
         let job = lock(&jobs).recv();
         let Ok(job) = job else { break };
         hub.queued.fetch_sub(1, Ordering::SeqCst);
-        handle(job, &mut vm, &handler, request_def.as_ref(), &hub);
+        handle(
+            job,
+            &mut ready.vm,
+            &ready.handler,
+            ready.request_def.as_ref(),
+            &hub,
+        );
     }
 }
 
@@ -883,11 +923,14 @@ pub fn serve(args: &[Value]) -> Result<Value, String> {
         _ => return Err("Http.serve needs a function to handle requests".to_string()),
     }
     let trusted = trusted_from(args.get(2))?;
-    crate::allow::serve(port)?;
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     let limits = limits_from(args.get(2));
-    start_pool(listener, handler, limits, trusted, None, port, "http")
+    start_pool(|| Ok(None), handler, limits, trusted, port, "http")
+}
+
+fn bind(port: u16) -> Result<TcpListener, String> {
+    crate::allow::serve(port)?;
+    TcpListener::bind(("127.0.0.1", port))
+        .map_err(|error| format!("cannot listen on port {port}: {error}"))
 }
 
 pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
@@ -909,38 +952,30 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
         Value::Function(_) | Value::Native(_) => {}
         _ => return Err("Http.serve_tls needs a function to handle requests".to_string()),
     }
-    crate::allow::file(&cert_path)?;
-    crate::allow::file(&key_path)?;
-    let certs = {
-        use rustls::pki_types::pem::PemObject;
-        rustls::pki_types::CertificateDer::pem_file_iter(&cert_path)
-            .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?
+    let tls = || {
+        crate::allow::file(&cert_path)?;
+        crate::allow::file(&key_path)?;
+        let certs = {
+            use rustls::pki_types::pem::PemObject;
+            rustls::pki_types::CertificateDer::pem_file_iter(&cert_path)
+                .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?
+        };
+        let key = {
+            use rustls::pki_types::pem::PemObject;
+            rustls::pki_types::PrivateKeyDer::from_pem_file(&key_path)
+                .map_err(|error| format!("cannot read key {key_path}: {error}"))?
+        };
+        let config = rustls::ServerConfig::builder_with_provider(super::tls::crypto())
+            .with_safe_default_protocol_versions()
+            .map_err(|error| format!("cannot build TLS config: {error}"))?
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .map_err(|error| format!("cannot build TLS config: {error}"))?;
+        Ok(Some(Arc::new(config)))
     };
-    let key = {
-        use rustls::pki_types::pem::PemObject;
-        rustls::pki_types::PrivateKeyDer::from_pem_file(&key_path)
-            .map_err(|error| format!("cannot read key {key_path}: {error}"))?
-    };
-    let config = rustls::ServerConfig::builder_with_provider(super::tls::crypto())
-        .with_safe_default_protocol_versions()
-        .map_err(|error| format!("cannot build TLS config: {error}"))?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|error| format!("cannot build TLS config: {error}"))?;
-    crate::allow::serve(port)?;
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
-    start_pool(
-        listener,
-        handler,
-        Limits::default(),
-        Vec::new(),
-        Some(std::sync::Arc::new(config)),
-        port,
-        "https",
-    )
+    start_pool(tls, handler, Limits::default(), Vec::new(), port, "https")
 }
 
 const WORKER_STACK: usize = 16 * 1024 * 1024;
@@ -976,17 +1011,27 @@ pub fn drain(max: Duration) {
 }
 
 fn start_pool(
-    listener: TcpListener,
+    tls: impl FnOnce() -> Result<Option<Arc<rustls::ServerConfig>>, String>,
     handler: Value,
     limits: Limits,
     trusted: Vec<IpAddr>,
-    tls: Option<Arc<rustls::ServerConfig>>,
     port: u16,
     scheme: &str,
 ) -> Result<Value, String> {
-    listener
-        .set_nonblocking(true)
-        .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
+    if crate::record::replaying() {
+        return replay_pool(&handler, limits, port, scheme);
+    }
+    let opened = tls().and_then(|tls| {
+        let listener = bind(port)?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
+        Ok((tls, listener))
+    });
+    let (tls, listener) = match opened {
+        Ok(opened) => opened,
+        Err(error) => return crate::record::taken("serve", || Err(error)),
+    };
     let mut hub = Hub::new(limits)?;
     hub.trusted = trusted;
     let hub = Arc::new(hub);
@@ -1000,18 +1045,110 @@ fn start_pool(
         .clamp(MIN_WORKERS, MAX_WORKERS);
     let (sender, receiver) = std::sync::mpsc::sync_channel::<Job>(workers.saturating_mul(2));
     let receiver = Arc::new(Mutex::new(receiver));
-    for _ in 0..workers {
+    let tasks: Vec<u64> = (0..workers).map(|_| crate::task::next_id()).collect();
+    crate::record::ordered("serve", |_| {
+        (Ok(Value::None), serde_json::json!({ "workers": tasks }))
+    })?;
+    for task in tasks {
         let packed = crate::task::pack(std::slice::from_ref(&handler));
         let receiver = Arc::clone(&receiver);
         let hub = Arc::clone(&hub);
         std::thread::Builder::new()
             .name("khipu-http".to_string())
             .stack_size(WORKER_STACK)
-            .spawn(move || http_worker(packed, receiver, hub))
+            .spawn(move || http_worker(task, packed, receiver, hub))
             .expect("could not start a request worker");
     }
     hub.run(&listener, &sender, tls.as_ref(), &flag);
     drop(sender);
     drain(DRAIN_TIMEOUT);
+    crate::record::did("served");
     Ok(Value::None)
+}
+
+fn replay_pool(handler: &Value, limits: Limits, port: u16, scheme: &str) -> Result<Value, String> {
+    let hub = Arc::new(Hub::new(limits)?);
+    crate::record::serving(|detail| {
+        println!("listening on {scheme}://localhost:{port}");
+        let tasks = detail["workers"].as_array().into_iter().flatten();
+        for task in tasks.filter_map(serde_json::Value::as_u64) {
+            let packed = crate::task::pack(std::slice::from_ref(handler));
+            let hub = Arc::clone(&hub);
+            std::thread::Builder::new()
+                .name("khipu-http".to_string())
+                .stack_size(WORKER_STACK)
+                .spawn(move || replay_worker(task, packed, &hub))
+                .expect("could not start a request worker");
+        }
+    })
+}
+
+struct Nowhere;
+
+impl std::io::Read for Nowhere {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl std::io::Write for Nowhere {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Stream for Nowhere {
+    fn tcp(&self) -> &std::net::TcpStream {
+        unreachable!("a replayed request has no socket")
+    }
+
+    fn close(&mut self) {}
+
+    fn wait(&mut self, _: Option<Duration>) {}
+}
+
+fn replay_worker(task: u64, packed: crate::task::Graph, hub: &Hub) {
+    crate::record::serve_as(task);
+    let mut ready = Ready::new(packed);
+    loop {
+        let request = crate::record::asked(|| serde_json::Value::Null);
+        let raw = request["raw"]
+            .as_str()
+            .and_then(crate::encoding::base64_decode)
+            .unwrap_or_default();
+        let Parsed::Request(head, ..) = parse_request(&raw, &hub.limits) else {
+            return;
+        };
+        let incoming = Raw { buf: raw, head };
+        let conn = Conn {
+            _ticket: Ticket::new(&hub.open),
+            peer: IpAddr::from([127, 0, 0, 1]),
+            stream: Arc::new(Mutex::new(Box::new(Nowhere))),
+            fd: -1,
+            buf: Vec::new(),
+            served: 0,
+            since: Instant::now(),
+            started: None,
+        };
+        let id: Arc<str> = Arc::from(request["id"].as_str().unwrap_or_default());
+        let ip = Value::str(request["ip"].as_str().unwrap_or_default());
+        let upgrade = upgrade(&incoming, Vec::new);
+        crate::log::enter(Some(Arc::clone(&id)));
+        let request = build_request(ready.request_def.as_ref(), incoming, &id, ip);
+        answer(
+            &mut ready.vm,
+            &ready.handler,
+            request,
+            &conn,
+            false,
+            upgrade,
+            hub,
+        );
+        crate::record::did("answered");
+        crate::log::enter(None);
+    }
 }

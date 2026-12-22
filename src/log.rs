@@ -104,12 +104,13 @@ pub fn civil(secs: u64) -> (i64, i64, i64) {
 }
 
 fn now() -> String {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |time| {
-            u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
-        });
-    stamp(millis)
+    stamp(crate::record::clock(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| {
+                u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+            })
+    }))
 }
 
 pub fn line(

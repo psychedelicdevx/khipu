@@ -252,6 +252,14 @@ warning: the program ended while 1 task was still waiting on a channel: waiter
 
 The 50 milliseconds are a grace for tasks that have not reached their `receive` yet, often because a worker has not even started them, and they make the warning the same on every run when the remaining tasks all end up waiting. A task still computing when the time is up is stopped without a warning, as is any task in an uncounted wait. Tasks from `spawn_with` have no name, so they neither hold up the grace nor appear in it. When the top level stops with an error, `run_file` exits before this check. In every case the worker threads are not joined: the process exits and takes them with it.
 
+## Recording and replaying
+
+Tasks share nothing and meet only at channels, so what a program does follows from two things: what each call to the outside returned, and the order in which tasks spawned, sent and received. `khipu --record` writes both to one file, a line of JSON for each, in `src/record.rs`. Every built-in is called through `Native::call`, which looks at one flag and, when it is set, sorts the built-in by name: one that reaches outside has its result written, one that only shows something has its place in the order written, and one that computes is left alone. `every_native_function_is_recorded_or_known_to_need_no_recording` fails when a new built-in is in none of these groups.
+
+`khipu replay` reads the file into a list and goes through it with one cursor. A task that comes to a recorded call waits until the line under the cursor is its own, then takes the result from the line, or does what it was going to do if it is a `send`, a `receive` or a `print`, and moves the cursor on. A task on a worker waits by parking, as for a channel, and the one that moves the cursor wakes it; the top level and the server's workers sleep on a condvar. The channels are real, and their queues fill in the recorded order. One that ends outside, a websocket or a subscription, has no other side in a replay, so what was received from it is in the line.
+
+Task numbers are recorded at `spawn` and used again, since they are what the lines are known by. The deadlock check does not run in a replay: whether the top level found one is in the file.
+
 ## Loops inside tasks
 
 A loop in a task's function compiles to a native kernel like a loop in the top level, which is what Experiment 4 ([experiments/4-kernels-inside-tasks.md](../experiments/4-kernels-inside-tasks.md)) changed. The `Loop` instruction in `src/vm.rs` asks one flag:
@@ -297,6 +305,7 @@ Each task's `while` loop runs as a kernel on its worker. The function as a whole
 A change to the scheduler is safe when every one of these still holds. Each comes from a bug that was found, or from the reasoning above.
 
 - **Every increment of `blocked` is undone exactly once.** `wait_for` adds before it looks; the undo belongs to whichever side swaps `armed` from true to false, the waiter itself or `Waiter::woken`. A new way to end a wait, a timeout for instance, must win that swap before it touches `blocked`, or the count drifts and a later program reports a deadlock that is not there, or never reports a real one.
+- **While a run is recorded, the tape's lock comes before both.** `spawn`, a `send` or `close` between tasks, and each attempt to receive hold the lock of `src/record.rs` from before they act until their line is written, so the order of the lines is the order things happened. `wait_for` lets it go before it sleeps. Nothing may take it while holding `World` or a channel.
 - **Locks are taken `World` first, then a channel, never the other way.** `wait_for` holds the `World` lock while `take_or_wait` locks each channel. `push`, `seal` and `fail` collect their waiters under the channel's lock and call `woken`, which takes the `World` lock, only after letting the channel's go. A change that wakes a waiter while still holding a channel's lock can deadlock the scheduler itself.
 - **Anything that can make `blocked >= live` true notifies `wake`.** Today that is a task blocking on a counted wait and a task finishing. Waking a waiter with no worker takes the `World` lock before notifying, as `Waiter::woken` does.
 - **`live` goes up before a job is visible.** `enqueue` counts the task before pushing the job onto `POOL`. Swapping those two lets the top level see every live thing blocked while a job that could send is still queued.

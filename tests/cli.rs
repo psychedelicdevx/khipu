@@ -622,3 +622,207 @@ fn a_program_reaches_only_what_allow_gives() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+struct Recorded {
+    dir: std::path::PathBuf,
+}
+
+impl Recorded {
+    fn new(name: &str) -> Recorded {
+        let dir = std::env::temp_dir().join(format!("khipu-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("here")).unwrap();
+        std::fs::create_dir_all(dir.join("away")).unwrap();
+        Recorded { dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join("here").join(name), text).unwrap();
+    }
+
+    fn record(&self, program: &str) -> (i32, String, String) {
+        self.write("main.kp", program);
+        khipu(
+            &["--record", "../run.tape", "main.kp", "one", "two"],
+            &self.dir.join("here"),
+        )
+    }
+
+    fn replay(&self) -> (i32, String, String) {
+        khipu(&["replay", "../run.tape"], &self.dir.join("away"))
+    }
+
+    fn twice(&self, program: &str) -> (i32, String, String) {
+        let first = self.record(program);
+        std::fs::rename(self.dir.join("here"), self.dir.join("gone")).unwrap();
+        assert_eq!(self.replay(), first, "{program}");
+        assert_eq!(self.replay(), first, "{program}");
+        let left = std::fs::read_dir(self.dir.join("away")).unwrap().count();
+        assert_eq!(left, 0, "a replay wrote a file");
+        std::fs::rename(self.dir.join("gone"), self.dir.join("here")).unwrap();
+        first
+    }
+}
+
+impl Drop for Recorded {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn a_replay_gives_the_program_what_it_was_given() {
+    let tape = Recorded::new("replay");
+    tape.write("lib.kp", "fn double(n: number) -> number { return n * 2 }");
+    let (code, out, err) = tape.twice(
+        "import { double } from \"./lib.kp\"\nFile.write(\"made\", \"é\")\nprint(File.read(\"made\"), double(4), Process.args(), Math.random(), Process.now())\nlet db = Sqlite.connect(\"x.db\")\ndb.execute(\"create table t (n real, s text)\", [])\ndb.execute(\"insert into t values ($1, $2)\", [0.1, none])\nprint(db.query(\"select * from t\", []), Sqlite.connect(\":memory:\").query(\"select 1 as n\", []))\nLog.info(\"hi\", { a: 1 })\nprint(input(\"name? \"))\nprint(File.read(\"gone\"))",
+    );
+    assert_eq!(code, 1);
+    assert!(out.starts_with("é 8 [\"one\", \"two\"] 0."), "{out}");
+    assert!(
+        out.contains("[{n: 0.1, s: none}] [{n: 1}]\nname? none\n"),
+        "{out}"
+    );
+    assert!(
+        err.contains("error[K801]: cannot read gone: it does not exist\n  --> main.kp:10"),
+        "{err}"
+    );
+
+    for (program, code) in [
+        ("print(1)\nProcess.exit(7)", 7),
+        ("let c = channel()\nspawn(fn() { print(1) })\nreceive(c)", 1),
+        (
+            "fn stuck(c: any) { receive(c) }\nspawn(stuck, channel())\nprint(1)",
+            0,
+        ),
+        ("import { gone } from \"./gone.kp\"", 1),
+    ] {
+        assert_eq!(tape.twice(program).0, code, "{program}");
+    }
+}
+
+#[test]
+fn a_replay_runs_the_tasks_in_the_order_they_ran() {
+    let tape = Recorded::new("replay-tasks");
+    let program = "let results = channel()\nlet other = channel()\nfn work(id: number, out: any) {\n    let i = 0\n    while i < 10 {\n        let n = Math.random()\n        if n < 0.05 { print(\"low\", id, n) }\n        send(out, { id: id, n: n })\n        i = i + 1\n    }\n    assert(Math.random() > 0.02, \"unlucky ${id}\")\n}\nlet t = 0\nwhile t < 20 {\n    if t % 2 == 0 { spawn(work, t, results) } else { spawn(work, t, other) }\n    t = t + 1\n}\nlet seen = 0\nlet order = []\nwhile seen < 200 {\n    select {\n        a = receive(results) => push(order, a.id)\n        b = receive(other) => push(order, b.id)\n    }\n    seen = seen + 1\n}\nprint(order)";
+    for _ in 0..10 {
+        tape.twice(program);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replayed_server_answers_the_requests_it_had() {
+    use std::io::{Read, Write};
+    let tape = Recorded::new("replay-server");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    tape.write(
+        "main.kp",
+        &format!(
+            "let count = 0\nfn handle(r: Request) -> Response {{\n    count = count + 1\n    print(r.path, r.ip, count, r.body)\n    if r.path == \"/fail\" {{ return Response.text(\"${{[1][count + 9]}}\") }}\n    if r.path == \"/ws\" {{\n        return Response.websocket(fn(socket: any) {{\n            let m = receive(socket)\n            print(\"heard\", m)\n            send(socket, m)\n        }})\n    }}\n    let done = channel()\n    spawn(fn() {{ send(done, Math.random()) }})\n    print(receive(done))\n    return Response.text(\"ok\")\n}}\nHttp.serve({port}, handle)\nprint(\"after\")"
+        ),
+    );
+    let server = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .args(["--record", "../run.tape", "main.kp"])
+        .current_dir(tape.dir.join("here"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let get = |path: &str| {
+        let mut stream = (0..200)
+            .find_map(|_| {
+                std::net::TcpStream::connect(("127.0.0.1", port))
+                    .inspect_err(|_| std::thread::sleep(std::time::Duration::from_millis(20)))
+                    .ok()
+            })
+            .unwrap();
+        write!(
+            stream,
+            "POST {path} HTTP/1.1\r\nhost: x\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    std::thread::scope(|scope| {
+        for path in ["/a", "/b", "/c", "/d"] {
+            scope.spawn(move || assert!(get(path).ends_with("ok")));
+        }
+    });
+    assert!(get("/fail").starts_with("HTTP/1.1 500"));
+    std::fs::write(
+        tape.dir.join("away.kp"),
+        format!("let s = Http.websocket(\"ws://127.0.0.1:{port}/ws\")\nsend(s, \"one\")\nprint(receive(s), receive(s))"),
+    )
+    .unwrap();
+    let client = khipu(&["--record", "client.tape", "away.kp"], &tape.dir);
+    assert_eq!(client, (0, "one none\n".to_string(), String::new()));
+    let kill = |signal: &str| {
+        Command::new("kill")
+            .args([signal, &server.id().to_string()])
+            .status()
+            .unwrap()
+    };
+    kill("-INT");
+    let first = server.wait_with_output().unwrap();
+    let first = (
+        first.status.code().unwrap(),
+        String::from_utf8(first.stdout).unwrap(),
+        String::from_utf8(first.stderr).unwrap(),
+    );
+    assert!(first.1.contains("\nheard one\n") && first.1.ends_with("after\n"));
+    assert!(first.2.contains("\"code\":\"K401\""), "{}", first.2);
+    for _ in 0..5 {
+        assert_eq!(tape.replay(), first);
+    }
+    assert_eq!(khipu(&["replay", "client.tape"], &tape.dir), client);
+}
+
+#[test]
+fn a_recording_is_refused_when_it_is_not_one_and_stops_where_it_was_cut() {
+    let tape = Recorded::new("replay-cut");
+    let (_, out, _) = tape.record("print(1)\nprint(2)\nprint(3)");
+    assert_eq!(out, "1\n2\n3\n");
+    let place = tape.dir.join("run.tape");
+    let text = std::fs::read_to_string(&place).unwrap();
+    std::fs::write(&place, &text[..text.len() - 50]).unwrap();
+    let (code, out, err) = tape.replay();
+    assert_eq!((code, out.as_str()), (0, "1\n2\n"));
+    assert_eq!(
+        err,
+        "the recording ends here, while the program was still running\n"
+    );
+    std::fs::write(
+        &place,
+        text.replace("\"did\":\"print\"", "\"did\":\"now#\""),
+    )
+    .unwrap();
+    assert!(
+        tape.replay()
+            .2
+            .starts_with("error[K000]: internal error: the replay came to print")
+    );
+    std::fs::write(&place, "notes").unwrap();
+    assert_eq!(
+        tape.replay().2,
+        "error: ../run.tape is not a recording made with khipu --record\n"
+    );
+    assert_eq!(
+        tape.record("print(1)").2,
+        "error: cannot record to ../run.tape: it holds something else than a recording\n"
+    );
+    assert_eq!(std::fs::read_to_string(&place).unwrap(), "notes");
+    for args in [
+        vec!["--record"],
+        vec!["--record", "x", "test", "main.kp"],
+        vec!["replay"],
+    ] {
+        assert_eq!(khipu(&args, &tape.dir).0, 2, "{args:?}");
+    }
+}

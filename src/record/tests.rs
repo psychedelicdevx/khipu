@@ -1,0 +1,107 @@
+use super::{OWN, SHOWN, TAKEN, decode, encode};
+use crate::value::Value;
+
+const FREE: [&str; 61] = [
+    "len",
+    "push",
+    "range",
+    "keys",
+    "assert",
+    "assert_eq",
+    "channel",
+    "upper#",
+    "lower#",
+    "trim#",
+    "split#",
+    "chars#",
+    "contains#",
+    "starts_with#",
+    "ends_with#",
+    "replace#",
+    "index_of#",
+    "slice#",
+    "repeat#",
+    "to_number#",
+    "to_string#",
+    "pop#",
+    "insert#",
+    "remove#",
+    "join#",
+    "reversed#",
+    "sorted#",
+    "sort_by_keys#",
+    "concat#",
+    "math#",
+    "math2#",
+    "sum#",
+    "min#",
+    "max#",
+    "first#",
+    "last#",
+    "lines#",
+    "bytes_text#",
+    "string_bytes#",
+    "bytes_from#",
+    "contract#",
+    "show#",
+    "websocket_request#",
+    "websocket_protocols#",
+    "json_parse#",
+    "json_stringify#",
+    "log_level#",
+    "log_requests#",
+    "metrics#",
+    "metrics_buckets#",
+    "metrics_requests#",
+    "metrics_expose#",
+    "metrics_route#",
+    "cookie_parse#",
+    "cookie_set#",
+    "cookie_delete#",
+    "session_keys#",
+    "auth_verify#",
+    "auth_equal#",
+    "auth_bearer#",
+    "limit_address#",
+];
+
+#[test]
+fn every_native_function_is_recorded_or_known_to_need_no_recording() {
+    let natives: Vec<&str> = crate::value::NATIVES
+        .iter()
+        .chain(crate::stdlib::NATIVES.iter())
+        .chain(crate::http::NATIVES.iter())
+        .chain(crate::db::NATIVES.iter())
+        .chain(crate::log::NATIVES.iter())
+        .chain(crate::metrics::NATIVES.iter())
+        .chain(crate::cookie::NATIVES.iter())
+        .chain(crate::session::NATIVES.iter())
+        .chain(crate::auth::NATIVES.iter())
+        .chain(crate::jwt::NATIVES.iter())
+        .chain(crate::limit::NATIVES.iter())
+        .map(|native| native.name)
+        .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
+        .collect();
+    assert_eq!(natives, FREE);
+}
+
+#[test]
+fn a_value_comes_back_as_it_was() {
+    let value = Value::list(vec![
+        Value::None,
+        Value::Bool(true),
+        Value::Number(0.1 + 0.2),
+        Value::Number(-0.0),
+        Value::Number(f64::NEG_INFINITY),
+        Value::Number(5e-324),
+        Value::str("a \"line\"\nÃ¼ \u{1f600}\0"),
+        Value::Bytes(std::rc::Rc::new(vec![0, 255, 10])),
+        Value::record(vec![
+            ("number".into(), Value::str("1")),
+            ("b".into(), Value::list(Vec::new())),
+        ]),
+    ]);
+    let text = encode(&value).unwrap().to_string();
+    let back = decode(&serde_json::from_str(&text).unwrap()).unwrap();
+    assert_eq!(format!("{value:?}"), format!("{back:?}"));
+}

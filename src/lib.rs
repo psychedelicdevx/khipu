@@ -26,7 +26,6 @@ pub mod codes;
 pub mod compiler;
 pub mod cookie;
 pub mod db;
-#[cfg(not(target_arch = "wasm32"))]
 mod encoding;
 pub mod error;
 pub mod format;
@@ -50,6 +49,7 @@ pub mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
 pub mod property;
+pub mod record;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redis;
 pub mod session;

@@ -26,10 +26,10 @@ fn main() {
         error::set_json(true);
     }
 
-    if let Err(message) = take_allowed(&mut args) {
+    let record = take_started(&mut args).unwrap_or_else(|message| {
         complain(&message);
         process::exit(2);
-    }
+    });
 
     let khipu = thread::Builder::new()
         .stack_size(STACK_SIZE)
@@ -39,6 +39,7 @@ fn main() {
             Some("check") => check_files(&args[2..]),
             Some("api") => api(&args[2..]),
             Some("explain") => explain(&args[2..]),
+            Some("replay") => replay(&args[2..]),
             Some("lsp") => lsp::serve(),
             #[cfg(not(target_arch = "wasm32"))]
             Some(word @ ("init" | "add" | "remove" | "install")) => {
@@ -76,14 +77,16 @@ fn main() {
             Some("run") => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 match khipu::package::main_file(&cwd) {
-                    Ok(main) => run_file(&main.display().to_string(), &args[2..]),
+                    Ok(main) => {
+                        run_file(&main.display().to_string(), &args[2..], record.as_deref())
+                    }
                     Err(message) => {
                         complain(&message);
                         process::exit(1);
                     }
                 }
             }
-            Some(path) => run_file(path, &args[2..]),
+            Some(path) => run_file(path, &args[2..], record.as_deref()),
             None => repl(),
         })
         .expect("could not start the interpreter thread");
@@ -93,24 +96,40 @@ fn main() {
     }
 }
 
-fn take_allowed(args: &mut Vec<String>) -> Result<(), String> {
+fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut lists = Vec::new();
+    let mut record = None;
     for at in [1, 2] {
         if at == 2 && !matches!(args.get(1).map(String::as_str), Some("run" | "test")) {
             break;
         }
-        while args.get(at).is_some_and(|arg| arg == "--allow") {
+        while let Some(flag @ ("--allow" | "--record")) = args.get(at).map(String::as_str) {
+            let allow = flag == "--allow";
             if args.len() == at + 1 {
-                return Err("--allow needs a list, such as net=example.com,file=data".to_string());
+                return Err(if allow {
+                    "--allow needs a list, such as net=example.com,file=data"
+                } else {
+                    "--record needs a file to write, such as run.tape"
+                }
+                .to_string());
             }
             args.remove(at);
-            lists.push(args.remove(at));
+            let value = args.remove(at);
+            if allow {
+                lists.push(value);
+            } else {
+                record = Some(value);
+            }
         }
     }
-    if lists.is_empty() {
-        return Ok(());
+    if !lists.is_empty() {
+        khipu::allow::set(&lists)?;
     }
-    khipu::allow::set(&lists)
+    let command = args.get(1).map(String::as_str);
+    if record.is_some() && matches!(command, None | Some("test" | "check" | "fmt" | "replay")) {
+        return Err("--record goes with a file to run, or with khipu run".to_string());
+    }
+    Ok(record)
 }
 
 fn parse(source: &str) -> Result<parser::Block, Error> {
@@ -138,19 +157,42 @@ fn read(path: &str) -> String {
     }
 }
 
-fn run_file(path: &str, program_args: &[String]) {
-    let source = read(path);
+fn replay(args: &[String]) {
+    let [place] = args else {
+        eprintln!("{}", error::plain("usage: khipu replay <recording>"));
+        process::exit(2);
+    };
+    match khipu::record::load(place) {
+        Ok((path, source)) => run_program(&path, &source),
+        Err(message) => {
+            complain(&message);
+            process::exit(1);
+        }
+    }
+}
 
-    khipu::task::set_program(path, &source);
+fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
+    let source = read(path);
+    if let Some(Err(message)) = record.map(|place| khipu::record::start(place, path, &source)) {
+        complain(&message);
+        process::exit(1);
+    }
     khipu::stdlib::set_args(program_args.to_vec());
+    run_program(path, &source);
+}
+
+fn run_program(path: &str, source: &str) {
+    khipu::task::set_program(path, source);
     let dir = Path::new(path).parent().unwrap_or(Path::new("."));
     if let Err(error) =
-        parse(&source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
+        parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
     {
-        eprintln!("{}", error.report(path, &source));
+        khipu::record::ending(Vec::new());
+        eprintln!("{}", error.report(path, source));
         process::exit(1);
     }
     let waiting = khipu::task::still_waiting(std::time::Duration::from_millis(50));
+    let waiting = khipu::record::ending(waiting);
     if !waiting.is_empty() {
         let tasks = match waiting.len() {
             1 => "1 task was".to_string(),

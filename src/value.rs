@@ -251,6 +251,16 @@ pub struct Native {
     pub function: NativeFn,
 }
 
+impl Native {
+    #[inline]
+    pub fn call(&self, args: &[Value]) -> Result<Value, String> {
+        if crate::record::on() {
+            return crate::record::call(self, args);
+        }
+        (self.function)(args)
+    }
+}
+
 pub struct StructDef {
     pub name: Rc<str>,
     pub fields: Rc<[Rc<str>]>,
