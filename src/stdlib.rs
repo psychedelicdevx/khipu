@@ -423,6 +423,7 @@ fn failed(action: &str, path: &str, error: std::io::Error) -> String {
 
 fn read_file(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.read")?;
+    crate::allow::file(&path)?;
     std::fs::read_to_string(path.as_str())
         .map(|contents| Value::str(&contents))
         .map_err(|error| failed("read", &path, error))
@@ -430,6 +431,7 @@ fn read_file(args: &[Value]) -> Result<Value, String> {
 
 fn read_bytes(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.read_bytes")?;
+    crate::allow::file(&path)?;
     std::fs::read(path.as_str())
         .map(|contents| Value::Bytes(Rc::new(contents)))
         .map_err(|error| failed("read", &path, error))
@@ -449,6 +451,7 @@ fn string_bytes(args: &[Value]) -> Result<Value, String> {
 
 fn write_file(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.write")?;
+    crate::allow::file(&path)?;
     let contents = text(&args[1], "File.write")?;
     std::fs::write(path.as_str(), contents.as_bytes())
         .map(|()| Value::None)
@@ -457,6 +460,7 @@ fn write_file(args: &[Value]) -> Result<Value, String> {
 
 fn write_bytes(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.write_bytes")?;
+    crate::allow::file(&path)?;
     let Value::Bytes(contents) = &args[1] else {
         return Err(format!(
             "File.write_bytes needs bytes, got {}",
@@ -492,6 +496,7 @@ fn bytes_from(args: &[Value]) -> Result<Value, String> {
 fn append_file(args: &[Value]) -> Result<Value, String> {
     use std::io::Write;
     let path = text(&args[0], "File.append")?;
+    crate::allow::file(&path)?;
     let contents = text(&args[1], "File.append")?;
     std::fs::OpenOptions::new()
         .create(true)
@@ -504,11 +509,13 @@ fn append_file(args: &[Value]) -> Result<Value, String> {
 
 fn file_exists(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.exists")?;
+    crate::allow::file(&path)?;
     Ok(Value::Bool(std::path::Path::new(path.as_str()).exists()))
 }
 
 fn delete_file(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.delete")?;
+    crate::allow::file(&path)?;
     std::fs::remove_file(path.as_str())
         .map(|()| Value::None)
         .map_err(|error| failed("delete", &path, error))
@@ -516,6 +523,7 @@ fn delete_file(args: &[Value]) -> Result<Value, String> {
 
 fn list_dir(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.list")?;
+    crate::allow::file(&path)?;
     let entries = std::fs::read_dir(path.as_str()).map_err(|error| failed("list", &path, error))?;
     let mut names: Vec<String> = entries
         .filter_map(std::result::Result::ok)
@@ -543,6 +551,7 @@ fn args(_: &[Value]) -> Result<Value, String> {
 
 fn env(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[0], "Process.env")?;
+    crate::allow::env(&name)?;
     Ok(std::env::var(name.as_str()).map_or(Value::None, |value| Value::str(&value)))
 }
 

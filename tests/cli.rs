@@ -441,3 +441,184 @@ fn api_lists_signatures_contracts_and_examples_without_bodies() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_program_reaches_only_what_allow_gives() {
+    use std::io::{Read, Write};
+    let dir = std::env::temp_dir().join(format!("khipu-allow-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("secret"), "x").unwrap();
+    std::fs::write(dir.join("data/in"), "fine").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0; 1024];
+            let read = stream.read(&mut request).unwrap();
+            let answer = if request[..read].starts_with(b"GET /away") {
+                format!("302 Found\r\nlocation: http://localhost:{port}/")
+            } else {
+                "200 OK".to_string()
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {answer}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+        }
+    });
+    let run = |allow: &str, line: &str| {
+        std::fs::write(dir.join("p.kp"), line).unwrap();
+        khipu(&["--allow", allow, "p.kp"], &dir)
+    };
+    let site = format!("http://127.0.0.1:{port}");
+    let here = format!("net=127.0.0.1:{port}");
+    let outside = dir.join("secret").display().to_string();
+
+    for (allow, line, refused) in [
+        ("file=data", "File.read(\"secret\")", "file=secret"),
+        ("file=data", "File.read_bytes(\"secret\")", "file=secret"),
+        ("file=data", "File.write(\"new\", \"\")", "file=new"),
+        ("file=data", "File.append(\"new\", \"\")", "file=new"),
+        (
+            "file=data",
+            "File.write_bytes(\"new\", bytes([1]))",
+            "file=new",
+        ),
+        ("file=data", "File.exists(\"secret\")", "file=secret"),
+        ("file=data", "File.delete(\"secret\")", "file=secret"),
+        ("file=data", "File.list(\".\")", "file=."),
+        (
+            "file=data",
+            "File.read(\"data/../secret\")",
+            "file=data/../secret",
+        ),
+        ("file=data", "Sqlite.connect(\"new.db\")", "file=new.db"),
+        ("none", "Process.env(\"HOME\")", "env=HOME"),
+        (
+            "net=localhost",
+            "Http.serve(8099, fn(r: Request) -> Response { return Response.text(\"\") })",
+            "serve=8099",
+        ),
+        (
+            "serve=8099",
+            "Http.serve_tls(8099, \"secret\", \"secret\", fn(r: Request) -> Response { return Response.text(\"\") })",
+            "file=secret",
+        ),
+        (
+            "file=data",
+            "Http.get(\"http://localhost:1/\")",
+            "net=localhost:1",
+        ),
+        (
+            "net=example.com",
+            "Http.get(\"http://example.com@localhost:1/\")",
+            "net=localhost:1",
+        ),
+        (
+            "file=data",
+            "Http.websocket(\"wss://localhost/\")",
+            "net=localhost:443",
+        ),
+        (
+            "file=data",
+            "Postgres.connect(\"postgres://ada@localhost/db\")",
+            "net=localhost:5432",
+        ),
+        (
+            "file=data",
+            "Redis.connect(\"redis://localhost\")",
+            "net=localhost:6379",
+        ),
+    ] {
+        let (code, out, err) = run(allow, line);
+        assert_eq!((code, out.as_str()), (1, ""), "{line}: {err}");
+        assert!(
+            err.starts_with(&format!(
+                "error[K804]: the program was not given {refused}, --allow gives {allow}\n"
+            )),
+            "{line}: {err}"
+        );
+    }
+    let (code, _, err) = run(
+        "file=data",
+        "let done = channel()\nspawn(fn() { File.read(\"secret\") })\nreceive(done)",
+    );
+    assert_eq!(code, 1);
+    assert!(
+        err.starts_with("error[K804]: in a spawned task: the program was not given file=secret"),
+        "{err}"
+    );
+    let (code, _, err) = run(&here, &format!("Http.get(\"{site}/away\")"));
+    assert_eq!(code, 1);
+    assert!(
+        err.contains(&format!("was not given net=localhost:{port}, ")),
+        "{err}"
+    );
+
+    for (allow, line) in [
+        (
+            here.as_str(),
+            format!("print(Http.get(\"{site}/\").status)"),
+        ),
+        (
+            "net=127.0.0.1,net=localhost",
+            format!("print(Http.get(\"{site}/away\").status)"),
+        ),
+    ] {
+        assert_eq!(
+            run(allow, &line),
+            (0, "200\n".to_string(), String::new()),
+            "{line}"
+        );
+    }
+    let (code, out, err) = run(
+        "file=data,env=KHIPU_NO_SUCH_NAME",
+        "File.write(\"data/new\", File.read(\"data/in\"))\nprint(File.read(\"data/new\"))\nprint(Process.env(\"KHIPU_NO_SUCH_NAME\"))\nlet db = Sqlite.connect(\"data/a.db\")\ndb.execute(\"create table t (n int)\", [])\nprint(Sqlite.connect(\":memory:\").query(\"select 1 as n\", []).len())",
+    );
+    assert_eq!((code, out.as_str()), (0, "fine\nnone\n1\n"), "{err}");
+
+    for sql in [
+        format!("attach '{outside}.db' as other"),
+        format!("vacuum into '{outside}.db'"),
+        format!("attach 'file:{outside}.db' as other"),
+    ] {
+        let (code, _, err) = run(
+            "file=data",
+            &format!("Sqlite.connect(\"data/a.db\").execute(\"{sql}\", [])"),
+        );
+        assert_eq!(code, 1, "{sql}");
+        assert!(err.contains("too many attached databases"), "{sql}: {err}");
+    }
+    let (code, _, _) = run(
+        "file=.",
+        &format!(
+            "Sqlite.connect(\"file:{outside}.db?mode=rwc\").execute(\"create table t (n int)\", [])"
+        ),
+    );
+    assert_eq!(code, 1);
+    let _ = run(
+        "file=.",
+        "Sqlite.connect(\"file:../khipu-allow-escaped.db\")",
+    );
+    assert!(!dir.join("../khipu-allow-escaped.db").exists());
+    assert!(!dir.join("secret.db").exists());
+
+    std::fs::write(dir.join("p.kp"), "test \"t\" { File.read(\"secret\") }").unwrap();
+    for args in [
+        ["test", "--allow", "none", "p.kp"],
+        ["--allow", "none", "test", "p.kp"],
+    ] {
+        let (code, out, err) = khipu(&args, &dir);
+        assert_eq!(code, 1);
+        assert!(format!("{out}{err}").contains("K804"), "{out}{err}");
+    }
+    assert_eq!(khipu(&["test", "p.kp"], &dir).0, 0);
+    let (code, _, err) = khipu(&["--allow", "disk", "p.kp"], &dir);
+    assert_eq!(code, 2);
+    assert!(err.contains("got 'disk'"), "{err}");
+    assert_eq!(khipu(&["--allow"], &dir).0, 2);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -239,6 +239,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "the clock reads before 1970, *",
         ],
     ),
+    ("K804", ANY, &["the program was not given *"]),
     ("K702", ANY, &["* is part of an import loop"]),
     ("K703", ANY, &["* has no '*'"]),
     (

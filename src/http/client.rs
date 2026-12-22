@@ -1,19 +1,54 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+
 use super::{headers, record, text};
 use crate::value::Value;
+
+#[derive(Debug)]
+struct Allowed(DefaultResolver);
+
+impl Resolver for Allowed {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let port = uri.port_u16().unwrap_or(match uri.scheme_str() {
+            Some("https") => 443,
+            _ => 80,
+        });
+        crate::allow::net(uri.host().unwrap_or_default(), port)
+            .map_err(|refused| ureq::Error::Other(refused.into()))?;
+        self.0.resolve(uri, config, timeout)
+    }
+}
 
 pub fn fetch(args: &[Value]) -> Result<Value, String> {
     let method = text(&args[0], "Http.request")?.to_uppercase();
     let url = text(&args[1], "Http.request")?;
     let body = text(&args[2], "Http.request")?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let mut config = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
-    let failed = |error: ureq::Error| format!("cannot reach {url}: {error}");
+        .timeout_global(Some(Duration::from_secs(30)));
+    if crate::allow::restricted() {
+        config = config.proxy(None);
+    }
+    let agent = ureq::Agent::with_parts(
+        config.build(),
+        DefaultConnector::default(),
+        Allowed(DefaultResolver::default()),
+    );
+    let failed = |error: ureq::Error| {
+        let reason = error.to_string();
+        match reason.find(crate::allow::REFUSED) {
+            Some(at) => reason[at..].to_string(),
+            None => format!("cannot reach {url}: {reason}"),
+        }
+    };
     let sent = headers(&args[3])?;
     let with_headers = |mut request: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
         for (name, value) in &sent {

@@ -130,10 +130,14 @@ impl Connection {
     pub fn open(config: &Config) -> Result<Connection, String> {
         match config {
             Config::Postgres(config) => {
+                crate::allow::net(&config.host, config.port)?;
                 postgres::connection::Connection::open(config).map(Connection::Postgres)
             }
             Config::Sqlite(path) => sqlite::open(path).map(Connection::Sqlite),
-            Config::Redis(config) => redis::Connection::open(config).map(Connection::Redis),
+            Config::Redis(config) => {
+                crate::allow::net(&config.host, config.port)?;
+                redis::Connection::open(config).map(Connection::Redis)
+            }
         }
     }
 

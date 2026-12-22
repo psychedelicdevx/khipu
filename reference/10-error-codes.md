@@ -1430,6 +1430,20 @@ A page in a browser has no files, no network and no tasks. The program runs with
 
 The clock is set to a time before 1970, or the operating system gave no random bytes. Set the clock; the program itself is not at fault.
 
+### K804: something the program was not given
+
+`khipu --allow` starts a program with a list of what it may reach, and the program tried something else. The message names what it tried in the form `--allow` takes, so a program that should reach it is started with that added. Here the file `main.kp` is started with `khipu --allow net=example.com main.kp`, and holds:
+
+```text
+print(File.read("notes.txt"))
+```
+
+```text
+error[K804]: the program was not given file=notes.txt, --allow gives net=example.com
+```
+
+Right: `khipu --allow net=example.com,file=notes.txt main.kp`. [What a program may reach](09-errors.md#what-a-program-may-reach) describes the list.
+
 ## Servers, databases and the network
 
 ### K901: another computer that did not answer

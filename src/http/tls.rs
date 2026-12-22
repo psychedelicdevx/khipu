@@ -90,6 +90,7 @@ pub(crate) fn client_tls(
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     if let Some(path) = certificate {
         use rustls::pki_types::pem::PemObject;
+        crate::allow::file(&path)?;
         for cert in rustls::pki_types::CertificateDer::pem_file_iter(&path)
             .map_err(|error| format!("cannot read certificate {path}: {error}"))?
         {

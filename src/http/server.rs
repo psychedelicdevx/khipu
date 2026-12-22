@@ -186,6 +186,7 @@ pub fn listen(args: &[Value]) -> Result<Value, String> {
             ));
         }
     };
+    crate::allow::serve(port)?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     Ok(Value::Number(store(&LISTENERS, listener) as f64))
@@ -882,6 +883,7 @@ pub fn serve(args: &[Value]) -> Result<Value, String> {
         _ => return Err("Http.serve needs a function to handle requests".to_string()),
     }
     let trusted = trusted_from(args.get(2))?;
+    crate::allow::serve(port)?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     let limits = limits_from(args.get(2));
@@ -907,6 +909,8 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
         Value::Function(_) | Value::Native(_) => {}
         _ => return Err("Http.serve_tls needs a function to handle requests".to_string()),
     }
+    crate::allow::file(&cert_path)?;
+    crate::allow::file(&key_path)?;
     let certs = {
         use rustls::pki_types::pem::PemObject;
         rustls::pki_types::CertificateDer::pem_file_iter(&cert_path)
@@ -925,6 +929,7 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|error| format!("cannot build TLS config: {error}"))?;
+    crate::allow::serve(port)?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     start_pool(

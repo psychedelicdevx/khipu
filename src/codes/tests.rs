@@ -104,6 +104,7 @@ fn every_message_in_the_source_has_a_code() {
                 "kernel.rs",
                 "wasmgen.rs",
                 "property.rs",
+                "allow.rs",
                 "package.rs",
                 "lsp.rs",
             ]

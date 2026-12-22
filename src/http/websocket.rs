@@ -594,6 +594,7 @@ pub fn websocket_connect(args: &[Value]) -> Result<Value, String> {
         _ => None,
     };
     let failed = |error: std::io::Error| format!("cannot reach {url}: {error}");
+    crate::allow::net(host, port)?;
     let tcp = TcpStream::connect((host, port)).map_err(failed)?;
     let fd = tcp.as_raw_fd();
     tcp.set_read_timeout(Some(REQUEST_TIMEOUT))

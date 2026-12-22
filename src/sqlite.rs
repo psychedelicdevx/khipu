@@ -2,6 +2,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rusqlite::Connection;
+use rusqlite::limits::Limit;
 use rusqlite::types::{Value as Sql, ValueRef};
 
 use crate::value::{Fields, Value};
@@ -11,12 +12,24 @@ pub const MEMORY: &str = ":memory:";
 const BUSY: Duration = Duration::from_secs(5);
 
 pub fn open(path: &str) -> Result<Connection, String> {
-    let connection = Connection::open(path).map_err(|error| {
+    let mut place = std::borrow::Cow::from(path);
+    if crate::allow::restricted() && path != MEMORY {
+        crate::allow::file(path)?;
+        if path.starts_with("file:") {
+            place = format!("./{path}").into();
+        }
+    }
+    let connection = Connection::open(&*place).map_err(|error| {
         let reason = error.to_string();
         let reason = reason.trim_end_matches(&format!(": {path}"));
         format!("could not open the database at {path}: {reason}")
     })?;
     connection.busy_timeout(BUSY).map_err(failed)?;
+    if crate::allow::restricted() {
+        connection
+            .set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
+            .map_err(failed)?;
+    }
     Ok(connection)
 }
 

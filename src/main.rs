@@ -26,6 +26,11 @@ fn main() {
         error::set_json(true);
     }
 
+    if let Err(message) = take_allowed(&mut args) {
+        complain(&message);
+        process::exit(2);
+    }
+
     let khipu = thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(move || match args.get(1).map(String::as_str) {
@@ -86,6 +91,26 @@ fn main() {
     if khipu.join().is_err() {
         process::exit(1);
     }
+}
+
+fn take_allowed(args: &mut Vec<String>) -> Result<(), String> {
+    let mut lists = Vec::new();
+    for at in [1, 2] {
+        if at == 2 && !matches!(args.get(1).map(String::as_str), Some("run" | "test")) {
+            break;
+        }
+        while args.get(at).is_some_and(|arg| arg == "--allow") {
+            if args.len() == at + 1 {
+                return Err("--allow needs a list, such as net=example.com,file=data".to_string());
+            }
+            args.remove(at);
+            lists.push(args.remove(at));
+        }
+    }
+    if lists.is_empty() {
+        return Ok(());
+    }
+    khipu::allow::set(&lists)
 }
 
 fn parse(source: &str) -> Result<parser::Block, Error> {
