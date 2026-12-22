@@ -45,6 +45,7 @@ pub enum Stage {
 
 #[derive(Debug, Default)]
 pub struct Calls {
+    pub locals: Vec<(String, String)>,
     pub shown: Vec<Call>,
     pub more: usize,
 }
@@ -194,8 +195,18 @@ impl Error {
                     })
                 })
                 .collect();
-            out["calls"] = json!(shown);
-            out["more_calls"] = json!(calls.more);
+            if !calls.locals.is_empty() {
+                let locals: Vec<_> = calls
+                    .locals
+                    .iter()
+                    .map(|(name, value)| json!({ "name": name, "value": value }))
+                    .collect();
+                out["locals"] = json!(locals);
+            }
+            if !shown.is_empty() {
+                out["calls"] = json!(shown);
+                out["more_calls"] = json!(calls.more);
+            }
         }
         out
     }
@@ -238,6 +249,14 @@ impl Error {
         let Some(calls) = &self.calls else {
             return out;
         };
+        if !calls.locals.is_empty() {
+            let locals: Vec<_> = calls
+                .locals
+                .iter()
+                .map(|(name, value)| format!("{name} = {value}"))
+                .collect();
+            let _ = write!(out, "\n{pad} = with {}", locals.join(", "));
+        }
         for call in &calls.shown {
             let _ = write!(out, "\n{pad} = {call}");
         }

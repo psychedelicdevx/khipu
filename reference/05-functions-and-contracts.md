@@ -225,6 +225,7 @@ error[K502]: halve ensures result * 2 == n, but it returned 3
   |
 4 |     return n - 1
   |     ^^^^^^^^^^^^
+  = with result = 3
   = in halve(n = 4), called on line 7
 ```
 
@@ -254,6 +255,7 @@ error[K502]: sign ensures result != 0, but it returned 0
   |
 7 |             return 0
   |             ^^^^^^^^
+  = with s = 1, result = 0
   = in sign(n = 0), called on line 15
 ```
 

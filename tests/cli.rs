@@ -72,6 +72,10 @@ fn a_kernel_fault_inside_a_spawned_task_is_the_task_error() {
         ),
         "{err}"
     );
+    assert!(
+        err.contains("\n  = with total = 3, i = 2\n  = in walk(n = 5)"),
+        "{err}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -162,6 +166,18 @@ fn check_and_json_give_what_a_tool_can_read() {
     let (code, out, err) = khipu(&["--json", "runtime.kp", "word"], &dir);
     assert_eq!((code, out.as_str()), (1, "[\"word\"]\n"));
     assert_eq!(parse(&err)[0]["kind"], "runtime");
+    assert_eq!(parse(&err)[0].get("locals"), None);
+    std::fs::write(
+        dir.join("locals.kp"),
+        "for i in [4] {\n    print([1][i])\n}\n",
+    )
+    .unwrap();
+    let (_, _, err) = khipu(&["--json", "locals.kp"], &dir);
+    assert_eq!(
+        parse(&err)[0]["locals"],
+        serde_json::json!([{ "name": "i", "value": "4" }])
+    );
+    assert_eq!(parse(&err)[0].get("calls"), None);
     let (code, out, err) = khipu(&["test", "--json", "fails.kp"], &dir);
     assert_eq!((code, err.as_str()), (1, ""));
     let results = parse(&out);
@@ -255,7 +271,7 @@ fn test_calls_functions_with_contracts_with_random_inputs() {
         (
             1,
             "random.kp\n  ✗ cap: cap(30)\n  ✓ square: 100 random calls\n  - say: no random calls, it uses print\n\n1 passed, 1 failed\n".to_string(),
-            "error[K502]: cap ensures result < 30, but it returned 30\n --> random.kp:4\n  |\n4 |     return n\n  |     ^^^^^^^^\n  = in cap(n = 30)\n\n".to_string()
+            "error[K502]: cap ensures result < 30, but it returned 30\n --> random.kp:4\n  |\n4 |     return n\n  |     ^^^^^^^^\n  = with result = 30\n  = in cap(n = 30)\n\n".to_string()
         )
     );
     assert_eq!(khipu(&["test", "random.kp"], &dir), first);

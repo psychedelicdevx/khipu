@@ -86,7 +86,44 @@ Values are shown as a failed `requires` shows them, strings in double quotes, an
 - calls in a row to the same function from the same line are one line, the innermost, ending in `, after <n> more calls to <function> from line <line>`, so a recursion that goes too deep takes one or two lines;
 - after 10 lines, the rest are counted in a last line, `= and <n> more calls`.
 
-An error found before the program runs, by the lexer, parser, checker or compiler, has no calls.
+An error found before the program runs, by the lexer, parser, checker or compiler, has no calls and no locals.
+
+### The locals
+
+Before the calls comes one line, starting ` = with `, with the names defined in the function that failed and the values they have at that moment, in the order they were defined. It says which turn of a loop went wrong without a `print`:
+
+```js
+fn total(prices: list<number>, count: number) -> number {
+    let sum = 0
+    for i in range(count) {
+        sum = sum + prices[i]
+    }
+    return sum
+}
+
+print(total([5, 10], 3))
+```
+
+```error
+error[K401]: index 2 is out of range, the length is 2
+ --> main.kp:4
+  |
+4 |         sum = sum + prices[i]
+  |         ^^^^^^^^^^^^^^^^^^^^^
+  = with sum = 15, i = 2
+  = in total(prices = [5, 10], count = 3), called on line 9
+```
+
+Values are shown as in the calls. The rules for which names are listed:
+
+- names from `let`, a `for`, a pattern or an import, whose block is still running; a name defined further down, or in a block that has ended, is not listed, and of two with the same name only the inner one is;
+- parameters are not listed, since the calls give them, and neither are names whose value is a function, a struct or an enum;
+- a name defined at the top level of a file, outside every block, is not a local and is not listed; one in a block there, such as the `i` of a `for`, is;
+- a function uses names of the function around it, but they are not its own and are not listed;
+- when a `requires` fails, the locals are those of the caller, where the error points, and when a standard library function fails, those of the function of the program that called it;
+- inside an `ensures`, `result` is one of the locals.
+
+A loop or a function that runs often is compiled to machine code. One that fails before it has changed a list, a struct or a global is run again without it, and nothing is lost. One that has already changed something reports the error itself: for a loop, the names defined inside it, its own `for` name among them, are missing; for a function, its locals are missing, and so are the calls between it and the place that failed, if those were machine code too.
 
 ### As JSON
 
@@ -103,6 +140,7 @@ With `--json` anywhere before the file's name, as in `khipu --json main.kp`, `kh
 | `column`, `width` | where the carets start, counting characters from 1, and how many there are; left out when the line does not exist, as for line 0 |
 | `source` | the text of the line; left out with `column` |
 | `calls` | only for an error with calls: one object per line of [the calls that led to it](#the-calls-that-led-to-it), innermost first, with `function`, `args` (a list of objects with `name`, `null` when it is not known, and `value`, shown as in the text), `line` (0 when the call has no line) and `repeats` (the calls folded into it) |
+| `locals` | only for an error with [locals](#the-locals): a list of objects with `name` and `value`, shown as in the text |
 | `more_calls` | with `calls`: how many calls past the tenth were left out |
 | `expected`, `names`, `contracts` | only for a hole: the type that belongs there, `any` when every type does; the names in scope that fit, a list of objects with `name` and `type`; and the contracts that apply, a list of texts |
 

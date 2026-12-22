@@ -257,10 +257,23 @@ impl Vm {
         &self,
         mut error: Error,
         current: &Closure,
-        base: usize,
+        (ip, base): (usize, usize),
         skip_current: bool,
     ) -> Error {
         const SHOWN: usize = 10;
+        let mut calls = crate::error::Calls {
+            locals: std::iter::once((&*current.proto, ip, base))
+                .chain(
+                    self.frames
+                        .iter()
+                        .rev()
+                        .map(|frame| (&*frame.closure.proto, frame.ip, frame.base)),
+                )
+                .skip(usize::from(skip_current))
+                .find(|(proto, ..)| !proto.builtin)
+                .map_or_else(Vec::new, |(proto, ip, base)| self.locals(proto, ip, base)),
+            ..Default::default()
+        };
         let mut chain = vec![(&*current.proto, base, 0)];
         chain.extend(self.frames.iter().rev().map(|frame| {
             let line = frame
@@ -279,7 +292,6 @@ impl Vm {
                 .find(|(proto, ..)| !proto.builtin)
                 .map_or(0, |&(.., line)| line)
         };
-        let mut calls = crate::error::Calls::default();
         for (at, &(proto, base, _)) in chain.iter().enumerate() {
             let Some(source) = proto.source.as_deref() else {
                 continue;
@@ -318,10 +330,43 @@ impl Vm {
                 repeats: 0,
             });
         }
-        if !calls.shown.is_empty() {
+        if !calls.shown.is_empty() || !calls.locals.is_empty() {
             error.calls = Some(Box::new(calls));
         }
         error
+    }
+
+    fn locals(&self, proto: &Proto, ip: usize, base: usize) -> Vec<(String, String)> {
+        let Some(at) = ip.checked_sub(1) else {
+            return Vec::new();
+        };
+        let live: Vec<_> = proto
+            .locals
+            .iter()
+            .filter(|local| (local.from as usize..local.to as usize).contains(&at))
+            .collect();
+        live.iter()
+            .enumerate()
+            .filter(|(index, local)| {
+                live[index + 1..]
+                    .iter()
+                    .all(|later| later.name != local.name)
+            })
+            .filter_map(|(_, local)| {
+                let value = self.stack.get(base + local.slot as usize)?;
+                let defined = |value: &Value| {
+                    matches!(
+                        value,
+                        Value::Function(_) | Value::StructDef(_) | Value::EnumDef(_)
+                    )
+                };
+                let hidden = match value {
+                    Value::Cell(cell) => defined(&cell.borrow()),
+                    value => defined(value),
+                };
+                (!hidden).then(|| (local.name.clone(), shown(value)))
+            })
+            .collect()
     }
 
     fn execute(&mut self) -> Result<Value, Error> {
@@ -351,7 +396,7 @@ impl Vm {
                         proto.lines[ip - 1] as usize
                     };
                     let error = Error::new(line, message.trim_start_matches('\u{1}'));
-                    return Err(self.with_calls(error, &closure, base, blame_caller));
+                    return Err(self.with_calls(error, &closure, (ip, base), blame_caller));
                 }};
             }
 
@@ -361,7 +406,7 @@ impl Vm {
                     match fault.line {
                         Some(line) => {
                             let error = Error::new(line, fault.message);
-                            return Err(self.with_calls(error, &closure, base, false));
+                            return Err(self.with_calls(error, &closure, (ip, base), false));
                         }
                         None => fail!(fault.message),
                     }
@@ -414,7 +459,20 @@ impl Vm {
                                 continue;
                             }
                             Ok(None) => {}
-                            Err(fault) => raise!(fault),
+                            Err(crate::native::Fault {
+                                line: Some(line),
+                                message,
+                            }) => {
+                                self.frames.push(Frame {
+                                    closure: Rc::clone(&closure),
+                                    ip,
+                                    base,
+                                    return_to,
+                                });
+                                let error = Error::new(line, message);
+                                return Err(self.with_calls(error, &function, (0, args_at), false));
+                            }
+                            Err(fault) => fail!(fault.message),
                         }
                     }
                     if self.frames.len() + 1 >= MAX_FRAMES {

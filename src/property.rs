@@ -401,7 +401,15 @@ impl Target<'_> {
             Ok(_) => Called::Held,
             Err(error) if error.stage.is_some() => Called::Untyped(error.message),
             Err(error) if error.message == crate::interpreter::OUT_OF_TIME => Called::TooLong,
-            Err(error) if error.calls.is_none() && error.needs().is_none() => Called::NotAllowed,
+            Err(error)
+                if error
+                    .calls
+                    .as_ref()
+                    .is_none_or(|calls| calls.shown.is_empty())
+                    && error.needs().is_none() =>
+            {
+                Called::NotAllowed
+            }
             Err(error) => Called::Broke(error),
         }
     }

@@ -237,11 +237,20 @@ pub enum Capture {
     Outer(u32),
 }
 
+#[derive(Clone)]
+pub struct LiveLocal {
+    pub name: String,
+    pub slot: u32,
+    pub from: u32,
+    pub to: u32,
+}
+
 pub struct Proto {
     pub name: Rc<str>,
     pub arity: u32,
     pub code: Vec<Code>,
     pub lines: Vec<u32>,
+    pub locals: Vec<LiveLocal>,
     pub constants: Vec<Value>,
     pub protos: Vec<Rc<Proto>>,
     pub shapes: Vec<Rc<[Rc<str>]>>,
@@ -265,6 +274,7 @@ impl Proto {
             arity: arity as u32,
             code: Vec::new(),
             lines: Vec::new(),
+            locals: Vec::new(),
             constants: Vec::new(),
             protos: Vec::new(),
             shapes: Vec::new(),
@@ -319,6 +329,7 @@ struct Local {
     name: String,
     depth: usize,
     cell: bool,
+    live: Option<usize>,
 }
 
 struct Loop {
@@ -349,6 +360,15 @@ impl FnState {
             loops: Vec::new(),
             label: 0,
             temps: 0,
+        }
+    }
+
+    fn drop_locals(&mut self, keep: usize) {
+        let here = self.proto.code.len() as u32;
+        for local in self.locals.drain(keep..) {
+            if let Some(at) = local.live {
+                self.proto.locals[at].to = here;
+            }
         }
     }
 
@@ -600,7 +620,7 @@ impl Compiler<'_> {
             .position(|local| local.depth > depth)
             .unwrap_or(state.locals.len());
         let removed = state.locals.len() - keep;
-        state.locals.truncate(keep);
+        state.drop_locals(keep);
         if removed > 0 {
             self.emit(Code::PopN(removed as u32));
         }
@@ -614,13 +634,26 @@ impl Compiler<'_> {
     }
 
     fn declare_local(&mut self, name: &str, cell: bool) -> u32 {
+        let top_level = self.at_global_level();
         let state = self.current();
+        let slot = state.locals.len() as u32;
+        let hidden = name.is_empty() || top_level || slot < state.proto.arity;
+        let live = (!hidden).then(|| {
+            state.proto.locals.push(LiveLocal {
+                name: name.to_string(),
+                slot,
+                from: state.proto.code.len() as u32,
+                to: u32::MAX,
+            });
+            state.proto.locals.len() - 1
+        });
         state.locals.push(Local {
             name: name.to_string(),
             depth: state.depth,
             cell,
+            live,
         });
-        (state.locals.len() - 1) as u32
+        slot
     }
 
     fn define(&mut self, name: &str) {
@@ -1031,7 +1064,7 @@ impl Compiler<'_> {
     fn leave_locals(&mut self, keep: usize) -> usize {
         let state = self.current();
         let removed = state.locals.len() - keep;
-        state.locals.truncate(keep);
+        state.drop_locals(keep);
         state.depth -= 1;
         removed
     }
@@ -1337,7 +1370,7 @@ impl Compiler<'_> {
                 }
                 self.match_expr(scrutinee, arms, true)?;
                 let state = self.current();
-                state.locals.truncate(keep);
+                state.drop_locals(keep);
                 state.temps = held;
             }
             Expr::StructLit(name, fields) => {

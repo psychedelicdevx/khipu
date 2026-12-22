@@ -165,3 +165,77 @@ fn a_runtime_error_lists_the_calls_that_led_to_it() {
     );
     assert!(crate::testing::error("print(1 - \"a\")").calls.is_none());
 }
+
+fn locals(source: &str) -> String {
+    let error = crate::testing::error(source);
+    let locals = error.calls.map_or_else(Vec::new, |calls| calls.locals);
+    let shown: Vec<_> = locals
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect();
+    shown.join(", ")
+}
+
+#[test]
+fn a_runtime_error_gives_the_locals_alive_where_it_stopped() {
+    for (source, expected) in [
+        (
+            "fn f(x: any) {\n    let a = 1\n    if a > 0 {\n        let gone = 2\n    }\n    let b = x - 1\n    let later = 3\n}\nf(\"s\")",
+            "a = 1",
+        ),
+        (
+            "fn f(x: any) {\n    let a = 1\n    let a = \"new\"\n    let g = fn() -> string { return a }\n    print(x - 1)\n}\nf(\"s\")",
+            "a = \"new\"",
+        ),
+        (
+            "fn f(x: any) {\n    for i in range(5) {\n        let twice = i * 2\n        if i == 3 {\n            print(x - 1)\n        }\n    }\n}\nf(\"s\")",
+            "i = 3, twice = 6",
+        ),
+        (
+            "enum E {\n    Two(number, number)\n}\nfn f(x: any) {\n    let before = 1\n    print(10 + match E.Two(7, 8) {\n        E.Two(p, _) => match p {\n            q => x - q\n        }\n    })\n}\nf(\"s\")",
+            "before = 1, p = 7, q = 7",
+        ),
+        (
+            "fn need(n: number)\n    requires n > 0\n{\n    let inside = 1\n}\nfn f() {\n    let mine = 2\n    need(0)\n}\nf()",
+            "mine = 2",
+        ),
+        (
+            "fn f() {\n    let step = 2\n    [1].map(fn(x: any) -> any {\n        let y = x\n        let z: any = \"a\"\n        return y - z\n    })\n}\nf()",
+            "y = 1, z = \"a\"",
+        ),
+        (
+            "let top = 1\nfor i in [4] {\n    let x: any = \"s\"\n    print(x - i)\n}",
+            "i = 4, x = \"s\"",
+        ),
+        ("let top = 1\nlet x: any = \"s\"\nprint(x - top)", ""),
+    ] {
+        assert_eq!(locals(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_failure_in_machine_code_gives_the_same_values_and_call() {
+    let setup = "let xs: list<number> = []\nfor i in range(5000) {\n    push(xs, i)\n}\nfn run(xs: list<number>, note: any) -> number {\n    let sum = 0\n    let last = 0\n    for i in range(6000) {\n        sum = sum + xs[i]\n        xs[i] = 1\n        last = i\n    }\n";
+    assert_eq!(
+        locals(&format!(
+            "{setup}    print(note)\n    return sum\n}}\nrun(xs, \"a\")"
+        )),
+        "sum = 12497500, last = 4999"
+    );
+    let error = crate::testing::error(
+        "fn run(xs: list<number>, n: number) -> number {\n    for i in range(n) {\n        xs[i] = 1\n    }\n    return n\n}\nlet mine = [2]\nfor i in range(3000) {\n    run(mine, 1)\n}\nfn outer() {\n    let own = 5\n    run(mine, 2)\n}\nouter()",
+    );
+    let calls = error.calls.unwrap();
+    assert_eq!(
+        calls
+            .shown
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "in run(xs = [1], n = 2), called on line 13",
+            "in outer(), called on line 15",
+        ]
+    );
+    assert!(!calls.locals.iter().any(|(name, _)| name == "own"));
+}

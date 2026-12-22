@@ -1116,6 +1116,7 @@ error[K502]: distance ensures result >= 0, but it returned -3
   |
 4 |     return a - b
   |     ^^^^^^^^^^^^
+  = with result = -3
   = in distance(a = 2, b = 5), called on line 6
 ```
 
