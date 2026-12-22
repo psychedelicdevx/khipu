@@ -7,7 +7,7 @@ Functions are values. A function can state what it needs from its caller (`requi
 ```ebnf
 declaration = "fn" name function ;
 function    = [ "<" name { "," name } ">" ] "(" [ param { "," param } ] ")" [ "->" type ]
-              { clause } block ;
+              ( { clause } block | clause { clause } ) ;
 param       = name [ ":" type ] ;
 clause      = ( "requires" | "ensures" | "example" ) expression ;
 ```
@@ -281,6 +281,51 @@ main.kp
 2 passed, 0 failed
 ```
 
+### Functions without a body
+
+A function declared with `fn name` at the top level, or a method of a struct there, may leave out its body when it has at least one clause. Its signature and clauses are checked like any other function's, with `result` having the declared result type, so a file of such functions says what is to be written and can be checked before any of it is. Calling one checks its `requires` clauses and then stops with `<name> has no body yet`, on the line of the call:
+
+```js
+fn half(n: number) -> number
+    requires n > 0
+    ensures result * 2 == n
+
+print(half(4))
+```
+
+```error
+error: half has no body yet
+ --> main.kp:5
+  |
+5 | print(half(4))
+  | ^^^^^^^^^^^^^^
+```
+
+`khipu test` lists each of them as unimplemented, and a test or example that stops because it called one is listed with the function it needs. Neither is a failure:
+
+```js
+fn half(n: number) -> number
+    requires n > 0
+    example half(4) == 2
+
+fn double(n: number) -> number
+    example double(2) == 4
+{
+    return n * 2
+}
+```
+
+```output
+main.kp
+  ○ half is unimplemented
+  ○ half: half(4) == 2, which needs half
+  ✓ double: double(2) == 4
+
+1 passed, 0 failed, 1 unimplemented
+```
+
+A `{` after the last clause, on the same line or a later one, always opens the body. A function value, a function inside a block and a function without clauses still need a body: `expected '{'`, followed by what was found.
+
 The docs checker runs a block with an `example` or a `test` through `khipu test`, which first runs the file's other statements, so `10` is printed before the results; see [Tests](#tests).
 
 ## `assert` and `assert_eq`
@@ -309,7 +354,7 @@ test = "test" string block ;
 
 A `test "name" { ... }` statement belongs at the top level of a file. Inside any block, a function, a loop, an `if`, a `match` arm or another test, it is the error `tests can only be written at the top level`. A plain run of the program checks every test and example but runs none.
 
-`khipu test file.kp ...` runs each file in two steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. It is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`. It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
+`khipu test file.kp ...` runs each file in two steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. It is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`, followed by `, <n> unimplemented` when the files have [functions without a body](#functions-without-a-body). It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
 
 ```js
 let base = 10

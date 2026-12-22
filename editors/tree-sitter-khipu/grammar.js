@@ -66,12 +66,17 @@ module.exports = grammar({
         optional(field('type_parameters', $.type_parameters)),
         field('parameters', $.parameters),
         optional(seq('->', field('return_type', $._type))),
-        repeat($.contract),
-        field('body', $.block),
+        choice(
+          field('body', $.block),
+          prec.right(seq(repeat1($.contract), optional(field('body', $.block)))),
+        ),
       ),
 
     contract: ($) =>
-      seq(field('keyword', $.identifier), field('condition', $._expression)),
+      seq(
+        field('keyword', alias(choice('requires', 'ensures', 'example'), $.identifier)),
+        field('condition', $._expression),
+      ),
 
     type_parameters: ($) => seq('<', commaSep1($.identifier), '>'),
 

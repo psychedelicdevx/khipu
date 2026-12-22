@@ -149,3 +149,36 @@ let p = Point {}
     name: (identifier)
     value: (struct_literal
       name: (identifier))))
+
+================================================================================
+Function with contracts and no body
+================================================================================
+
+fn half(n: number) -> number
+    requires n > 0
+
+print(half(1))
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (contract
+      (identifier)
+      (binary_expression
+        (identifier)
+        (number))))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (call_expression
+          (identifier)
+          (arguments
+            (number)))))))

@@ -103,7 +103,7 @@ With `--json` anywhere before the file's name, as in `khipu --json main.kp`, `kh
 
 A failure that is not an error in a program, such as a file that cannot be read, a usage line or an error from the package commands, is `{"kind":"error","message":"<the text>"}` with the text that would have been printed, without `error: `. The warning about tasks still waiting when a program ends is `{"kind":"warning","message":"<the text after warning: >"}`. Output the program prints itself is not changed, and an error from a request handler is a log line as it is without `--json` ([Log](../book/11-standard-library.md#log)).
 
-`khipu test --json` prints one object per test on standard output instead of the file's name and the `✓` and `✗` lines: `{"file": <path>, "test": <name>, "passed": true}`, or `"passed": false` with the error under `"error"`. A file that fails to parse or to run its setup is one object with `"test": null`. The last line is `{"passed": <n>, "failed": <n>}`.
+`khipu test --json` prints one object per test on standard output instead of the file's name and the `✓` and `✗` lines: `{"file": <path>, "test": <name>, "passed": true}`, or `"passed": false` with the error under `"error"`. A file that fails to parse or to run its setup is one object with `"test": null`. A [function without a body](05-functions-and-contracts.md#functions-without-a-body) is `{"file": <path>, "function": <name>, "line": <n>, "unimplemented": true}`, before the file's tests, and a test that stopped because it called one has `"passed": null` and the function's name under `"needs"`. The last line is `{"passed": <n>, "failed": <n>, "unimplemented": <n>}`.
 
 ## Which line an error points at
 
@@ -191,7 +191,7 @@ Other commands:
 
 | Command | Exit status |
 |---|---|
-| `khipu test <files>` | 0 when every test passed; 1 when any test failed, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
+| `khipu test <files>` | 0 when no test failed, even if some functions have no body yet; 1 when any test failed, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
 | `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. 0 when every file passed; 1 when any failed, each error printed as it would be for a run; 1 at once when a file cannot be read; 2 with no files. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
 | `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name; 2 for more words |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |

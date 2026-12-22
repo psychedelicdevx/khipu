@@ -87,6 +87,29 @@ A failing example shows what it expected:
 error: expected 11, got 10
 ```
 
+## Contracts first
+
+A function with contract lines can leave out its body until you are ready to write it:
+
+```js
+fn discount(price: number, percent: number) -> number
+    requires percent >= 0 && percent <= 100
+    ensures result <= price
+    example discount(200, 10) == 180
+```
+
+`khipu check` already checks the types in it, and `khipu test` lists it as work to do rather than as a failure:
+
+```text
+shop.kp
+  ○ discount is unimplemented
+  ○ discount: discount(200, 10) == 180, which needs discount
+
+0 passed, 0 failed, 1 unimplemented
+```
+
+Write the body, and the example starts to count. A program that calls the function before then stops with `discount has no body yet`.
+
 ## test blocks
 
 For anything bigger than a one-liner, write a `test` block. It has a name and a body, and uses `assert` and `assert_eq`:
