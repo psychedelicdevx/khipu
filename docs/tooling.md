@@ -31,6 +31,17 @@ If you use the Symbols icon theme, run `editors/vscode/patch-symbols.sh` to give
 
 `khipu api` prints the standard library as signatures: every built-in function, then every function and struct of `src/prelude.kp` with its `uses`, `requires`, `ensures` and `example` lines and without its body, about 540 lines in all. `khipu api Http` prints only what is named `Http`, a struct, a function or the methods of a type such as `string`; a name that is not there is an error listing the names that are. `khipu api main.kp` does the same for a program's own top-level functions, structs and enums, formatted first, and `khipu api main.kp area` for one of them. With `--json` each declaration is one line, `{"name": ..., "text": ...}`.
 
+## Seeing a failure again
+
+`khipu --record run.tape main.kp` runs a program and records what it was given: files, answers from the network and databases, the clock, random numbers, requests to a server, and the order its tasks ran in. `khipu replay run.tape` runs it again exactly, without touching any of them, on this computer or another. A failure that is hard to catch can be recorded in a loop until it happens:
+
+```bash
+while khipu --record run.tape main.kp; do :; done
+khipu replay run.tape
+```
+
+The file holds everything the program read, secrets included. [The reference](../reference/09-errors.md#recording-a-run) says what is recorded.
+
 ## Running code you do not trust
 
 `khipu --allow net=api.example.com,file=data main.kp` runs a program that can connect to that host, read and write inside `data`, and nothing else; `khipu --allow none main.kp` runs one that can only compute and print. `khipu run` and `khipu test` take it too. What it tried and was not given is error K804, in the form the list takes. [The reference](../reference/09-errors.md#what-a-program-may-reach) has the whole list. It limits what the program reaches, not how much memory or time it takes.

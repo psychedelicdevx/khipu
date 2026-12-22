@@ -234,6 +234,27 @@ Items are separated by commas, and `--allow` can be given more than once. It has
 
 A refusal is an error like any other: it stops the program, or the task or request it happened in.
 
+## Recording a run
+
+`khipu --record run.tape main.kp`, or `khipu run --record run.tape`, runs the program as usual and writes to `run.tape` everything it was given and the order its tasks ran in. `khipu replay run.tape` runs it again from that file alone: the same output, the same errors with the same calls and locals, and the same exit status. A failure that happens once in a hundred runs is recorded until it happens, and can then be replayed as often as it takes to understand it, on another computer too.
+
+What is recorded, and given back on replay:
+
+- the program's own source and that of every module it imports, so a replay runs the program as it was, whatever the files hold now;
+- what every call to the outside returned, or the error it gave: files, `Process`, `input`, `Http`, databases, Redis, websockets;
+- the clock and random numbers, wherever the library uses them: `Process.now`, `Math.random`, `Auth`, `Jwt`, `Session`, `Limit`, and the times and request numbers in log lines;
+- the order of every `spawn`, `send`, `receive`, `select`, `close`, `print` and `Log` line across all tasks;
+- for a server, each request, which worker answered it, and each websocket message.
+
+A replay touches nothing outside: it writes no file, sends no request, runs no query and listens on no port, though `Http.serve` still prints its `listening on` line. A server is given the requests it had, one after another without waiting between them.
+
+- The recording is written as the program runs, so one stopped from outside, or by a crash, is complete up to that point. Its replay goes that far, prints `the recording ends here, while the program was still running` and exits with status 0.
+- The file holds whatever the program read, passwords and tokens included. It can be read only by the user who made it; look at it before giving it to anyone.
+- An existing file is overwritten only when it is itself a recording.
+- The lines of `Log.requests` are not printed again, since the server writes them and not the program.
+- A program that is recorded is slower where it calls the outside or a channel often, since each of those is a line in the file and they are written one at a time. Computing is as fast as before.
+- `khipu test` cannot be recorded.
+
 ## Every way a program stops
 
 `khipu <file.kp>` and `khipu run`:
@@ -261,6 +282,7 @@ Other commands:
 | `khipu test <files>` | 0 when no test failed, even if some functions have no body yet or a test reached a hole; 1 when any test failed or a random call broke a contract, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
 | `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. Every type error of a file is printed, in the order they were found, while a run stops at the first, and then every [hole](03-expressions.md#holes); after an error in the syntax or in a struct or enum declaration the rest of the file is not checked. 0 when every file passed, holes or not; 1 when any failed; 1 at once when a file cannot be read; 2 with no files. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
 | `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name; 2 for more words |
+| `khipu replay <recording>` | the status the recorded program ended with; 0 when the recording ends before the program did; 1 when the file is not a recording; 2 for any other words ([Recording a run](#recording-a-run)) |
 | `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist; 2 for more words |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
 | `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
