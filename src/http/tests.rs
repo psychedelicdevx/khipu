@@ -1353,7 +1353,12 @@ fn the_websocket_client_compresses_and_answers_pings_kept_alive() {
             frame[1] = packed.len() as u8;
             frame.extend_from_slice(&packed);
             stream.write_all(&frame).unwrap();
-            let (first, payload) = read_client_frame(&mut stream);
+            let (first, payload) = loop {
+                let frame = read_client_frame(&mut stream);
+                if frame.0 != 0x89 {
+                    break frame;
+                }
+            };
             assert_eq!(first, 0xc1);
             assert_eq!(raw_inflate(&payload), "reply ".repeat(30).into_bytes());
             let _ = std::io::Read::read_to_end(&mut stream, &mut Vec::new());
