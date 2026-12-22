@@ -1,4 +1,4 @@
-#![allow(clippy::cast_possible_truncation)] // A process id folded into a port range fits in u16.
+mod common;
 
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
@@ -71,7 +71,7 @@ fn get(port: u16, path: &str, offered: Option<&str>) -> String {
 
 #[test]
 fn every_line_of_a_request_carries_the_id_sent_back_in_its_header() {
-    let port: u16 = 21000 + (std::process::id() % 20000) as u16 + 7;
+    let port = common::free_port();
     let path = program(
         "http",
         &format!(

@@ -1,4 +1,9 @@
+#[path = "../../tests/common/port.rs"]
+mod port;
+
 use std::net::{TcpListener, TcpStream};
+
+pub(super) use port::free_port;
 
 pub(super) fn pair() -> (TcpStream, TcpStream) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();

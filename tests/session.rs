@@ -1,10 +1,10 @@
-#![allow(clippy::cast_possible_truncation)] // A process id folded into a port range fits in u16.
+mod common;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const OLD: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const NEW: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
@@ -38,19 +38,15 @@ impl Drop for Server {
 }
 
 fn start(path: &std::path::Path, port: u16, keys: &str) -> Server {
-    let child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
         .arg(path)
         .env("SESSION_KEYS", keys)
         .env("PORT", port.to_string())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "the server never listened");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    common::wait_until_listening(&mut child, port);
     Server { child, port }
 }
 
@@ -103,18 +99,17 @@ impl Jar {
 
 #[test]
 fn a_visit_count_kept_in_the_session_survives_a_key_rotation() {
-    let base: u16 = 23000 + (std::process::id() % 20000) as u16;
     let path = std::env::temp_dir().join(format!("khipu-session-{}.kp", std::process::id()));
     std::fs::write(&path, SERVER).unwrap();
     let mut jar = Jar::default();
 
-    let first = start(&path, base, OLD);
+    let first = start(&path, common::free_port(), OLD);
     let counts: Vec<String> = (0..3).map(|_| jar.get(&first, "/")).collect();
     assert_eq!(counts, ["1", "2", "3"]);
     let under_old = jar.session();
     drop(first);
 
-    let rotated = start(&path, base + 1, &format!("{NEW},{OLD}"));
+    let rotated = start(&path, common::free_port(), &format!("{NEW},{OLD}"));
     assert_eq!(jar.get(&rotated, "/"), "4");
     let under_new = jar.session();
     assert_ne!(under_new[..5], under_old[..5]);
@@ -131,7 +126,7 @@ fn a_visit_count_kept_in_the_session_survives_a_key_rotation() {
     assert_eq!(tampered.get(&rotated, "/"), "1");
     drop(rotated);
 
-    let retired = start(&path, base + 2, NEW);
+    let retired = start(&path, common::free_port(), NEW);
     assert_eq!(stale.get(&retired, "/"), "1");
     assert_eq!(jar.get(&retired, "/"), "6");
     assert_eq!(jar.get(&retired, "/logout"), "bye");

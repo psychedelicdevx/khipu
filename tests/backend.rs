@@ -1,8 +1,10 @@
+mod common;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 struct Server {
     child: Child,
@@ -74,16 +76,7 @@ fn start(port: u16, audit: &PathBuf) -> Server {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        if child.try_wait().unwrap().is_some() || Instant::now() >= deadline {
-            let _ = child.kill();
-            let mut said = String::new();
-            let _ = child.stderr.take().unwrap().read_to_string(&mut said);
-            panic!("the example never listened; it said:\n{said}");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    common::wait_until_listening(&mut child, port);
     Server { child, port }
 }
 
@@ -100,11 +93,7 @@ fn the_example_backend_signs_up_signs_in_guards_its_routes_and_limits_guesses() 
         &format!("Redis.connect(\"{redis}\").del(\"limit:signin:127.0.0.1\")\n"),
         "reset",
     );
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = common::free_port();
     let audit = std::env::temp_dir().join(format!("khipu-backend-{}.sqlite", std::process::id()));
     let server = start(port, &audit);
     let stamp = SystemTime::now()

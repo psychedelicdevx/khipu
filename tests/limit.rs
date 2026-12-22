@@ -1,9 +1,9 @@
-#![allow(clippy::cast_possible_truncation)] // A process id folded into a port range fits in u16.
+mod common;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn get(port: u16) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -30,7 +30,7 @@ fn header(response: &str, name: &str) -> Option<String> {
 
 #[test]
 fn a_limited_route_answers_429_with_retry_after_and_allows_again_after_it() {
-    let port: u16 = 21000 + (std::process::id() % 20000) as u16 + 12;
+    let port = common::free_port();
     let path = std::env::temp_dir().join(format!("khipu-limit-{}.kp", std::process::id()));
     std::fs::write(
         &path,
@@ -42,13 +42,10 @@ fn a_limited_route_answers_429_with_retry_after_and_allows_again_after_it() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
         .arg(&path)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    common::wait_until_listening(&mut child, port);
     let burst: Vec<String> = (0..3).map(|_| get(port)).collect();
     let limited = get(port);
     let retry_after = header(&limited, "retry-after");

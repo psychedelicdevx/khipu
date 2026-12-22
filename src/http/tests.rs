@@ -1,3 +1,4 @@
+use super::testing::free_port;
 use crate::testing::{error, error_within, number, run, string};
 use crate::value::Value;
 
@@ -123,7 +124,7 @@ fn speaks_json_and_http() {
         "a function cannot be written as JSON"
     );
 
-    let port = 20000 + std::process::id() % 20000;
+    let port = free_port();
     let server = format!(
         "fn handle(request: Request) -> Response {{\n    if request.path == \"/sum\" {{\n        let numbers = request.json()\n        return Response.from_json({{ total: numbers[0] + numbers[1] }})\n    }}\n    return Response.error(404, \"missing \" + request.path)\n}}\nHttp.serve({port}, handle)"
     );
@@ -145,21 +146,18 @@ fn speaks_json_and_http() {
     }
     assert_eq!(answer, "200 5 404 missing /nope");
 
-    for (port_offset, handler) in [
-        (1, "Response.error(42, \"x\")"),
-        (
-            2,
-            "Response { status: 200, body: \"x\", headers: { \"x-bad\": \"a\\nb\" } }",
-        ),
+    for handler in [
+        "Response.error(42, \"x\")",
+        "Response { status: 200, body: \"x\", headers: { \"x-bad\": \"a\\nb\" } }",
     ] {
-        let port = port + port_offset;
+        let port = free_port();
         let server = format!(
             "fn handle(request: Request) -> Response {{\n    return {handler}\n}}\nHttp.serve({port}, handle)"
         );
         std::thread::spawn(move || {
             let _ = run(&server);
         });
-        let send = |port: u32| -> String {
+        let send = |port: u16| -> String {
             use std::io::{Read, Write};
             for _ in 0..50 {
                 if let Ok(mut stream) = std::net::TcpStream::connect(format!("localhost:{port}")) {
@@ -191,7 +189,7 @@ fn speaks_json_and_http() {
 
 #[test]
 fn malformed_http_requests_get_400_and_the_server_keeps_serving() {
-    let port = 20000 + std::process::id() % 20000 + 3;
+    let port = free_port();
     let server = format!(
         "fn handle(request: Request) -> Response {{\n    return Response.text(\"ok\")\n}}\nHttp.serve({port}, handle)"
     );
@@ -240,7 +238,7 @@ fn malformed_http_requests_get_400_and_the_server_keeps_serving() {
 
 #[test]
 fn a_throwing_handler_answers_500_and_the_server_keeps_serving() {
-    let port = 20000 + std::process::id() % 20000 + 4;
+    let port = free_port();
     let server = format!(
         "fn handle(request: Request) -> Response {{\n    if request.path == \"/boom\" {{\n        assert(false)\n    }}\n    return Response.text(\"ok\")\n}}\nHttp.serve({port}, handle)"
     );
@@ -275,7 +273,7 @@ fn a_throwing_handler_answers_500_and_the_server_keeps_serving() {
     assert!(good.ends_with("ok"), "{good}");
 }
 
-fn raw_get(port: u32, path: &str) -> String {
+fn raw_get(port: u16, path: &str) -> String {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(format!("localhost:{port}")).unwrap();
     let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
@@ -286,7 +284,7 @@ fn raw_get(port: u32, path: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn ready(port: u32) {
+fn ready(port: u16) {
     for _ in 0..100 {
         if std::net::TcpStream::connect(format!("localhost:{port}")).is_ok() {
             return;
@@ -296,7 +294,7 @@ fn ready(port: u32) {
     panic!("server never came up");
 }
 
-fn start_server(port: u32, body: &str) {
+fn start_server(port: u16, body: &str) {
     let source = format!("{body}\nHttp.serve({port}, handle)");
     std::thread::spawn(move || {
         let _ = run(&source);
@@ -306,7 +304,7 @@ fn start_server(port: u32, body: &str) {
 
 #[test]
 fn many_parallel_connections_are_all_answered() {
-    let port = 20000 + std::process::id() % 20000 + 5;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    return Response.text(\"ok\")\n}",
@@ -325,7 +323,7 @@ fn many_parallel_connections_are_all_answered() {
 
 #[test]
 fn a_slow_handler_does_not_delay_the_others() {
-    let port = 20000 + std::process::id() % 20000 + 6;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    if request.path == \"/slow\" {\n        let i = 0\n        while i < 100000000 {\n            i = i + 1\n        }\n    }\n    return Response.text(\"ok\")\n}",
@@ -342,7 +340,7 @@ fn a_slow_handler_does_not_delay_the_others() {
 
 #[test]
 fn one_worker_throwing_while_the_rest_serve() {
-    let port = 20000 + std::process::id() % 20000 + 7;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    if request.path == \"/boom\" {\n        assert(false)\n    }\n    return Response.text(\"ok\")\n}",
@@ -369,7 +367,7 @@ fn one_worker_throwing_while_the_rest_serve() {
 
 #[test]
 fn more_connections_than_the_bound_all_eventually_get_answers() {
-    let port = 20000 + std::process::id() % 20000 + 8;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    return Response.text(\"ok\")\n}",
@@ -404,7 +402,7 @@ fn more_connections_than_the_bound_all_eventually_get_answers() {
 
 #[test]
 fn request_exposes_parsed_query_parameters_and_the_raw_query() {
-    let port = 20000 + std::process::id() % 20000 + 9;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    let p = request.query_params\n    return Response.text(\"raw=${request.query}|a=${p.a ?? \"\"}|b=${p.b ?? \"\"}|c=${p.c ?? \"\"}|d=${p.d ?? \"X\"}|e=${p.e ?? \"\"}|bad=${p.bad ?? \"\"}|space=${p.space ?? \"\"}|has_missing=${keys(p).contains(\"missing\")}\")\n}",
@@ -422,7 +420,7 @@ fn response_file_serves_a_file() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("served.txt");
     std::fs::write(&path, "file-contents").unwrap();
-    let port = 20000 + std::process::id() % 20000 + 10;
+    let port = free_port();
     let handler = format!(
         "fn handle(request: Request) -> Response {{\n    return Response.file(\"{}\")\n}}",
         path.display()
@@ -455,7 +453,7 @@ fn read_available(stream: &mut std::net::TcpStream) -> String {
 
 #[test]
 fn keep_alive_reuses_a_connection_and_pipelining_is_answered_in_order() {
-    let port = 20000 + std::process::id() % 20000 + 11;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    return Response.text(request.path)\n}",
@@ -490,7 +488,7 @@ fn keep_alive_reuses_a_connection_and_pipelining_is_answered_in_order() {
 
 #[test]
 fn connection_close_and_http10_close_the_connection() {
-    let port = 20000 + std::process::id() % 20000 + 12;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    return Response.text(\"ok\")\n}",
@@ -517,7 +515,7 @@ fn connection_close_and_http10_close_the_connection() {
 
 #[test]
 fn limits_are_changeable_from_the_program() {
-    let port = 20000 + std::process::id() % 20000 + 13;
+    let port = free_port();
     let source = format!(
         "fn handle(request: Request) -> Response {{\n    return Response.text(\"ok\")\n}}\nHttp.serve_with({port}, handle, {{ max_body: 4, max_headers: 100 }})"
     );
@@ -544,7 +542,7 @@ fn limits_are_changeable_from_the_program() {
 
 #[test]
 fn idle_connections_do_not_starve_new_requests() {
-    let port = 20000 + std::process::id() % 20000 + 41;
+    let port = free_port();
     let source = format!(
         "fn handle(request: Request) -> Response {{\n    return Response.text(\"ok\")\n}}\nHttp.serve_with({port}, handle, {{ read_timeout: 0.2, idle_timeout: 0.2 }})"
     );
@@ -565,7 +563,7 @@ fn idle_connections_do_not_starve_new_requests() {
 
 #[test]
 fn routing_matches_method_path_and_parameters() {
-    let port = 20000 + std::process::id() % 20000 + 14;
+    let port = free_port();
     let source = format!(
         "fn show(request: Request, params: list<list<string>>) -> Response {{\n    let id = \"\"\n    for pair in params {{\n        if pair[0] == \"id\" {{\n            id = pair[1]\n        }}\n    }}\n    return Response.text(\"user \" + id)\n}}\nfn create(request: Request, params: list<list<string>>) -> Response {{\n    return Response.text(\"made\")\n}}\nfn not_found(request: Request) -> Response {{\n    return Response.error(404, \"nope\")\n}}\nlet routes = [\n    Route {{ method: \"GET\", pattern: \"/users/:id\", handler: show }},\n    Route {{ method: \"POST\", pattern: \"/users\", handler: create }},\n]\nHttp.serve({port}, Http.router(routes, not_found))"
     );
@@ -597,7 +595,7 @@ fn routing_matches_method_path_and_parameters() {
 
 #[test]
 fn response_stream_is_chunked_with_no_content_length() {
-    let port = 20000 + std::process::id() % 20000 + 15;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    return Response.stream(fn(emit) {\n        let i = 0\n        while i < 5000 {\n            emit(\"x\")\n            i = i + 1\n        }\n    })\n}",
@@ -632,7 +630,7 @@ fn response_stream_is_chunked_with_no_content_length() {
 
 #[test]
 fn a_handler_throwing_mid_stream_closes_without_a_zero_chunk_or_500() {
-    let port = 20000 + std::process::id() % 20000 + 16;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    return Response.stream(fn(emit) {\n        emit(\"before\")\n        assert(false)\n    })\n}",
@@ -701,7 +699,7 @@ fn a_websocket_echoes_messages_of_every_length_to_node() {
         eprintln!("node is not installed, skipping the WebSocket check");
         return;
     }
-    let port = 20000 + std::process::id() % 20000 + 18;
+    let port = free_port();
     start_server(port, ECHO_SERVER);
     let output = std::process::Command::new("node")
         .arg("-e")
@@ -717,7 +715,7 @@ fn a_websocket_echoes_messages_of_every_length_to_node() {
     );
 }
 
-fn upgrade(port: u32, path: &str) -> (std::net::TcpStream, String) {
+fn upgrade(port: u16, path: &str) -> (std::net::TcpStream, String) {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(format!("localhost:{port}")).unwrap();
     stream
@@ -738,7 +736,7 @@ fn upgrade(port: u32, path: &str) -> (std::net::TcpStream, String) {
 #[test]
 fn plain_http_is_answered_while_a_websocket_is_open() {
     use std::io::{Read, Write};
-    let port = 20000 + std::process::id() % 20000 + 19;
+    let port = free_port();
     start_server(port, ECHO_SERVER);
     let (mut socket, head) = upgrade(port, "/");
     assert!(
@@ -781,7 +779,7 @@ fn plain_http_is_answered_while_a_websocket_is_open() {
 #[test]
 fn open_sockets_and_idle_connections_hold_no_worker() {
     use std::io::{Read, Write};
-    let port = 20000 + std::process::id() % 20000 + 20;
+    let port = free_port();
     start_server(port, ECHO_SERVER);
     let idle: Vec<_> = (0..2000)
         .filter_map(|_| std::net::TcpStream::connect(format!("localhost:{port}")).ok())
@@ -805,7 +803,7 @@ fn open_sockets_and_idle_connections_hold_no_worker() {
     drop(idle);
 }
 
-fn http_exchange(port: u32, request: &[u8]) -> (String, Vec<u8>) {
+fn http_exchange(port: u16, request: &[u8]) -> (String, Vec<u8>) {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(format!("localhost:{port}")).unwrap();
     stream.write_all(request).unwrap();
@@ -824,7 +822,7 @@ fn binary_bodies_and_files_pass_through_untouched() {
     let path = dir.join("all.bin");
     let every: Vec<u8> = (0..=255).collect();
     std::fs::write(&path, &every).unwrap();
-    let port = 20000 + std::process::id() % 20000 + 21;
+    let port = free_port();
     let handler = format!(
         "fn handle(request: Request) -> Response {{\n    if request.path == \"/file\" {{\n        return Response.file(\"{}\")\n    }}\n    return Response {{ status: 200, body: request.bytes, headers: {{ \"x-length\": \"${{request.bytes.len()}}\" }} }}\n}}",
         path.display()
@@ -857,7 +855,7 @@ const BINARY_ECHO: &str = "fn chat(socket: channel) {\n    let message = receive
 #[test]
 fn websocket_binary_frames_go_both_ways() {
     use std::io::{Read, Write};
-    let port = 20000 + std::process::id() % 20000 + 22;
+    let port = free_port();
     start_server(port, BINARY_ECHO);
     let (mut socket, head) = upgrade(port, "/");
     assert!(head.starts_with("HTTP/1.1 101"), "{head}");
@@ -907,7 +905,7 @@ fn a_websocket_echoes_binary_messages_to_node() {
         eprintln!("node is not installed, skipping the WebSocket check");
         return;
     }
-    let port = 20000 + std::process::id() % 20000 + 23;
+    let port = free_port();
     start_server(port, BINARY_ECHO);
     let output = std::process::Command::new("node")
         .arg("-e")
@@ -928,7 +926,7 @@ const SELECT_SERVER: &str = "let news = channel()\nfn chat(socket: channel) {\n 
 #[test]
 fn select_waits_on_sockets_and_close_sends_the_program_code() {
     use std::io::{Read, Write};
-    let port = 20000 + std::process::id() % 20000 + 24;
+    let port = free_port();
     start_server(port, SELECT_SERVER);
     let (mut socket, head) = upgrade(port, "/");
     assert!(head.starts_with("HTTP/1.1 101"), "{head}");
@@ -978,7 +976,7 @@ fn a_close_from_the_program_reaches_node_with_its_code_and_reason() {
         eprintln!("node is not installed, skipping the WebSocket check");
         return;
     }
-    let port = 20000 + std::process::id() % 20000 + 25;
+    let port = free_port();
     start_server(port, SELECT_SERVER);
     let output = std::process::Command::new("node")
         .arg("-e")
@@ -997,7 +995,7 @@ fn a_close_from_the_program_reaches_node_with_its_code_and_reason() {
 #[test]
 fn past_max_connections_new_ones_wait_in_the_backlog() {
     use std::io::{Read, Write};
-    let port = 20000 + std::process::id() % 20000 + 26;
+    let port = free_port();
     let source = format!(
         "fn handle(request: Request) -> Response {{\n    return Response.text(\"ok\")\n}}\nHttp.serve_with({port}, handle, {{ max_connections: 5 }})"
     );
@@ -1030,7 +1028,7 @@ fn past_max_connections_new_ones_wait_in_the_backlog() {
 
 const PROTOCOL_SERVER: &str = "fn echo(socket: channel) {\n    let message = receive(socket)\n    while message != none {\n        send(socket, \"echo: \" + message)\n        message = receive(socket)\n    }\n}\nfn handle(request: Request) -> Response {\n    if request.path == \"/wrong\" {\n        return Response.websocket_with(echo, { protocol: \"never.offered\" })\n    }\n    let protocol = request.protocol([\"chat.v2\", \"chat.v1\"])\n    return Response.websocket_with(echo, { protocol: protocol })\n}";
 
-fn upgrade_with(port: u32, path: &str, extra: &str) -> (std::net::TcpStream, String) {
+fn upgrade_with(port: u16, path: &str, extra: &str) -> (std::net::TcpStream, String) {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(format!("localhost:{port}")).unwrap();
     stream
@@ -1085,7 +1083,7 @@ fn masked_frame(first: u8, payload: &[u8]) -> Vec<u8> {
 #[test]
 fn subprotocols_are_chosen_from_the_program_list_and_messages_are_compressed() {
     use std::io::{Read, Write};
-    let port = 20000 + std::process::id() % 20000 + 27;
+    let port = free_port();
     start_server(port, PROTOCOL_SERVER);
     let (mut socket, head) = upgrade_with(
         port,
@@ -1160,7 +1158,7 @@ fn node_gets_the_chosen_protocol_and_long_messages_back() {
         eprintln!("node is not installed, skipping the WebSocket check");
         return;
     }
-    let port = 20000 + std::process::id() % 20000 + 28;
+    let port = free_port();
     start_server(port, PROTOCOL_SERVER);
     let output = std::process::Command::new("node")
         .arg("-e")
@@ -1179,14 +1177,14 @@ fn node_gets_the_chosen_protocol_and_long_messages_back() {
 
 #[test]
 fn the_websocket_client_talks_to_the_server_like_a_channel() {
-    let port = 20000 + std::process::id() % 20000 + 29;
+    let port = free_port();
     start_server(port, ECHO_SERVER);
     let client = format!(
         "let ws = Http.websocket(\"ws://127.0.0.1:{port}/\")\nsend(ws, \"hi\")\nlet first = receive(ws)\nlet long = \"z\".repeat(70000)\nsend(ws, long)\nlet second = receive(ws) ?? \"\"\nclose(ws)\nlet after = receive(ws)\n\"${{first}} ${{len(second)}} ${{after}}\""
     );
     assert_eq!(string(&client), "echo: hi 70006 none");
 
-    let binary_port = port + 1;
+    let binary_port = free_port();
     start_server(binary_port, BINARY_ECHO);
     let client = format!(
         "let ws = Http.websocket(\"ws://localhost:{binary_port}/data\")\nlet quiet = channel()\nsend(ws, \"\u{e9}\".to_bytes().slice(0, 1))\nlet got = none\nselect {{\n    message = receive(ws) => got = message\n    receive(quiet) => got = \"wrong\"\n}}\nclose(ws, 4001, \"done\")\n\"${{got}} ${{got == \"\u{e9}\".to_bytes().slice(0, 1)}}\""
@@ -1196,7 +1194,7 @@ fn the_websocket_client_talks_to_the_server_like_a_channel() {
 
 #[test]
 fn the_websocket_client_speaks_wss_and_names_what_went_wrong() {
-    let port = 20000 + std::process::id() % 20000 + 31;
+    let port = free_port();
     let source = format!(
         "{ECHO_SERVER}\nHttp.serve_tls({port}, \"tests/khipu-cert.pem\", \"tests/khipu-key.pem\", handle)"
     );
@@ -1226,7 +1224,7 @@ fn the_websocket_client_speaks_wss_and_names_what_went_wrong() {
         error("Http.websocket_with(\"ws://localhost/\", { protocols: [\"a\\nb\"] })").message,
         "a websocket protocol must be a token, got \"a\\nb\""
     );
-    let plain = port + 1;
+    let plain = free_port();
     start_server(
         plain,
         "fn handle(request: Request) -> Response {\n    return Response.text(\"no\")\n}",
@@ -1302,7 +1300,7 @@ fn raw_websocket_peer(
 
 #[test]
 fn the_websocket_client_reads_the_chosen_protocol() {
-    let port = 20000 + std::process::id() % 20000 + 42;
+    let port = free_port();
     start_server(port, PROTOCOL_SERVER);
     let client = format!(
         "let ws = Http.websocket_with(\"ws://127.0.0.1:{port}/\", {{ protocols: [\"chat.v1\", \"chat.v2\"] }})\nlet long = \"y\".repeat(70000)\nsend(ws, long)\nlet back = receive(ws) ?? \"\"\nlet plain = Http.websocket(\"ws://127.0.0.1:{port}/\")\nlet chosen = \"${{ws.protocol()}} ${{plain.protocol()}} ${{channel().protocol()}} ${{len(back)}}\"\nclose(ws)\nclose(plain)\nchosen"
@@ -1408,7 +1406,7 @@ fn the_websocket_client_times_out_on_a_silent_peer() {
 
 #[test]
 fn https_serving_with_a_checked_in_self_signed_cert() {
-    let port = 20000 + std::process::id() % 20000 + 17;
+    let port = free_port();
     let source = format!(
         "fn handle(request: Request) -> Response {{\n    return Response.text(\"secure\")\n}}\nHttp.serve_tls({port}, \"tests/khipu-cert.pem\", \"tests/khipu-key.pem\", handle)"
     );
@@ -1450,7 +1448,7 @@ fn https_serving_with_a_checked_in_self_signed_cert() {
 
 #[test]
 fn request_ip_is_the_peer_address_and_forwarded_for_only_from_a_trusted_proxy() {
-    let port = 20000 + std::process::id() % 20000 + 43;
+    let port = free_port();
     start_server(
         port,
         "fn handle(request: Request) -> Response {\n    return Response.text(\"ip=${request.ip ?? \"none\"}\")\n}",
@@ -1463,7 +1461,7 @@ fn request_ip_is_the_peer_address_and_forwarded_for_only_from_a_trusted_proxy() 
     );
     assert_eq!(forwarded.1, b"ip=127.0.0.1", "{forwarded:?}");
 
-    let trusting = 20000 + std::process::id() % 20000 + 44;
+    let trusting = free_port();
     let source = format!(
         "fn handle(request: Request) -> Response {{\n    return Response.text(\"ip=${{request.ip ?? \"none\"}}\")\n}}\nHttp.serve_with({trusting}, handle, {{ trusted_proxies: [\"127.0.0.1\", \"10.0.0.2\"] }})"
     );

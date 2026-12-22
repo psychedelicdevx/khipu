@@ -1,4 +1,4 @@
-#![allow(clippy::cast_possible_truncation)] // A process id folded into a port range fits in u16.
+mod common;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -22,7 +22,7 @@ fn send(port: u16, method: &str, path: &str) -> String {
 
 #[test]
 fn the_server_counts_requests_by_route_and_status_and_answers_the_metrics_path() {
-    let port: u16 = 21000 + (std::process::id() % 20000) as u16 + 11;
+    let port = common::free_port();
     let path = std::env::temp_dir().join(format!("khipu-metrics-{}.kp", std::process::id()));
     std::fs::write(
         &path,
@@ -34,13 +34,10 @@ fn the_server_counts_requests_by_route_and_status_and_answers_the_metrics_path()
     let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
         .arg(&path)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    common::wait_until_listening(&mut child, port);
     assert!(send(port, "GET", "/users/1").contains("user"));
     assert!(send(port, "GET", "/users/2?full=1").contains("user"));
     assert!(send(port, "POST", "/orders").contains("made"));
@@ -59,6 +56,7 @@ fn the_server_counts_requests_by_route_and_status_and_answers_the_metrics_path()
         "http_request_duration_seconds_count{method=\"GET\",route=\"other\"} 1\n",
         "# TYPE orders_total counter\norders_total{kind=\"new\"} 1\n",
     ];
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut scraped = send(port, "GET", "/metrics");
     while !expected.iter().all(|line| scraped.contains(line)) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));

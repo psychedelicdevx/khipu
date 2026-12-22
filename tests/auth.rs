@@ -1,9 +1,9 @@
-#![allow(clippy::cast_possible_truncation)] // A process id folded into a port range fits in u16.
+mod common;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ring::hmac;
 
@@ -51,19 +51,15 @@ impl Drop for Server {
 }
 
 fn start(path: &std::path::Path, port: u16) -> Server {
-    let child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
         .arg(path)
         .env("JWT_SECRET", SECRET)
         .env("PORT", port.to_string())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "the server never listened");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    common::wait_until_listening(&mut child, port);
     Server { child, port }
 }
 
@@ -130,7 +126,7 @@ fn handmade(header: &str, claims: &str) -> String {
 
 #[test]
 fn a_login_gives_a_token_that_opens_me_and_nothing_else_does() {
-    let port: u16 = 26000 + (std::process::id() % 20000) as u16;
+    let port = common::free_port();
     let path = std::env::temp_dir().join(format!("khipu-auth-{}.kp", std::process::id()));
     std::fs::write(&path, SERVER).unwrap();
     let server = start(&path, port);
