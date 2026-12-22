@@ -17,7 +17,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `████░░░░░░` 2 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
-| 13. Read by other programs | `███░░░░░░░` 4 / 12 |
+| 13. Read by other programs | `████░░░░░░` 5 / 12 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which is issue #32; the full run on an idle machine is still owed)
 
@@ -230,7 +230,7 @@ A program that writes Khipu, an editor, a commit hook or a script, works from wh
 - [x] A run-time error inside a function lists the calls that led to it, innermost first, with each parameter's value and the line of the call, a recursion folded into one line
 - [x] `khipu check` reads, checks and compiles a file without running it, and `--json` prints every error, failure and test result as one line of JSON with its kind, place, line text and calls
 - [x] `khipu api` prints the standard library, or a program's own file, as signatures with their contracts and examples and without bodies, whole or one name at a time
-- [ ] Contracts as property tests: `khipu test` calls every function that has `requires` or `ensures` with random inputs of its parameter types, keeps the ones that pass `requires`, checks `ensures`, and shrinks a failure to the smallest input that still fails, printed as a call that can be pasted into an `example`
+- [x] Contracts as property tests: `khipu test` calls every function that has `requires` or `ensures` with random inputs of its parameter types, keeps the ones that pass `requires`, checks `ensures`, and shrinks a failure to the smallest input that still fails, printed as a call that can be pasted into an `example`
 - [ ] Typed holes: `?` where an expression is missing type-checks, and `khipu check` reports each hole with the type expected there, the names in scope that have that type, and the contracts that apply, instead of stopping at the first error
 - [x] A function with a signature and contracts but no body type-checks, and `khipu test` lists it as unimplemented instead of failing, so a file of specs is a list of work that can be checked
 - [ ] Numbered error codes, stable across releases, in the text and the JSON, with `khipu explain <code>` printing a wrong and a right example for each; and a suggested edit in the JSON where a message already names the fix

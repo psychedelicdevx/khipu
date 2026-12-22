@@ -328,6 +328,43 @@ A `{` after the last clause, on the same line or a later one, always opens the b
 
 The docs checker runs a block with an `example` or a `test` through `khipu test`, which first runs the file's other statements, so `10` is printed before the results; see [Tests](#tests).
 
+### Random calls
+
+After a file's tests, `khipu test` calls every top-level function and method that has a `requires` or an `ensures` with random arguments of its parameter types, until 100 calls have met its `requires` or 1000 have been tried. A call that does not meet the function's own `requires` is not counted. Any other error is a failure: a broken `ensures`, and also an index out of range or a broken `requires` of another function, since the function's own `requires` let the call in.
+
+```js
+fn last(items: list<number>) -> number
+    requires items.len() >= 0
+{
+    return items[items.len() - 1]
+}
+print(last([1, 2]))
+
+test "last" {
+    assert_eq(last([1, 2]), 2)
+}
+```
+
+```error
+error: index -1 is out of range, the length is 0
+ --> main.kp:4
+  |
+4 |     return items[items.len() - 1]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = in last(items = [])
+```
+
+A failure is made as small as it can be, numbers towards 0, strings and lists shorter, and is listed as the call itself, here `✗ last: last([])`, which can be pasted into an `example`. A function that held is listed as `✓ last: 100 random calls`. Both count in the totals. The arguments depend only on the function's name and code, so the same file gives the same calls every time.
+
+Numbers are mostly small and whole, some are fractions, and some are taken from the function's own text, as are strings. Lists, optionals, and the structs and enums of the file are made from their parts, and a type parameter stands for `number`.
+
+A function is not called when random arguments could do harm or could not be made, and is listed with the reason, as in `- save: no random calls, it uses File`:
+
+- it, or anything of the file it may call, uses a part of the standard library other than `len`, `push`, `range`, `keys`, `assert`, `assert_eq`, `bytes`, `Json`, `Math` without its random functions, and the methods of values; or uses an imported name;
+- it changes a global, or uses one that the program changes;
+- a parameter has no type, or one that cannot be made up: `any`, `list` without an item type, `record`, `bytes`, `channel` or a function;
+- no call met its `requires`, or every call ran too long.
+
 ## `assert` and `assert_eq`
 
 `assert(condition)` and `assert(condition, message)` do nothing when the condition is `true`. When it is `false` the program stops with `assertion failed` or `assertion failed: <message>`. A condition that is not a bool is `assert needs a bool, got <kind>`.
@@ -354,7 +391,7 @@ test = "test" string block ;
 
 A `test "name" { ... }` statement belongs at the top level of a file. Inside any block, a function, a loop, an `if`, a `match` arm or another test, it is the error `tests can only be written at the top level`. A plain run of the program checks every test and example but runs none.
 
-`khipu test file.kp ...` runs each file in two steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. It is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`, followed by `, <n> unimplemented` when the files have [functions without a body](#functions-without-a-body). It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
+`khipu test file.kp ...` runs each file in three steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. Last it tries the contracts with [random calls](#random-calls). It is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`, followed by `, <n> unimplemented` when the files have [functions without a body](#functions-without-a-body). It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
 
 ```js
 let base = 10

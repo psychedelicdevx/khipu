@@ -87,6 +87,38 @@ A failing example shows what it expected:
 error: expected 11, got 10
 ```
 
+## Random calls
+
+Examples check the inputs you thought of. For a function with `requires` or `ensures`, `khipu test` also makes up a hundred inputs of the right types and checks that the contract holds:
+
+```js
+fn largest(numbers: list<number>) -> number
+    requires numbers.len() > 0
+    ensures numbers.contains(result)
+{
+    let best = 0
+    for n in numbers {
+        if n > best {
+            best = n
+        }
+    }
+    return best
+}
+
+print(largest([3, 8, 5]))
+```
+
+This works for `[3, 8, 5]`, but the test finds a list where it does not, and shrinks it to the smallest one:
+
+```text
+  ✗ largest: largest([-1])
+error: largest ensures numbers.contains(result), but it returned 0
+```
+
+`best` should start at `numbers[0]`, not at 0. Paste the call into an `example` to keep it checked: `example largest([-1]) == -1`.
+
+A function that writes files, uses the network, prints or changes a global is never called this way. It is listed with the reason, as in `- save: no random calls, it uses File`.
+
 ## Contracts first
 
 A function with contract lines can leave out its body until you are ready to write it:

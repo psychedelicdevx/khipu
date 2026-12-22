@@ -4,7 +4,7 @@ The short reference: what the language does, with examples that `scripts/check-d
 
 ## Contracts
 
-A function can say what it needs, what it promises, and show examples. Khipu checks `requires` on every call and `ensures` on every return, and `khipu test` runs every `example`:
+A function can say what it needs, what it promises, and show examples. Khipu checks `requires` on every call and `ensures` on every return, and `khipu test` runs every `example` and tries the contracts with random inputs:
 
 ```js
 fn divide(a: number, b: number) -> number
