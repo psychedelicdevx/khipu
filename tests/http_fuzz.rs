@@ -271,7 +271,7 @@ fn khipu_errors(source: &str, port: u16, cases: impl FnOnce()) -> String {
 
 fn points_at(stderr: &str, message: &str, line: usize) {
     let at = stderr
-        .find(&format!("error: {message}\n"))
+        .find(&format!("]: {message}\n"))
         .unwrap_or_else(|| panic!("no '{message}' in {stderr}"));
     let next = stderr[at..].lines().nth(1).unwrap_or("");
     assert!(next.ends_with(&format!(".kp:{line}")), "{next}");

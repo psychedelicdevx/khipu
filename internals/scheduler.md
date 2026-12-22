@@ -178,7 +178,7 @@ receive(a)
 ```
 
 ```error
-error: deadlock: every task is waiting on a channel that will never get a value
+error[K601]: deadlock: every task is waiting on a channel that will never get a value
  --> main.kp:7
   |
 7 | receive(a)
@@ -213,7 +213,7 @@ receive(done)
 ```
 
 ```error
-error: in a spawned task: cannot use '+' on number and string, use "${...}" to put values inside a string
+error[K305]: in a spawned task: cannot use '+' on number and string, use "${...}" to put values inside a string
  --> main.kp:4
   |
 4 |     print(1 + item)

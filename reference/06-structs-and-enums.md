@@ -21,7 +21,7 @@ struct point { x: number }
 ```
 
 ```error
-error: struct names start with a capital letter, so 'point' cannot be one
+error[K108]: struct names start with a capital letter, so 'point' cannot be one
  --> main.kp:1
   |
 1 | struct point { x: number }
@@ -71,7 +71,7 @@ print(Point { })
 ```
 
 ```error
-error: Point is missing field 'x'
+error[K211]: Point is missing field 'x'
  --> main.kp:5
   |
 5 | print(Point { })
@@ -138,7 +138,7 @@ print(p.origin())
 ```
 
 ```error
-error: Point.origin has no 'self', call it as Point.origin(...)
+error[K208]: Point.origin has no 'self', call it as Point.origin(...)
   --> main.kp:10
    |
 10 | print(p.origin())
@@ -198,7 +198,7 @@ print(Shape.Circle)
 ```
 
 ```error
-error: Shape.Circle holds 1 value, write Shape.Circle(...)
+error[K313]: Shape.Circle holds 1 value, write Shape.Circle(...)
  --> main.kp:6
   |
 6 | print(Shape.Circle)
@@ -257,7 +257,7 @@ match s {
 ```
 
 ```error
-error: match on Shape is missing Shape.Circle
+error[K312]: match on Shape is missing Shape.Circle
  --> main.kp:7
   |
 7 | match s {

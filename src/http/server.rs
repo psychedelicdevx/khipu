@@ -327,7 +327,10 @@ pub(super) fn raised(error: &crate::error::Error) {
     crate::log::write(
         crate::log::ERROR,
         &format!("in a request handler: {}", error.message),
-        &[crate::log::field("line", crate::task::place(error))],
+        &[
+            crate::log::field("code", error.code().unwrap_or_default()),
+            crate::log::field("line", crate::task::place(error)),
+        ],
     );
 }
 

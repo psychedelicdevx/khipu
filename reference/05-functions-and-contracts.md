@@ -108,7 +108,7 @@ forever(0)
 ```
 
 ```error
-error: too much recursion: more than 10000 calls deep
+error[K403]: too much recursion: more than 10000 calls deep
  --> main.kp:2
   |
 2 |     return forever(n + 1)
@@ -143,7 +143,7 @@ print(divide(1, 0))
 ```
 
 ```error
-error: divide requires b != 0 (a = 1, b = 0)
+error[K501]: divide requires b != 0 (a = 1, b = 0)
  --> main.kp:8
   |
 8 | print(divide(1, 0))
@@ -161,7 +161,7 @@ divide(1, 0)
 ```
 
 ```error
-error: this function requires b != 0 (a = 1, b = 0)
+error[K501]: this function requires b != 0 (a = 1, b = 0)
  --> main.kp:7
   |
 7 | divide(1, 0)
@@ -179,7 +179,7 @@ greet("", 2)
 ```
 
 ```error
-error: greet requires name.len() > 0 && times >= 1 (name = "", times = 2)
+error[K501]: greet requires name.len() > 0 && times >= 1 (name = "", times = 2)
  --> main.kp:7
   |
 7 | greet("", 2)
@@ -220,7 +220,7 @@ print(halve(4))
 ```
 
 ```error
-error: halve ensures result * 2 == n, but it returned 3
+error[K502]: halve ensures result * 2 == n, but it returned 3
  --> main.kp:4
   |
 4 |     return n - 1
@@ -249,7 +249,7 @@ print(sign(0))
 ```
 
 ```error
-error: sign ensures result != 0, but it returned 0
+error[K502]: sign ensures result != 0, but it returned 0
  --> main.kp:7
   |
 7 |             return 0
@@ -294,7 +294,7 @@ print(half(4))
 ```
 
 ```error
-error: half has no body yet
+error[K504]: half has no body yet
  --> main.kp:5
   |
 5 | print(half(4))
@@ -346,7 +346,7 @@ test "last" {
 ```
 
 ```error
-error: index -1 is out of range, the length is 0
+error[K401]: index -1 is out of range, the length is 0
  --> main.kp:4
   |
 4 |     return items[items.len() - 1]
@@ -376,7 +376,7 @@ assert_eq("a", "b")
 ```
 
 ```error
-error: expected "b", got "a"
+error[K503]: expected "b", got "a"
  --> main.kp:1
   |
 1 | assert_eq("a", "b")
@@ -425,7 +425,7 @@ test "one is more than two" {
 ```
 
 ```error
-error: assertion failed: one is not more than two
+error[K503]: assertion failed: one is not more than two
  --> main.kp:2
   |
 2 |     assert(1 > 2, "one is not more than two")
@@ -440,7 +440,7 @@ fn outer() {
 ```
 
 ```error
-error: tests can only be written at the top level
+error[K105]: tests can only be written at the top level
  --> main.kp:2
   |
 2 |     test "inside" {

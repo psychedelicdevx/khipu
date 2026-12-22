@@ -29,7 +29,7 @@ A broken `requires` blames the caller, and names the rule and the values:
 If `divide` is called with `b` equal to 0, the program stops there:
 
 ```text
-error: divide requires b != 0 (a = 3, b = 0)
+error[K501]: divide requires b != 0 (a = 3, b = 0)
  --> shop.kp:12
    |
 12 | print(divide(total, count))
@@ -84,7 +84,7 @@ A failing example shows what it expected:
 
 ```text
   ✗ d: d(10) == 11
-error: expected 11, got 10
+error[K503]: expected 11, got 10
 ```
 
 ## Holes
@@ -143,7 +143,7 @@ This works for `[3, 8, 5]`, but the test finds a list where it does not, and shr
 
 ```text
   ✗ largest: largest([-1])
-error: largest ensures numbers.contains(result), but it returned 0
+error[K502]: largest ensures numbers.contains(result), but it returned 0
 ```
 
 `best` should start at `numbers[0]`, not at 0. Paste the call into an `example` to keep it checked: `example largest([-1]) == -1`.

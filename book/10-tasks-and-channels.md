@@ -186,7 +186,7 @@ print(receive(totals), receive(jobs))
 If every task is waiting on a channel that nothing will ever send to, a JavaScript program just hangs. Khipu stops and points at the line that waits:
 
 ```text
-error: deadlock: every task is waiting on a channel that will never get a value
+error[K601]: deadlock: every task is waiting on a channel that will never get a value
  --> t.kp:4
   |
 4 | let y = receive(ch)
@@ -209,7 +209,7 @@ receive(channel())
 ```
 
 ```error
-error: in a spawned task: cannot use '+' on string and number, use "${...}" to put values inside a string
+error[K305]: in a spawned task: cannot use '+' on string and number, use "${...}" to put values inside a string
  --> main.kp:2
   |
 2 |     let n = value + 1

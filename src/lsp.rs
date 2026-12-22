@@ -78,7 +78,7 @@ impl Document {
             .column
             .filter(|&(start, _)| start <= text.chars().count())
             .unwrap_or_else(|| underline(text, &error.message));
-        json!({
+        let mut found = json!({
             "range": {
                 "start": { "line": line, "character": start },
                 "end": { "line": line, "character": start + width },
@@ -86,7 +86,11 @@ impl Document {
             "severity": severity,
             "source": "khipu",
             "message": message,
-        })
+        });
+        if let Some(code) = error.code() {
+            found["code"] = json!(code);
+        }
+        found
     }
 
     fn type_of(&self, name: &str, line: usize) -> Option<Type> {
@@ -392,6 +396,10 @@ mod tests {
             "this should be number\nin scope: a: number"
         );
         assert_eq!(found[2]["range"]["start"]["character"], 16);
+        assert_eq!(
+            (&found[0]["code"], &found[1]["code"], &found[2]["code"]),
+            (&json!("K301"), &json!("K201"), &Json::Null)
+        );
     }
 
     #[test]

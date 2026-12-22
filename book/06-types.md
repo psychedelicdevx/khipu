@@ -15,7 +15,7 @@ print(count)
 Writing `count = "six"` afterwards is rejected before the program starts:
 
 ```text
-error: 'count' should be number, got string
+error[K301]: 'count' should be number, got string
  --> t.kp:2
   |
 2 | count = "six"

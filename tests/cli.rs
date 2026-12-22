@@ -68,7 +68,7 @@ fn a_kernel_fault_inside_a_spawned_task_is_the_task_error() {
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
     assert!(
         err.starts_with(
-            "error: in a spawned task: index 2 is out of range, the length is 2\n --> fault.kp:6\n"
+            "error[K401]: in a spawned task: index 2 is out of range, the length is 2\n --> fault.kp:6\n"
         ),
         "{err}"
     );
@@ -130,7 +130,7 @@ fn check_and_json_give_what_a_tool_can_read() {
     let (code, out, err) = khipu(&["check", "typed.kp"], &dir);
     assert_eq!((code, out.as_str()), (1, ""));
     assert!(
-        err.starts_with("error: 'total' should be number, got string\n --> typed.kp:2"),
+        err.starts_with("error[K301]: 'total' should be number, got string\n --> typed.kp:2"),
         "{err}"
     );
     let (code, out, err) = khipu(&["check", "--json", "fine.kp", "typed.kp", "loop.kp"], &dir);
@@ -139,11 +139,11 @@ fn check_and_json_give_what_a_tool_can_read() {
         parse(&err),
         [
             serde_json::json!({
-                "kind": "type", "message": "'total' should be number, got string", "file": "typed.kp",
+                "kind": "type", "code": "K301", "message": "'total' should be number, got string", "file": "typed.kp",
                 "line": 2, "column": 5, "width": 5, "source": "let total: number = \"x\"",
             }),
             serde_json::json!({
-                "kind": "syntax", "message": "'break' can only be used inside a loop", "file": "loop.kp",
+                "kind": "syntax", "code": "K105", "message": "'break' can only be used inside a loop", "file": "loop.kp",
                 "line": 2, "column": 5, "width": 5, "source": "    break",
             }),
         ]
@@ -255,7 +255,7 @@ fn test_calls_functions_with_contracts_with_random_inputs() {
         (
             1,
             "random.kp\n  ✗ cap: cap(30)\n  ✓ square: 100 random calls\n  - say: no random calls, it uses print\n\n1 passed, 1 failed\n".to_string(),
-            "error: cap ensures result < 30, but it returned 30\n --> random.kp:4\n  |\n4 |     return n\n  |     ^^^^^^^^\n  = in cap(n = 30)\n\n".to_string()
+            "error[K502]: cap ensures result < 30, but it returned 30\n --> random.kp:4\n  |\n4 |     return n\n  |     ^^^^^^^^\n  = in cap(n = 30)\n\n".to_string()
         )
     );
     assert_eq!(khipu(&["test", "random.kp"], &dir), first);
@@ -328,6 +328,52 @@ fn check_lists_every_error_and_every_hole() {
         serde_json::json!([{ "name": "a", "type": "number" }])
     );
     assert_eq!(lines[2]["contracts"], serde_json::json!([]));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn errors_carry_a_code_that_explain_knows_and_an_edit_when_the_fix_is_certain() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-codes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.kp"), "total = 5\nprint(missing)\n").unwrap();
+    let (code, _, err) = khipu(&["check", "--json", "main.kp"], &dir);
+    assert_eq!(code, 1);
+    let lines: Vec<serde_json::Value> = err
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines[0]["code"], "K201");
+    assert_eq!(
+        lines[0]["edit"],
+        serde_json::json!({ "column": 1, "width": 0, "text": "let " })
+    );
+    assert_eq!(lines[1]["code"], "K201");
+    assert_eq!(lines[1].get("edit"), None);
+
+    let (code, out, err) = khipu(&["explain", "k201"], &dir);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        out.starts_with("K201: a name that is not defined\n\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n    total = 5\n"), "{out}");
+    assert!(out.contains("\n    let total = 5\n"), "{out}");
+    assert!(!out.contains("```"), "{out}");
+    let (code, out, _) = khipu(&["explain"], &dir);
+    assert_eq!(code, 0);
+    assert!(out.lines().count() > 50, "{out}");
+    let (_, out, _) = khipu(&["explain", "--json", "K201"], &dir);
+    let line: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(line["title"], "a name that is not defined");
+    assert_eq!(
+        khipu(&["explain", "K999"], &dir),
+        (
+            1,
+            String::new(),
+            "error: no error code 'K999'; run khipu explain for the list\n".to_string()
+        )
+    );
+    assert_eq!(khipu(&["explain", "K1", "K2"], &dir).0, 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

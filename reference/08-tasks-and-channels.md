@@ -143,7 +143,7 @@ send(ch, 2)
 ```
 
 ```error
-error: cannot send on a closed channel
+error[K602]: cannot send on a closed channel
  --> main.kp:5
   |
 5 | send(ch, 2)
@@ -200,7 +200,7 @@ b b1
 When the program's top level waits on a channel, in `receive` or `select`, and every task that has been started and not finished is also waiting on a channel, nothing can ever send again. The program then stops with
 
 ```text
-error: deadlock: every task is waiting on a channel that will never get a value
+error[K601]: deadlock: every task is waiting on a channel that will never get a value
 ```
 
 pointing at the line where the top level waits. Only the top level reports a deadlock. Tasks waiting forever while the top level is still running are not an error; they are stopped with the program when it ends, with the warning described in [When the program ends](#when-the-program-ends). Waiting on a websocket's channel is not counted as a deadlock, because the other side may still send.
@@ -216,7 +216,7 @@ receive(a)
 ```
 
 ```error
-error: deadlock: every task is waiting on a channel that will never get a value
+error[K601]: deadlock: every task is waiting on a channel that will never get a value
  --> main.kp:7
   |
 7 | receive(a)
@@ -239,7 +239,7 @@ receive(done)
 ```
 
 ```error
-error: in a spawned task: cannot use '+' on number and string, use "${...}" to put values inside a string
+error[K305]: in a spawned task: cannot use '+' on number and string, use "${...}" to put values inside a string
  --> main.kp:4
   |
 4 |     print(1 + item)

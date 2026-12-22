@@ -13,7 +13,7 @@ let total = 1; print(total)
 ```
 
 ```error
-error: unexpected character ';'
+error[K101]: unexpected character ';'
  --> main.kp:1
   |
 1 | let total = 1; print(total)
@@ -88,7 +88,7 @@ print(1.2.3)
 ```
 
 ```error
-error: '1.2.3' is not a valid number
+error[K101]: '1.2.3' is not a valid number
  --> main.kp:1
   |
 1 | print(1.2.3)
@@ -100,7 +100,7 @@ print(1e3)
 ```
 
 ```error
-error: expected ',' or ')', got 'e3'
+error[K103]: expected ',' or ')', got 'e3'
  --> main.kp:1
   |
 1 | print(1e3)
@@ -144,7 +144,7 @@ print("\q")
 ```
 
 ```error
-error: unknown escape '\q'
+error[K101]: unknown escape '\q'
  --> main.kp:1
   |
 1 | print("\q")
@@ -157,7 +157,7 @@ second line"
 ```
 
 ```error
-error: string is never closed
+error[K102]: string is never closed
  --> main.kp:1
   |
 1 | let note = "first line
@@ -191,7 +191,7 @@ print("${1 2}")
 ```
 
 ```error
-error: unexpected '2' inside ${...}
+error[K103]: unexpected '2' inside ${...}
  --> main.kp:1
   |
 1 | print("${1 2}")
@@ -204,7 +204,7 @@ print("hello ${name")
 ```
 
 ```error
-error: '${' is never closed
+error[K102]: '${' is never closed
  --> main.kp:2
   |
 2 | print("hello ${name")
@@ -246,7 +246,7 @@ let from = 1
 ```
 
 ```error
-error: expected a name, got 'from'
+error[K103]: expected a name, got 'from'
  --> main.kp:1
   |
 1 | let from = 1
@@ -298,7 +298,7 @@ let x = 1 let y = 2
 ```
 
 ```error
-error: unexpected 'let'
+error[K103]: unexpected 'let'
  --> main.kp:1
   |
 1 | let x = 1 let y = 2
@@ -313,7 +313,7 @@ let total = 1 +
 ```
 
 ```error
-error: unexpected end of line
+error[K103]: unexpected end of line
  --> main.kp:1
   |
 1 | let total = 1 +
@@ -327,7 +327,7 @@ let count = items
 ```
 
 ```error
-error: unexpected '.'
+error[K103]: unexpected '.'
  --> main.kp:3
   |
 3 |     .len()
@@ -368,7 +368,7 @@ else {
 ```
 
 ```error
-error: unexpected 'else'
+error[K103]: unexpected 'else'
  --> main.kp:4
   |
 4 | else {

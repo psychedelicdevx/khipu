@@ -69,7 +69,7 @@ false
 `File.read_bytes(path)` and `File.write_bytes(path, data)` do the same with `bytes` (described under Http below), for files that are not text. `File.list("folder")` gives the names inside a folder. A file that cannot be read stops the program with an error that says why and points at the line that tried:
 
 ```text
-error: cannot read nope.txt: it does not exist
+error[K801]: cannot read nope.txt: it does not exist
  --> t.kp:6
   |
 6 | File.read("nope.txt")

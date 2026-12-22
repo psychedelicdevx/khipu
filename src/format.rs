@@ -1,4 +1,4 @@
-use crate::error::Error;
+use crate::error::{Error, Stage};
 use crate::lexer::{Token, scan};
 
 const INDENT: &str = "    ";
@@ -9,7 +9,8 @@ pub fn format(source: &str) -> Result<String, Error> {
 
     for (number, raw) in source.lines().enumerate() {
         let chars: Vec<char> = raw.chars().collect();
-        let (tokens, spans) = scan(raw).map_err(|error| Error::new(number + 1, error.message))?;
+        let (tokens, spans) = scan(raw)
+            .map_err(|error| Error::new(number + 1, error.message).found_by(Stage::Syntax))?;
         let tokens: Vec<Token> = tokens.into_iter().map(|(token, _)| token).collect();
         let code_end = spans.last().map_or(0, |span| span.1);
         let rest: String = chars[code_end..].iter().collect();

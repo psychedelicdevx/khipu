@@ -88,7 +88,7 @@ import { nope } from "geometry.kp"
 ```
 
 ```error
-error: geometry.kp has no 'nope'
+error[K703]: geometry.kp has no 'nope'
  --> main.kp:1
   |
 1 | import { nope } from "geometry.kp"
@@ -100,7 +100,7 @@ import missing from "missing.kp"
 ```
 
 ```error
-error: cannot find missing.kp
+error[K701]: cannot find missing.kp
  --> main.kp:1
   |
 1 | import missing from "missing.kp"
@@ -115,7 +115,7 @@ print(geometry.area("x"))
 ```
 
 ```error
-error: cannot use '*' on number and string
+error[K305]: cannot use '*' on number and string
   --> main.kp:4
   = in area(r = "x"), called on line 2
 ```
@@ -144,7 +144,7 @@ import absent from "nothing"
 ```
 
 ```error
-error: package 'nothing' is not installed; add it with: khipu add nothing <git url>
+error[K704]: package 'nothing' is not installed; add it with: khipu add nothing <git url>
  --> main.kp:1
   |
 1 | import absent from "nothing"

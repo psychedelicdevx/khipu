@@ -75,13 +75,13 @@ none true false
 In JavaScript `if (1)` runs and `1 + true` is `2`. In Khipu both are errors:
 
 ```text
-error: if needs true or false, got number
+error[K306]: if needs true or false, got number
  --> t.kp:1
   |
 1 | if 1 { print(1) }
   | ^^^^^^^^^^^^^^^^^
 
-error: cannot use '+' on number and bool
+error[K305]: cannot use '+' on number and bool
  --> t.kp:1
   |
 1 | print(1 + true)
@@ -101,7 +101,7 @@ print(count)
 ```
 
 ```text
-error: 'x' is not defined, use 'let x = ...' first
+error[K201]: 'x' is not defined, use 'let x = ...' first
  --> t.kp:1
   |
 1 | x = 5

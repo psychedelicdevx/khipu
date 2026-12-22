@@ -33,6 +33,7 @@ fn main() {
             Some("test") => test_files(&args[2..]),
             Some("check") => check_files(&args[2..]),
             Some("api") => api(&args[2..]),
+            Some("explain") => explain(&args[2..]),
             Some("lsp") => lsp::serve(),
             #[cfg(not(target_arch = "wasm32"))]
             Some(word @ ("init" | "add" | "remove" | "install")) => {
@@ -175,6 +176,47 @@ fn format_files(args: &[String]) {
     }
     if failed {
         process::exit(1);
+    }
+}
+
+fn explain(args: &[String]) {
+    let sections = khipu::codes::sections();
+    let found = match args {
+        [] => {
+            for section in &sections {
+                if error::json() {
+                    println!(
+                        "{}",
+                        json!({ "code": section.code, "title": section.title })
+                    );
+                } else {
+                    println!("{}  {}", section.code, section.title);
+                }
+            }
+            return;
+        }
+        [code] => sections
+            .iter()
+            .find(|section| section.code.eq_ignore_ascii_case(code)),
+        _ => {
+            eprintln!("{}", error::plain("usage: khipu explain [code]"));
+            process::exit(2);
+        }
+    };
+    let Some(section) = found else {
+        complain(&format!(
+            "no error code '{}'; run khipu explain for the list",
+            args[0]
+        ));
+        process::exit(1);
+    };
+    if error::json() {
+        println!(
+            "{}",
+            json!({ "code": section.code, "title": section.title, "text": section.text })
+        );
+    } else {
+        println!("{}", khipu::codes::plain(section));
     }
 }
 

@@ -136,7 +136,7 @@ print(area(Shape.Circle(1)), area(Shape.Rect(3, 4)), area(Shape.Empty))
 The checker insists that every variant is covered. Leave one out and the program does not run:
 
 ```text
-error: match on Shape is missing Shape.Empty
+error[K312]: match on Shape is missing Shape.Empty
  --> shapes.kp:10
    |
 10 |     return match shape {

@@ -1200,7 +1200,7 @@ pub fn render(error: &Error) -> String {
     match PROGRAM.get() {
         Some((path, source)) => error.report(path, source),
         None if crate::error::json() => error.to_json("", "").to_string(),
-        None => format!("error: {}", error.message),
+        None => format!("{} {}", error.heading(), error.message),
     }
 }
 

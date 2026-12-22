@@ -41,7 +41,7 @@ hello, world
 Errors name the problem and point at the line:
 
 ```text
-error: 'total' should be number, got string
+error[K301]: 'total' should be number, got string
  --> shop.kp:2
   |
 2 | let total: number = "free"
@@ -53,7 +53,7 @@ Many mistakes like this one are found before the first line runs, because Khipu 
 A mistake found while the program runs, inside a function, also shows the calls that led to it, with the value each parameter had:
 
 ```text
-error: index 5 is out of range, the length is 3
+error[K401]: index 5 is out of range, the length is 3
  --> shop.kp:2
   |
 2 |     return prices[5]

@@ -130,6 +130,23 @@ impl Error {
         }
     }
 
+    #[must_use]
+    pub fn code(&self) -> Option<&'static str> {
+        if self.stage == Some(Stage::Hole) {
+            return None;
+        }
+        crate::codes::code(&self.message, self.kind())
+    }
+
+    #[must_use]
+    pub fn heading(&self) -> String {
+        match (self.stage, self.code()) {
+            (Some(Stage::Hole), _) => "hole:".to_string(),
+            (_, Some(code)) => format!("error[{code}]:"),
+            (_, None) => "error:".to_string(),
+        }
+    }
+
     pub fn report(&self, path: &str, source: &str) -> String {
         if json() {
             self.to_json(path, source).to_string()
@@ -147,7 +164,13 @@ impl Error {
             "file": path,
             "line": self.line,
         });
+        if let Some(code) = self.code() {
+            out["code"] = json!(code);
+        }
         if let Some(text) = text {
+            if let Some(edit) = crate::codes::edit(&self.message, text) {
+                out["edit"] = edit;
+            }
             let (start, width) = self.span(text);
             out["column"] = json!(start + 1);
             out["width"] = json!(width);
@@ -237,11 +260,14 @@ impl Error {
 
         let mut out = format!(
             "{} {}\n",
-            if self.stage == Some(Stage::Hole) {
-                paint("1;33", "hole:")
-            } else {
-                paint("1;31", "error:")
-            },
+            paint(
+                if self.stage == Some(Stage::Hole) {
+                    "1;33"
+                } else {
+                    "1;31"
+                },
+                &self.heading()
+            ),
             paint("1", &self.message)
         );
         let Some(text) = source.lines().nth(self.line.wrapping_sub(1)) else {
@@ -306,11 +332,11 @@ mod tests {
 
     #[test]
     fn points_at_the_quoted_name() {
-        let error = Error::new(2, "'total' should be number, got string");
+        let error = Error::new(2, "'total' should be number, got string").found_by(Stage::Type);
         let shown = error.render("main.kp", "let a = 1\nlet total: number = \"x\"\n");
         assert_eq!(
             shown,
-            "error: 'total' should be number, got string\n \
+            "error[K301]: 'total' should be number, got string\n \
              --> main.kp:2\n  |\n2 | let total: number = \"x\"\n  |     ^^^^^"
         );
     }

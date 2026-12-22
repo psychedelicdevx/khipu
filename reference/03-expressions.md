@@ -51,7 +51,7 @@ print(1 < 2 < 3)
 ```
 
 ```error
-error: cannot use '<' on bool and number
+error[K305]: cannot use '<' on bool and number
  --> main.kp:1
   |
 1 | print(1 < 2 < 3)
@@ -69,7 +69,7 @@ let later = 1
 ```
 
 ```error
-error: 'later' is not defined
+error[K201]: 'later' is not defined
  --> main.kp:2
   |
 2 |     later(print("arguments first"))
@@ -102,7 +102,7 @@ print({ a: 1, a: 2 })
 ```
 
 ```error
-error: field 'a' is listed twice
+error[K106]: field 'a' is listed twice
  --> main.kp:1
   |
 1 | print({ a: 1, a: 2 })
@@ -138,7 +138,7 @@ if p == Point { x: 1 } {
 ```
 
 ```error
-error: unexpected ':'
+error[K103]: unexpected ':'
  --> main.kp:6
   |
 6 | if p == Point { x: 1 } {
@@ -156,7 +156,7 @@ print(totl)
 ```
 
 ```error
-error: 'totl' is not defined
+error[K201]: 'totl' is not defined
  --> main.kp:1
   |
 1 | print(totl)
@@ -203,7 +203,7 @@ print(true && hidden)
 ```
 
 ```error
-error: '&&' needs true or false, got number
+error[K306]: '&&' needs true or false, got number
  --> main.kp:2
   |
 2 | print(true && hidden)
@@ -240,7 +240,7 @@ print(pair(1))
 ```
 
 ```error
-error: pair expects 2 arguments, got 1
+error[K304]: pair expects 2 arguments, got 1
  --> main.kp:5
   |
 5 | print(pair(1))
@@ -279,7 +279,7 @@ print([1, 2].len(1))
 ```
 
 ```error
-error: list.len expects 0 arguments, got 1
+error[K304]: list.len expects 0 arguments, got 1
  --> main.kp:1
   |
 1 | print([1, 2].len(1))
@@ -324,7 +324,7 @@ print(word[-1])
 ```
 
 ```error
-error: index -1 is out of range, the length is 5
+error[K401]: index -1 is out of range, the length is 5
  --> main.kp:2
   |
 2 | print(word[-1])
@@ -337,7 +337,7 @@ print(items[1.5])
 ```
 
 ```error
-error: index must be a whole number, got 1.5
+error[K308]: index must be a whole number, got 1.5
  --> main.kp:2
   |
 2 | print(items[1.5])
@@ -365,7 +365,7 @@ print(missing?.a.b)
 ```
 
 ```error
-error: cannot read field 'b' of none, use '?.b' if it might be none
+error[K209]: cannot read field 'b' of none, use '?.b' if it might be none
  --> main.kp:2
   |
 2 | print(missing?.a.b)
@@ -438,7 +438,7 @@ let name = match hidden {
 ```
 
 ```error
-error: no match arm for 7
+error[K312]: no match arm for 7
  --> main.kp:2
   |
 2 | let name = match hidden {
@@ -494,7 +494,7 @@ print(area(2, 3))
 ```
 
 ```error
-error: reached a '?', which stands for code that is not written yet
+error[K504]: reached a '?', which stands for code that is not written yet
  --> main.kp:2
   |
 2 |     return width * ?

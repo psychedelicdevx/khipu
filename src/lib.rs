@@ -21,6 +21,7 @@
 pub mod api;
 pub mod auth;
 pub mod checker;
+pub mod codes;
 pub mod compiler;
 pub mod cookie;
 pub mod db;

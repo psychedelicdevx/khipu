@@ -19,7 +19,7 @@ fn divide(a: number, b: number) -> number
 A broken promise names the rule, the values and the line that broke it:
 
 ```
-error: divide requires b != 0 (a = 3, b = 0)
+error[K501]: divide requires b != 0 (a = 3, b = 0)
  --> shop.kp:12
    |
 12 | print(divide(total, count))

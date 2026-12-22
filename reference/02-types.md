@@ -56,7 +56,7 @@ user.age = 30
 ```
 
 ```error
-error: record has no field 'age', fields can only be added when the record is created
+error[K205]: record has no field 'age', fields can only be added when the record is created
  --> main.kp:2
   |
 2 | user.age = 30
@@ -162,7 +162,7 @@ print(1 == "1")
 ```
 
 ```error
-error: cannot use '==' on number and string
+error[K305]: cannot use '==' on number and string
  --> main.kp:1
   |
 1 | print(1 == "1")
@@ -180,7 +180,7 @@ print(a == b)
 ```
 
 ```error
-error: cannot use '==' on function and function
+error[K305]: cannot use '==' on function and function
  --> main.kp:7
   |
 7 | print(a == b)
@@ -218,7 +218,7 @@ let point: Point = 1
 ```
 
 ```error
-error: unknown type 'Point'
+error[K203]: unknown type 'Point'
  --> main.kp:1
   |
 1 | let point: Point = 1
@@ -252,7 +252,7 @@ if false {
 ```
 
 ```error
-error: 'x' should be number, got string
+error[K301]: 'x' should be number, got string
  --> main.kp:3
   |
 3 |     let x: number = "a"
@@ -269,7 +269,7 @@ print("ran")
 ```
 
 ```error
-error: 'undefined_name' is not defined
+error[K201]: 'undefined_name' is not defined
  --> main.kp:2
   |
 2 |     print(undefined_name)
@@ -286,7 +286,7 @@ count = "zero"
 ```
 
 ```error
-error: 'count' should be number, got string
+error[K301]: 'count' should be number, got string
  --> main.kp:2
   |
 2 | count = "zero"
@@ -324,7 +324,7 @@ push(numbers, "three")
 ```
 
 ```error
-error: argument 2 of 'push' should be number, got string
+error[K302]: argument 2 of 'push' should be number, got string
  --> main.kp:2
   |
 2 | push(numbers, "three")
@@ -339,7 +339,7 @@ numbers[0] = "one"
 ```
 
 ```error
-error: cannot put string into list<number>
+error[K310]: cannot put string into list<number>
  --> main.kp:2
   |
 2 | numbers[0] = "one"
@@ -367,7 +367,7 @@ let n: number = find()
 ```
 
 ```error
-error: 'n' should be number, got number? (it might be none, use ?? to give a fallback)
+error[K301]: 'n' should be number, got number? (it might be none, use ?? to give a fallback)
  --> main.kp:5
   |
 5 | let n: number = find()
@@ -399,7 +399,7 @@ let f: fn(number) = fn(x: number) -> number {
 ```
 
 ```error
-error: 'f' should be fn(number) -> none, got fn(number) -> number
+error[K301]: 'f' should be fn(number) -> none, got fn(number) -> number
  --> main.kp:2
   |
 2 |     return x
@@ -415,7 +415,7 @@ let f: fn() -> number = fn() {
 ```
 
 ```error
-error: 'f' should be fn() -> number, got fn() -> string
+error[K301]: 'f' should be fn() -> number, got fn() -> string
  --> main.kp:2
   |
 2 |     return "s"
@@ -475,7 +475,7 @@ print(user.name)
 ```
 
 ```error
-error: cannot read field 'name' of a value that might be none, use '?.name'
+error[K209]: cannot read field 'name' of a value that might be none, use '?.name'
  --> main.kp:2
   |
 2 | print(user.name)
@@ -514,7 +514,7 @@ fn first(items: list<number>) -> number {
 ```
 
 ```error
-error: 'first' should return number, but can reach the end without returning
+error[K303]: 'first' should return number, but can reach the end without returning
  --> main.kp:6
   |
 6 |         return 0
@@ -566,7 +566,7 @@ print(pair(1, "x"))
 ```
 
 ```error
-error: argument 2 of 'pair' should be number, got string
+error[K302]: argument 2 of 'pair' should be number, got string
  --> main.kp:5
   |
 5 | print(pair(1, "x"))
@@ -583,7 +583,7 @@ fn first<T>(items: list<T>) -> T {
 ```
 
 ```error
-error: 's' should be string, got T
+error[K301]: 's' should be string, got T
  --> main.kp:2
   |
 2 |     let s: string = items[0]
@@ -613,7 +613,7 @@ print(add(true, false))
 ```
 
 ```error
-error: cannot use '+' on bool and bool
+error[K305]: cannot use '+' on bool and bool
  --> main.kp:2
   |
 2 |     return a + b
@@ -643,7 +643,7 @@ if 1 {
 ```
 
 ```error
-error: if needs true or false, got number
+error[K306]: if needs true or false, got number
  --> main.kp:1
   |
 1 | if 1 {

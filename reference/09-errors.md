@@ -5,25 +5,27 @@ Khipu has no exceptions: a program cannot catch an error. Every error stops the 
 ## How an error is shown
 
 ```text
-error: <message>
+error[<code>]: <message>
  --> <path>:<line>
   |
 <line> | <the source line>
   | <carets>
 ```
 
+`<code>` names the kind of mistake and stays the same from one version to the next, while the words of the message may change. Each is explained in [Error codes](10-error-codes.md), and by `khipu explain <code>`.
+
 The gutter is as wide as the line number, so with line 10 and up every line after the first shifts right by one column. `<path>` is the path the program was started with, or, for an error in an imported module, the module's path relative to the current folder ([Running a module](07-modules-and-packages.md#running-a-module)).
 
 When the line number is 0 or past the end of the file, only the first two lines are printed, with `  --> ` always indented by two spaces, followed by the calls described in [The calls that led to it](#the-calls-that-led-to-it):
 
 ```text
-error: <message>
+error[<code>]: <message>
   --> <path>:<line>
 ```
 
 This happens for an error inside an imported function whose line does not exist in the importing file, and for an error in a spawned task that has no line ([Errors in tasks](08-tasks-and-channels.md#errors-in-tasks)).
 
-When standard error is a terminal, `error:` is bold red, the message bold, the gutter and arrow blue, and the carets red. Otherwise the text is plain.
+When standard error is a terminal, `error[<code>]:` is bold red, the message bold, the gutter and arrow blue, and the carets red. Otherwise the text is plain.
 
 ### The carets
 
@@ -42,7 +44,7 @@ total = total + total + x
 ```
 
 ```error
-error: cannot use '+' on number and string, use "${...}" to put values inside a string
+error[K305]: cannot use '+' on number and string, use "${...}" to put values inside a string
  --> main.kp:3
   |
 3 | total = total + total + x
@@ -66,7 +68,7 @@ print(report("ana", [1, 2, 3]))
 ```
 
 ```error
-error: index 5 is out of range, the length is 3
+error[K401]: index 5 is out of range, the length is 3
  --> main.kp:2
   |
 2 |     return xs[0] / len(xs) + xs[5]
@@ -93,7 +95,9 @@ With `--json` anywhere before the file's name, as in `khipu --json main.kp`, `kh
 | Field | Holds |
 |---|---|
 | `kind` | `syntax` (the lexer or parser), `type` (the checker), `compile` (the compiler: misplaced `break`, `continue` and `return` found after parsing), `hole` (a [hole](03-expressions.md#holes) listed by `khipu check`, which is not an error) or `runtime` (everything found while the program runs, including failed contracts and asserts) |
-| `message` | the message, as after `error: ` |
+| `code` | the [error code](10-error-codes.md), such as `K201`; left out for a hole |
+| `message` | the message, as after `error[<code>]: ` |
+| `edit` | only when the message names its fix and the place is certain: a change to the line that makes it, with `column` (from 1), `width` (the characters to take out, 0 to only add) and `text` (what to put there) |
 | `file` | the path, as after `-->` |
 | `line` | the line number |
 | `column`, `width` | where the carets start, counting characters from 1, and how many there are; left out when the line does not exist, as for line 0 |
@@ -105,6 +109,8 @@ With `--json` anywhere before the file's name, as in `khipu --json main.kp`, `kh
 A failure that is not an error in a program, such as a file that cannot be read, a usage line or an error from the package commands, is `{"kind":"error","message":"<the text>"}` with the text that would have been printed, without `error: `. The warning about tasks still waiting when a program ends is `{"kind":"warning","message":"<the text after warning: >"}`. Output the program prints itself is not changed, and an error from a request handler is a log line as it is without `--json` ([Log](../book/11-standard-library.md#log)).
 
 `khipu test --json` prints one object per test on standard output instead of the file's name and the `✓` and `✗` lines: `{"file": <path>, "test": <name>, "passed": true}`, or `"passed": false` with the error under `"error"`. A file that fails to parse or to run its setup is one object with `"test": null`. A [function without a body](05-functions-and-contracts.md#functions-without-a-body) is `{"file": <path>, "function": <name>, "line": <n>, "unimplemented": true}`, before the file's tests, and a test that stopped because it called one has `"passed": null` and the function's name under `"needs"`; one that reached a hole has `the '?' on line <n>` there. A function tried with [random calls](05-functions-and-contracts.md#random-calls) is `{"file": <path>, "function": <name>}` with `"passed": true` and the number of `"calls"`, `"passed": false` with the failing `"call"` as source text and its `"error"`, or `"passed": null` with `"needs"`, or with `"skipped"` and the reason it was not called. The last line is `{"passed": <n>, "failed": <n>, "unimplemented": <n>}`.
+
+An `edit` is given for five mistakes: an assignment without `let`, `.` on a value that might be none, a method without `self` called on a value, a `for` over a record, and a variant without its values, which are filled in as [holes](03-expressions.md#holes). For `total = 5` it is `{"column": 1, "width": 0, "text": "let "}`.
 
 ## Which line an error points at
 
@@ -127,7 +133,7 @@ let items = [
 ```
 
 ```error
-error: cannot use '-' on string and number
+error[K305]: cannot use '-' on string and number
  --> main.kp:3
   |
 3 |     "a" - 1
@@ -150,7 +156,7 @@ print(
 ```
 
 ```error
-error: number is not a function
+error[K309]: number is not a function
  --> main.kp:4
   |
 4 |     xs.map(f)
@@ -180,7 +186,7 @@ The first three stages stop at the first error, so a file with two mistakes repo
 | `khipu run` finds no `khipu.json`, or the main file is missing | 1 | `error: <message>` ([Commands](07-modules-and-packages.md#commands)) |
 | a lexer, parser, checker or compiler error, in the file or a module it imports | 1 | the error |
 | a run-time error, failed contract, failed `assert` or `assert_eq`, or too deep recursion | 1 | the error |
-| a deadlock | 1 | `error: deadlock: every task is waiting on a channel that will never get a value` ([Deadlock](08-tasks-and-channels.md#deadlock)) |
+| a deadlock | 1 | `error[K601]: deadlock: every task is waiting on a channel that will never get a value` ([Deadlock](08-tasks-and-channels.md#deadlock)) |
 | an error in a spawned task | 1 | the error, with `in a spawned task: ` before the message |
 | a failure inside Khipu itself | 1 | the internal panic message |
 
@@ -195,6 +201,7 @@ Other commands:
 | `khipu test <files>` | 0 when no test failed, even if some functions have no body yet or a test reached a hole; 1 when any test failed or a random call broke a contract, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
 | `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. Every type error of a file is printed, in the order they were found, while a run stops at the first, and then every [hole](03-expressions.md#holes); after an error in the syntax or in a struct or enum declaration the rest of the file is not checked. 0 when every file passed, holes or not; 1 when any failed; 1 at once when a file cannot be read; 2 with no files. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
 | `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name; 2 for more words |
+| `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist; 2 for more words |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
 | `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure; 2 for any other words |

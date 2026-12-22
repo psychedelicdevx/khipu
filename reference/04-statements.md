@@ -48,7 +48,7 @@ total = 5
 ```
 
 ```error
-error: 'total' is not defined, use 'let total = ...' first
+error[K201]: 'total' is not defined, use 'let total = ...' first
  --> main.kp:2
   |
 2 | total = 5
@@ -89,7 +89,7 @@ items[2] = 3
 ```
 
 ```error
-error: index 2 is out of range, the length is 2
+error[K401]: index 2 is out of range, the length is 2
  --> main.kp:2
   |
 2 | items[2] = 3
@@ -102,7 +102,7 @@ word[0] = "b"
 ```
 
 ```error
-error: strings can't be changed in place
+error[K308]: strings can't be changed in place
  --> main.kp:2
   |
 2 | word[0] = "b"
@@ -114,7 +114,7 @@ error: strings can't be changed in place
 ```
 
 ```error
-error: only a name, a list item or a field can be assigned to
+error[K107]: only a name, a list item or a field can be assigned to
  --> main.kp:1
   |
 1 | 1 + 2 = 3
@@ -230,7 +230,7 @@ while true {
 ```
 
 ```error
-error: 'break' can only be used inside a loop
+error[K105]: 'break' can only be used inside a loop
  --> main.kp:3
   |
 3 |         break
@@ -267,7 +267,7 @@ print(b)
 ```
 
 ```error
-error: 'b' is not defined
+error[K201]: 'b' is not defined
  --> main.kp:4
   |
 4 | print(b)
@@ -299,7 +299,7 @@ fn twice(n: number) -> number {
 ```
 
 ```error
-error: 'twice' is not defined until line 2
+error[K202]: 'twice' is not defined until line 2
  --> main.kp:1
   |
 1 | print(twice(2))

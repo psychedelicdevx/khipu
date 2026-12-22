@@ -101,7 +101,7 @@ class Checker:
         source = source.replace("8080", str(self.port))
         path = Path(cwd) / "main.kp"
         path.write_text(source)
-        if "Http.serve(" in source:
+        if "Http.serve(" in source and not (expected and expected[0] == "error"):
             process = subprocess.Popen(
                 [str(KHIPU), path.name], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
             )

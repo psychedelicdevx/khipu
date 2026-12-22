@@ -80,6 +80,7 @@ Check it without running it, or see the standard library's signatures, contracts
 ```bash
 khipu check examples/primes.kp
 khipu api Json
+khipu explain K201
 ```
 
 The other programs in `examples/` are one feature each, and `examples/backend/main.kp` is a whole service, users to metrics, that [chapter 15 of the book](book/15-a-whole-backend.md) walks route by route.
@@ -114,7 +115,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `████░░░░░░` 2 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
-| 13. Read by other programs | `█████░░░░░` 6 / 12 |
+| 13. Read by other programs | `██████░░░░` 7 / 12 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which is issue #32; the full run on an idle machine is still owed)
 
