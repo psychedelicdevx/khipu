@@ -81,7 +81,7 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("main.kp"),
-        "fn waiter() {\n    let c = channel()\n    receive(c)\n}\nlet t = spawn(waiter)\nspawn(fn() {\n    receive(channel())\n})\nprint(\"top done\")\n",
+        "let ready = channel()\nfn waiter() {\n    let c = channel()\n    send(ready, true)\n    receive(c)\n}\nlet t = spawn(waiter)\nspawn(fn() {\n    send(ready, true)\n    receive(channel())\n})\nreceive(ready)\nreceive(ready)\nprint(\"top done\")\n",
     )
     .unwrap();
     for _ in 0..5 {
@@ -96,7 +96,7 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
     }
     std::fs::write(
         dir.join("main.kp"),
-        "fn waiter() {\n    receive(channel())\n}\nspawn(waiter)\n",
+        "let ready = channel()\nfn waiter() {\n    send(ready, true)\n    receive(channel())\n}\nspawn(waiter)\nreceive(ready)\n",
     )
     .unwrap();
     assert_eq!(
