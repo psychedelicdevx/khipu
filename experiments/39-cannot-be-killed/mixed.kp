@@ -1,0 +1,93 @@
+struct Order {
+    id: number,
+    items: list<number>,
+    answer: channel,
+
+    fn total(self) -> number {
+        let sum = 0
+        for item in self.items {
+            sum = sum + item
+        }
+        return sum
+    }
+}
+
+enum Step {
+    Work(any),
+    Stop,
+}
+
+let ROUNDS = 600
+let ORDERS = 40
+let orders = channel()
+let spoken = channel()
+
+fn slow(n: number) -> number {
+    let x = n
+    for _ in range(20000) {
+        x = (x * 16807 + 11) % 2147483647
+    }
+    return x
+}
+
+fn serve(name: string) {
+    let seen = 0
+    let step = receive(orders)
+    while true {
+        match step {
+            Step.Work(order) => {
+                seen = seen + 1
+                let luck = Math.random() * 0 + Process.now() * 0
+                send(order.answer, [order.id, slow(order.total()) + luck])
+            }
+            Step.Stop => {
+                send(spoken, seen)
+                return
+            }
+        }
+        step = receive(orders)
+    }
+}
+
+fn ask(round: number, id: number, back: channel) {
+    let answer = channel()
+    let items = range(id % 7 + 1).map(fn(n) { return n * round })
+    send(orders, Step.Work(Order { id: id, items: items, answer: answer }))
+    let got = receive(answer)
+    assert(got[0] == id)
+    send(back, got[1])
+}
+
+fn chain(depth: number, note: string, back: channel) {
+    print("chain", note, depth)
+    if depth == 0 {
+        send(back, note)
+        return
+    }
+    spawn(chain, depth - 1, note + "${depth}", back)
+}
+
+for id in range(9) {
+    spawn(serve, "server ${id}")
+}
+for round in range(ROUNDS) {
+    let back = channel()
+    for id in range(ORDERS) {
+        spawn(ask, round, id, back)
+    }
+    let sum = 0
+    for _ in range(ORDERS) {
+        sum = (sum + receive(back)) % 1000003
+    }
+    print("round", round, sum)
+    spawn(chain, 5, "r${round}-", back)
+    print("said", receive(back))
+}
+for _ in range(9) {
+    send(orders, Step.Stop)
+}
+let served = 0
+for _ in range(9) {
+    served = served + receive(spoken)
+}
+print("served", served)

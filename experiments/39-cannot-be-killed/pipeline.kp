@@ -1,4 +1,4 @@
-let PAGES = 100000
+let PAGES = 650000
 let pages = channel()
 let counted = channel()
 let totals = channel()

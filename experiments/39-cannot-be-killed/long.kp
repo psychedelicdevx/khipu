@@ -1,4 +1,4 @@
-let N = 15000000000
+let N = 7800000000
 let TASKS = 8
 let results = channel()
 

@@ -1,5 +1,5 @@
 let N = 20000000
-let TASKS = 6000
+let TASKS = 3800
 let results = channel()
 
 fn crunch(seed: number) {
