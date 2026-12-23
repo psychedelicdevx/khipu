@@ -1,0 +1,728 @@
+diff --git a/src/http/server.rs b/src/http/server.rs
+index d49c375..9071e71 100644
+--- a/src/http/server.rs
++++ b/src/http/server.rs
+@@ -351,10 +351,21 @@ fn answer(
+     keep_alive: bool,
+     upgrade: Option<Upgrade>,
+     hub: &Hub,
++    (label, kept, raw): (&str, Option<Value>, Option<Vec<u8>>),
+ ) -> u16 {
+     let stream = Arc::clone(&conn.stream);
+-    let returned = match vm.call(handler.clone(), vec![request]) {
+-        Ok(value) => value,
++    crate::trace::before(label, &request);
++    let started = Instant::now();
++    let called = match kept {
++        Some(value) => Ok(value),
++        None => vm.call(handler.clone(), vec![request]),
++    };
++    crate::trace::after(label, started, called.as_ref().ok());
++    let returned = match called {
++        Ok(value) => {
++            crate::trace::keep(raw, &value);
++            value
++        }
+         Err(error) => {
+             raised(&error);
+             write_response(
+@@ -596,8 +607,21 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
+                     "ip": ip.to_string(),
+                 })
+             });
++            let mode = crate::trace::mode();
++            let label = if mode == 0 || mode == crate::trace::KEEPING {
++                String::new()
++            } else {
++                format!(
++                    "{} {}",
++                    incoming.text(&incoming.head.method),
++                    incoming.text(&incoming.head.target)
++                )
++            };
++            let kept = crate::trace::kept(&incoming.buf);
++            let raw = (mode == crate::trace::KEEPING && kept.is_none()).then(|| incoming.buf.clone());
+             let request = build_request(request_def, incoming, &id, ip);
+-            let status = answer(vm, handler, request, &conn, more, upgrade, hub);
++            let extra = (label.as_str(), kept, raw);
++            let status = answer(vm, handler, request, &conn, more, upgrade, hub, extra);
+             crate::record::did("answered");
+             status
+         };
+@@ -1109,6 +1133,11 @@ fn start_pool(
+         .map_or(4, std::num::NonZero::get)
+         .saturating_mul(WORKERS_PER_CORE)
+         .clamp(MIN_WORKERS, MAX_WORKERS);
++    crate::trace::start();
++    let workers = std::env::var("KHIPU_WORKERS")
++        .ok()
++        .and_then(|given| given.parse().ok())
++        .unwrap_or(workers);
+     let jobs = Arc::new(Jobs::new(workers.saturating_mul(2)));
+     let tasks: Vec<u64> = (0..workers).map(|_| crate::task::next_id()).collect();
+     crate::record::ordered("serve", |_| {
+@@ -1215,6 +1244,7 @@ fn replay_worker(task: u64, seat: &Seat, packed: crate::task::Graph, hub: &Hub)
+             false,
+             upgrade,
+             hub,
++            ("", None, None),
+         );
+         crate::record::did("answered");
+         crate::log::enter(None);
+diff --git a/src/lib.rs b/src/lib.rs
+index 2be3011..df60bb3 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -64,6 +64,7 @@ pub mod stdlib;
+ pub mod task;
+ #[cfg(test)]
+ mod testing;
++pub mod trace;
+ pub mod value;
+ pub mod vm;
+ pub mod wasmgen;
+diff --git a/src/trace.rs b/src/trace.rs
+new file mode 100644
+index 0000000..d4b9836
+--- /dev/null
++++ b/src/trace.rs
+@@ -0,0 +1,588 @@
++use std::cell::RefCell;
++use std::collections::HashMap;
++use std::fmt::Write as _;
++use std::fs::File;
++use std::hash::{Hash, Hasher};
++use std::io::{BufWriter, Write};
++use std::rc::Rc;
++use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
++use std::time::Instant;
++
++use crate::compiler::{Capture, Code, PatternTest};
++use crate::value::{Cell, Closure, Native, Value};
++
++pub const TRACING: u8 = 1;
++pub const TIMING: u8 = 2;
++pub const TIMING_BYTECODE: u8 = 3;
++pub const KEEPING: u8 = 4;
++static MODE: AtomicU8 = AtomicU8::new(0);
++
++#[derive(Default)]
++struct Tracer {
++    out: Option<BufWriter<File>>,
++    symbols: HashMap<(usize, usize), usize>,
++    objects: HashMap<usize, usize>,
++    held: Vec<Value>,
++    protos: Vec<Rc<Closure>>,
++    first: usize,
++    request: usize,
++}
++
++#[derive(Default)]
++struct Times {
++    out: Option<BufWriter<File>>,
++    natives: HashMap<&'static str, (u64, u32)>,
++    unwritten: usize,
++    rows: String,
++}
++
++thread_local! {
++    static TRACER: RefCell<Tracer> = RefCell::default();
++    static TIMES: RefCell<Times> = RefCell::default();
++    static KEPT: RefCell<HashMap<Vec<u8>, Value>> = RefCell::default();
++}
++
++pub fn start() {
++    let mode = match std::env::var("KHIPU_TRACE").as_deref() {
++        Ok("trace") => TRACING,
++        Ok("time") => TIMING,
++        Ok("time-bytecode") => TIMING_BYTECODE,
++        Ok("keep") => KEEPING,
++        _ => 0,
++    };
++    MODE.store(mode, Relaxed);
++}
++
++#[inline]
++pub fn mode() -> u8 {
++    MODE.load(Relaxed)
++}
++
++#[inline]
++pub fn bytecode_only() -> bool {
++    matches!(mode(), TRACING | TIMING_BYTECODE)
++}
++
++fn open() -> BufWriter<File> {
++    let path = std::env::var("KHIPU_TRACE_OUT").expect("KHIPU_TRACE_OUT names the output");
++    BufWriter::new(File::create(path).expect("trace file"))
++}
++
++pub fn kept(raw: &[u8]) -> Option<Value> {
++    (mode() == KEEPING)
++        .then(|| KEPT.with_borrow(|kept| kept.get(raw).cloned()))
++        .flatten()
++}
++
++pub fn keep(raw: Option<Vec<u8>>, value: &Value) {
++    if let Some(raw) = raw {
++        KEPT.with_borrow_mut(|kept| kept.insert(raw, value.clone()));
++    }
++}
++
++#[inline(never)]
++pub fn timed(native: &Native, args: &[Value]) -> Result<Value, String> {
++    let started = Instant::now();
++    let result = (native.function)(args);
++    let spent = started.elapsed().as_nanos() as u64;
++    TIMES.with_borrow_mut(|times| {
++        let entry = times.natives.entry(native.name).or_default();
++        entry.0 += spent;
++        entry.1 += 1;
++    });
++    result
++}
++
++pub fn before(label: &str, request: &Value) {
++    if mode() == TRACING {
++        TRACER.with_borrow_mut(|tracer| {
++            tracer.first = tracer.held.len();
++            let first = tracer.first;
++            let out = tracer.out.get_or_insert_with(open);
++            writeln!(out, "R {first} {label}").expect("trace");
++            tracer.request = tracer.object(request).unwrap_or(usize::MAX);
++        });
++    }
++}
++
++pub fn after(label: &str, started: Instant, answer: Option<&Value>) {
++    match mode() {
++        TRACING => TRACER.with_borrow_mut(|tracer| {
++            let answer = answer.map_or(0, deep);
++            let out = tracer.out.as_mut().expect("opened before");
++            writeln!(out, "E {answer:x}").expect("trace");
++            out.flush().expect("trace");
++        }),
++        TIMING | TIMING_BYTECODE => {
++            let whole = started.elapsed().as_nanos();
++            TIMES.with_borrow_mut(|times| {
++                let _ = write!(times.rows, "{label}\t{whole}");
++                for (name, (spent, count)) in times.natives.drain() {
++                    let _ = write!(times.rows, "\t{name}={spent}/{count}");
++                }
++                times.rows.push('\n');
++                times.unwritten += 1;
++                if times.unwritten == 100 {
++                    times.unwritten = 0;
++                    let rows = std::mem::take(&mut times.rows);
++                    let out = times.out.get_or_insert_with(open);
++                    out.write_all(rows.as_bytes()).expect("times");
++                    out.flush().expect("times");
++                }
++            });
++        }
++        _ => {}
++    }
++}
++
++fn mix(hasher: &mut impl Hasher, value: &Value, seen: &mut Vec<usize>) {
++    if let Some(at) = address(value) {
++        if seen.contains(&at) {
++            0xccu8.hash(hasher);
++            return;
++        }
++        seen.push(at);
++    }
++    std::mem::discriminant(value).hash(hasher);
++    match value {
++        Value::Number(n) => n.to_bits().hash(hasher),
++        Value::Bool(b) => b.hash(hasher),
++        Value::None => {}
++        Value::Str(text) => text.as_str().hash(hasher),
++        Value::Bytes(bytes) => bytes.hash(hasher),
++        Value::List(list) => {
++            let items = list.borrow().to_vec();
++            items.len().hash(hasher);
++            items.iter().for_each(|item| mix(hasher, item, seen));
++        }
++        Value::Record(record) => {
++            for (name, value) in record.borrow().iter() {
++                name.hash(hasher);
++                mix(hasher, value, seen);
++            }
++        }
++        Value::Instance(instance) => {
++            instance.def.name.hash(hasher);
++            let fields = instance.fields().clone();
++            fields.iter().for_each(|field| mix(hasher, field, seen));
++        }
++        Value::Enum(value) => {
++            value.def.name.hash(hasher);
++            value.variant.hash(hasher);
++            value.values.iter().for_each(|v| mix(hasher, v, seen));
++        }
++        Value::Function(function) => {
++            Rc::as_ptr(&function.proto).hash(hasher);
++            for cell in &function.captures {
++                mix(hasher, &cell.borrow().clone(), seen);
++            }
++        }
++        Value::Cell(cell) => mix(hasher, &cell.borrow().clone(), seen),
++        Value::Native(native) => native.name.hash(hasher),
++        Value::StructDef(def) => def.name.hash(hasher),
++        Value::EnumDef(def) => def.name.hash(hasher),
++        Value::Channel(channel) => std::sync::Arc::as_ptr(channel).hash(hasher),
++    }
++    if address(value).is_some() {
++        seen.pop();
++    }
++}
++
++fn deep(value: &Value) -> u64 {
++    let mut hasher = std::hash::DefaultHasher::new();
++    mix(&mut hasher, value, &mut Vec::new());
++    hasher.finish()
++}
++
++fn address(value: &Value) -> Option<usize> {
++    Some(match value {
++        Value::List(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
++        Value::Record(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
++        Value::Function(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
++        Value::Cell(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
++        Value::Instance(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
++        Value::Enum(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
++        _ => return None,
++    })
++}
++
++fn outside(name: &str) -> bool {
++    crate::record::TAKEN.contains(&name)
++        || crate::record::SHOWN.contains(&name)
++        || crate::record::OWN.contains(&name)
++        || name.starts_with("metrics")
++        || name.starts_with("log")
++}
++
++fn inside(target: &Value, name: &str) -> Value {
++    match target {
++        Value::Record(record) => record.borrow().get(name).unwrap_or(Value::None),
++        Value::Instance(instance) => instance
++            .def
++            .fields
++            .iter()
++            .position(|field| &**field == name)
++            .and_then(|at| instance.field(at))
++            .unwrap_or(Value::None),
++        Value::StructDef(def) => def
++            .methods
++            .iter()
++            .find(|(method, _)| &**method == name)
++            .map_or(Value::None, |(_, value)| value.clone()),
++        _ => Value::None,
++    }
++}
++
++fn element(target: &Value, index: &Value) -> Value {
++    match (target, index) {
++        (Value::List(items), Value::Number(n)) => {
++            items.borrow().get(*n as usize).unwrap_or(Value::None)
++        }
++        (Value::Record(_), Value::Str(name)) => inside(target, name),
++        _ => Value::None,
++    }
++}
++
++struct Inputs<'a> {
++    values: Vec<Value>,
++    place: Option<(usize, u64, u64)>,
++    kind: char,
++    tracer: &'a mut Tracer,
++}
++
++impl Tracer {
++    fn object(&mut self, value: &Value) -> Option<usize> {
++        let at = address(value)?;
++        let next = self.held.len();
++        let id = *self.objects.entry(at).or_insert(next);
++        if id == next {
++            self.held.push(value.clone());
++        }
++        Some(id)
++    }
++}
++
++impl Inputs<'_> {
++    fn add(&mut self, value: &Value) {
++        self.values.push(value.clone());
++        self.kind = if self.kind == 'N' { 'B' } else { self.kind };
++    }
++
++    fn read(&mut self, owner: &Value, key: &Value, found: &Value) {
++        let outer = match self.tracer.object(owner) {
++            Some(id) => id < self.tracer.first || id == self.tracer.request,
++            None => false,
++        };
++        if outer {
++            let owner = match self.tracer.object(owner) {
++                Some(id) if id == self.tracer.request => 0,
++                _ => address(owner).unwrap_or(0),
++            };
++            self.place = Some((owner, deep(key), deep(found)));
++        }
++        self.add(found);
++    }
++
++    fn global(&mut self, closure: &Closure, slot: u32) -> Value {
++        let value = closure.globals.borrow().values[slot as usize]
++            .clone()
++            .unwrap_or(Value::None);
++        self.place = Some((
++            Rc::as_ptr(&closure.globals).cast::<u8>() as usize,
++            slot.into(),
++            deep(&value),
++        ));
++        self.add(&value);
++        value
++    }
++
++    fn cell(&mut self, cell: &Cell) {
++        let owner = Value::Cell(Rc::clone(cell));
++        let found = cell.borrow().clone();
++        self.add(&owner);
++        self.read(&owner, &Value::None, &found);
++    }
++
++    fn call(&mut self, callee: &Value, args: &[Value]) {
++        self.add(callee);
++        args.iter().for_each(|arg| self.add(arg));
++        if let Value::Native(native) = callee {
++            self.kind = if outside(native.name) { 'O' } else { 'P' };
++        }
++    }
++}
++
++pub fn step(closure: &Closure, ip: usize, (base, depth): (usize, usize), stack: &[Value]) {
++    TRACER.with_borrow_mut(|tracer| {
++        if tracer.out.is_some() {
++            instruction(tracer, closure, ip, (base, depth), stack);
++        }
++    });
++}
++
++fn instruction(
++    tracer: &mut Tracer,
++    closure: &Closure,
++    ip: usize,
++    (base, depth): (usize, usize),
++    stack: &[Value],
++) {
++    use Code as C;
++    let proto = &closure.proto;
++    let op = proto.code[ip];
++    let top = |back: usize| &stack[stack.len() - back];
++    let local = |slot: u32| &stack[base + slot as usize];
++    let constant = |index: u32| &proto.constants[index as usize];
++    let name = |index: u32| match constant(index) {
++        Value::Str(name) => name.as_str(),
++        _ => "",
++    };
++    let mut inputs = Inputs {
++        values: Vec::new(),
++        place: None,
++        kind: 'N',
++        tracer,
++    };
++    match op {
++        C::Constant(_)
++        | C::None
++        | C::True
++        | C::False
++        | C::Pop
++        | C::PopN(_)
++        | C::PopJump(..)
++        | C::Jump(_)
++        | C::TextStart(..)
++        | C::Loop(..)
++        | C::MakeEnumDef(_)
++        | C::Import(_) => {}
++        C::GetLocal(a)
++        | C::MoveLocal(a, _)
++        | C::MakeCell(a)
++        | C::ReturnLocal(a)
++        | C::LocalAddConst(a, _)
++        | C::LocalSubConst(a, _)
++        | C::UpdateLocalConst(a, ..)
++        | C::MatchFail(a)
++        | C::JumpUnlessLocalConst(a, ..) => inputs.add(local(a)),
++        C::GetCell(a) => match local(a) {
++            Value::Cell(cell) => inputs.cell(cell),
++            other => inputs.add(other),
++        },
++        C::SetCell(a) => {
++            inputs.add(local(a));
++            inputs.add(top(1));
++        }
++        C::GetCaptured(index) => inputs.cell(&closure.captures[index as usize]),
++        C::SetCaptured(index) => {
++            inputs.add(&Value::Cell(Rc::clone(&closure.captures[index as usize])));
++            inputs.add(top(1));
++        }
++        C::GetGlobal(slot) | C::UpdateGlobalConst(slot, ..) => {
++            inputs.global(closure, slot);
++        }
++        C::UpdateGlobal(slot, _) => {
++            inputs.global(closure, slot);
++            inputs.add(top(1));
++        }
++        C::UpdateGlobalWithGlobal(a, b, _) => {
++            inputs.global(closure, a);
++            inputs.global(closure, b);
++        }
++        C::SetLocal(_)
++        | C::SetGlobal(_)
++        | C::DefineGlobal(_)
++        | C::Negate
++        | C::Not
++        | C::AddConst(_)
++        | C::SubConst(_)
++        | C::JumpIfFalse(..)
++        | C::JumpIfFalseKeep(..)
++        | C::JumpIfTrueKeep(..)
++        | C::JumpIfNotNoneKeep(_)
++        | C::JumpIfNoneKeep(_)
++        | C::CheckBool(_)
++        | C::JumpUnlessLessConst(..)
++        | C::JumpUnlessLessEqualConst(..)
++        | C::JumpUnlessGreaterConst(..)
++        | C::JumpUnlessGreaterEqualConst(..)
++        | C::JumpUnlessEqualConst(..)
++        | C::JumpUnlessNotEqualConst(..)
++        | C::Return
++        | C::Squash(_)
++        | C::IterInit
++        | C::TextConst(_) => inputs.add(top(1)),
++        C::UpdateLocal(a, _) | C::TextLocal(a) => {
++            inputs.add(local(a));
++            inputs.add(top(1));
++        }
++        C::BinaryLocals(a, b, _)
++        | C::JumpUnlessLocals(a, b, ..)
++        | C::UpdateLocalWithLocal(a, b, _) => {
++            inputs.add(local(a));
++            inputs.add(local(b));
++        }
++        C::Add
++        | C::Sub
++        | C::Mul
++        | C::Div
++        | C::Rem
++        | C::Less
++        | C::LessEqual
++        | C::Greater
++        | C::GreaterEqual
++        | C::Equal
++        | C::NotEqual
++        | C::ReturnBinary(_)
++        | C::TextValue
++        | C::SetField(_)
++        | C::JumpUnlessLess(_)
++        | C::JumpUnlessLessEqual(_)
++        | C::JumpUnlessGreater(_)
++        | C::JumpUnlessGreaterEqual(_)
++        | C::JumpUnlessEqual(_)
++        | C::JumpUnlessNotEqual(_) => {
++            inputs.add(top(2));
++            inputs.add(top(1));
++        }
++        C::SetIndex => (1..=3).for_each(|back| inputs.add(top(back))),
++        C::List(count) => (1..=count as usize).for_each(|back| inputs.add(top(back))),
++        C::Record(shape) => {
++            (1..=proto.shapes[shape as usize].len()).for_each(|back| inputs.add(top(back)));
++        }
++        C::MakeStruct(shape) => {
++            (1..=proto.shapes[shape as usize].len() + 1).for_each(|back| inputs.add(top(back)));
++        }
++        C::MakeStructDef(index) => {
++            (1..=proto.structs[index as usize].methods.len()).for_each(|back| inputs.add(top(back)))
++        }
++        C::ImportName(..) => inputs.add(top(1)),
++        C::Closure(index) => {
++            for capture in &proto.protos[index as usize].captures {
++                match *capture {
++                    Capture::Local(slot) => inputs.add(local(slot)),
++                    Capture::Outer(outer) => {
++                        inputs.add(&Value::Cell(Rc::clone(&closure.captures[outer as usize])));
++                    }
++                }
++            }
++        }
++        C::Index => {
++            let (target, index) = (top(2), top(1));
++            inputs.add(target);
++            inputs.add(index);
++            inputs.read(target, index, &element(target, index));
++        }
++        C::IndexLocals(a, b) => {
++            let (target, index) = (local(a), local(b));
++            inputs.add(target);
++            inputs.add(index);
++            inputs.read(target, index, &element(target, index));
++        }
++        C::ForNext(slot, _) => {
++            let (target, index) = (local(slot), local(slot + 1));
++            inputs.add(target);
++            inputs.add(index);
++            inputs.read(target, index, &element(target, index));
++        }
++        C::GetField(field) => {
++            inputs.add(top(1));
++            inputs.read(top(1), constant(field), &inside(top(1), name(field)));
++        }
++        C::GetLocalField(slot, field) => {
++            inputs.add(local(slot));
++            inputs.read(local(slot), constant(field), &inside(local(slot), name(field)));
++        }
++        C::GetGlobalField(slot, field) => {
++            let target = inputs.global(closure, slot);
++            inputs.read(&target, constant(field), &inside(&target, name(field)));
++        }
++        C::Test(pattern, _) => {
++            let (PatternTest::Value { slot, .. } | PatternTest::Variant { slot, .. }) =
++                &proto.patterns[pattern as usize];
++            let subject = local(*slot);
++            inputs.add(subject);
++            if let Value::Enum(value) = subject {
++                inputs.add(&Value::Number(value.variant as f64));
++                value.values.iter().for_each(|value| inputs.add(value));
++            }
++        }
++        C::Call(argc) => {
++            let at = stack.len() - argc as usize - 1;
++            inputs.call(&stack[at], &stack[at + 1..]);
++        }
++        C::CallGlobal(slot, argc) => {
++            let callee = inputs.global(closure, slot);
++            inputs.values.clear();
++            inputs.call(&callee, &stack[stack.len() - argc as usize..]);
++        }
++        C::CallGlobalLocal(slot, a) => {
++            let callee = inputs.global(closure, slot);
++            inputs.values.clear();
++            inputs.call(&callee, std::slice::from_ref(local(a)));
++        }
++        C::Invoke(method, argc) => {
++            let at = stack.len() - argc as usize - 1;
++            let target = &stack[at];
++            inputs.add(target);
++            match (target, inside(target, name(method))) {
++                (Value::Record(_) | Value::Instance(_) | Value::StructDef(_), callee) => {
++                    if let Value::Record(_) | Value::Instance(_) = target {
++                        inputs.read(target, constant(method), &callee);
++                    }
++                    inputs.call(&callee, &stack[at + 1..]);
++                }
++                _ => stack[at + 1..].iter().for_each(|arg| inputs.add(arg)),
++            }
++        }
++    }
++    let Inputs {
++        values,
++        place,
++        kind,
++        tracer,
++    } = inputs;
++    let next = tracer.symbols.len();
++    let at = (Rc::as_ptr(proto) as usize, ip);
++    let symbol = *tracer.symbols.entry(at).or_insert(next);
++    let mut line = String::new();
++    if symbol == next {
++        tracer.protos.push(Rc::new(Closure {
++            proto: Rc::clone(proto),
++            captures: Vec::new(),
++            globals: Rc::clone(&closure.globals),
++        }));
++        let whose = if proto.builtin { "prelude" } else { "program" };
++        let shown = match (op, kind) {
++            (C::CallGlobal(slot, _) | C::CallGlobalLocal(slot, _), _) => {
++                format!("{op:?} {}", closure.globals.borrow().names[slot as usize])
++            }
++            (C::Invoke(field, _) | C::GetField(field) | C::GetLocalField(_, field), _) => {
++                format!("{op:?} {}", name(field))
++            }
++            _ => format!("{op:?}"),
++        };
++        let _ = writeln!(line, "S {symbol} {whose}.{}@{ip} {shown}", proto.label());
++    }
++    let _ = write!(line, "{kind} {symbol} {depth}");
++    match place {
++        Some((owner, key, found)) => {
++            let _ = write!(line, " {owner:x}.{key:x}={found:x}");
++        }
++        None => line.push_str(" -"),
++    }
++    for value in &values {
++        let strict = deep(value);
++        match tracer.object(value) {
++            Some(id) if kind != 'P' => {
++                let _ = write!(line, " o{id}:{strict:x}");
++            }
++            _ => {
++                let _ = write!(line, " v:{strict:x}");
++            }
++        }
++    }
++    line.push('\n');
++    let out = tracer.out.as_mut().expect("opened before");
++    out.write_all(line.as_bytes()).expect("trace");
++}
+diff --git a/src/value.rs b/src/value.rs
+index 734a58b..9bf508e 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -281,6 +281,12 @@ impl Native {
+         if crate::record::on() {
+             return crate::record::call(self, args);
+         }
++        if matches!(
++            crate::trace::mode(),
++            crate::trace::TIMING | crate::trace::TIMING_BYTECODE
++        ) {
++            return crate::trace::timed(self, args);
++        }
+         (self.function)(args)
+     }
+ }
+diff --git a/src/vm.rs b/src/vm.rs
+index 4e2b4b3..746c623 100644
+--- a/src/vm.rs
++++ b/src/vm.rs
+@@ -452,6 +452,7 @@ impl Vm {
+                         ));
+                     }
+                     if !self.preemptive
++                        && !crate::trace::bytecode_only()
+                         && let Some(native) = crate::native::entry(&function)
+                     {
+                         let args_at: usize = $base;
+@@ -631,6 +632,9 @@ impl Vm {
+ 
+             loop {
+                 let op_code = code[ip];
++                if crate::trace::mode() == crate::trace::TRACING {
++                    crate::trace::step(&closure, ip, (base, self.frames.len()), &self.stack);
++                }
+                 ip += 1;
+                 match op_code {
+                     Code::Constant(index) => {
+@@ -1534,7 +1538,10 @@ impl Vm {
+                         continue 'frames;
+                     }
+                     Code::Loop(index, exit) => {
+-                        if self.budgeted || proto.loops.get(index as usize).is_none() {
++                        if self.budgeted
++                            || crate::trace::bytecode_only()
++                            || proto.loops.get(index as usize).is_none()
++                        {
+                             continue;
+                         }
+                         let source = &proto.loops[index as usize];
