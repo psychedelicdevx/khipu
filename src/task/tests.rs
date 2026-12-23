@@ -382,7 +382,7 @@ fn a_range_waits_for_its_task_as_two_numbers() {
 
 #[test]
 fn a_copy_shares_the_text_and_the_field_names_that_were_shared() {
-    let program = "let word = \"wo\" + \"rd\"\nlet made = [1, 2].map(fn(n) { return { n: n, word: word } })\npush(made, { n: 3, word: \"wo\" + \"rd\" })\nmade";
+    let program = "let word = \"wo\" + \"rd\"\nlet made = [1, 2, 3].map(fn(n) { return { n: n, word: word } })\npush(made, { n: 4, word: \"wo\" + \"rd\" })\nmade";
     let made = crate::testing::run(program).unwrap().unwrap();
     let graph = super::pack(&[made]);
     let shown = |graph: &super::Graph| {
@@ -405,12 +405,12 @@ fn a_copy_shares_the_text_and_the_field_names_that_were_shared() {
             })
             .collect();
         assert!(std::rc::Rc::ptr_eq(&rows[0].0, &rows[1].0));
-        assert!(std::rc::Rc::ptr_eq(&rows[0].0, &rows[2].0));
-        assert!(std::rc::Rc::ptr_eq(&rows[0].1, &rows[1].1));
-        assert!(!std::rc::Rc::ptr_eq(&rows[0].1, &rows[2].1));
+        assert!(std::rc::Rc::ptr_eq(&rows[0].0, &rows[3].0));
+        assert!(std::rc::Rc::ptr_eq(&rows[0].1, &rows[2].1));
+        assert!(!std::rc::Rc::ptr_eq(&rows[0].1, &rows[3].1));
         copies[0].to_string()
     };
-    let expected = "[{n: 1, word: \"word\"}, {n: 2, word: \"word\"}, {n: 3, word: \"word\"}]";
+    let expected = "[{n: 1, word: \"word\"}, {n: 2, word: \"word\"}, {n: 3, word: \"word\"}, {n: 4, word: \"word\"}]";
     std::thread::scope(|scope| {
         let copies = [(); 4].map(|()| scope.spawn(|| shown(&graph)));
         for copy in copies {

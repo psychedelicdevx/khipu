@@ -423,11 +423,12 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
     proto
 }
 
+const RECENT_SHAPES: usize = 8;
+
 #[derive(Default)]
 struct Packer {
     seen: HashMap<usize, usize>,
-    known: HashMap<Shape, usize>,
-    shapes: Vec<Vec<String>>,
+    shapes: Vec<Shape>,
     nodes: Vec<Node>,
     functions: Vec<(GlobalStore, usize, Arc<PortableProto>)>,
     reached: HashSet<(usize, u32)>,
@@ -447,7 +448,7 @@ pub fn pack(values: &[Value]) -> Graph {
         packer.globals(&store.borrow(), node, &proto);
     }
     Graph {
-        shapes: packer.shapes,
+        shapes: packer.shapes.iter().map(|shape| strings(shape)).collect(),
         nodes: packer.nodes,
         roots,
     }
@@ -481,11 +482,14 @@ impl Packer {
     }
 
     fn shape(&mut self, shape: &Shape) -> usize {
-        if let Some(index) = self.known.get(shape) {
-            return *index;
+        let first = self.shapes.len().saturating_sub(RECENT_SHAPES);
+        let known = self.shapes[first..]
+            .iter()
+            .rposition(|known| Rc::ptr_eq(known, shape) || known == shape);
+        if let Some(at) = known {
+            return first + at;
         }
-        self.shapes.push(strings(shape));
-        self.known.insert(Rc::clone(shape), self.shapes.len() - 1);
+        self.shapes.push(Rc::clone(shape));
         self.shapes.len() - 1
     }
 
@@ -500,7 +504,7 @@ impl Packer {
             Value::Number(n) => return Slot::Number(*n),
             Value::Bool(b) => return Slot::Bool(*b),
             Value::None => return Slot::None,
-            Value::Str(text) if Rc::strong_count(text) == 1 => {
+            Value::Str(text) if Rc::strong_count(text) <= 2 => {
                 return Slot::Str(text.to_string());
             }
             Value::Str(text) => self.node(address(text), |_| Node::Text(text.to_string())),
