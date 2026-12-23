@@ -1,0 +1,23 @@
+let TASKS = 20000
+let doors = []
+let results = channel()
+
+fn wait_and_add(door: channel, n: number) {
+    let seen = { n: n, name: "task ${n}" }
+    let more = receive(door)
+    send(results, seen.n + more)
+}
+
+for n in range(TASKS) {
+    let door = channel()
+    push(doors, door)
+    spawn(wait_and_add, door, n)
+}
+for n in range(TASKS) {
+    send(doors[n], n)
+}
+let sum = 0
+for _ in range(TASKS) {
+    sum = sum + receive(results)
+}
+print(sum)

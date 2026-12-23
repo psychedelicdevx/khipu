@@ -19,9 +19,16 @@ fn write_pages(count: number, out: channel) {
 fn count_words(source: channel, out: channel) {
     let page = receive(source)
     while page != none {
-        let counts = {}
-        for word in page.split(" ") {
-            counts[word] = (counts[word] ?? 0) + 1
+        let words = page.split(" ").sorted()
+        let counts = []
+        let at = 0
+        while at < len(words) {
+            let end = at + 1
+            while end < len(words) && words[end] == words[at] {
+                end = end + 1
+            }
+            push(counts, { word: words[at], times: end - at })
+            at = end
         }
         send(out, counts)
         page = receive(source)
@@ -34,11 +41,10 @@ fn score(source: channel, out: channel) {
     while counts != none {
         let best = 0
         let sum = 0
-        for word in counts.keys() {
-            let n = counts[word]
-            sum = (sum * 31 + len(word) * n) % 1000003
-            if n > best {
-                best = n
+        for count in counts {
+            sum = (sum * 31 + len(count.word) * count.times) % 1000003
+            if count.times > best {
+                best = count.times
             }
         }
         send(out, { best: best, sum: sum })
