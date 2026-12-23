@@ -186,11 +186,11 @@ What each kind puts in the buffer:
 - A list of structs is copied into a table. `items_table` refuses a list that holds one instance twice, since a write through one row would not be seen through the other. `write_items` copies the table back into the instances afterwards.
 - A record or an instance puts its fields, found by name for a record.
 
-Globals and captured variables go through a second buffer of 16 slots. `load_globals` fills it, checking kinds again, and `store_globals` writes it back:
+Globals and captured variables go through a second buffer of 16 slots. `load_globals` fills it, checking kinds again, and `store_globals` writes it back if a kernel of the group assigns to any of them:
 
 ```excerpt src/native.rs
     let outcome = run(native, raw, out, Some(&mut buffer), depth);
-    if !matches!(outcome, Ok(None)) {
+    if native.kernel.writes_globals && !matches!(outcome, Ok(None)) {
         store_globals(native, globals, values, &buffer);
     }
     outcome

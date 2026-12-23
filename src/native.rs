@@ -510,24 +510,27 @@ fn load_globals(
         .zip(&native.kernel.globals)
         .zip(buffer.iter_mut())
     {
-        let current = match place {
-            Slot::Global(_) => globals.values.get(*slot as usize)?.clone(),
+        *value = match place {
+            Slot::Global(_) => scalar(globals.values.get(*slot as usize)?.as_ref()?, *kind)?,
             Slot::Captured(..) => {
                 let captured = cell(values, place)?;
                 if cells.iter().any(|seen| Rc::ptr_eq(seen, captured)) {
                     return None;
                 }
                 cells.push(captured);
-                Some(captured.try_borrow().ok()?.clone())
+                scalar(&*captured.try_borrow().ok()?, *kind)?
             }
-        };
-        *value = match (current, kind) {
-            (Some(Value::Number(n)), Kind::Num) => n,
-            (Some(Value::Bool(b)), Kind::Bool) => f64::from(b),
-            _ => return None,
         };
     }
     Some(())
+}
+
+fn scalar(value: &Value, kind: Kind) -> Option<f64> {
+    match (value, kind) {
+        (Value::Number(n), Kind::Num) => Some(*n),
+        (Value::Bool(b), Kind::Bool) => Some(f64::from(*b)),
+        _ => None,
+    }
 }
 
 fn store_globals(native: &Native, store: &GlobalStore, values: &[Value], buffer: &[f64; 16]) {
@@ -570,7 +573,7 @@ fn run_with_globals(
         return Ok(None);
     }
     let outcome = run(native, raw, out, Some(&mut buffer), depth);
-    if !matches!(outcome, Ok(None)) {
+    if native.kernel.writes_globals && !matches!(outcome, Ok(None)) {
         store_globals(native, globals, values, &buffer);
     }
     outcome
