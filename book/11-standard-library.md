@@ -1,6 +1,6 @@
 # 11. The standard library tour
 
-Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath. `khipu api` prints all of it without the bodies, each function's signature with its contracts and examples, and `khipu api Json` prints one group.
+Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath. `khipu api` prints all of it without the bodies, each function's signature with its contracts and examples, and `khipu api Json` prints one group. [The Standard Library Reference](../reference/stdlib/README.md) has a page for each group with every function, an example of it, and what it does with a value it cannot use.
 
 ## Math
 
@@ -371,7 +371,12 @@ fn load(user: string) -> record {
 }
 
 fn handle(request: Request) -> Response {
-    let user = load(request.query_params.user ?? "guest")
+    let params = request.query_params
+    let name = "guest"
+    if keys(params).contains("user") {
+        name = params.user
+    }
+    let user = load(name)
     Log.info("greeted", { user: user.name, path: request.path })
     return Response.text("hello ${user.name}")
 }
