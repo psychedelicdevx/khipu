@@ -71,7 +71,7 @@ Counting every bytecode instruction as well was tried with a one-line patch. It 
 
 The count with the fit meets the threshold. The same seeds give the same numbers in another process, whether the machine is busy or not.
 
-Time does not meet it at the sizes set in advance. The sizes up to 65536 were tried afterwards, because at 4096 a call still spends a large part of its time on starting, about 15 µs, and with them the roadmap's own method passes on these three functions too. What speaks against it then is the rest of the table below: `xs[xs.len() - 1]`, declared `1`, was reported in 9 runs of 10, a quadratic function takes seconds at that size (`insertion_sort` finished one run in the time given to ten), and a verdict near the edge changes from one run to the next.
+Time does not meet it at the sizes set in advance. The sizes up to 65536 were tried afterwards, because at 4096 a call still spends a large part of its time on starting, about 15 µs, and with them the roadmap's own method passes on these three functions too. Three other things speak against it. `xs[xs.len() - 1]`, declared `1`, was reported in 9 runs of 10. A quadratic function takes seconds at that size: `insertion_sort` finished one run in the time given to ten. And a verdict near the edge changes from one run to the next.
 
 ## The rule had to change
 
