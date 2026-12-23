@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::compiler::{Capture, Code, PatternTest, Proto};
 use crate::error::Error;
 use crate::interpreter::Interpreter;
+use crate::library::Library;
 use crate::parser::{Op, Parser};
 use crate::task;
 use crate::value::{
@@ -22,10 +23,9 @@ const SPARE_CAPACITY: usize = 4096;
 
 pub type Modules = Rc<RefCell<HashMap<PathBuf, Rc<RefCell<Record>>>>>;
 pub type Loading = Rc<RefCell<Vec<PathBuf>>>;
-pub type Methods = Rc<[HashMap<String, Value>; 6]>;
 
 thread_local! {
-    static TASK_METHODS: Methods = crate::interpreter::Interpreter::new().methods();
+    static TASK_LIBRARY: Rc<Library> = Library::new();
 }
 
 struct Frame {
@@ -45,7 +45,7 @@ pub struct Vm {
     budget: u32,
     pub preemptive: bool,
     pub budgeted: bool,
-    methods: Methods,
+    pub library: Rc<Library>,
     spare: Option<Rc<String>>,
 }
 
@@ -71,8 +71,9 @@ fn append(text: &mut String, value: &Value) {
 
 impl Vm {
     pub fn new(dir: &Path, modules: Modules, loading: Loading) -> Self {
+        let library = Library::new();
         Vm {
-            globals: Globals::default().store(),
+            globals: Rc::clone(&library.globals),
             stack: Vec::with_capacity(1024),
             frames: Vec::with_capacity(64),
             dir: dir.to_path_buf(),
@@ -81,51 +82,33 @@ impl Vm {
             budget: SLICE,
             preemptive: false,
             budgeted: false,
-            methods: Methods::default(),
+            library,
             spare: None,
         }
     }
 
-    pub fn load_methods(&mut self) {
-        let mut methods: [HashMap<String, Value>; 6] = Default::default();
-        let globals = self.globals.borrow();
-        for (name, value) in globals.names.iter().zip(&globals.values) {
-            let (Some((kind, method)), Some(value)) = (name.split_once('#'), value) else {
-                continue;
-            };
-            let index = match kind {
-                "list" => 0,
-                "string" => 1,
-                "number" => 2,
-                "bool" => 3,
-                "bytes" => 4,
-                "channel" => 5,
-                _ => continue,
-            };
-            methods[index].insert(method.to_string(), value.clone());
+    pub fn over(library: Rc<Library>) -> Self {
+        Vm {
+            globals: Rc::clone(&library.globals),
+            stack: Vec::with_capacity(16),
+            frames: Vec::with_capacity(4),
+            dir: PathBuf::new(),
+            modules: Modules::default(),
+            loading: Loading::default(),
+            budget: SLICE,
+            preemptive: false,
+            budgeted: false,
+            library,
+            spare: None,
         }
-        drop(globals);
-        self.methods = Rc::new(methods);
-    }
-
-    #[must_use]
-    pub fn methods(&self) -> Methods {
-        Rc::clone(&self.methods)
     }
 
     pub fn task(dir: &Path) -> Self {
         Vm {
             globals: Globals::default().store(),
-            stack: Vec::with_capacity(16),
-            frames: Vec::with_capacity(4),
             dir: dir.to_path_buf(),
-            modules: Modules::default(),
-            loading: Loading::default(),
-            budget: SLICE,
             preemptive: true,
-            budgeted: false,
-            methods: TASK_METHODS.with(Rc::clone),
-            spare: None,
+            ..Vm::over(TASK_LIBRARY.with(Rc::clone))
         }
     }
 
@@ -1043,8 +1026,7 @@ impl Vm {
                                     Value::Bytes(_) => 4,
                                     _ => 5,
                                 };
-                                let Some(method) = self.methods[kind].get(name.as_str()).cloned()
-                                else {
+                                let Some(method) = self.library.method(kind, name) else {
                                     fail!(format!("{} has no method '{name}'", target.type_name()));
                                 };
                                 let Value::Function(function) = method else {

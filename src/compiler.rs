@@ -325,6 +325,12 @@ impl Globals {
         self.names.push(name.to_string());
         slot
     }
+
+    pub fn follow(&mut self, names: &[String]) {
+        for name in names.iter().skip(self.names.len()) {
+            self.slot(name);
+        }
+    }
 }
 
 struct Local {

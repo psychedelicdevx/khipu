@@ -2,14 +2,12 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::checker::Checker;
-use crate::compiler::{Globals, compile_script, mark_builtin};
+use crate::compiler::{Globals, compile_script};
 use crate::error::{Error, Stage};
-use crate::lexer::lex_prelude;
+use crate::library::{declares, natives};
 use crate::parser::Block;
-use crate::parser::Parser;
-use crate::stdlib;
+use crate::value::Fields;
 pub use crate::value::Value;
-use crate::value::{Fields, NATIVES};
 use crate::vm::{Loading, Modules, Vm};
 
 pub const OUT_OF_TIME: &str = "out of time";
@@ -18,7 +16,6 @@ pub struct Interpreter {
     pub checker: Checker,
     globals: Globals,
     vm: Vm,
-    builtins: usize,
     slices: u64,
 }
 
@@ -40,44 +37,12 @@ impl Interpreter {
     }
 
     pub fn with_modules(dir: &Path, modules: Modules, loading: Loading) -> Self {
-        let mut globals = Globals::default();
-        let mut vm = Vm::new(dir, modules, loading);
-        for native in NATIVES
-            .iter()
-            .chain(stdlib::NATIVES.iter())
-            .chain(crate::http::NATIVES.iter())
-            .chain(crate::db::NATIVES.iter())
-            .chain(crate::log::NATIVES.iter())
-            .chain(crate::metrics::NATIVES.iter())
-            .chain(crate::cookie::NATIVES.iter())
-            .chain(crate::session::NATIVES.iter())
-            .chain(crate::auth::NATIVES.iter())
-            .chain(crate::jwt::NATIVES.iter())
-            .chain(crate::limit::NATIVES.iter())
-        {
-            let slot = globals.slot(native.name) as usize;
-            vm.sync_globals(&globals.names);
-            vm.globals.borrow_mut().values[slot] = Some(Value::Native(native));
-        }
-        let mut interpreter = Interpreter {
+        Interpreter {
             checker: Checker::new(),
-            globals,
-            vm,
-            builtins: 0,
+            globals: Globals::default(),
+            vm: Vm::new(dir, modules, loading),
             slices: 0,
-        };
-        let prelude = lex_prelude(stdlib::PRELUDE)
-            .and_then(|tokens| Parser::new(tokens).parse_program())
-            .and_then(|program| interpreter.execute(&program, false, true));
-        if let Err(error) = prelude {
-            panic!(
-                "the built-in library failed on line {}: {}",
-                error.line, error.message
-            );
         }
-        interpreter.builtins = interpreter.globals.names.len();
-        interpreter.vm.load_methods();
-        interpreter
     }
 
     pub fn check(&mut self, program: &Block) -> Result<(), Error> {
@@ -94,11 +59,11 @@ impl Interpreter {
     }
 
     pub fn run(&mut self, program: &Block) -> Result<Option<Value>, Error> {
-        self.execute(program, false, false)
+        self.execute(program, false)
     }
 
     pub fn run_main(&mut self, program: &Block) -> Result<Option<Value>, Error> {
-        self.execute(program, true, false)
+        self.execute(program, true)
     }
 
     pub fn run_with_budget(
@@ -108,7 +73,7 @@ impl Interpreter {
     ) -> Result<Option<Value>, Error> {
         self.vm.preemptive = true;
         self.vm.budgeted = true;
-        let mut result = self.execute(program, true, false);
+        let mut result = self.execute(program, true);
         for _ in 0..slices {
             match &result {
                 Err(error) if error.message == crate::task::YIELDED => {
@@ -135,26 +100,18 @@ impl Interpreter {
         Ok(turns - u64::from(self.vm.turns_left()) + crate::value::charged() - charged)
     }
 
-    fn execute(
-        &mut self,
-        program: &Block,
-        promote: bool,
-        builtin: bool,
-    ) -> Result<Option<Value>, Error> {
+    fn execute(&mut self, program: &Block, promote: bool) -> Result<Option<Value>, Error> {
         self.check(program)?;
-        let (mut proto, ends_with_value) = compile_script(program, &mut self.globals, promote)
-            .map_err(|error| error.found_by(Stage::Compile))?;
-        if builtin {
-            mark_builtin(&mut proto);
+        self.globals.follow(&self.vm.globals.borrow().names);
+        let library = std::mem::take(&mut self.checker.library);
+        if !library.is_empty() {
+            self.vm.library.define(&library, &mut self.globals);
         }
+        let (proto, ends_with_value) = compile_script(program, &mut self.globals, promote)
+            .map_err(|error| error.found_by(Stage::Compile))?;
         self.vm.sync_globals(&self.globals.names);
         let value = self.vm.run(Rc::new(proto))?;
         Ok(ends_with_value.then_some(value))
-    }
-
-    #[must_use]
-    pub fn methods(&self) -> crate::vm::Methods {
-        self.vm.methods()
     }
 
     #[must_use]
@@ -164,7 +121,8 @@ impl Interpreter {
             .names
             .iter()
             .zip(&globals.values)
-            .skip(self.builtins)
+            .skip(natives().count())
+            .filter(|(name, _)| !declares(name))
             .filter_map(|(name, value)| match value {
                 Some(Value::Native(..)) | None => None,
                 Some(value) => Some((Rc::from(name.as_str()), value.clone())),

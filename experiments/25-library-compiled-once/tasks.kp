@@ -1,0 +1,11 @@
+fn work(done: channel) {
+    send(done, [3, 1, 2].sorted().map(fn(x) { return x * 2 }).len() + "ab".upper().len())
+}
+
+let done = channel()
+let total = 0
+for i in range(8) {
+    spawn(work, done)
+    total = total + receive(done)
+}
+print("total", total)

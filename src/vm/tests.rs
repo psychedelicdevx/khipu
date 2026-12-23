@@ -239,3 +239,26 @@ fn a_failure_in_machine_code_gives_the_same_values_and_call() {
     );
     assert!(!calls.locals.iter().any(|(name, _)| name == "own"));
 }
+
+#[test]
+fn a_function_from_a_module_calls_methods_the_program_never_names() {
+    let result = run_files(
+        "methods",
+        &[
+            (
+                "m.kp",
+                "fn turned(xs) {\n  return xs.reversed().join(\"\")\n}\nfn len(x) {\n  return 9\n}",
+            ),
+            (
+                "main.kp",
+                "import m from \"m.kp\"\n\"${m.turned([1, 2, 3])} ${m}\"",
+            ),
+        ],
+    );
+    let shown = result.unwrap().unwrap().to_string();
+    assert!(shown.starts_with("321 {turned: "), "{shown}");
+    assert!(
+        !shown.contains("reversed") && !shown.contains("len"),
+        "{shown}"
+    );
+}

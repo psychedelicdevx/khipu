@@ -39,6 +39,7 @@ pub mod jit;
 pub mod jwt;
 pub mod kernel;
 pub mod lexer;
+pub mod library;
 pub mod limit;
 pub mod log;
 pub mod lsp;
