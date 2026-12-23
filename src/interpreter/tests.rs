@@ -1127,3 +1127,10 @@ fn the_prompt_remembers_types_and_recovers_from_mistakes() {
     );
     assert!(matches!(run("x").unwrap(), Some(Value::Number(n)) if n == 1.0));
 }
+
+#[test]
+fn an_enum_value_equals_itself_without_looking_inside() {
+    assert!(boolean(
+        "enum Box {\n    Of(any)\n}\nlet n = Box.Of(0 / 0)\nn == n && n != Box.Of(0 / 0)"
+    ));
+}

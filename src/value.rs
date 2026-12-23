@@ -718,12 +718,13 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
             )
         }
         (Value::Enum(x), Value::Enum(y)) => Some(
-            (Rc::ptr_eq(&x.def, &y.def) || x.def.name == y.def.name)
-                && x.variant == y.variant
-                && x.values
-                    .iter()
-                    .zip(y.values.iter())
-                    .all(|(a, b)| equal(a, b).unwrap_or(false)),
+            Rc::ptr_eq(x, y)
+                || (Rc::ptr_eq(&x.def, &y.def) || x.def.name == y.def.name)
+                    && x.variant == y.variant
+                    && x.values
+                        .iter()
+                        .zip(y.values.iter())
+                        .all(|(a, b)| equal(a, b).unwrap_or(false)),
         ),
         (Value::Bytes(x), Value::Bytes(y)) => Some(x == y),
         (Value::Channel(x), Value::Channel(y)) => Some(Arc::ptr_eq(x, y)),
