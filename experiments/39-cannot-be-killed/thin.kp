@@ -12,20 +12,20 @@ fn count_up(count: number, out: channel) {
     close(out)
 }
 
-fn double(from: channel, out: channel) {
-    let n = receive(from)
+fn double(source: channel, out: channel) {
+    let n = receive(source)
     while n != none {
         send(out, n * 2)
-        n = receive(from)
+        n = receive(source)
     }
     close(out)
 }
 
-fn add_one(from: channel, out: channel) {
-    let n = receive(from)
+fn add_one(source: channel, out: channel) {
+    let n = receive(source)
     while n != none {
         send(out, n + 1)
-        n = receive(from)
+        n = receive(source)
     }
     close(out)
 }
