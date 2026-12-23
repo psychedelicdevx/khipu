@@ -1402,7 +1402,8 @@ impl Checker {
             if let [Type::List(item), value] = &arg_types[..] {
                 self.expect(value, item, || {
                     format!("argument 2 of 'push' should be {item}, got {value}")
-                })?;
+                })
+                .map_err(|error| placed(&args[1], error))?;
             }
             if arg_types.len() != 2 {
                 return self.fail(format!("push expects 2 arguments, got {}", arg_types.len()));

@@ -37,6 +37,11 @@ fn an_item_on_a_later_line_has_its_own_line() {
         error("struct P { x: number }\nlet p = P {\n  x: \"s\",\n}").line,
         3
     );
+    let pushed = error("let xs = [1]\npush(\n  xs,\n  \"a\",\n)");
+    assert_eq!(
+        (pushed.line, pushed.message.as_str()),
+        (4, "argument 2 of 'push' should be number, got string")
+    );
 }
 
 #[test]
