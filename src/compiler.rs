@@ -1468,9 +1468,14 @@ fn captured_names(block: &Block) -> HashSet<String> {
 }
 
 fn walk_block(block: &Block, inside: bool, names: &mut HashSet<String>) {
-    for (_, stmt) in block {
-        walk_stmt(stmt, inside, names);
+    let mut free = HashSet::new();
+    for (_, stmt) in block.iter().rev() {
+        if let (true, Stmt::Let(name, ..)) = (inside, stmt) {
+            free.remove(name);
+        }
+        walk_stmt(stmt, inside, &mut free);
     }
+    names.extend(free);
 }
 
 fn walk_stmt(stmt: &Stmt, inside: bool, names: &mut HashSet<String>) {
@@ -1498,9 +1503,18 @@ fn walk_stmt(stmt: &Stmt, inside: bool, names: &mut HashSet<String>) {
                 walk_block(else_block, inside, names);
             }
         }
-        Stmt::While(condition, body) | Stmt::For(_, condition, body) => {
+        Stmt::While(condition, body) => {
             walk_expr(condition, inside, names);
             walk_block(body, inside, names);
+        }
+        Stmt::For(name, items, body) => {
+            let mut free = HashSet::new();
+            walk_block(body, inside, &mut free);
+            if inside {
+                free.remove(name);
+            }
+            names.extend(free);
+            walk_expr(items, inside, names);
         }
         Stmt::Return(expr) => {
             if let Some(expr) = expr {
@@ -1523,7 +1537,11 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
                 names.insert(name.clone());
             }
         }
-        Expr::Function { body, .. } => walk_block(body, true, names),
+        Expr::Function { params, body, .. } => {
+            let mut free = HashSet::new();
+            walk_block(body, true, &mut free);
+            names.extend(free.into_iter().filter(|name| !params.contains(name)));
+        }
         Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None | Expr::Hole(..) => {}
         Expr::Template(items) | Expr::List(items) => {
             for item in items {
@@ -1567,5 +1585,42 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::captured_names;
+
+    fn captured(source: &str) -> Vec<String> {
+        let tokens = crate::lexer::lex(source).unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        let mut names: Vec<String> = captured_names(&program).into_iter().collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_name_the_function_makes_itself_is_not_captured() {
+        assert_eq!(
+            captured("fn f(a) { let b = a\nfor c in [b] { c + b } }"),
+            [""; 0]
+        );
+        assert_eq!(
+            captured("fn f(a) { return fn(b) { return a + b } }"),
+            [""; 0]
+        );
+        assert_eq!(
+            captured("fn f() { if true { let a = 1 }\nreturn a }"),
+            ["a"]
+        );
+        assert_eq!(captured("fn f() { return a\nlet a = 1 }"), ["a"]);
+        assert_eq!(captured("fn f() { let a = a\nreturn a }"), ["a"]);
+        assert_eq!(captured("fn f() { for a in a { a } }"), ["a"]);
+        assert_eq!(captured("fn f() { for a in [1] { a }\na = 2 }"), ["a"]);
+        assert_eq!(
+            captured("for a in [1] { let b = 1\nfn() { a + b } }"),
+            ["a", "b"]
+        );
     }
 }
