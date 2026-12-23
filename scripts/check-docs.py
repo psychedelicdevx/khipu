@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 KHIPU = ROOT / "target" / "release" / "khipu"
 README = ROOT / "README.md"
 TIMEOUT = 20
+SERVES = re.compile(r"Http\.serve(_with)?\(")
 
 
 def free_port():
@@ -26,7 +27,7 @@ def snippets(path=README):
         info, body = match.group(1).split(), match.group(2)
         lang, name = (info + [""])[0], (info + ["", ""])[1]
         line = text[: match.start()].count("\n") + 2
-        runnable = lang == "js" or (path.parent.name not in ("book", "reference", "internals") and lang == "" and re.match(r"^(fn|let|struct|enum) ", body))
+        runnable = lang == "js" or (path.parent.name not in ("book", "reference", "stdlib", "internals") and lang == "" and re.match(r"^(fn|let|struct|enum) ", body))
         if runnable:
             after = re.match(r"\s*```(output|error)\n(.*?)^```", text[match.end() :], flags=re.M | re.S)
             found.append((line, body, name, after.groups() if after else None))
@@ -53,6 +54,21 @@ def excerpts(path):
     for match in re.finditer(r"^```excerpt ([^\n]+)\n(.*?)^```", text, flags=re.M | re.S):
         line = text[: match.start()].count("\n") + 2
         found.append((line, match.group(2), match.group(1)))
+    return found
+
+
+def signatures(text):
+    found = []
+    struct = None
+    for line in text.splitlines():
+        if line.startswith("struct "):
+            struct = line.split()[1]
+        elif line == "}":
+            struct = None
+        elif line.startswith("    fn ") and struct:
+            found.append(f"fn {struct}.{line.strip()[3:]}")
+        elif line.startswith("fn "):
+            found.append(line)
     return found
 
 
@@ -96,12 +112,12 @@ class Checker:
         print(f"  ok  {what}")
 
     def program(self, what, source, cwd, expected=None):
-        if "Http.serve(" in source and self.servers:
+        if SERVES.search(source) and self.servers:
             self.port = free_port()
         source = source.replace("8080", str(self.port))
         path = Path(cwd) / "main.kp"
         path.write_text(source)
-        if "Http.serve(" in source and not (expected and expected[0] == "error"):
+        if SERVES.search(source) and not (expected and expected[0] == "error"):
             process = subprocess.Popen(
                 [str(KHIPU), path.name], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
             )
@@ -162,6 +178,19 @@ class Checker:
 
     def reference(self):
         self.docs(sorted(ROOT.glob("reference/*.md")))
+        self.docs(sorted(ROOT.glob("reference/stdlib/*.md")))
+        self.library()
+
+    def library(self):
+        listed = signatures(run(["api"], ROOT).stdout)
+        pages = [path for path in ROOT.glob("reference/stdlib/*.md") if path.name != "README.md"]
+        shown = [line for path in pages for line in signatures("".join(re.findall(r"^```text\n(.*?)^```", path.read_text(), flags=re.M | re.S)))]
+        for line in sorted(set(listed) - set(shown)):
+            self.fail("reference/stdlib", f"no page has: {line}")
+        for line in sorted(set(shown) - set(listed)):
+            self.fail("reference/stdlib", f"khipu api does not print: {line}")
+        if set(shown) == set(listed):
+            self.ok(f"reference/stdlib has all {len(set(listed))} signatures of khipu api")
 
     def internals(self):
         self.docs(sorted(ROOT.glob("internals/*.md")))

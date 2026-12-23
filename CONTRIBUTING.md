@@ -80,7 +80,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 - An error starts with a lowercase word and ends without a period.
 - It names the value that was wrong and the line it happened on.
 - A mismatch reads `expected X, got Y` when it is about the source, as the parser's are, and `'name' should be X, got Y` when it is about a value with a name, as the checker's are; a reason that is not a mismatch names what is missing in the same voice. A new message needs an error code: the test `every_message_in_the_source_has_a_code` fails for a text it can see until a pattern in `src/codes.rs` matches it, and a new code needs a section in `reference/10-error-codes.md`. A code never changes its meaning.
-- Every snippet in the README, `docs/` and `book/` is run by `scripts/check-docs.py`, so an example that stops working fails the commit. Write examples as complete programs.
+- Every snippet in the README, `docs/`, `book/`, `reference/` and `internals/` is run by `scripts/check-docs.py`, so an example that stops working fails the commit. Write examples as complete programs. It also checks that `reference/stdlib/` has the signature of every library function, so a new or changed one needs its page changed in the same commit.
 - Benchmarks are rerun with `python3 scripts/bench.py`, which rewrites the tables in the README and docs/benchmarks.md. Do not edit those tables by hand.
 
 ## Project layout
@@ -130,6 +130,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/main.rs` | The `khipu` command: run a file, `fmt`, `test`, `lsp`, or open the prompt |
 | `benchmarks/` | The same programs in Khipu, Python, JavaScript, C and Rust |
 | `book/` | The Khipu Book, a chapter-by-chapter tutorial whose examples `scripts/check-docs.py` runs |
+| `reference/`, `reference/stdlib/` | The language reference and the standard library reference, checked the same way |
 | `examples/` | Example Khipu programs |
 | `editors/vscode/` | VS Code extension |
 | `editors/tree-sitter-khipu/` | Tree-sitter grammar and highlight queries |
