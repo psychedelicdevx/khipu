@@ -539,6 +539,8 @@ fn judged(case: &Case, judge: &Judge, broken: &str, result: &mut Json) {
         .unwrap_or_else(|| panic!("{}: no input tells the breakage", case.name));
     result["breakage"] = json!(judge.told(case, at, &text, &mut interpreter));
     result["edge_cases"] = json!(judge.calls.len() - judge.random);
+    let random = &judge.answers[judge.answers.len() - judge.random..];
+    result["random_values"] = json!(random.iter().filter(|answer| answer.is_ok()).count());
     let bodies = |list: &Json, field: Option<&str>| -> Vec<String> {
         let items = list.as_array().cloned().unwrap_or_default();
         items
