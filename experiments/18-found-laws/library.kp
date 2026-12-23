@@ -1,271 +1,89 @@
-fn string_len(text: string) -> number {
-return text.len()
-}
-
-fn string_is_empty(text: string) -> bool {
-return text.is_empty()
-}
-
-fn string_upper(text: string) -> string {
-return text.upper()
-}
-
-fn string_lower(text: string) -> string {
-return text.lower()
-}
-
-fn string_trim(text: string) -> string {
-return text.trim()
-}
-
-fn string_split(text: string, separator: string) -> list<string> {
-return text.split(separator)
-}
-
-fn string_lines(text: string) -> list<string> {
-return text.lines()
-}
-
-fn string_chars(text: string) -> list<string> {
-return text.chars()
-}
-
-fn string_contains(text: string, part: string) -> bool {
-return text.contains(part)
-}
-
-fn string_starts_with(text: string, part: string) -> bool {
-return text.starts_with(part)
-}
-
-fn string_ends_with(text: string, part: string) -> bool {
-return text.ends_with(part)
-}
-
-fn string_replace(text: string, old: string, new: string) -> string {
-return text.replace(old, new)
-}
-
-fn string_index_of(text: string, part: string) -> number? {
-return text.index_of(part)
-}
-
-fn string_slice(text: string, start: number, end: number) -> string {
-return text.slice(start, end)
-}
-
-fn string_repeat(text: string, count: number) -> string {
-return text.repeat(count)
-}
-
-fn string_to_number(text: string) -> number? {
-return text.to_number()
-}
-
-fn string_to_bytes(text: string) -> bytes {
-return text.to_bytes()
-}
-
-fn string_to_string(text: string) -> string {
-return text.to_string()
-}
-
-fn bytes_from(values: list<number>) -> bytes {
-return bytes(values)
-}
-
-fn number_to_string(n: number) -> string {
-return n.to_string()
-}
-
-fn number_sqrt(n: number) -> number {
-return n.sqrt()
-}
-
-fn number_floor(n: number) -> number {
-return n.floor()
-}
-
-fn number_ceil(n: number) -> number {
-return n.ceil()
-}
-
-fn number_round(n: number) -> number {
-return n.round()
-}
-
-fn number_abs(n: number) -> number {
-return n.abs()
-}
-
-fn number_pow(n: number, exponent: number) -> number {
-return n.pow(exponent)
-}
-
+fn string_len(text: string) -> number { return text.len() }
+fn string_is_empty(text: string) -> bool { return text.is_empty() }
+fn string_upper(text: string) -> string { return text.upper() }
+fn string_lower(text: string) -> string { return text.lower() }
+fn string_trim(text: string) -> string { return text.trim() }
+fn string_split(text: string, separator: string) -> list<string> { return text.split(separator) }
+fn string_lines(text: string) -> list<string> { return text.lines() }
+fn string_chars(text: string) -> list<string> { return text.chars() }
+fn string_contains(text: string, part: string) -> bool { return text.contains(part) }
+fn string_starts_with(text: string, part: string) -> bool { return text.starts_with(part) }
+fn string_ends_with(text: string, part: string) -> bool { return text.ends_with(part) }
+fn string_replace(text: string, old: string, new: string) -> string { return text.replace(old, new) }
+fn string_index_of(text: string, part: string) -> number? { return text.index_of(part) }
+fn string_slice(text: string, start: number, end: number) -> string { return text.slice(start, end) }
+fn string_repeat(text: string, count: number) -> string { return text.repeat(count) }
+fn string_to_number(text: string) -> number? { return text.to_number() }
+fn string_to_bytes(text: string) -> bytes { return text.to_bytes() }
+fn string_to_string(text: string) -> string { return text.to_string() }
+fn bytes_from(values: list<number>) -> bytes { return bytes(values) }
+fn number_to_string(n: number) -> string { return n.to_string() }
+fn number_sqrt(n: number) -> number { return n.sqrt() }
+fn number_floor(n: number) -> number { return n.floor() }
+fn number_ceil(n: number) -> number { return n.ceil() }
+fn number_round(n: number) -> number { return n.round() }
+fn number_abs(n: number) -> number { return n.abs() }
+fn number_pow(n: number, exponent: number) -> number { return n.pow(exponent) }
 fn number_min(n: number, other: number) -> number {
-if other < n {
-return other
+    if other < n {
+        return other
+    }
+    return n
 }
-return n
-}
-
 fn number_max(n: number, other: number) -> number {
-if other > n {
-return other
+    if other > n {
+        return other
+    }
+    return n
 }
-return n
-}
-
-fn number_clamp(n: number, low: number, high: number) -> number {
-return n.max(low).min(high)
-}
-
-fn bool_to_string(value: bool) -> string {
-return value.to_string()
-}
-
-fn list_len<T>(items: list<T>) -> number {
-return items.len()
-}
-
-fn list_is_empty<T>(items: list<T>) -> bool {
-return items.is_empty()
-}
-
-fn list_pop<T>(items: list<T>) -> T? {
-return items.pop()
-}
-
-fn list_remove<T>(items: list<T>, index: number) -> T {
-return items.remove(index)
-}
-
-fn list_first<T>(items: list<T>) -> T? {
-return items.first()
-}
-
-fn list_last<T>(items: list<T>) -> T? {
-return items.last()
-}
-
-fn list_contains<T>(items: list<T>, item: T) -> bool {
-return items.contains(item)
-}
-
-fn list_index_of<T>(items: list<T>, item: T) -> number? {
-return items.index_of(item)
-}
-
-fn list_slice<T>(items: list<T>, start: number, end: number) -> list<T> {
-return items.slice(start, end)
-}
-
-fn list_concat<T>(items: list<T>, other: list<T>) -> list<T> {
-return items.concat(other)
-}
-
-fn list_reversed<T>(items: list<T>) -> list<T> {
-return items.reversed()
-}
-
-fn list_sorted<T>(items: list<T>) -> list<T> {
-return items.sorted()
-}
-
-fn list_join<T>(items: list<T>, separator: string) -> string {
-return items.join(separator)
-}
-
-fn list_sum(items: list<number>) -> number {
-return items.sum()
-}
-
-fn list_min(items: list<number>) -> number? {
-return items.min()
-}
-
-fn list_max(items: list<number>) -> number? {
-return items.max()
-}
-
-fn math_sqrt(x: number) -> number {
-return Math.sqrt(x)
-}
-
-fn math_pow(x: number, exponent: number) -> number {
-return Math.pow(x, exponent)
-}
-
-fn math_abs(x: number) -> number {
-return Math.abs(x)
-}
-
-fn math_floor(x: number) -> number {
-return Math.floor(x)
-}
-
-fn math_ceil(x: number) -> number {
-return Math.ceil(x)
-}
-
-fn math_round(x: number) -> number {
-return Math.round(x)
-}
-
-fn math_min(a: number, b: number) -> number {
-return Math.min(a, b)
-}
-
-fn math_max(a: number, b: number) -> number {
-return Math.max(a, b)
-}
-
-fn math_sin(x: number) -> number {
-return Math.sin(x)
-}
-
-fn math_cos(x: number) -> number {
-return Math.cos(x)
-}
-
-fn math_tan(x: number) -> number {
-return Math.tan(x)
-}
-
-fn math_atan2(y: number, x: number) -> number {
-return Math.atan2(y, x)
-}
-
-fn math_log(x: number) -> number {
-return Math.log(x)
-}
-
-fn math_exp(x: number) -> number {
-return Math.exp(x)
-}
-
-fn html_escape(text: string) -> string {
-return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
-}
-
-fn json_parse(text: string) -> any {
-return Json.parse(text)
-}
-
+fn number_clamp(n: number, low: number, high: number) -> number { return n.max(low).min(high) }
+fn bool_to_string(value: bool) -> string { return value.to_string() }
+fn list_len<T>(items: list<T>) -> number { return items.len() }
+fn list_is_empty<T>(items: list<T>) -> bool { return items.is_empty() }
+fn list_pop<T>(items: list<T>) -> T? { return items.pop() }
+fn list_remove<T>(items: list<T>, index: number) -> T { return items.remove(index) }
+fn list_first<T>(items: list<T>) -> T? { return items.first() }
+fn list_last<T>(items: list<T>) -> T? { return items.last() }
+fn list_contains<T>(items: list<T>, item: T) -> bool { return items.contains(item) }
+fn list_index_of<T>(items: list<T>, item: T) -> number? { return items.index_of(item) }
+fn list_slice<T>(items: list<T>, start: number, end: number) -> list<T> { return items.slice(start, end) }
+fn list_concat<T>(items: list<T>, other: list<T>) -> list<T> { return items.concat(other) }
+fn list_reversed<T>(items: list<T>) -> list<T> { return items.reversed() }
+fn list_sorted<T>(items: list<T>) -> list<T> { return items.sorted() }
+fn list_join<T>(items: list<T>, separator: string) -> string { return items.join(separator) }
+fn list_sum(items: list<number>) -> number { return items.sum() }
+fn list_min(items: list<number>) -> number? { return items.min() }
+fn list_max(items: list<number>) -> number? { return items.max() }
+fn math_sqrt(x: number) -> number { return Math.sqrt(x) }
+fn math_pow(x: number, exponent: number) -> number { return Math.pow(x, exponent) }
+fn math_abs(x: number) -> number { return Math.abs(x) }
+fn math_floor(x: number) -> number { return Math.floor(x) }
+fn math_ceil(x: number) -> number { return Math.ceil(x) }
+fn math_round(x: number) -> number { return Math.round(x) }
+fn math_min(a: number, b: number) -> number { return Math.min(a, b) }
+fn math_max(a: number, b: number) -> number { return Math.max(a, b) }
+fn math_sin(x: number) -> number { return Math.sin(x) }
+fn math_cos(x: number) -> number { return Math.cos(x) }
+fn math_tan(x: number) -> number { return Math.tan(x) }
+fn math_atan2(y: number, x: number) -> number { return Math.atan2(y, x) }
+fn math_log(x: number) -> number { return Math.log(x) }
+fn math_exp(x: number) -> number { return Math.exp(x) }
+fn html_escape(text: string) -> string { return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
+fn json_parse(text: string) -> any { return Json.parse(text) }
 fn match_path(pattern: string, path: string) -> list<list<string>>? {
-let want = pattern.split("/")
-let got = path.split("/")
-if want.len() != got.len() {
-return none
-}
-let params = []
-for i in range(want.len()) {
-let segment = want[i]
-if segment.starts_with(":") {
-push(params, [segment.slice(1, segment.len()), got[i]])
-} else if segment != got[i] {
-return none
-}
-}
-return params
+    let want = pattern.split("/")
+    let got = path.split("/")
+    if want.len() != got.len() {
+        return none
+    }
+    let params = []
+    for i in range(want.len()) {
+        let segment = want[i]
+        if segment.starts_with(":") {
+            push(params, [segment.slice(1, segment.len()), got[i]])
+        } else if segment != got[i] {
+            return none
+        }
+    }
+    return params
 }

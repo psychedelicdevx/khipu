@@ -7,17 +7,8 @@ use crate::parser::{
 };
 use crate::value::write_number;
 
-struct Effort {
-    calls: usize,
-    attempts: usize,
-    searching: bool,
-}
-
-const CHECK: Effort = Effort {
-    calls: 100,
-    attempts: 1000,
-    searching: false,
-};
+const CALLS: usize = 100;
+const ATTEMPTS: usize = 1000;
 const SLICES: usize = 20;
 const TOO_LONG: usize = 10;
 const SHRINKS: usize = 1000;
@@ -54,12 +45,7 @@ pub fn check_contracts(program: &Block, interpreter: &mut Interpreter) -> Vec<(S
         .targets
         .iter()
         .filter(|target| has_contract(target.body) && !unwritten.contains(&target.name))
-        .map(|target| {
-            (
-                target.name.clone(),
-                world.try_calls(target, &CHECK, interpreter),
-            )
-        })
+        .map(|target| (target.name.clone(), world.try_calls(target, interpreter)))
         .collect()
 }
 
@@ -170,12 +156,7 @@ impl<'a> World<'a> {
         });
     }
 
-    fn try_calls(
-        &self,
-        target: &Target<'a>,
-        effort: &Effort,
-        interpreter: &mut Interpreter,
-    ) -> Outcome {
+    fn try_calls(&self, target: &Target, interpreter: &mut Interpreter) -> Outcome {
         let mut types = Vec::new();
         for (param, ty) in target.params.iter().zip(&target.types) {
             let Some(ty) = ty else {
@@ -183,8 +164,7 @@ impl<'a> World<'a> {
             };
             types.push(ty);
         }
-        let mut reached = Vec::new();
-        if let Some(effect) = self.effect(target.function, &mut reached) {
+        if let Some(effect) = self.effect(target.function, &mut HashSet::new()) {
             return Outcome::Skipped(effect);
         }
         let mut making = Making {
@@ -194,20 +174,17 @@ impl<'a> World<'a> {
             numbers: Vec::new(),
             strings: Vec::new(),
             size: 0,
-            searching: effort.searching && std::env::var_os("KHIPU_PLAIN_INPUTS").is_none(),
         };
-        for function in reached {
-            making.learn_constants(function);
-        }
+        making.learn_constants(target.body);
         for (param, ty) in target.params.iter().zip(&types) {
             if making.value(ty, 0).is_none() {
                 return Outcome::Skipped(format!("parameter '{param}' has the type {ty}"));
             }
         }
 
-        let wanted = if types.is_empty() { 1 } else { effort.calls };
+        let wanted = if types.is_empty() { 1 } else { CALLS };
         let (mut held, mut slow) = (0, 0);
-        for attempt in 0..effort.attempts {
+        for attempt in 0..ATTEMPTS {
             if held == wanted || slow == TOO_LONG {
                 break;
             }
@@ -228,11 +205,7 @@ impl<'a> World<'a> {
                     if let Some(needed) = error.needs() {
                         return Outcome::Needs(needed);
                     }
-                    let (args, error) = if effort.searching {
-                        (args, error)
-                    } else {
-                        self.shrink(target, &types, args, error, interpreter)
-                    };
+                    let (args, error) = self.shrink(target, &types, args, error, interpreter);
                     return Outcome::Broke {
                         call: target.shown(&args),
                         error,
@@ -341,11 +314,10 @@ impl<'a> World<'a> {
         }
     }
 
-    fn effect(&self, function: &'a Expr, seen: &mut Vec<&'a Expr>) -> Option<String> {
-        if seen.iter().any(|known| std::ptr::eq(*known, function)) {
+    fn effect(&self, function: &'a Expr, seen: &mut HashSet<*const Expr>) -> Option<String> {
+        if !seen.insert(std::ptr::from_ref(function)) {
             return None;
         }
-        seen.push(function);
         let bound = bound_in(function);
         let mut found = None;
         let mut reached: Vec<&'a Expr> = Vec::new();
@@ -481,12 +453,11 @@ struct Making<'a> {
     numbers: Vec<f64>,
     strings: Vec<String>,
     size: usize,
-    searching: bool,
 }
 
 impl Making<'_> {
-    fn learn_constants(&mut self, function: &Expr) {
-        visit_expr(function, &mut |node| {
+    fn learn_constants(&mut self, body: &Block) {
+        visit_block(body, &mut |node| {
             match node {
                 Node::Expr(Expr::Call(callee, _)) if matches!(&**callee, Expr::Variable(name) if name == "contract#") =>
                 {
@@ -571,13 +542,6 @@ impl Making<'_> {
     fn number(&mut self) -> Expr {
         let spread = self.size.min(100);
         let around = |rng: &mut Rng, most: usize| rng.below(2 * most + 1) as f64 - most as f64;
-        if self.searching && self.rng.below(4) == 0 {
-            return number(if self.rng.below(2) == 0 {
-                around(&mut self.rng, 1000) / 10.0
-            } else {
-                around(&mut self.rng, 1000) + 1e15
-            });
-        }
         number(match self.rng.below(10) {
             0 | 1 if !self.numbers.is_empty() => {
                 let known = self.numbers[self.rng.below(self.numbers.len())];
@@ -596,13 +560,7 @@ impl Making<'_> {
             return self.strings[self.rng.below(self.strings.len())].clone();
         }
         (0..self.rng.below(self.size.min(12)))
-            .map(|_| {
-                if self.searching && self.rng.below(8) == 0 {
-                    ['ß', 'İ'][self.rng.below(2)]
-                } else {
-                    LETTERS[self.rng.below(LETTERS.len())]
-                }
-            })
+            .map(|_| LETTERS[self.rng.below(LETTERS.len())])
             .collect()
     }
 }
@@ -876,9 +834,6 @@ fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
         | Expr::Variable(_) => {}
     }
 }
-
-mod laws;
-pub use laws::{Law, find_laws};
 
 #[cfg(test)]
 mod tests;
