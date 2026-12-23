@@ -15,7 +15,7 @@ let rates = range(count).map(fn(at: number) {
 fn all() -> Response {
     let total = 0
     for rate in rates {
-        if rate.sold != rate.bought and not rate.fixed {
+        if rate.sold != rate.bought && !rate.fixed {
             total = total + rate.rate
         }
     }
