@@ -1027,3 +1027,67 @@ fn a_while_loop_that_checks_its_bounds_once_stops_where_the_bytecode_does() {
         }
     }
 }
+
+#[test]
+fn a_loop_compiles_when_a_function_has_a_variable_of_the_same_name() {
+    let program = "fn own_names(n) {\n    let twice = fn(total: number) {\n        let i = total * 2\n        for step in range(1) {\n            i = i + step\n        }\n        return i\n    }\n    let total = 0\n    for step in range(n) {\n        let i = step + 1\n        total = total + i\n    }\n    return twice(total)\n}\nlet sum = own_names(10)\nif sum > 0 {\n    let i = 0\n    while i < 10 {\n        sum = sum + i\n        i = i + 1\n    }\n}\n\"${sum}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "155");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("own_names"));
+}
+
+#[test]
+fn a_name_an_inner_function_uses_before_or_outside_its_own_is_still_captured() {
+    for (body, expected) in [
+        (
+            "let f = fn() {\n    x = x + 1\n    let x = 50\n    x = x + 1\n}\nf()\nf()",
+            "3",
+        ),
+        (
+            "let f = fn() {\n    let x = x + 1\n    return x\n}\nx = f() + f()",
+            "4",
+        ),
+        (
+            "let f = fn() {\n    if true {\n        let x = 9\n    }\n    x = x + 4\n}\nf()",
+            "5",
+        ),
+        (
+            "let f = fn() {\n    for x in range(x + 2) {\n        x = 7\n    }\n    x = x + 1\n}\nf()",
+            "2",
+        ),
+        (
+            "let f = fn(y) {\n    match y {\n        1 => { x = 20 }\n        x => { x = 30 }\n    }\n}\nf(2)\nf(1)",
+            "20",
+        ),
+        (
+            "let f = fn(x) {\n    return fn() {\n        x = x + 1\n        return x\n    }\n}\nlet g = f(5)\ng()\nx = x + g()",
+            "8",
+        ),
+        (
+            "let f = fn() {\n    let g = fn() {\n        x = x + 10\n    }\n    g()\n    let x = 3\n}\nf()",
+            "11",
+        ),
+        (
+            "let f = fn(n) {\n    if n == 0 {\n        return x\n    }\n    return f(n - 1) + 1\n}\nx = f(5)",
+            "6",
+        ),
+    ] {
+        let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
+        let program =
+            format!("fn holds() {{\n    let x = 1\n{inner}    return x\n}}\n\"${{holds()}}\"");
+        assert_eq!(string(&program), expected, "{body}");
+        assert_eq!(
+            string(&format!("let x = 1\n{body}\n\"${{x}}\"")),
+            expected,
+            "{body}"
+        );
+        assert_eq!(
+            string(&format!(
+                "let out = 0\nif true {{\n    let x = 1\n{inner}    out = x\n}}\n\"${{out}}\""
+            )),
+            expected,
+            "{body}"
+        );
+    }
+}
