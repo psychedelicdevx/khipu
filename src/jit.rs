@@ -813,13 +813,10 @@ impl Lowering<'_, '_> {
                 self.terminated = true;
             }
             Stmt::If(condition, then, otherwise) => {
-                let condition = self.scalar(condition);
                 let then_block = self.b.create_block();
                 let else_block = self.b.create_block();
                 let merge = self.b.create_block();
-                self.b
-                    .ins()
-                    .brif(condition, then_block, &[], else_block, &[]);
+                self.branch(condition, then_block, else_block);
                 let mut merged = false;
                 for (block, body) in [(then_block, then), (else_block, otherwise)] {
                     self.b.switch_to_block(block);
@@ -845,8 +842,7 @@ impl Lowering<'_, '_> {
                 let after = self.b.create_block();
                 self.b.ins().jump(header, &[]);
                 self.b.switch_to_block(header);
-                let condition = self.scalar(condition);
-                self.b.ins().brif(condition, inner, &[], after, &[]);
+                self.branch(condition, inner, after);
                 self.b.switch_to_block(inner);
                 self.b.seal_block(inner);
                 self.loops.push((header, after));
@@ -937,6 +933,27 @@ impl Lowering<'_, '_> {
                 let (header, _) = self.loops.last().expect("continue inside a loop");
                 self.b.ins().jump(*header, &[]);
                 self.terminated = true;
+            }
+        }
+    }
+
+    fn branch(&mut self, condition: &Expr, then: Block, otherwise: Block) {
+        match condition {
+            Expr::Not(inner) => self.branch(inner, otherwise, then),
+            Expr::And(left, right) | Expr::Or(left, right) => {
+                let rest = self.b.create_block();
+                if matches!(condition, Expr::And(..)) {
+                    self.branch(left, rest, otherwise);
+                } else {
+                    self.branch(left, then, rest);
+                }
+                self.b.switch_to_block(rest);
+                self.b.seal_block(rest);
+                self.branch(right, then, otherwise);
+            }
+            _ => {
+                let condition = self.scalar(condition);
+                self.b.ins().brif(condition, then, &[], otherwise, &[]);
             }
         }
     }

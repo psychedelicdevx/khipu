@@ -772,6 +772,41 @@ fn native_and_interpreted(name: &str, before: &str, body: &str, after: &str) -> 
 }
 
 #[test]
+fn conditions_in_native_loops_stop_where_the_interpreter_does() {
+    let before = "let xs = [3, 1, 4, 1, 5, 9]\nlet ys = [2, 7, 1, 8, 2, 8]";
+    let after = "\"${seen} ${xs}\"";
+    for (name, body) in [
+        (
+            "guarded_and",
+            "let i = 0\n    while i < len(xs) && xs[i] < 9 {\n        KEEP\n        total = total + xs[i]\n        i = i + 1\n    }",
+        ),
+        (
+            "guarded_and_to_the_end",
+            "let i = 0\n    while i < len(xs) && xs[i] < 10 {\n        KEEP\n        total = total + xs[i]\n        i = i + 1\n    }",
+        ),
+        (
+            "guarded_or",
+            "for i in range(9) {\n        KEEP\n        if i >= len(xs) || xs[i] == 1 {\n            total = total + 100\n        } else {\n            total = total + 1\n        }\n    }",
+        ),
+        (
+            "guarded_not",
+            "for i in range(9) {\n        KEEP\n        if !(i >= len(xs) || !(xs[i] > 1 && ys[i] < 8)) {\n            total = total + i\n        } else {\n            total = total + 100\n        }\n    }",
+        ),
+        (
+            "nested_choices",
+            "for i in range(64) {\n        KEEP\n        let a = i % 2 == 0\n        let b = i % 4 < 2\n        let c = i % 8 < 4\n        if (a || b) && !(b && c) || !a && c {\n            total = total + i * i\n        }\n    }",
+        ),
+        (
+            "not_a_number",
+            "let nan = 0 / 0\n    for i in range(4) {\n        KEEP\n        if !(nan < i) && !(nan >= i) {\n            total = total + 1\n        }\n    }",
+        ),
+    ] {
+        let [quick, slow] = native_and_interpreted(name, before, body, after);
+        assert_eq!(quick, slow, "{name}");
+    }
+}
+
+#[test]
 fn a_remainder_of_fractions_keeps_every_other_value_of_the_loop() {
     let lines = |from: usize, to: usize, make: &dyn Fn(usize) -> String| {
         (from..to).map(make).collect::<Vec<_>>().join("\n")
