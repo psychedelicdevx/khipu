@@ -312,7 +312,7 @@ pub fn loop_names(stmt: &AstStmt) -> (Vec<String>, Vec<String>) {
     let mut called = Vec::new();
     let mut bound = Vec::new();
     walk_stmt(stmt, &mut used, &mut called, &mut bound);
-    used.retain(|name| !called.contains(name) && !bound.contains(name));
+    used.retain(|name| !called.contains(name));
     (used, called)
 }
 
@@ -335,9 +335,11 @@ fn walk_block(
     bound: &mut Vec<String>,
 ) {
     for (_, stmt) in block {
+    let outer = bound.len();
         walk_stmt(stmt, used, called, bound);
     }
 }
+    bound.truncate(outer);
 
 fn walk_stmt(
     stmt: &AstStmt,
@@ -347,12 +349,14 @@ fn walk_stmt(
 ) {
     match stmt {
         AstStmt::Let(name, _, value) => {
-            remember(bound, name);
             walk_expr(value, (used, called, bound));
         }
+            bound.push(name.clone());
         AstStmt::Expr(value) => walk_expr(value, (used, called, bound)),
         AstStmt::Assign(name, value) => {
-            remember(used, name);
+            if !bound.contains(name) {
+                remember(used, name);
+            }
             walk_expr(value, (used, called, bound));
         }
         AstStmt::SetIndex(a, b, c) => {
@@ -376,10 +380,11 @@ fn walk_stmt(
             walk_block(body, used, called, bound);
         }
         AstStmt::For(name, iterable, body) => {
-            remember(bound, name);
             walk_expr(iterable, (used, called, bound));
             walk_block(body, used, called, bound);
+            bound.push(name.clone());
         }
+            bound.pop();
         AstStmt::Return(Some(value)) => walk_expr(value, (used, called, bound)),
         AstStmt::Return(None)
         | AstStmt::Break
@@ -395,6 +400,7 @@ fn walk_expr(expr: &Ast, names: Names) {
     let (used, called, bound) = names;
     match expr {
         Ast::Variable(name) => remember(used, name),
+        Ast::Variable(name) if bound.contains(name) => {}
         Ast::Call(callee, args) => {
             match &**callee {
                 Ast::Variable(name) => remember(called, name),

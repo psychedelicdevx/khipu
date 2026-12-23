@@ -710,3 +710,12 @@ fn a_list_of_structs_without_fields_stays_on_the_bytecode() {
     assert_eq!(bytecode, "8");
     assert_eq!(native, bytecode);
 }
+
+#[test]
+fn a_native_loop_keeps_a_variable_apart_from_one_that_shadows_it() {
+    let program = "let x = 10\nlet kept = 0\nfn shadowing_loop() {\n    let x = 1\n    for i in range(3) {\n        x = x + 1\n        if i > 0 {\n            let x = x * 100\n            x = x + 1\n            kept = kept + x\n        }\n        for x in range(2) {\n            kept = kept + x\n        }\n        x = x + 1\n    }\n    print(\"\")\n    return x\n}\nlet result = shadowing_loop()\n\"${result} ${x} ${kept}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "7 10 1005");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("shadowing_loop"));
+}
