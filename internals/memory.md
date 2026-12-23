@@ -228,7 +228,7 @@ What a count cannot free is a cycle. Two records that point at each other each k
 
 ### What is tracked
 
-Each thread has a `Heap` in a thread-local: `objects`, a list of weak pointers, `since`, the number of objects tracked since the last collection, `threshold`, the number at which the next one runs, and `prune_at`, the length of `objects` at which it is next pruned.
+Each thread has a `Heap` in a thread-local: `objects`, a list of weak pointers, `since`, the weight of the objects tracked since the last collection, `threshold`, the number at which the next one runs, and `prune_at`, the length of `objects` at which it is next pruned.
 
 ```excerpt src/gc.rs
 pub enum Tracked {
@@ -253,7 +253,7 @@ Channels are not tracked either. Values in a channel's queue are packed copies, 
 
 ```excerpt src/gc.rs
         heap.objects.push(object);
-        heap.since += 1;
+        heap.since += weight;
         if heap.objects.len() >= heap.prune_at {
             heap.objects.retain(Tracked::alive);
             heap.prune_at = next_prune(heap.objects.len());
@@ -263,7 +263,7 @@ Channels are not tracked either. Values in a channel's queue are packed copies, 
 
 A **prune** runs when `objects` has grown by half since the last prune or collection, and by at least `PRUNE_EVERY`, 4,096. It drops the entries whose object is already gone. It finds no cycles and frees no values. What it frees is memory: a weak pointer keeps the block its object lay in allocated after the object has been dropped, until the weak pointer goes too.
 
-A **collection** runs when `since` reaches `threshold`, which is at least `MIN_THRESHOLD`, 32,768.
+A **collection** runs when `since` reaches `threshold`, which is at least `MIN_THRESHOLD`, 32,768. An object weighs 1, and a module's globals 1 more for each place they have, used or not. Every spawned task makes such a store of a few KB, nearly always in a cycle with the functions in it, and counted as one object thousands of them would wait for the same collection.
 
 Once there was no prune, and dead entries waited for the next collection. That was issue #32. The audit tells it under "The server reaches 1.5 GB": with 20 workers each making and dropping a handful of objects per request, hundreds of thousands of freed blocks were pinned at any moment and the allocator could not reuse their pages. Measured there over 150 seconds of `wrk -t4 -c100` on `/hello`, the prune took peak memory from 185 MB to 21 MB, with throughput at 139,705 requests a second before and 140,681 after.
 
@@ -303,7 +303,7 @@ The same holds for an object that is mutably borrowed when a collection runs. `c
 
 While `clear` runs, `live` still holds every object, so emptying one drops counts but frees no tracked object. They go when `live` is dropped, after the last `clear`.
 
-At the end the survivors go back into `objects`, `since` becomes 0, and the next threshold is set from `work`, the objects marked plus the pointers followed:
+At the end the survivors go back into `objects`, `since` becomes 0, and the next threshold is set from `work`, the weight of the objects marked plus the pointers followed:
 
 ```excerpt src/gc.rs
         heap.threshold = work.max(MIN_THRESHOLD);

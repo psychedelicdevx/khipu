@@ -68,10 +68,14 @@ fn next_prune(kept: usize) -> usize {
 }
 
 pub fn track(object: Tracked) {
+    let weight = match &object {
+        Tracked::Globals(_) => upgrade(&object).map_or(1, |live| live.weight()),
+        _ => 1,
+    };
     let due = HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
         heap.objects.push(object);
-        heap.since += 1;
+        heap.since += weight;
         if heap.objects.len() >= heap.prune_at {
             heap.objects.retain(Tracked::alive);
             heap.prune_at = next_prune(heap.objects.len());
@@ -129,6 +133,13 @@ impl Live {
             Live::Struct(rc) => Tracked::Struct(Rc::downgrade(rc)),
             Live::Cell(rc) => Tracked::Cell(Rc::downgrade(rc)),
             Live::Globals(rc) => Tracked::Globals(Rc::downgrade(rc)),
+        }
+    }
+
+    fn weight(&self) -> usize {
+        match self {
+            Live::Globals(rc) => 1 + rc.try_borrow().map_or(0, |globals| globals.values.len()),
+            _ => 1,
         }
     }
 
@@ -278,7 +289,7 @@ pub fn collect() {
         if std::mem::replace(&mut marked[at], true) {
             continue;
         }
-        work += 1;
+        work += live[at].weight();
         live[at].children(&mut |child| {
             work += 1;
             if let Some(&next) = index.get(&child)
@@ -360,6 +371,28 @@ mod tests {
             drop(Value::list(vec![Value::Number(1.0)]));
         }
         assert!(tracked() < before + 2 * PRUNE_EVERY);
+    }
+
+    #[test]
+    fn counts_the_room_of_a_modules_globals() {
+        collect();
+        let since = || HEAP.with(|heap| heap.borrow().since);
+        let kept: Vec<_> = (0..40)
+            .map(|_| {
+                Globals {
+                    values: vec![None; 1000],
+                    ..Globals::default()
+                }
+                .store()
+            })
+            .collect();
+        assert!(
+            since() < 40 * 1000,
+            "no collection ran for 40000 empty places"
+        );
+        collect();
+        assert!(HEAP.with(|heap| heap.borrow().threshold) >= 40 * 1000);
+        drop(kept);
     }
 
     #[test]
