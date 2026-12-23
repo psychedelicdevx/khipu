@@ -20,6 +20,7 @@ FOLDERS = ["book", "reference", "reference/stdlib", "internals", "docs"]
 LISTED = re.compile(r"^(?:\d+\.|[-*|]) *\[[^\]]*\]\(([^)#]+\.md)\)", re.M)
 FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```", re.M | re.S)
 EXTERNAL = re.compile(r"[a-z][a-z0-9+.-]*:|//", re.I)
+CORDS = {"book": "Book", "reference": "Reference", "reference/stdlib": "Library", "internals": "Internals", "docs": "Guides"}
 LANGUAGES = {".rs": "rust", ".kp": "khipu"}
 
 
@@ -45,6 +46,7 @@ def home(text):
 
     about = find("a paragraph starting 'In daily use'", r"^In daily use.*?\n\n")
     parts = [find(f"a section '{name}'", rf"^## {name}\n.*?(?=^## |\Z)") for name in ("Documentation", "A taste", "Getting started")]
+    parts[0] = re.sub(r"^All of it is online.*\n\n", "", parts[0], flags=re.M)
     return f"# Khipu\n\n{about}" + "".join(parts)
 
 
@@ -105,6 +107,50 @@ def sidebar(current, sections, pages, titles):
     return "\n".join(shown)
 
 
+def contents(body):
+    found = re.findall(r'<h2 id="([^"]*)"[^>]*>(.*?)</h2>', body, re.S)
+    if len(found) < 2:
+        return ""
+    items = "\n".join(f'<li><a href="#{anchor}">{re.sub(r"</?a[^>]*>", "", text)}</a></li>' for anchor, text in found)
+    return f'<nav class="contents" aria-labelledby="_contents">\n<p id="_contents">On this page</p>\n<ul>\n{items}\n</ul>\n</nav>'
+
+
+def running_head(current, files, pages, titles):
+    index = files[0]
+    numbered = [path for path in files if path.name != "README.md"]
+    if current not in numbered:
+        return ""
+    href = link(current, os.path.relpath(index, current.parent), pages)
+    name = titles[index] if index.name == "README.md" else "Guides"
+    return f'<p class="running"><a href="{href}">{name}</a> <span>{numbered.index(current) + 1} of {len(numbered)}</span></p>'
+
+
+def khipu(groups, pages):
+    cords = []
+    for number, (folder, files) in enumerate(groups):
+        count = sum(path.name != "README.md" for path in files)
+        x, top, end = 50 + number * 100, 34 - 7 * (2 - abs(2 - number)), 262 + 14 * (number % 2)
+        tens = "".join(f'<circle cx="{x}" cy="{top + 48 + 17 * knot}" r="7.5"/>' for knot in range(count // 10))
+        turns = "".join(f'<ellipse cx="{x}" cy="{top + 122 + 9 * turn}" rx="8.5" ry="4" transform="rotate(-14 {x} {top + 122 + 9 * turn})"/>' for turn in range(count % 10))
+        cords.append(
+            f'<a href="{pages[files[0]]}" class="cord cord-{number + 1}" aria-label="{CORDS[folder]}, {count} pages">'
+            f'<rect x="{x - 48}" y="{top}" width="96" height="{end - top + 40}"/>'
+            f'<path d="M{x} {top} V{end}"/>{tens}{turns}<text x="{x}" y="{end + 26}">{CORDS[folder]}</text></a>'
+        )
+    return (
+        '<figure class="cords"><svg viewBox="0 0 500 310" role="group" aria-label="The parts of this site">'
+        '<path class="main-cord" d="M8 38 Q250 2 492 38"/>' + "".join(cords) + "</svg>\n"
+        "<figcaption>Each cord is a part of this site. Its knots count the pages the way a khipu does: tens above, ones below.</figcaption></figure>"
+    )
+
+
+def opening(body, figure):
+    match = re.match(r"\s*(<h1.*?</h1>\s*<p>.*?</p>)", body, re.S)
+    if not match:
+        sys.exit("the home page no longer starts with a heading and a paragraph")
+    return f'<div class="opening"><div>{match.group(1)}</div>\n{figure}</div>{body[match.end():]}'
+
+
 class Links(HTMLParser):
     def __init__(self, text):
         super().__init__()
@@ -147,8 +193,11 @@ def main():
     with ThreadPoolExecutor(5) as pool:
         bodies = dict(zip(order, pool.map(lambda path: render(path, pages), order)))
     titles = {path: heading(body, path) for path, body in bodies.items()}
-    sections = [(titles.get(ROOT / folder / "README.md", folder.capitalize()), files) for folder, files in groups if files]
+    sections = [(titles.get(ROOT / folder / "README.md", CORDS[folder]), files) for folder, files in groups if files]
     section_of = {path: name for name, files in sections for path in files}
+
+    files_of = {path: files for _, files in groups for path in files}
+    bodies[README] = opening(bodies[README], khipu(groups, pages))
 
     template = Template((SITE / "page.html").read_text())
     written = {}
@@ -163,6 +212,8 @@ def main():
             root="../" * pages[path].count("/"),
             sidebar=sidebar(path, sections, pages, titles),
             body=bodies[path],
+            running=running_head(path, files_of[path], pages, titles) if path in files_of else "",
+            contents=contents(bodies[path]) if path != README else "",
             previous=step(order[number - 1], "prev", "Previous") if number else "",
             next=step(order[number + 1], "next", "Next") if number + 1 < len(order) else "",
         )
