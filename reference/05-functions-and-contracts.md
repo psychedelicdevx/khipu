@@ -498,7 +498,7 @@ test "unique" {
 ```
 
 ```error
-error[K505]: unique costs len(xs), but 8 times len(xs) took 63 times the work, like len(xs) * len(xs)
+error[K505]: unique costs len(xs), but 8 times len(xs) took 62 times the work, like len(xs) * len(xs)
  --> main.kp:2
   |
 2 |     costs len(xs)

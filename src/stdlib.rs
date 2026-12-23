@@ -276,12 +276,12 @@ fn reversed(args: &[Value]) -> Result<Value, String> {
     Ok(Value::list(items))
 }
 
-fn order(a: &Value, b: &Value) -> Result<std::cmp::Ordering, String> {
-    charge(1);
+fn order(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering, String> {
+    work.set(work.get() + 1);
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => Ok(x.total_cmp(y)),
         (Value::Str(x), Value::Str(y)) => {
-            charge(x.len().min(y.len()));
+            work.set(work.get() + x.len().min(y.len()));
             Ok(x.cmp(y))
         }
         (x, y) => Err(format!(
@@ -292,18 +292,20 @@ fn order(a: &Value, b: &Value) -> Result<std::cmp::Ordering, String> {
     }
 }
 
-fn sortable(values: &[Value]) -> Result<(), String> {
+fn sortable(values: &[Value], work: &Cell<usize>) -> Result<(), String> {
     if let Some(first) = values.first() {
         for value in &values[1..] {
-            order(first, value)?;
+            order(first, value, work)?;
         }
     }
     Ok(())
 }
 
 fn sort_values(values: &mut [Value]) -> Result<(), String> {
-    sortable(values)?;
-    values.sort_by(|a, b| order(a, b).unwrap_or(std::cmp::Ordering::Equal));
+    let work = Cell::new(0);
+    sortable(values, &work)?;
+    values.sort_by(|a, b| order(a, b, &work).unwrap_or(std::cmp::Ordering::Equal));
+    charge(work.get());
     Ok(())
 }
 
@@ -316,9 +318,12 @@ fn sorted(args: &[Value]) -> Result<Value, String> {
 fn sort_by_keys(args: &[Value]) -> Result<Value, String> {
     let items = items(&args[0], "sort_by")?;
     let keys = self::items(&args[1], "sort_by")?;
-    sortable(&keys)?;
+    let work = Cell::new(0);
+    sortable(&keys, &work)?;
     let mut order_of: Vec<usize> = (0..items.len()).collect();
-    order_of.sort_by(|&a, &b| order(&keys[a], &keys[b]).unwrap_or(std::cmp::Ordering::Equal));
+    order_of
+        .sort_by(|&a, &b| order(&keys[a], &keys[b], &work).unwrap_or(std::cmp::Ordering::Equal));
+    charge(work.get());
     Ok(Value::list(
         order_of.into_iter().map(|at| items[at].clone()).collect(),
     ))

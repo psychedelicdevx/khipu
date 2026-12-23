@@ -174,7 +174,7 @@ With three names nobody notices, but `contains` looks through the whole list on 
 
 ```text
   ✗ unique: costs len(names)
-error[K505]: unique costs len(names), but 8 times len(names) took 63 times the work, like len(names) * len(names)
+error[K505]: unique costs len(names), but 8 times len(names) took 62 times the work, like len(names) * len(names)
 ```
 
 Sorting first, so that equal names stand side by side, brings it down to `costs len(names) * log(len(names))`:

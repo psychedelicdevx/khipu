@@ -705,7 +705,9 @@ pub fn write_number(out: &mut impl fmt::Write, n: f64) -> fmt::Result {
 #[must_use]
 pub fn equal(a: &Value, b: &Value) -> Option<bool> {
     let _guard = Nesting::enter()?;
-    charge(1);
+    if matches!(a, Value::Record(_) | Value::Instance(_) | Value::Enum(_)) {
+        charge(1);
+    }
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => Some(x == y),
         (Value::Bool(x), Value::Bool(y)) => Some(x == y),
@@ -720,12 +722,14 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
                 return Some(true);
             }
             let (x, y) = (x.borrow(), y.borrow());
-            Some(
-                x.len() == y.len()
-                    && x.iter()
-                        .zip(y.iter())
-                        .all(|(a, b)| equal(&a, &b).unwrap_or(false)),
-            )
+            let mut compared = 0;
+            let same = x.len() == y.len()
+                && x.iter().zip(y.iter()).all(|(a, b)| {
+                    compared += 1;
+                    equal(&a, &b).unwrap_or(false)
+                });
+            charge(compared);
+            Some(same)
         }
         (Value::Record(x), Value::Record(y)) => {
             if Rc::ptr_eq(x, y) {

@@ -254,7 +254,7 @@ fn work_that_outgrows_its_cost_is_reported_with_its_class() {
     let line = |rest: &str| format!("2: f costs {rest}");
     assert_eq!(
         on_list("len(xs)", DEDUPE),
-        line("len(xs), but 8 times len(xs) took 63 times the work, like len(xs) * len(xs)")
+        line("len(xs), but 8 times len(xs) took 62 times the work, like len(xs) * len(xs)")
     );
     for (costs, body, class) in [
         (
