@@ -1,0 +1,22 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+let COUNT = args[1]
+
+let xs = []
+for i in range(COUNT) {
+    push(xs, (i * 7919) % 10007)
+}
+
+let found = 0
+for round in range(ROUNDS) {
+    let best = -1
+    let at = 0
+    for i in range(len(xs)) {
+        if xs[i] > best {
+            best = xs[i]
+            at = i
+        }
+    }
+    found = found + at + best
+}
+print(found)

@@ -1,0 +1,18 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+let COUNT = args[1]
+
+let xs = []
+let ys = []
+for i in range(COUNT) {
+    push(xs, i % 10)
+    push(ys, i % 7)
+}
+
+let total = 0
+for round in range(ROUNDS) {
+    for i in range(len(xs)) {
+        total = total + xs[i] * ys[i]
+    }
+}
+print(total)

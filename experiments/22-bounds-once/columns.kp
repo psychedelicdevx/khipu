@@ -1,0 +1,33 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let STEPS = args[0]
+let COUNT = args[1]
+
+let x = []
+let y = []
+let vx = []
+let vy = []
+for i in range(COUNT) {
+    push(x, i % 1000)
+    push(y, (i * 7) % 1000)
+    push(vx, i % 7 - 3)
+    push(vy, i % 5 - 2)
+}
+
+for step in range(STEPS) {
+    for i in range(COUNT) {
+        x[i] = x[i] + vx[i]
+        y[i] = y[i] + vy[i]
+        if x[i] < 0 || x[i] > 1000 {
+            vx[i] = -vx[i]
+        }
+        if y[i] < 0 || y[i] > 1000 {
+            vy[i] = -vy[i]
+        }
+    }
+}
+
+let total = 0
+for i in range(COUNT) {
+    total = total + x[i] + y[i]
+}
+print(total)
