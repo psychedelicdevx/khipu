@@ -83,6 +83,14 @@ fn structs_enums_and_methods_are_made_up_and_shrunk() {
 }
 
 #[test]
+fn bytes_are_made_up_and_shrunk() {
+    let source = "fn total(data: bytes) -> number\n    ensures result < 300\n{\n    let sum = 0\n    for i in range(data.len()) {\n        sum = sum + data[i]\n    }\n    return sum\n}";
+    let (call, message) = broken(source);
+    assert!(call.starts_with("total(bytes([") && call.matches(", ").count() == 1, "{call}");
+    assert_eq!(message, "total ensures result < 300, but it returned 300");
+}
+
+#[test]
 fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
     let held = |source: &str| match only(source) {
         Outcome::Held(calls) => calls,

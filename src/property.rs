@@ -292,6 +292,13 @@ impl<'a> World<'a> {
                 }
                 found
             }
+            (Type::Bytes, Expr::Call(bytes, values)) => again(
+                &Type::List(Box::new(Type::Number)),
+                &values[0],
+            )
+            .into_iter()
+            .map(|values| Expr::Call(bytes.clone(), vec![values]))
+            .collect(),
             (Type::Named(name), Expr::StructLit(_, fields)) => {
                 let Some(decl) = self.structs.get(name.as_str()) else {
                     return Vec::new();
@@ -503,6 +510,14 @@ impl Making<'_> {
             Type::Bool => Expr::Bool(self.rng.below(2) == 0),
             Type::Str => Expr::Str(self.string()),
             Type::None => Expr::None,
+            Type::Bytes => {
+                let size = self.rng.below(self.size.min(12));
+                let values = (0..size).map(|_| number(self.rng.below(256) as f64));
+                Expr::Call(
+                    Box::new(Expr::Variable("bytes".to_string())),
+                    vec![Expr::List(values.collect())],
+                )
+            }
             Type::Optional(inner) => {
                 let made = self.value(inner, depth + 1);
                 if self.rng.below(4) == 0 {
