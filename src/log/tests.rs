@@ -132,3 +132,15 @@ fn a_request_id_is_the_one_offered_when_well_formed_or_sixteen_hex_digits() {
     assert_eq!(request_id(Some(&"a".repeat(65))).len(), 16);
     assert_ne!(request_id(None), request_id(None));
 }
+
+#[test]
+fn minted_request_ids_differ_across_batches_and_threads() {
+    let mint = || (0..100).map(|_| request_id(None)).collect::<Vec<_>>();
+    let threads: Vec<_> = (0..4).map(|_| std::thread::spawn(mint)).collect();
+    let mut ids = mint();
+    for thread in threads {
+        ids.extend(thread.join().unwrap());
+    }
+    let distinct: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(distinct.len(), 500);
+}

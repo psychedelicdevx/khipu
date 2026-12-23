@@ -41,6 +41,11 @@ thread_local! {
     static REQUEST: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static MINTED: RefCell<Vec<[u8; 8]>> = const { RefCell::new(Vec::new()) };
+}
+
 pub fn enter(id: Option<Arc<str>>) -> Option<Arc<str>> {
     REQUEST.with(|request| request.replace(id))
 }
@@ -63,13 +68,21 @@ pub fn request_id(offered: Option<&str>) -> Arc<str> {
         {
             Arc::from(id)
         }
-        _ => {
-            use ring::rand::SecureRandom;
-            let mut bits = [0u8; 8];
-            let _ = ring::rand::SystemRandom::new().fill(&mut bits);
-            Arc::from(format!("{:016x}", u64::from_be_bytes(bits)).as_str())
-        }
+        _ => Arc::from(format!("{:016x}", u64::from_be_bytes(minted())).as_str()),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn minted() -> [u8; 8] {
+    use ring::rand::SecureRandom;
+    MINTED.with_borrow_mut(|left| {
+        if left.is_empty() {
+            let mut bits = [[0u8; 8]; 32];
+            let _ = ring::rand::SystemRandom::new().fill(bits.as_flattened_mut());
+            left.extend(bits);
+        }
+        left.pop().unwrap_or_default()
+    })
 }
 
 pub fn stamp(millis: u64) -> String {
