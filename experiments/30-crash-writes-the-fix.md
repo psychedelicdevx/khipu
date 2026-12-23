@@ -88,3 +88,5 @@ The time counts from the broken source to the printed suggestion, everything inc
 ## The held-out set
 
 At least 15 further breakages of other functions, whose examples, contracts and tests come from this repository in the same way. They are written after the list of edits, the ranking and the program are committed, and nothing is changed after they have run. No threshold; the share is compared with that of the 63.
+
+They are the 24 functions of `held-out-library.kp`: the seven list functions `src/prelude.kp` writes in Khipu, and every pure, typed function of `examples/`, the book and the reference that stands on its own and has a value printed or tested next to it, less those that are one operator or a copy of another. `held-out-broken.kp` has one mistake in each, written by hand without trying it against the search, and `held-out-written.kp` what is said about them. All 24 originals pass theirs. Where a page prints a value and the function has no clause of its own, the value is written as an `example`. Some mistakes are ones I expect no edit of the list to repair, such as a missing space inside a string.
