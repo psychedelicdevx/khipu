@@ -170,18 +170,7 @@ impl Checker {
             ),
         ]);
         let mut globals = globals;
-        for native in crate::stdlib::NATIVES
-            .iter()
-            .chain(crate::http::NATIVES.iter())
-            .chain(crate::db::NATIVES.iter())
-            .chain(crate::log::NATIVES.iter())
-            .chain(crate::metrics::NATIVES.iter())
-            .chain(crate::cookie::NATIVES.iter())
-            .chain(crate::session::NATIVES.iter())
-            .chain(crate::auth::NATIVES.iter())
-            .chain(crate::jwt::NATIVES.iter())
-            .chain(crate::limit::NATIVES.iter())
-        {
+        for native in crate::library::natives().skip(crate::value::NATIVES.len()) {
             globals.insert(native.name.to_string(), Type::Any);
         }
         Checker {

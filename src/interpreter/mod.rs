@@ -8,8 +8,8 @@ use crate::lexer::lex_prelude;
 use crate::parser::Block;
 use crate::parser::Parser;
 use crate::stdlib;
+use crate::value::Fields;
 pub use crate::value::Value;
-use crate::value::{Fields, NATIVES};
 use crate::vm::{Loading, Modules, Vm};
 
 pub const OUT_OF_TIME: &str = "out of time";
@@ -42,19 +42,7 @@ impl Interpreter {
     pub fn with_modules(dir: &Path, modules: Modules, loading: Loading) -> Self {
         let mut globals = Globals::default();
         let mut vm = Vm::new(dir, modules, loading);
-        for native in NATIVES
-            .iter()
-            .chain(stdlib::NATIVES.iter())
-            .chain(crate::http::NATIVES.iter())
-            .chain(crate::db::NATIVES.iter())
-            .chain(crate::log::NATIVES.iter())
-            .chain(crate::metrics::NATIVES.iter())
-            .chain(crate::cookie::NATIVES.iter())
-            .chain(crate::session::NATIVES.iter())
-            .chain(crate::auth::NATIVES.iter())
-            .chain(crate::jwt::NATIVES.iter())
-            .chain(crate::limit::NATIVES.iter())
-        {
+        for native in crate::library::natives() {
             let slot = globals.slot(native.name) as usize;
             vm.sync_globals(&globals.names);
             vm.globals.borrow_mut().values[slot] = Some(Value::Native(native));
