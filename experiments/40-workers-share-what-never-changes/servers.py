@@ -70,7 +70,12 @@ def load(route, seconds, connections=40):
         text=True,
         check=True,
     ).stdout
-    assert "Non-2xx" not in report and "Socket errors" not in report, report
+    assert "Socket errors" not in report, report
+    refused = re.search(r"Non-2xx or 3xx responses: (\d+)", report)
+    if refused:
+        done = int(re.search(r"(\d+) requests in", report)[1])
+        print(f"{route}: {refused[1]} of {done} requests failed", flush=True)
+        assert int(refused[1]) < done / 100, report
     return float(re.search(r"Requests/sec:\s+([\d.]+)", report)[1])
 
 

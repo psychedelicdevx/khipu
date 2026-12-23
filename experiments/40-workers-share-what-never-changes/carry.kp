@@ -1,0 +1,17 @@
+let ch = channel()
+let word = "wo" + "rd"
+let kind = Process.env("KIND") ?? "number"
+let values: record = {
+    number: 1,
+    string: word,
+    record: { id: 1, name: word, price: 2.5 },
+    list: [word, word, "other"],
+    ask: { ask: { id: 1 }, reply: ch },
+}
+let value = values[kind]
+let kept = none
+for _ in range(400000) {
+    send(ch, value)
+    kept = receive(ch)
+}
+print(kept)
