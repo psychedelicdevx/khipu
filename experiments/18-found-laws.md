@@ -63,7 +63,7 @@ fn point_plus_is_commutative(self: Point, other: Point) -> bool
 Left out, because the generator cannot make their arguments or `khipu test` refuses to call them: everything that takes a function (`map`, `filter`, `reduce`, `find`, `any`, `all`, `count`, `sort_by`), `bytes`, a record or `any`; the random functions; `Auth`, `Response` and the rest that reaches outside; and `push` and `insert`, which return nothing.
 
 ```
-git checkout 9a5f146 && cargo build --release
+git checkout 9a5f146 -- src && cargo build --release
 ./target/release/khipu laws experiments/18-found-laws/library.kp
 python3 experiments/18-found-laws/check.py ./target/release/khipu
 KHIPU_PLAIN_INPUTS=1 python3 experiments/18-found-laws/check.py ./target/release/khipu
