@@ -100,7 +100,7 @@ def program(seed):
         functions.append(function(r, at, functions))
     lines = ["struct P {\n    x: number,\n    on: bool,\n}", "let g = 1", "let h = -0.0", "let on = false", "let xs = [1, 2, 3]", "let ys = [-0.0, 0 / 0, 4]", "let p = P { x: 2, on: true }", "let q = P { x: -1, on: false }", "let shown = none"]
     lines += [f["text"] for f in functions]
-    turns = r.choice([70, 100, 150])
+    turns = r.choice([1030, 1100, 1200])
     pad = "    "
     body = [f"for i in range({turns}) {{", '    let label = "x".upper()']
     for f in functions:
@@ -108,11 +108,11 @@ def program(seed):
             body.append(f"    shown = {call(r, f, False)}")
             body.append('    out = "${out} ${shown}"' if r.random() < 0.7 or f["returns"] != "number" else '    out = "${out} ${1 / shown}"')
     if r.random() < 0.15:
-        body.append(f"    if i == 66 {{\n        {r.choice(['g', 'h'])} = {r.choice(['none', 'true', '5'])}\n    }}")
+        body.append(f"    if i == 1026 {{\n        {r.choice(['g', 'h'])} = {r.choice(['none', 'true', '5'])}\n    }}")
     if r.random() < 0.15 and len(functions) > 1:
         a, b = r.sample(functions, 2)
         if a["kinds"] == b["kinds"] and a["typed"] == b["typed"] and a["returns"] == b["returns"]:
-            body.append(f"    if i == 67 {{\n        f{a['at']} = f{b['at']}\n    }}")
+            body.append(f"    if i == 1027 {{\n        f{a['at']} = f{b['at']}\n    }}")
     body.append("    if out.len() > 400 {\n        print(out)\n        out = \"\"\n    }\n}")
     last = [f"let i = {r.choice([0, 3, 20000])}"] + [f"print({call(r, r.choice(functions), True)})" for _ in range(r.randint(1, 3))]
     if r.random() < 0.25:

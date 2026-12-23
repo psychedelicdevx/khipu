@@ -145,6 +145,14 @@ pub type Entry = unsafe extern "C" fn(*mut Context, *mut f64, *mut f64) -> f64;
 
 A bool travels through the buffers as 0.0 or 1.0, and an address as an `f64` with the same bits, which the wrapper turns back with `bitcast`.
 
+Each group's code lies in memory of its own, because a page cannot be written to once it may be executed. If every group began at the start of its page, the code of many small functions would compete for the same few sets of the instruction cache, so `compile` first takes up to 15 KB that it does not use, a different amount for each group:
+
+```excerpt src/jit.rs
+    let skipped = group * 448 % 3072 + group / 48 % 4 * 4096;
+```
+
+At least 1 KB of the page is left after the gap, on machines with 4 KB pages too. [Experiment 26](../experiments/26-native-door.md) has the measurements.
+
 ### The shape of a kernel
 
 Every kernel has the same frame around its body:
@@ -179,12 +187,16 @@ Each local of the `Kernel` becomes a Cranelift `Variable`, set with `def_var` an
 
 `call` and `run_loop` in `src/native.rs` do the same three things: unpack the values into a buffer, run, and put back what changed. The buffer is `[f64; 16]`, and `arguments` fills it, checking each value against the kind the kernel was compiled for. Any mismatch returns `None`, which becomes `Ok(None)` and sends the caller to the bytecode. Nothing is assumed because it was true last time.
 
+A function called from the bytecode may be only a few instructions long, so for `call` the way in and out is a cost that counts. When all parameters are numbers and bools, `Native::plain`, `plain_arguments` fills the buffer and none of the borrows and tables below are set up. Everything else is in `call_with_lists`, a function of its own, so that the short way does not save registers for it.
+
 What each kind puts in the buffer:
 
 - A list of numbers or bools puts the address of its `Vec`, its data pointer and its length. The list is borrowed mutably and the borrow is kept in `Held` until the kernel has returned. If the same list arrives twice, the second borrow fails and the call runs on the bytecode, so one list never has two cached lengths.
 - A list of lists puts a pointer to a table with a data pointer and a length for each row. The outer list and every row are borrowed for the call. A row that is also passed as a list of its own fails one of the two borrows.
 - A list of structs is copied into a table. `items_table` refuses a list that holds one instance twice, since a write through one row would not be seen through the other. `write_items` copies the table back into the instances afterwards.
 - A record or an instance puts its fields, found by name for a record.
+
+A returned record or struct is built from the same buffer. `Native::shape` keeps the field names of a record, so that all records from one function share them as they do on the bytecode, and `Kernel::returned` keeps the slot of the struct's type.
 
 Globals and captured variables go through a second buffer of 16 slots. `load_globals` fills it, checking kinds again, and `store_globals` writes it back if a kernel of the group assigns to any of them:
 
