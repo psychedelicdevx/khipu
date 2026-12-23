@@ -34,3 +34,12 @@ If the workers of a server read one copy of what nobody changes, the memory a ta
 If the only designs that pass the first point are large or fragile, the experiment stops at the ceiling and the design.
 
 What I expect: the ceiling passes easily on `table` and `catalogue`. Unpacking lazily saves much at the start and nothing after a while. An atomic count is too slow. A mark that says "never counted" costs a few percent everywhere, and `RefCell` is the harder half of it, since every read of a list or a record writes to its flag.
+
+## Added after the ceiling and before anything was built
+
+Counting what a copy is made of showed that it is larger than what it is copied from. A string that a thousand products share is written out a thousand times, and every record gets a list of field names of its own, where the records of one literal share one. The 20 copies are also all made at once, before the first worker has read any.
+
+None of this shares anything between threads, so the thresholds above do not apply to it. A change to `pack` and `unpack` that keeps shared what was shared, and packs once for all workers, is kept if
+
+1. the memory above idle after every row was read falls by at least 15% in `catalogue` and by at least 25% in `rates`, a third server written for this, which keeps 10,000 records of five fields, and
+2. points 2 to 5 of the verdict above hold, and a channel carries small values as fast as before beyond the spread.
