@@ -1,0 +1,5 @@
+fn g(xs: list<number>) -> number { return xs[0] }
+fn f(i: number) -> number { return g([i, i]) }
+let t = 0
+for i in range(1000) { t = t + f(i) }
+print(t)

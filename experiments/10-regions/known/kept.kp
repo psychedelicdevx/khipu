@@ -1,0 +1,6 @@
+let all: list<any> = []
+fn f(i: number) {
+    push(all, [i, i])
+}
+for i in range(1000) { f(i) }
+print(len(all))

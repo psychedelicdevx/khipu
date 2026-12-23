@@ -1,0 +1,9 @@
+let c = channel()
+fn work(xs: list<number>) {
+    let ys = [xs[0], 1]
+    send(c, ys)
+}
+for i in range(100) { spawn(work, [i, i]) }
+let t = 0
+for i in range(100) { t = t + receive(c)[0] }
+print(t)

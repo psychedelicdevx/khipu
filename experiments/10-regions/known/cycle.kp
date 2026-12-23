@@ -1,0 +1,6 @@
+fn f() {
+    let r = { me: none }
+    r.me = r
+}
+for i in range(1000) { f() }
+print("done")

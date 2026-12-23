@@ -1,0 +1,11 @@
+fn f() -> number {
+    let kept = [0]
+    let i = 0
+    while i < 1000 {
+        let xs = [i, i]
+        if i == 500 { kept = xs }
+        i = i + 1
+    }
+    return kept[0]
+}
+print(f())

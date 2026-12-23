@@ -1,0 +1,5 @@
+fn inner(i: number) -> list<number> { return [i, i] }
+fn outer(i: number) -> list<number> { return inner(i) }
+let t = 0
+for i in range(1000) { t = t + outer(i)[0] }
+print(t)

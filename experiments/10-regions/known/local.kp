@@ -1,0 +1,7 @@
+fn f(i: number) -> number {
+    let xs = [i, i]
+    return xs[0]
+}
+let t = 0
+for i in range(1000) { t = t + f(i) }
+print(t)
