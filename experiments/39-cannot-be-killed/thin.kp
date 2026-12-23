@@ -1,4 +1,4 @@
-let COUNT = 10000000
+let COUNT = 5000000
 let numbers = channel()
 let doubled = channel()
 let kept = channel()
