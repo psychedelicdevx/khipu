@@ -459,7 +459,7 @@ fn numbers(value: &Value) -> bool {
 
 #[derive(Default)]
 pub struct Held<'a> {
-    lists: Vec<RefMut<'a, List>>,
+    lists: [Option<RefMut<'a, List>>; 5],
     rows: Vec<Ref<'a, List>>,
     tables: Vec<Vec<[u64; 2]>>,
     items: Vec<Vec<f64>>,
@@ -840,7 +840,7 @@ pub fn arguments<'a>(
                 raw[at + 1] = f64::from_bits(data);
                 raw[at + 2] = len as f64;
                 at += 3;
-                held.lists.push(list);
+                *held.lists.iter_mut().find(|free| free.is_none())? = Some(list);
             }
             _ => return None,
         }
