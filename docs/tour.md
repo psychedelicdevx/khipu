@@ -96,7 +96,7 @@ print(reply.status, reply.json().message)
 
 ## Tasks on every core
 
-`spawn` starts a task. Tasks are cheap: fifty thousand can wait at once in about 100 MB. They run on every core and talk only through channels: whatever you `send` is copied, so two tasks never share a value and data races can't happen. A task that is waiting to start goes to whichever core is free, and a long-running task gives the others a turn, in loops and in deep recursion alike.
+`spawn` starts a task. Tasks are cheap: fifty thousand can wait at once in about 300 MB. They run on every core and talk only through channels: whatever you `send` is copied, so two tasks never share a value and data races can't happen. A task that is waiting to start goes to whichever core is free, and a long-running task gives the others a turn, in loops and in deep recursion alike.
 
 ```js
 let results = channel()

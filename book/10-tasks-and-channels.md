@@ -30,7 +30,7 @@ print(total)
 
 Ten tasks run `square` in whatever order the cores get to them. The main program waits at `receive` until ten answers have arrived. The sum does not depend on the order, but the order of arrival does, so do not rely on it.
 
-Tasks are cheap: fifty thousand can be waiting at once in about 100 MB. A long-running task gives the others a turn as it calls functions and goes round loops on the bytecode. A loop compiled to native code, described [below](#loops-in-tasks-run-natively), runs to its end before the task gives up its turn.
+Tasks are cheap: fifty thousand can be waiting at once in about 300 MB. A long-running task gives the others a turn as it calls functions and goes round loops on the bytecode. A loop compiled to native code, described [below](#loops-in-tasks-run-natively), runs to its end before the task gives up its turn.
 
 ## Values are copied
 
