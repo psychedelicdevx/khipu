@@ -1091,3 +1091,54 @@ fn a_name_an_inner_function_uses_before_or_outside_its_own_is_still_captured() {
         );
     }
 }
+
+#[test]
+fn a_function_called_in_a_loop_may_change_its_limit_its_variable_or_its_list() {
+    let globals = "let limit = 3\nlet at = 0\nfn widen() {\n    limit = limit + 1\n    return 1\n}\nfn skip() {\n    at = at + 2\n    return 1\n}\nfn put(zs: list<number>, place: number) -> number {\n    zs[place] = 9\n    return 1\n}\nfn grow(zs: list<number>) {\n    push(zs, 1)\n    return 1\n}";
+    for (name, native_code, body, expected) in [
+        (
+            "widened",
+            true,
+            "let i = 0\n    while i < limit {\n        t = t + xs[i] * widen()\n        i = i + 1\n    }",
+            "index 5 is out of range, the length is 5",
+        ),
+        (
+            "skipped",
+            true,
+            "at = 0\n    while at < len(xs) {\n        t = t + skip()\n        t = t + xs[at]\n        at = at + 1\n    }",
+            "index 5 is out of range, the length is 5",
+        ),
+        (
+            "written",
+            true,
+            "for i in range(len(xs)) {\n        t = t + put(xs, 4 - i)\n        t = t + xs[i]\n    }",
+            "35 [9, 9, 9, 9, 9]",
+        ),
+        (
+            "grown",
+            false,
+            "for i in range(8) {\n        t = t + grow(xs)\n        t = t + xs[i]\n    }",
+            "26 [1, 2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 1, 1]",
+        ),
+    ] {
+        let program = |owner: &str, guard: &str| {
+            format!(
+                "{globals}\nlet xs = [1, 2, 3, 4, 5]\nfn {owner}(xs: list<number>) -> number {{\n    let t = 0\n    {}\n    return t\n}}\nlet t = {owner}(xs)\n\"${{t}} ${{xs}}\"",
+                body.replacen(" {\n", &format!(" {{{guard}\n"), 1)
+            )
+        };
+        let answer = |program: &str| match crate::testing::run(program) {
+            Ok(Some(Value::Str(text))) => text.to_string(),
+            Ok(other) => panic!("expected a string, got {other:?}"),
+            Err(error) => error.message,
+        };
+        let native = answer(&program(name, ""));
+        let bytecode = answer(&program(
+            &format!("{name}_slow"),
+            " if false { print(\"\") }",
+        ));
+        assert_eq!(native, bytecode, "{name}");
+        assert_eq!(bytecode, expected, "{name}");
+        assert_eq!(crate::native::compiled(name), native_code, "{name}");
+    }
+}
