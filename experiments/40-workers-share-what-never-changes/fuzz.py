@@ -56,7 +56,7 @@ class Program:
         if kind == 5:
             return "Shape.Dot"
         if kind == 6:
-            return f"range({pick.randint(0, 3)}, {pick.randint(3, 9)}).map(fn(n) {{ return {{ a: n, b: word, c: {self.leaf()} }} }})"
+            return f"range({pick.randint(0, 3)}, {pick.choice([3, 5, 9, 40, 90])}).map(fn(n) {{ return {{ a: n, b: word, c: {self.leaf()} }} }})"
         return f"[true, {pick.choice(['true', 'false'])}]"
 
     def change(self, name, known, indent):

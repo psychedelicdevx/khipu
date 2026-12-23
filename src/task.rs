@@ -422,6 +422,7 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
 }
 
 const RECENT_SHAPES: usize = 8;
+const SMALL_GRAPH: usize = 64;
 
 #[derive(Default)]
 struct Packer {
@@ -436,13 +437,7 @@ struct Packer {
 #[must_use]
 pub fn pack(values: &[Value]) -> Graph {
     let mut packer = Packer::default();
-    let roots = values
-        .iter()
-        .map(|value| match value {
-            Value::Str(text) => Slot::Str(text.to_string()),
-            value => packer.slot(value),
-        })
-        .collect();
+    let roots = values.iter().map(|value| packer.slot(value)).collect();
     while let Some((store, node, proto)) = packer.functions.pop() {
         packer.globals(&store.borrow(), node, &proto);
     }
@@ -506,7 +501,7 @@ impl Packer {
             Value::Number(n) => return Slot::Number(*n),
             Value::Bool(b) => return Slot::Bool(*b),
             Value::None => return Slot::None,
-            Value::Str(text) if Rc::strong_count(text) <= 2 => {
+            Value::Str(text) if Rc::strong_count(text) == 1 || self.nodes.len() < SMALL_GRAPH => {
                 return Slot::Str(text.to_string());
             }
             Value::Str(text) => self.node(address(text), |_| Node::Text(text.to_string())),
