@@ -3,7 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 KHIPU, PREDICT, WORK = sys.argv[2], sys.argv[3], Path(sys.argv[4])
-SUITE = [b for b in json.loads((ROOT / "benchmarks/suite.json").read_text())["benchmarks"]]
+SUITE = json.loads((ROOT / "benchmarks/suite.json").read_text())["benchmarks"]
 REDUCTIONS = "total,sum,inside,acc,count"
 ALIAS = {"closures": "next=counter"}
 
@@ -15,6 +15,11 @@ def source(bench, size):
     if bench["name"] == "parallel":
         text = text.replace("    send(results, total)", "    return total").replace("    spawn(crunch, seed)", "    sum = sum + crunch(seed)")
         text = re.sub(r"let sum = 0\nfor _ in .*?\n}\n", "", text, flags=re.S).replace("let results = channel()", "let sum = 0")
+    if bench["name"] == "matrix":
+        make, rest = text.split("\n}\n", 1)
+        for old, new in [("i", "r"), ("j", "c"), ("row", "line")]:
+            make = re.sub(rf"\b{old}\b", new, make)
+        text = make + "\n}\n" + rest
     path = WORK / f"{bench['name']}-{size}.kp"
     path.write_text(text)
     return path
@@ -27,7 +32,7 @@ def run(path, mode=None, out=None):
     return time.perf_counter() - start, done.stdout
 
 
-benches = [b for b in SUITE if b.get("cold")]
+benches = [b for b in SUITE if b.get("cold") and (not sys.argv[5:] or b["name"] in sys.argv[5:])]
 if sys.argv[1] == "trace":
     for bench in benches:
         path = source(bench, "cold")
@@ -35,14 +40,12 @@ if sys.argv[1] == "trace":
         assert run(path, "loops", WORK / f"{bench['name']}.loops")[1] == plain
 if sys.argv[1] == "time":
     for bench in benches:
-        if len(sys.argv) > 5 and bench["name"] not in sys.argv[5:]:
-            continue
         took = run(source(bench, "sustained"), "time", WORK / f"{bench['name']}.times")[0]
         print(bench["name"], f"{took:.2f} s", flush=True)
         (WORK / f"{bench['name']}.took").write_text(str(took))
 if sys.argv[1] == "native":
     empty = ROOT / "benchmarks/startup/empty.kp"
-    paths = {b["name"]: ROOT / "benchmarks/startup/empty.kp" if b["name"] == "empty" else source(b, "sustained") for b in benches} | {"empty": empty}
+    paths = {b["name"]: source(b, "sustained") for b in benches} | {"empty": empty}
     seen = {name: [] for name in paths}
     for _ in range(7):
         for name, path in paths.items():
