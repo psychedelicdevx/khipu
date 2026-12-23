@@ -114,7 +114,10 @@ fn header(lines: &[&str], start: usize, indent: &str) -> (Vec<String>, usize) {
             out.push(open.to_string());
             break;
         }
-        if let Some(open) = line.strip_suffix(" {}").filter(|_| first) {
+        if first
+            && line.ends_with('}')
+            && let Some((open, _)) = line.split_once(" {")
+        {
             out.push(open.to_string());
             return (methods_dotted(out), at);
         }
@@ -172,6 +175,20 @@ mod tests {
                 ),
                 ("add", "fn add(a: number, b: number) -> number"),
                 ("Shade", "enum Shade { Light, Dark }"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_function_on_one_line_ends_there() {
+        let source = "fn a(n: number) -> number { return n * 2 }\nstruct P {\n    fn b(self) -> number { return 1 }\n    fn c(self) {}\n}\nfn d(n: number) -> number {\n    return n\n}\n";
+        let shown: Vec<String> = outline(source).into_iter().map(|item| item.text).collect();
+        assert_eq!(
+            shown,
+            [
+                "fn a(n: number) -> number",
+                "struct P {\n    fn b(self) -> number\n    fn c(self)\n}",
+                "fn d(n: number) -> number",
             ]
         );
     }
