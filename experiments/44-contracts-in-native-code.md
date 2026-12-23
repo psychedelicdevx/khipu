@@ -27,7 +27,7 @@ Expected: about 1.1 times the twin for `number`, and no difference that can be m
 
 ## Verdict
 
-**Yes, all four thresholds hold.** A function with contracts takes 0.98 to 1.05 times as long as with the same tests written as `if`, where 1.25 was allowed. Against `main` the small functions are 9 to 64 times faster. 3,000 random programs gave the same output, error text and exit code in every way of running them. What a contract says about an index does not make code faster, and nothing was built for it.
+**Yes, all four thresholds hold.** A function with contracts takes 0.98 to 1.05 times as long as with the same tests written as `if`, where 1.25 was allowed. Against `main` the five functions without a loop are 9 to 64 times faster, with the start of the process taken off. 3,000 random programs gave the same output, error text and exit code in every way of running them. What a contract says about an index does not make code faster, and nothing was built for it.
 
 Two things did not get better. A loop that writes to a list and calls a function with a contract stays on the bytecode, 22 times slower than its twin. And a tiny function with a contract, called from a loop that native code refuses for another reason, is 1.14 times slower than before.
 
@@ -89,7 +89,7 @@ With fewer rounds, since `main` runs these on the bytecode.
 | `list_index` | 7.09 (6.9–7.7) | 7.06 (6.8–8.4) | 7.19 (6.9–7.6) |
 | `records` | 5.87 (5.7–6.8) | 5.89 (5.6–7.4) | 5.83 (5.7–6.9) |
 
-All within 2.3% of either copy of `main`, where 5% counts as nothing.
+All within 2.5% of either copy of `main`, where 5% counts as nothing.
 
 ## What stayed behind, and what got slower
 
