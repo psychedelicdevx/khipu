@@ -692,6 +692,12 @@ impl Reader<'_> {
                 }
                 scope.tests = branch.tests.clone();
                 reader.check(&scope);
+                let next = reader.can(after);
+                if next != "true" {
+                    reader.open(&format!("if !s.bad && !({next}) {{"));
+                    reader.say("s.bad = true");
+                    reader.close();
+                }
                 Ok(())
             })?;
             if guard != "true" {
@@ -736,7 +742,7 @@ impl Reader<'_> {
                 return Ok(value);
             }
         }
-        let ty = self.grammar.terms.ty(id).clone();
+        let ty = self.grammar.terms.kind(id).clone();
         if let Type::Named(name) = &ty
             && let Some(decl) = self.grammar.terms.structs.get(name).cloned()
         {
@@ -884,7 +890,7 @@ impl Reader<'_> {
         self.unknowns(id, scope, &mut wanted);
         let mut told: Vec<(Id, Vec<Id>)> = Vec::new();
         for &key in scope.bound.keys() {
-            if *self.grammar.terms.ty(key) == Type::Number
+            if *self.grammar.terms.kind(key) == Type::Number
                 && !matches!(self.grammar.terms.node(key), Node::Var(_))
             {
                 let mut without = scope.clone();
