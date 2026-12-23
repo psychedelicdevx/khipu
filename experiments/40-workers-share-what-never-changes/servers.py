@@ -19,6 +19,7 @@ import sys
 import time
 
 PORT = int(os.environ.get("LOAD_PORT", "18540"))
+SECONDS = 1
 libc = ctypes.CDLL(None)
 
 
@@ -96,7 +97,7 @@ def main():
             for binary in binaries[at % len(binaries):] + binaries[: at % len(binaries)]:
                 for route in routes:
                     with Server(binary, program, 0, rows) as server:
-                        rate = load(route, 2)
+                        rate = load(route, SECONDS)
                     add((route, os.path.basename(binary)), rate)
         for (route, name), values in sorted(taken.items()):
             show(f"{route} {name}", values, "requests/s")
@@ -113,9 +114,9 @@ def main():
                 time.sleep(0.3)
                 if what == "memory":
                     add((*way, "1 started"), footprint(server.child.pid))
-                    load("/3", 1)
+                    load("/3", SECONDS)
                     add((*way, "2 one row read"), footprint(server.child.pid))
-                    load("/all", 2)
+                    load("/all", SECONDS)
                     add((*way, "3 every row read"), footprint(server.child.pid))
             if what == "start":
                 add((*way, "first answer"), server.started)
