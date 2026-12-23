@@ -1,10 +1,10 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::checker::Checker;
+use crate::checker::{Checker, declared};
 use crate::compiler::{Globals, compile_script};
 use crate::error::{Error, Stage};
-use crate::library::{declares, natives};
 use crate::parser::Block;
 use crate::value::Fields;
 pub use crate::value::Value;
@@ -115,14 +115,17 @@ impl Interpreter {
     }
 
     #[must_use]
-    pub fn exports(&self) -> Fields {
+    pub fn exports(&self, program: &Block) -> Fields {
+        let own: HashSet<&str> = program
+            .iter()
+            .flat_map(|(_, stmt)| declared(stmt))
+            .collect();
         let globals = self.vm.globals.borrow();
         let mut fields: Fields = globals
             .names
             .iter()
             .zip(&globals.values)
-            .skip(natives().count())
-            .filter(|(name, _)| !declares(name))
+            .filter(|(name, _)| own.contains(name.as_str()))
             .filter_map(|(name, value)| match value {
                 Some(Value::Native(..)) | None => None,
                 Some(value) => Some((Rc::from(name.as_str()), value.clone())),

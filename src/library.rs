@@ -135,14 +135,6 @@ impl Loaded {
     }
 }
 
-#[must_use]
-pub fn declares(name: &str) -> bool {
-    ITEMS
-        .called(name)
-        .iter()
-        .any(|&index| ITEMS.list[index].name == name)
-}
-
 pub fn natives() -> impl Iterator<Item = &'static Native> {
     crate::value::NATIVES
         .iter()

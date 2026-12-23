@@ -34,6 +34,27 @@ fn imports_chosen_names() {
 }
 
 #[test]
+fn a_module_exports_its_own_functions_with_names_of_built_in_ones() {
+    let result = run_files(
+        "own-names",
+        &[
+            (
+                "m.kp",
+                "fn input(p: string) -> string { return p + \"!\" }\nfn len(x: any) -> number { return 99 }\nstruct Response { a: number }\nlet p = print",
+            ),
+            (
+                "main.kp",
+                "import m from \"m.kp\"\nimport { input, len, Response } from \"m.kp\"\n\"${input(\"a\")} ${len([1])} ${Response { a: 1 }.a} ${keys(m)}\"",
+            ),
+        ],
+    );
+    assert_eq!(
+        result.unwrap().unwrap().to_string(),
+        "a! 99 1 [\"Response\", \"input\", \"len\"]"
+    );
+}
+
+#[test]
 fn runs_each_module_once() {
     let main =
         "import a from \"state.kp\"\nimport b from \"state.kp\"\na.box.count = 5\nb.box.count";
@@ -256,9 +277,6 @@ fn a_function_from_a_module_calls_methods_the_program_never_names() {
         ],
     );
     let shown = result.unwrap().unwrap().to_string();
-    assert!(shown.starts_with("321 {turned: "), "{shown}");
-    assert!(
-        !shown.contains("reversed") && !shown.contains("len"),
-        "{shown}"
-    );
+    assert!(shown.starts_with("321 {len: "), "{shown}");
+    assert!(!shown.contains("reversed"), "{shown}");
 }

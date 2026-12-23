@@ -45,7 +45,7 @@ print(geometry)
 
 ## What a module exports
 
-A module's exports are every name bound at its top level, outside every block, by `let`, `fn`, `struct`, `enum` and `import`, with the value each has when the module finishes running. The record holds them in alphabetical order. Names bound inside a block are not exported. A name whose value is a built-in function is not exported either, so neither the built-ins nor a top-level `let p = print` appear in the record.
+A module's exports are every name bound at its top level, outside every block, by `let`, `fn`, `struct`, `enum` and `import`, with the value each has when the module finishes running. The record holds them in alphabetical order. Names bound inside a block are not exported. A name whose value is a built-in function is not exported either, so neither the built-ins nor a top-level `let p = print` appear in the record. A function or a type of the module's own that has the name of a built-in one is exported like any other.
 
 The record is made once, when the module finishes. Its fields hold copies of the module's variables at that moment, not the variables themselves: when an exported function later changes a variable of its module, the function sees the change and the record does not.
 

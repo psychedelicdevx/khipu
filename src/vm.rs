@@ -1679,7 +1679,7 @@ impl Vm {
         let mut module =
             Interpreter::with_modules(dir, Rc::clone(&self.modules), Rc::clone(&self.loading));
         module.run(&program)?;
-        Ok(module.exports())
+        Ok(module.exports(&program))
     }
 }
 

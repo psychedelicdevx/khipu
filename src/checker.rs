@@ -1549,8 +1549,8 @@ impl Checker {
     }
 
     fn struct_literal(&mut self, name: &str, fields: &[(String, Expr)]) -> Result<Type, Error> {
-        self.variable(name)?;
-        let Some(info) = self.structs.get(name).cloned() else {
+        let imported = self.variable(name)? == Type::Any;
+        let Some(info) = self.structs.get(name).filter(|_| !imported).cloned() else {
             for (_, value) in fields {
                 self.expression(value)?;
             }
@@ -1935,7 +1935,7 @@ fn label(callee: &Expr) -> String {
     }
 }
 
-fn declared(stmt: &Stmt) -> Vec<&str> {
+pub fn declared(stmt: &Stmt) -> Vec<&str> {
     match stmt {
         Stmt::Let(name, ..) => vec![name.as_str()],
         Stmt::Struct(decl) => vec![decl.name.as_str()],

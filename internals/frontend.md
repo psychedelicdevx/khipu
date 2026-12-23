@@ -381,7 +381,7 @@ An import is not followed before the program runs. The parser makes a `Stmt::Imp
         let mut module =
             Interpreter::with_modules(dir, Rc::clone(&self.modules), Rc::clone(&self.loading));
         module.run(&program)?;
-        Ok(module.exports())
+        Ok(module.exports(&program))
 ```
 
 That is the whole pipeline again with a new `Interpreter`: its own checker, its own globals and its own copy of what it uses of the library. Only the two tables are shared. So a mistake in a module is found after the importing file has been checked and has begun to run, and only its first error is shown.
