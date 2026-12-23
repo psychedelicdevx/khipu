@@ -1,0 +1,196 @@
+struct Pair {
+    name: string
+    value: string
+}
+
+struct Member {
+    name: string
+    value: Value
+}
+
+enum Value {
+    Null
+    Bool(bool)
+    Number(number)
+    Text(string)
+    Items(list<Value>)
+    Object(list<Member>)
+}
+
+struct Url {
+    scheme: string
+    host: string
+    port: number?
+    path: list<string>
+    query: list<Pair>
+    fragment: string?
+}
+
+let digits = "0123456789abcdef"
+let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+let unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+let name_marks = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+let weekdays = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+let line_end = bytes([13, 10]).to_string() ?? ""
+
+fn hex_byte(byte: number) -> string {
+    return digits[(byte / 16).floor()] + digits[byte % 16]
+}
+
+fn quoted(text: string) -> string {
+    let out = "\""
+    for c in text {
+        if c == "\"" {
+            out = out + "\\\""
+        } else if c == "\\" {
+            out = out + "\\\\"
+        } else if c == "\n" {
+            out = out + "\\n"
+        } else if c == "\t" {
+            out = out + "\\t"
+        } else if c.to_bytes()[0] < 32 {
+            out = out + "\\u00" + hex_byte(c.to_bytes()[0])
+        } else {
+            out = out + c
+        }
+    }
+    return out + "\""
+}
+
+fn write_json(value: Value) -> string {
+    return match value {
+        Value.Null => "null"
+        Value.Bool(b) => b.to_string()
+        Value.Number(n) => n.to_string()
+        Value.Text(text) => quoted(text)
+        Value.Items(items) => "[" + items.map(write_json).join(",") + "]"
+        Value.Object(members) => "{" + members.map(fn(m: Member) -> string {
+            return quoted(m.name) + ":" + write_json(m.value)
+        }).join(",") + "}"
+    }
+}
+
+fn letter(n: number) -> string {
+    return letters[n.floor() % 64]
+}
+
+fn write_base64(data: bytes) -> string {
+    let out = ""
+    let at = 0
+    while at + 2 < data.len() {
+        let n = data[at] * 65536 + data[at + 1] * 256 + data[at + 2]
+        out = out + letter(n / 262144) + letter(n / 4096) + letter(n / 64) + letter(n)
+        at = at + 3
+    }
+    let left = data.len() - at
+    if left == 1 {
+        let n = data[at] * 16
+        out = out + letter(n / 64) + letter(n) + "=="
+    }
+    if left == 2 {
+        let n = data[at] * 1024 + data[at + 1] * 4
+        out = out + letter(n / 4096) + letter(n / 64) + letter(n) + "="
+    }
+    return out
+}
+
+fn write_hex(data: bytes) -> string {
+    let out = ""
+    for i in range(data.len()) {
+        out = out + hex_byte(data[i])
+    }
+    return out
+}
+
+fn percent(text: string) -> string {
+    let out = ""
+    for c in text {
+        if unreserved.contains(c) {
+            out = out + c
+        } else {
+            let data = c.to_bytes()
+            for i in range(data.len()) {
+                out = out + "%" + hex_byte(data[i]).upper()
+            }
+        }
+    }
+    return out
+}
+
+fn write_query(pairs: list<Pair>) -> string {
+    return pairs.map(fn(p: Pair) -> string { return percent(p.name) + "=" + percent(p.value) }).join("&")
+}
+
+fn write_url(url: Url) -> string {
+    let out = "${url.scheme}://${url.host}"
+    if url.port != none {
+        out = out + ":${url.port}"
+    }
+    for part in url.path {
+        out = out + "/" + percent(part)
+    }
+    if url.query.len() > 0 {
+        out = out + "?" + write_query(url.query)
+    }
+    if url.fragment != none {
+        out = out + "#" + percent(url.fragment ?? "")
+    }
+    return out
+}
+
+fn is_name(text: string) -> bool {
+    return text != "" && text.chars().all(fn(c: string) -> bool { return name_marks.contains(c) })
+}
+
+fn is_cookie_value(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool {
+        let code = c.to_bytes()[0]
+        return code > 32 && code < 127 && !";,\"\\".contains(c)
+    })
+}
+
+fn write_cookies(cookies: list<Pair>) -> string
+    requires cookies.all(fn(c: Pair) -> bool { return is_name(c.name) && is_cookie_value(c.value) })
+{
+    return cookies.map(fn(c: Pair) -> string { return "${c.name}=${c.value}" }).join("; ")
+}
+
+fn two(n: number) -> string {
+    if n < 10 {
+        return "0${n}"
+    }
+    return "${n}"
+}
+
+fn write_date(seconds: number) -> string
+    requires seconds >= 0 && seconds == seconds.floor()
+{
+    let days = (seconds / 86400).floor()
+    let clock = seconds % 86400
+    let shifted = days + 719468
+    let era = (shifted / 146097).floor()
+    let day_of_era = shifted - era * 146097
+    let year_of_era = ((day_of_era - (day_of_era / 1460).floor() + (day_of_era / 36524).floor() - (day_of_era / 146096).floor()) / 365).floor()
+    let day_of_year = day_of_era - (365 * year_of_era + (year_of_era / 4).floor() - (year_of_era / 100).floor())
+    let march = ((5 * day_of_year + 2) / 153).floor()
+    let day = day_of_year - ((153 * march + 2) / 5).floor() + 1
+    let month = march + 3
+    let year = year_of_era + era * 400
+    if march > 9 {
+        month = march - 9
+        year = year + 1
+    }
+    let time = two((clock / 3600).floor()) + ":" + two((clock % 3600 / 60).floor()) + ":" + two(clock % 60)
+    return "${weekdays[days % 7]}, ${two(day)} ${months[month - 1]} ${year} ${time} GMT"
+}
+
+fn write_headers(headers: list<Pair>) -> string
+    requires headers.all(fn(h: Pair) -> bool { return is_name(h.name) && !h.value.contains("\n") && !h.value.contains(line_end[0]) })
+{
+    let out = ""
+    for header in headers {
+        out = out + header.name + ": " + header.value + line_end
+    }
+    return out + line_end
+}

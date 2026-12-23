@@ -1,0 +1,350 @@
+struct Cursor {
+    chars: list<string>
+    at: number
+    bad: bool
+}
+
+fn hand_peek(c: Cursor) -> string {
+    if c.at < c.chars.len() {
+        return c.chars[c.at]
+    }
+    return ""
+}
+
+fn hand_word(c: Cursor, word: string) {
+    for letter in word {
+        if hand_peek(c) != letter {
+            c.bad = true
+            return
+        }
+        c.at = c.at + 1
+    }
+}
+
+fn hand_string(c: Cursor) -> string {
+    hand_word(c, "\"")
+    let parts: list<string> = []
+    while !c.bad && hand_peek(c) != "\"" {
+        let letter = hand_peek(c)
+        c.at = c.at + 1
+        if letter == "" {
+            c.bad = true
+        } else if letter == "\\" {
+            let escape = hand_peek(c)
+            c.at = c.at + 1
+            if escape == "n" {
+                push(parts, "\n")
+            } else if escape == "t" {
+                push(parts, "\t")
+            } else if escape == "\"" || escape == "\\" {
+                push(parts, escape)
+            } else if escape == "u" && c.at + 4 <= c.chars.len() {
+                let code = 0
+                for i in range(4) {
+                    let digit = digits.index_of(c.chars[c.at + i])
+                    if digit == none {
+                        c.bad = true
+                    }
+                    code = code * 16 + (digit ?? 0)
+                }
+                c.at = c.at + 4
+                if code < 128 {
+                    push(parts, bytes([code]).to_string() ?? "")
+                } else {
+                    c.bad = true
+                }
+            } else {
+                c.bad = true
+            }
+        } else {
+            push(parts, letter)
+        }
+    }
+    c.at = c.at + 1
+    return parts.join("")
+}
+
+fn hand_value(c: Cursor) -> Value {
+    let letter = hand_peek(c)
+    if letter == "n" {
+        hand_word(c, "null")
+        return Value.Null
+    }
+    if letter == "t" {
+        hand_word(c, "true")
+        return Value.Bool(true)
+    }
+    if letter == "f" {
+        hand_word(c, "false")
+        return Value.Bool(false)
+    }
+    if letter == "\"" {
+        return Value.Text(hand_string(c))
+    }
+    if letter == "[" {
+        c.at = c.at + 1
+        let items: list<Value> = []
+        while !c.bad && hand_peek(c) != "]" {
+            if items.len() > 0 {
+                hand_word(c, ",")
+            }
+            push(items, hand_value(c))
+        }
+        c.at = c.at + 1
+        return Value.Items(items)
+    }
+    if letter == "{" {
+        c.at = c.at + 1
+        let members: list<Member> = []
+        while !c.bad && hand_peek(c) != "}" {
+            if members.len() > 0 {
+                hand_word(c, ",")
+            }
+            let name = hand_string(c)
+            hand_word(c, ":")
+            push(members, Member { name: name, value: hand_value(c) })
+        }
+        c.at = c.at + 1
+        return Value.Object(members)
+    }
+    let begin = c.at
+    while hand_peek(c) != "" && "-+.0123456789eE".contains(hand_peek(c)) {
+        c.at = c.at + 1
+    }
+    let number = c.chars.slice(begin, c.at).join("").to_number()
+    if number == none {
+        c.bad = true
+    }
+    return Value.Number(number ?? 0)
+}
+
+fn hand_json(text: string) -> Value? {
+    let c = Cursor { chars: text.chars(), at: 0, bad: false }
+    let value = hand_value(c)
+    if c.bad || c.at != c.chars.len() {
+        return none
+    }
+    return value
+}
+
+fn hand_base64(text: string) -> bytes? {
+    let chars = text.chars()
+    if chars.len() % 4 != 0 {
+        return none
+    }
+    let out: list<number> = []
+    let at = 0
+    while at < chars.len() {
+        let n = 0
+        let pads = 0
+        for i in range(4) {
+            let letter = chars[at + i]
+            let value = letters.index_of(letter)
+            if letter == "=" && at + 4 == chars.len() && i > 1 {
+                pads = pads + 1
+                value = 0
+            } else if pads > 0 {
+                return none
+            }
+            if value == none {
+                return none
+            }
+            n = n * 64 + (value ?? 0)
+        }
+        push(out, (n / 65536).floor())
+        if pads < 2 {
+            push(out, (n / 256).floor() % 256)
+        }
+        if pads < 1 {
+            push(out, n % 256)
+        }
+        at = at + 4
+    }
+    return bytes(out)
+}
+
+fn hand_hex(text: string) -> bytes? {
+    let chars = text.chars()
+    if chars.len() % 2 != 0 {
+        return none
+    }
+    let out: list<number> = []
+    let at = 0
+    while at < chars.len() {
+        let high = digits.index_of(chars[at])
+        let low = digits.index_of(chars[at + 1])
+        if high == none || low == none {
+            return none
+        }
+        push(out, (high ?? 0) * 16 + (low ?? 0))
+        at = at + 2
+    }
+    return bytes(out)
+}
+
+fn hand_percent(text: string) -> string? {
+    let chars = text.chars()
+    let out: list<number> = []
+    let at = 0
+    while at < chars.len() {
+        if chars[at] == "%" {
+            if at + 2 >= chars.len() {
+                return none
+            }
+            let high = "0123456789ABCDEF".index_of(chars[at + 1])
+            let low = "0123456789ABCDEF".index_of(chars[at + 2])
+            if high == none || low == none {
+                return none
+            }
+            push(out, (high ?? 0) * 16 + (low ?? 0))
+            at = at + 3
+        } else if unreserved.contains(chars[at]) {
+            push(out, chars[at].to_bytes()[0])
+            at = at + 1
+        } else {
+            return none
+        }
+    }
+    return bytes(out).to_string()
+}
+
+fn hand_query(text: string) -> list<Pair>? {
+    let pairs: list<Pair> = []
+    if text == "" {
+        return pairs
+    }
+    for part in text.split("&") {
+        let sides = part.split("=")
+        if sides.len() != 2 {
+            return none
+        }
+        let name = hand_percent(sides[0])
+        let value = hand_percent(sides[1])
+        if name == none || value == none {
+            return none
+        }
+        push(pairs, Pair { name: name ?? "", value: value ?? "" })
+    }
+    return pairs
+}
+
+fn hand_cookies(text: string) -> list<Pair>? {
+    let cookies: list<Pair> = []
+    if text == "" {
+        return cookies
+    }
+    for part in text.split("; ") {
+        let at = part.index_of("=")
+        if at == none {
+            return none
+        }
+        let name = part.slice(0, at ?? 0)
+        let value = part.slice((at ?? 0) + 1, part.len())
+        if !is_name(name) || !is_cookie_value(value) {
+            return none
+        }
+        push(cookies, Pair { name: name, value: value })
+    }
+    return cookies
+}
+
+fn hand_date(text: string) -> number? {
+    let parts = text.split(" ")
+    if parts.len() != 6 || parts[5] != "GMT" || parts[1].len() != 2 {
+        return none
+    }
+    let clock = parts[4].split(":")
+    let month = months.index_of(parts[2])
+    if clock.len() != 3 || month == none {
+        return none
+    }
+    let day = parts[1].to_number() ?? 0
+    let year = parts[3].to_number() ?? 0
+    let hour = clock[0].to_number() ?? 24
+    let minute = clock[1].to_number() ?? 60
+    let second = clock[2].to_number() ?? 60
+    if hour > 23 || minute > 59 || second > 59 || day < 1 {
+        return none
+    }
+    let march = ((month ?? 0) + 10) % 12
+    if march > 9 {
+        year = year - 1
+    }
+    let era = (year / 400).floor()
+    let year_of_era = year - era * 400
+    let day_of_year = ((153 * march + 2) / 5).floor() + day - 1
+    let day_of_era = year_of_era * 365 + (year_of_era / 4).floor() - (year_of_era / 100).floor() + day_of_year
+    let days = era * 146097 + day_of_era - 719468
+    if days < 0 || weekdays[days % 7] + "," != parts[0] {
+        return none
+    }
+    return days * 86400 + hour * 3600 + minute * 60 + second
+}
+
+fn hand_headers(text: string) -> list<Pair>? {
+    let lines = text.split(line_end)
+    if lines.len() < 2 || lines[lines.len() - 1] != "" || lines[lines.len() - 2] != "" {
+        return none
+    }
+    let headers: list<Pair> = []
+    for i in range(lines.len() - 2) {
+        let at = lines[i].index_of(": ")
+        if at == none {
+            return none
+        }
+        let name = lines[i].slice(0, at ?? 0)
+        if !is_name(name) {
+            return none
+        }
+        push(headers, Pair { name: name, value: lines[i].slice((at ?? 0) + 2, lines[i].len()) })
+    }
+    return headers
+}
+
+fn hand_url(text: string) -> Url? {
+    let at = text.index_of("://")
+    if at == none {
+        return none
+    }
+    let scheme = text.slice(0, at ?? 0)
+    let rest = text.slice((at ?? 0) + 3, text.len())
+    let fragment: string? = none
+    let hash = rest.index_of("#")
+    if hash != none {
+        fragment = hand_percent(rest.slice((hash ?? 0) + 1, rest.len()))
+        rest = rest.slice(0, hash ?? 0)
+        if fragment == none {
+            return none
+        }
+    }
+    let query: list<Pair> = []
+    let mark = rest.index_of("?")
+    if mark != none {
+        let found = hand_query(rest.slice((mark ?? 0) + 1, rest.len()))
+        rest = rest.slice(0, mark ?? 0)
+        if found == none {
+            return none
+        }
+        query = found ?? []
+    }
+    let parts = rest.split("/")
+    let path: list<string> = []
+    for i in range(1, parts.len()) {
+        let part = hand_percent(parts[i])
+        if part == none {
+            return none
+        }
+        push(path, part ?? "")
+    }
+    let host = parts[0]
+    let port: number? = none
+    let colon = host.index_of(":")
+    if colon != none {
+        port = host.slice((colon ?? 0) + 1, host.len()).to_number()
+        host = host.slice(0, colon ?? 0)
+        if port == none {
+            return none
+        }
+    }
+    return Url { scheme: scheme, host: host, port: port, path: path, query: query, fragment: fragment }
+}
