@@ -1072,22 +1072,22 @@ impl Lowering<'_, '_> {
         self.b.seal_block(good);
     }
 
-    fn remainder(&mut self, left: Value, right: Value) -> Value {
-        let whole_left = self.b.ins().trunc(left);
-        let whole_right = self.b.ins().trunc(right);
-        let integral_left = self.b.ins().fcmp(FloatCC::Equal, left, whole_left);
-        let integral_right = self.b.ins().fcmp(FloatCC::Equal, right, whole_right);
+    fn small_whole(&mut self, value: Value) -> Value {
+        let truncated = self.b.ins().trunc(value);
+        let whole = self.b.ins().fcmp(FloatCC::Equal, value, truncated);
         let limit = self.b.ins().f64const(9_007_199_254_740_992.0);
-        let abs_left = self.b.ins().fabs(left);
-        let abs_right = self.b.ins().fabs(right);
-        let small_left = self.b.ins().fcmp(FloatCC::LessThan, abs_left, limit);
-        let small_right = self.b.ins().fcmp(FloatCC::LessThan, abs_right, limit);
+        let magnitude = self.b.ins().fabs(value);
+        let small = self.b.ins().fcmp(FloatCC::LessThan, magnitude, limit);
+        self.b.ins().band(whole, small)
+    }
+
+    fn remainder(&mut self, left: Value, right: Value) -> Value {
         let zero = self.b.ins().f64const(0.0);
         let nonzero = self.b.ins().fcmp(FloatCC::NotEqual, right, zero);
-        let integral = self.b.ins().band(integral_left, integral_right);
-        let small = self.b.ins().band(small_left, small_right);
-        let fits = self.b.ins().band(integral, small);
-        let fast = self.b.ins().band(fits, nonzero);
+        let whole = self.small_whole(right);
+        let divides = self.b.ins().band(whole, nonzero);
+        let whole = self.small_whole(left);
+        let fast = self.b.ins().band(whole, divides);
         let quick = self.b.create_block();
         let slow = self.b.create_block();
         let merge = self.b.create_block();
