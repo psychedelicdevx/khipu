@@ -89,7 +89,7 @@ When the checker can see the function's type, it checks the arguments of `spawn`
 
 - numbers, bools, `none`, strings and bytes are copied as they are;
 - lists, records, struct instances and enum values are copied with everything they hold;
-- a function is copied with the variables it captured and with a copy of every global variable of its module, as they are at that moment;
+- a function is copied with the variables it captured and with a copy of the global variables of its module that it uses, itself or through what it calls, as they are at that moment; the other globals cost nothing;
 - struct types and enum types are copied, so a copied instance keeps its methods, and compares equal to the original;
 - built-in functions and channels are not copied: the copy refers to the same one.
 

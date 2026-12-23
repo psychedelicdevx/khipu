@@ -403,7 +403,7 @@ pub struct Closure {
 #[derive(Default)]
 pub struct Globals {
     pub values: Vec<Option<Value>>,
-    pub names: Vec<String>,
+    pub names: Arc<Vec<String>>,
 }
 
 pub type GlobalStore = Rc<RefCell<Globals>>;

@@ -349,6 +349,23 @@ fn native_loops_call_escaping_closures_like_the_interpreter() {
 }
 
 #[test]
+fn a_loop_is_compiled_once_a_worker_whatever_else_its_tasks_hold() {
+    let program = "let out = channel()\nfn count_up_beside(f: any) {\n    let total = 0\n    let i = 0\n    while i < 100 {\n        total = total + i\n        i = i + 1\n    }\n    send(out, total + f([1]))\n}\nfn length(xs: any) -> any {\n    return len(xs)\n}\nfn first(xs: any) -> any {\n    return xs[0]\n}\nfor _ in range(200) {\n    spawn(count_up_beside, length)\n    spawn(count_up_beside, first)\n}\nlet sum = 0\nfor _ in range(400) {\n    sum = sum + receive(out)\n}\nsum";
+    assert_eq!(number(program), 400.0 * 4951.0);
+    let compiled = super::COMPILED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|name| name.starts_with("count_up_beside"))
+        .count();
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    assert!(
+        (1..=workers).contains(&compiled),
+        "compiled {compiled} times on {workers} workers"
+    );
+}
+
+#[test]
 fn native_loops_run_inside_spawned_tasks_like_the_interpreter() {
     let crunch = "let N = 20000\nlet results = channel()\nfn crunch_in_a_task(seed: number) {\n    let total = 0\n    let i = 0\n    while i < N {\n        total = (total + i * seed) % 1000003\n        i = i + 1\n    }\n    send(results, total)\n}\n";
     let mut expected = 0.0_f64;

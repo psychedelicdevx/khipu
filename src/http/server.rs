@@ -608,14 +608,26 @@ struct Ready {
 }
 
 impl Ready {
+    fn pack(handler: &Value) -> crate::task::Graph {
+        let request = match handler {
+            Value::Function(closure) => struct_def(&closure.globals, "Request"),
+            _ => None,
+        };
+        let request = request.map_or(Value::None, Value::StructDef);
+        crate::task::pack(&[handler.clone(), request])
+    }
+
     fn new(packed: crate::task::Graph) -> Ready {
-        let handler = crate::task::unpack(packed).remove(0);
+        let mut values = crate::task::unpack(packed);
+        let request_def = match values.pop() {
+            Some(Value::StructDef(def)) => Some(def),
+            _ => None,
+        };
+        let handler = values.remove(0);
         let mut vm = Vm::task(&crate::task::program_dir());
         vm.preemptive = false;
-        let mut request_def = None;
         if let Value::Function(closure) = &handler {
             vm.globals = Rc::clone(&closure.globals);
-            request_def = struct_def(&closure.globals, "Request");
         }
         Ready {
             vm,
@@ -1053,7 +1065,7 @@ fn start_pool(
         (Ok(Value::None), serde_json::json!({ "workers": tasks }))
     })?;
     for task in tasks {
-        let packed = crate::task::pack(std::slice::from_ref(&handler));
+        let packed = Ready::pack(&handler);
         let receiver = Arc::clone(&receiver);
         let hub = Arc::clone(&hub);
         let seat = Seat::reserve();
@@ -1076,7 +1088,7 @@ fn replay_pool(handler: &Value, limits: Limits, port: u16, scheme: &str) -> Resu
         println!("listening on {scheme}://localhost:{port}");
         let tasks = detail["workers"].as_array().into_iter().flatten();
         for task in tasks.filter_map(serde_json::Value::as_u64) {
-            let packed = crate::task::pack(std::slice::from_ref(handler));
+            let packed = Ready::pack(handler);
             let hub = Arc::clone(&hub);
             let seat = Seat::reserve();
             std::thread::Builder::new()
