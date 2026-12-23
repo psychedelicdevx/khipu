@@ -1,6 +1,6 @@
 import json, os, random, re, statistics, subprocess, sys, tempfile, time
 
-FOLDER, ROUNDS, BINARIES = sys.argv[1], int(sys.argv[2]), sys.argv[3].split(",")
+FOLDER, ROUNDS, BINARIES = sys.argv[1], int(sys.argv[2]), [os.path.abspath(binary) for binary in sys.argv[3].split(",")]
 ONLY = sys.argv[4].split(",") if len(sys.argv) > 4 else None
 if os.path.isfile(FOLDER):
     root, sized = os.path.dirname(FOLDER), tempfile.mkdtemp()
