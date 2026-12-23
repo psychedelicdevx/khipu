@@ -74,3 +74,17 @@ fn text_settles(text: string) -> bool
     let n = text.to_number()
     return n == none || (n ?? 0).to_string().to_number() == n
 }
+
+fn a_fraction_comes_back_from_json(a: number, b: number) -> bool
+    requires b != 0
+    ensures result
+{
+    return Json.parse(Json.stringify(a / b)) == a / b
+}
+
+fn a_fraction_comes_back_from_text(a: number, b: number) -> bool
+    requires b != 0
+    ensures result
+{
+    return (a / b).to_string().to_number() == a / b
+}

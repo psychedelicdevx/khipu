@@ -17,6 +17,7 @@ const SHRINKS: usize = 1000;
 const DEEPEST: usize = 4;
 const LARGEST_CONSTANT: f64 = 1e6;
 const LONGEST_CONSTANT: usize = 40;
+const LARGEST_PART: usize = 200;
 
 const PURE: [&str; 9] = [
     "len",
@@ -187,6 +188,7 @@ impl<'a> World<'a> {
             numbers: Vec::new(),
             bounds: Vec::new(),
             strings: Vec::new(),
+            parts: Vec::new(),
             size: 0,
         };
         for function in reached {
@@ -208,7 +210,7 @@ impl<'a> World<'a> {
         }
 
         let wanted = if types.is_empty() { 1 } else { CALLS };
-        let (mut held, mut slow) = (0, 0);
+        let (mut held, mut slow, mut refused) = (0, 0, false);
         for attempt in 0..ATTEMPTS {
             if held == wanted || slow == TOO_LONG {
                 break;
@@ -222,8 +224,15 @@ impl<'a> World<'a> {
                 continue;
             };
             match target.call(&args, interpreter) {
-                Called::Held => held += 1,
-                Called::NotAllowed => {}
+                Called::Held => {
+                    held += 1;
+                    if refused {
+                        for (ty, arg) in types.iter().zip(&args) {
+                            making.keep(ty, arg);
+                        }
+                    }
+                }
+                Called::NotAllowed => refused = true,
                 Called::TooLong => slow += 1,
                 Called::Untyped(message) => return Outcome::Skipped(message),
                 Called::Broke(error) => {
@@ -489,6 +498,7 @@ struct Making<'a> {
     numbers: Vec<f64>,
     bounds: Vec<f64>,
     strings: Vec<String>,
+    parts: Vec<(Type, Expr)>,
     size: usize,
 }
 
@@ -565,7 +575,7 @@ impl Making<'_> {
                 };
                 Expr::List(
                     (0..items)
-                        .filter_map(|_| self.value(inner, depth + 1))
+                        .filter_map(|_| self.part(inner).or_else(|| self.value(inner, depth + 1)))
                         .collect(),
                 )
             }
@@ -602,6 +612,39 @@ impl Making<'_> {
             }
             _ => return None,
         })
+    }
+
+    fn keep(&mut self, ty: &Type, value: &Expr) {
+        match (ty, value) {
+            (Type::Optional(inner), _) => self.keep(inner, value),
+            (Type::List(inner), Expr::List(items)) => {
+                for item in items {
+                    if source(item).len() <= LARGEST_PART {
+                        self.parts.push(((**inner).clone(), item.clone()));
+                    }
+                }
+            }
+            (Type::Named(name), Expr::StructLit(_, fields)) => {
+                let world = self.world;
+                if let Some(decl) = world.structs.get(name.as_str()) {
+                    for ((_, ty), (_, value)) in decl.fields.iter().zip(fields) {
+                        self.keep(ty, value);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn part(&mut self, ty: &Type) -> Option<Expr> {
+        if self.parts.is_empty() || self.rng.below(2) == 0 {
+            return None;
+        }
+        let fitting: Vec<usize> = (0..self.parts.len())
+            .filter(|&at| self.parts[at].0 == *ty)
+            .collect();
+        let at = *fitting.get(self.rng.below(fitting.len()))?;
+        Some(self.parts[at].1.clone())
     }
 
     fn number(&mut self) -> Expr {

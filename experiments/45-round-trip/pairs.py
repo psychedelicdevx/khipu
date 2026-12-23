@@ -26,7 +26,7 @@ CHANGED = """
 fn changed(text: string, at: number, cut: bool, put: string) -> string {
     let start = at.abs().floor() % (text.len() + 1)
     let end = start
-    if cut && start < text.len() {
+    if cut {
         end = start + 1
     }
     return text.slice(0, start) + put + text.slice(end, text.len())

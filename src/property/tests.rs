@@ -99,6 +99,15 @@ fn numbers_reach_the_bounds_a_requires_sets() {
 }
 
 #[test]
+fn what_a_requires_let_in_is_used_again_in_longer_lists() {
+    let source = "fn count(names: list<string>) -> number\n    requires names.all(fn(name: string) -> bool { return name.len() > 1 && name.chars().all(fn(c: string) -> bool { return \"ab\".contains(c) }) })\n    ensures result < 4\n{\n    return names.len()\n}";
+    assert_eq!(
+        broken(source).1,
+        "count ensures result < 4, but it returned 4"
+    );
+}
+
+#[test]
 fn constants_are_taken_from_everything_a_function_calls() {
     let source = "let marks = \"0123456789=~!%&/()?*+#<>|0123456789=~!%&/()?*+#<>|\"\nfn is_mark(c: string) -> bool {\n    return marks.contains(c)\n}\nfn kind(text: string) -> number {\n    return match text {\n        \"GET\" => 1\n        _ => 0\n    }\n}\nfn plain(text: string) -> bool\n    ensures result\n{\n    return CONDITION\n}";
     for (condition, call) in [
