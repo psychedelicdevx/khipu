@@ -83,6 +83,18 @@ fn structs_enums_and_methods_are_made_up_and_shrunk() {
 }
 
 #[test]
+fn constants_are_taken_from_everything_a_function_calls() {
+    let source = "let marks = \"0123456789=~!%&/()?*+#<>|0123456789=~!%&/()?*+#<>|\"\nfn is_mark(c: string) -> bool {\n    return marks.contains(c)\n}\nfn kind(text: string) -> number {\n    return match text {\n        \"GET\" => 1\n        _ => 0\n    }\n}\nfn plain(text: string) -> bool\n    ensures result\n{\n    return CONDITION\n}";
+    for (condition, call) in [
+        ("kind(text) == 0", "plain(\"GET\")"),
+        ("text.len() != 1 || !is_mark(text) || text == \"0\" || text == \"7\"", ""),
+    ] {
+        let (found, _) = broken(&source.replace("CONDITION", condition));
+        assert!(found.starts_with(call), "{found}");
+    }
+}
+
+#[test]
 fn bytes_are_made_up_and_shrunk() {
     let source = "fn total(data: bytes) -> number\n    ensures result < 300\n{\n    let sum = 0\n    for i in range(data.len()) {\n        sum = sum + data[i]\n    }\n    return sum\n}";
     let (call, message) = broken(source);
