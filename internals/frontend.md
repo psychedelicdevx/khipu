@@ -30,7 +30,11 @@ These structures carry the state.
 - `Checker` holds the scopes, the declared structs and enums, the functions it is inside of, and what it found: `more`, the errors; `holes`; `names`, every name with its type; and `owners`, the type in front of each `.name`.
 - `Error` is a line and a message, with an optional `file`, `column`, `stage` and list of `calls`.
 
-The standard library goes through the same stages. `Interpreter::with_modules` lexes, parses, checks and runs `src/prelude.kp` before the program, in the same checker, so what the library declares is already in `scopes[0]` when the program is checked. It is read with `lex_prelude`, the one difference being that a name may then contain `#`. The parser and the library use such names for what a program must not reach, `list#push` or `contract#`, and no program can collide with one because the ordinary lexer refuses the character.
+The standard library is `src/prelude.kp`, and a program gets only the part of it that it names. `src/library.rs` cuts the file into its functions and structs without parsing them. `Checker::check` first walks the program for every name in it, with `mentions`, and takes the pieces with those names and the ones those pieces name in turn. A method counts by its last part, so `.len` anywhere brings `list#len`, `string#len` and `bytes#len`. A program with a hole gets everything, since the list of names that fit it covers the library.
+
+A piece is parsed the first time anything in the process needs it, and every thread shares the tree. `Checker::learn` puts its signatures into `scopes[0]` and does not check its body: a test does that once for the whole library. The trees wait in `Checker::library`, and `Interpreter::execute` compiles and defines them before the program, so a program that declares a name of the library replaces it as it would any other global.
+
+The library is read with `lex_prelude`, the one difference being that a name may then contain `#`. The parser and the library use such names for what a program must not reach, `list#push` or `contract#`, and no program can collide with one because the ordinary lexer refuses the character.
 
 ## The lexer
 
@@ -380,7 +384,7 @@ An import is not followed before the program runs. The parser makes a `Stmt::Imp
         Ok(module.exports())
 ```
 
-That is the whole pipeline again with a new `Interpreter`: its own checker, its own globals and its own copy of the library. Only the two tables are shared. So a mistake in a module is found after the importing file has been checked and has begun to run, and only its first error is shown.
+That is the whole pipeline again with a new `Interpreter`: its own checker, its own globals and its own copy of what it uses of the library. Only the two tables are shared. So a mistake in a module is found after the importing file has been checked and has begun to run, and only its first error is shown.
 
 `khipu check` on the importing file reports nothing about the module, since it runs nothing and so never opens it; the module has to be named on the command line too.
 
@@ -423,6 +427,7 @@ The audit gives the reason for the table under "Error codes": several hundred pl
 - **`wanted` is set right before the expression it is for.** Set earlier, it reaches another one. It must stay a hint, since many places do not set it.
 - **A check that goes on after an error declares what the failed statement would have.** Otherwise one mistake is reported at every use of the name. `scopes`, `functions` and `generics` are popped on the way out also when the inside failed, as `scoped` and `function` do, since the next statement is checked with the same checker.
 - **`check` still returns the first error and leaves the others in `more`.** The prompt, a run and the playground show the one; `khipu check` and the language server show them all.
-- **The library passes too.** `src/prelude.kp` goes through the parser and the checker at every start, and an error in it is a panic.
+- **The library passes too, and only a test says so.** A start does not check the bodies in `src/prelude.kp`. `the_library_checks_and_its_signatures_say_its_types` in `src/library/tests.rs` does, and it fails when a function without a written return type gives back something the signature does not say.
+- **A new way to name something is seen by `mentions`.** It lists every kind of statement and expression, so a new one does not compile until it is placed there. A name it misses is `not defined` in a program that uses it.
 
 The tests that pin this behaviour are beside the code: `src/lexer.rs` for tokens; `src/checker/tests.rs` (`every_wrong_statement_is_reported_and_none_because_of_another`, `a_hole_knows_the_type_its_place_needs`, `a_type_parameter_fits_only_itself_inside_its_function`, `keeps_what_only_run_time_can_decide`); `src/codes/tests.rs` (`every_message_in_the_source_has_a_code`, `an_edit_takes_the_error_away`); `src/interpreter/tests.rs` (`every_parser_message_has_the_exact_wording_and_line`, `a_parse_error_points_at_the_token_it_names`, `reports_every_error_with_its_line`); `src/vm/tests.rs` (`reports_module_mistakes`); `src/edit/tests.rs` (`every_name_in_the_examples_can_be_renamed_and_renamed_back`); and `tests/cli.rs` (`check_lists_every_error_and_every_hole`). `tests/fuzz.rs` runs changed copies of real programs through every stage and fails if one of them panics.

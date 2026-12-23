@@ -5,6 +5,7 @@ use serde_json::json;
 use crate::compiler::Check;
 use crate::cost::{Amount, Costs};
 use crate::error::{Error, Stage};
+use crate::library::{Loaded, broken};
 use crate::parser::{
     Arm, ArmBody, Block, EnumDecl, Expr, Import, Op, Pattern, Stmt, StructDecl, Type,
     contract_text, requirements,
@@ -118,6 +119,8 @@ pub struct Checker {
     requires: HashMap<String, Vec<String>>,
     uses: HashMap<String, Vec<String>>,
     strict: bool,
+    loaded: Loaded,
+    pub library: Block,
     pub names: Vec<(usize, String, Type)>,
     pub owners: HashMap<usize, Type>,
     pub more: Vec<Error>,
@@ -186,6 +189,8 @@ impl Checker {
             requires: HashMap::new(),
             uses: HashMap::new(),
             strict: false,
+            loaded: Loaded::default(),
+            library: Block::new(),
             names: Vec::new(),
             owners: HashMap::new(),
             more: Vec::new(),
@@ -194,6 +199,8 @@ impl Checker {
     }
 
     pub fn check(&mut self, program: &Block) -> Result<(), Error> {
+        let library = self.loaded.needed(program);
+        self.learn(library);
         let saved = Saved {
             globals: self.scopes[0].clone(),
             structs: self.structs.clone(),
@@ -334,18 +341,18 @@ impl Checker {
         self.scopes.push(scope);
     }
 
+    fn learn(&mut self, mut library: Block) {
+        if let Err(error) = self.signatures(&library) {
+            broken(error);
+        }
+        self.library.append(&mut library);
+    }
+
     #[must_use]
     pub fn with_library() -> Self {
         let mut checker = Checker::new();
-        let library = crate::lexer::lex_prelude(crate::stdlib::PRELUDE)
-            .and_then(|tokens| crate::parser::Parser::new(tokens).parse_program())
-            .and_then(|program| checker.check(&program));
-        if let Err(error) = library {
-            panic!(
-                "the built-in library failed on line {}: {}",
-                error.line, error.message
-            );
-        }
+        let library = checker.loaded.rest();
+        checker.learn(library);
         checker
     }
 
@@ -494,17 +501,7 @@ impl Checker {
         result
     }
 
-    fn block(&mut self, block: &Block) -> Result<(), Error> {
-        let top = self.scopes.len() == 1;
-        if top {
-            for (line, stmt) in block.iter().rev() {
-                for name in declared(stmt) {
-                    if !self.scopes[0].contains_key(name) {
-                        self.later.insert(name.to_string(), *line);
-                    }
-                }
-            }
-        }
+    fn types(&mut self, block: &Block) -> Result<(), Error> {
         for (line, stmt) in block {
             self.line = *line;
             match stmt {
@@ -526,6 +523,28 @@ impl Checker {
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    fn signatures(&mut self, library: &Block) -> Result<(), Error> {
+        self.types(library)?;
+        library
+            .iter()
+            .try_for_each(|(_, stmt)| self.predeclare(stmt))
+    }
+
+    fn block(&mut self, block: &Block) -> Result<(), Error> {
+        let top = self.scopes.len() == 1;
+        if top {
+            for (line, stmt) in block.iter().rev() {
+                for name in declared(stmt) {
+                    if !self.scopes[0].contains_key(name) {
+                        self.later.insert(name.to_string(), *line);
+                    }
+                }
+            }
+        }
+        self.types(block)?;
         if top {
             for (line, stmt) in block {
                 self.line = *line;

@@ -85,7 +85,7 @@ An expression breaks that match while it is half evaluated. In `10 + match x { .
 
 ### Globals
 
-`Globals` in the compiler gives each global name a number the first time it is met, and never takes it back. The VM keeps the values in a list at the same numbers, where `None` means not defined yet, so a function may name a global that is defined later in the file; reading it too early is `'x' is not defined`. The names of the built-ins come first, then those of the prelude. Each module has its own globals, and a closure carries those of the module it was made in, so a function imported from a file still sees that file's variables.
+`Globals` in the compiler gives each global name a number the first time it is met, and never takes it back. The VM keeps the values in a list at the same numbers, where `None` means not defined yet, so a function may name a global that is defined later in the file; reading it too early is `'x' is not defined`. The names of the built-ins come first, then those of the parts of the prelude the program names. Each module has its own globals, and a closure carries those of the module it was made in, so a function imported from a file still sees that file's variables.
 
 Not every variable at the top of a file is a global. The main program, run through `run_main`, is compiled with `promote` set, and then `defines_global` asks one more thing:
 
@@ -307,7 +307,7 @@ A built-in is a `Native`: a name and a Rust function that takes a slice of value
 
 `Invoke(name, argc)` calls `target.name(...)`, with the target pushed below the arguments. What it does depends on the target.
 
-- A list, string, number, bool, bytes or channel has its methods in `Vm::methods`, one table for each of the six kinds. The target is left where it is, below the arguments, and so becomes the first slot of the method, `self`.
+- A list, string, number, bool, bytes or channel has its methods in `Vm::library`, one table for each of the six kinds. The target is left where it is, below the arguments, and so becomes the first slot of the method, `self`.
 - A struct instance looks in its struct's `methods`, and calls what it finds in the same way. If there is no such method, a field of that name holding a function is called without the instance.
 - A struct type calls a method without an instance, as in `Math.sqrt(9)`. An enum type makes a variant with values, and no call happens.
 - A record calls the function in the field of that name.
@@ -322,9 +322,11 @@ fn string#upper(self: string) -> string
 }
 ```
 
-`string#upper` is an ordinary global, and `load_methods` puts every global with a kind before its `#` into the table of that kind. `upper#` is a built-in from `NATIVES` in `src/stdlib.rs`. So a method such as `"ab".upper()` is a Khipu call that makes a built-in call, and the checker finds the types of the built-in library by checking the prelude like any program. `mark_builtin` sets `builtin` on every `Proto` of the prelude, which only matters for errors.
+`string#upper` is an ordinary global, and `Library::method` in `src/library.rs` looks for it under that name at the first call and keeps it in the table of its kind. `upper#` is a built-in from `NATIVES` in `src/stdlib.rs`. So a method such as `"ab".upper()` is a Khipu call that makes a built-in call, and the checker takes its type from the signature in the prelude. `mark_builtin` sets `builtin` on every `Proto` of the prelude, which only matters for errors.
 
-A task has its own `Vm`, and does not compile the prelude again: `Vm::task` shares the `TASK_METHODS` of its thread, made once.
+When the global is not there, `Library::find` compiles that one piece of the prelude and what it names. This happens in two places. A function imported from a module calls its methods through the `Vm` that runs it, and the main program may not name them. And a task has its own `Vm`, whose library is the `TASK_LIBRARY` of its thread: it starts with the built-ins only and grows by the methods the tasks of that thread call. The parsed pieces are shared by all threads, so a thread only compiles.
+
+Rust code that needs a struct of the library by name goes through `Library::find` too. The server does for `Request`, since a handler from a module that never names `Request` has none in its globals.
 
 ### Handing over to native code
 

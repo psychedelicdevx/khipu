@@ -830,6 +830,50 @@ fn a_recording_is_refused_when_it_is_not_one_and_stops_where_it_was_cut() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_handler_from_a_module_that_never_names_request_is_given_one() {
+    use std::io::{Read, Write};
+    let port = port::free_port();
+    let dir = std::env::temp_dir().join(format!("khipu-handler-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("m.kp"),
+        "fn echo(r) { return Response.text(r.json().word.upper()) }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.kp"),
+        format!("import {{ echo }} from \"m.kp\"\nHttp.serve({port}, echo)"),
+    )
+    .unwrap();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .arg("main.kp")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let stream = (0..500).find_map(|_| {
+        std::net::TcpStream::connect(("127.0.0.1", port))
+            .inspect_err(|_| std::thread::sleep(std::time::Duration::from_millis(20)))
+            .ok()
+    });
+    let mut answer = String::new();
+    if let Some(mut stream) = stream {
+        let body = "{\"word\": \"hi\"}";
+        let _ = write!(
+            stream,
+            "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.read_to_string(&mut answer);
+    }
+    let _ = server.kill();
+    let _ = server.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(answer.ends_with("\r\n\r\nHI"), "{answer}");
+}
+
 #[test]
 fn a_program_is_edited_by_its_names() {
     let dir = std::env::temp_dir().join(format!("khipu-edit-{}", std::process::id()));

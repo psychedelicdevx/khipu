@@ -5,6 +5,7 @@ use super::request::valid_header_name;
 use super::server::{CONNECTIONS, id, lock, take};
 use super::tls::Stream;
 use super::{each_header, text};
+use crate::library::Library;
 use crate::value::{GlobalStore, Native, StructDef, Value};
 use crate::vm::Vm;
 
@@ -189,10 +190,8 @@ pub(super) static EMIT_NATIVE: Native = Native {
 };
 
 pub(super) fn struct_def(globals: &GlobalStore, name: &str) -> Option<Rc<StructDef>> {
-    let store = globals.borrow();
-    let slot = store.names.iter().position(|n| n == name)?;
-    match store.values.get(slot)? {
-        Some(Value::StructDef(def)) => Some(Rc::clone(def)),
+    match Library::over(Rc::clone(globals)).find(name)? {
+        Value::StructDef(def) => Some(def),
         _ => None,
     }
 }
