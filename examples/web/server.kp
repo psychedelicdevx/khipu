@@ -1,19 +1,32 @@
-let notes: list<string> = []
+let shared = channel()
+send(shared, [])
+
+fn notes() -> list<string> {
+    let all = receive(shared)
+    send(shared, all)
+    return all
+}
+
+fn save(text: string) -> number {
+    let all = receive(shared)
+    all.push(text)
+    send(shared, all)
+    return all.len()
+}
 
 fn handle(request: Request) -> Response {
     if request.path == "/" {
-        return Response.html("<h1>Khipu notes</h1><p>${notes.len()} notes so far</p>")
+        return Response.html("<h1>Khipu notes</h1><p>${notes().len()} notes so far</p>")
     }
     if request.path == "/notes" && request.method == "GET" {
-        return Response.from_json(notes)
+        return Response.from_json(notes())
     }
     if request.path == "/notes" && request.method == "POST" {
         let text = request.body.trim()
         if text.is_empty() {
             return Response.error(400, "send the note as the request body")
         }
-        notes.push(text)
-        return Response.from_json({ saved: text, count: notes.len() })
+        return Response.from_json({ saved: text, count: save(text) })
     }
     return Response.error(404, "nothing at ${request.path}")
 }
