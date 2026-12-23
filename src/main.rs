@@ -41,6 +41,12 @@ fn main() {
             Some("explain") => explain(&args[2..]),
             Some("replay") => replay(&args[2..]),
             Some("lsp") => lsp::serve(),
+            Some("mcp") => {
+                if let Err(error) = khipu::mcp::serve() {
+                    complain(&error.to_string());
+                    process::exit(1);
+                }
+            }
             Some("rename" | "move" | "extract") => edit(&args[1..]),
             #[cfg(not(target_arch = "wasm32"))]
             Some(word @ ("init" | "add" | "remove" | "install")) => {
@@ -130,7 +136,9 @@ fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
     if record.is_some()
         && matches!(
             command,
-            None | Some("test" | "check" | "fmt" | "replay" | "rename" | "move" | "extract")
+            None | Some(
+                "test" | "check" | "fmt" | "replay" | "rename" | "move" | "extract" | "mcp"
+            )
         )
     {
         return Err("--record goes with a file to run, or with khipu run".to_string());

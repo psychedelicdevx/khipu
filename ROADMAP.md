@@ -17,7 +17,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 10. Cleanup | `██████████` 10 / 10 |
 | 11. Documentation | `████░░░░░░` 2 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
-| 13. Read by other programs | `█████████░` 11 / 12 |
+| 13. Read by other programs | `██████████` 12 / 12 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which is issue #32; the full run on an idle machine is still owed)
 
@@ -223,7 +223,7 @@ Khipu has no package ecosystem and will not have one for years, so a backend can
 
 ---
 
-## Phase 13: Read by other programs
+## Phase 13: Read by other programs ✅
 
 A program that writes Khipu, an editor, a commit hook or a script, works from what `khipu` prints. Each item makes that output something it can act on in one step, without guessing at prose or running the program again, or makes a mistake show up before the program is run at all.
 
@@ -238,7 +238,7 @@ A program that writes Khipu, an editor, a commit hook or a script, works from wh
 - [x] Effects in the signature: `fn sync() uses Http, File`, a function without `uses` checked to call nothing that does I/O once one in its file has it, and `khipu run --allow net=<host>,file=<folder>` refusing at run time what the program was not given
 - [x] Record and replay: `khipu run --record` writes every input the program takes, the clock, random numbers, files, the network and the order tasks ran in, and `khipu replay` runs it again exactly, so a failure seen once can be run again
 - [x] Structural edits: `khipu rename`, `khipu move` and `khipu extract` change a program by its syntax tree with a diff in `--json`, and the language server gets rename and go-to-definition from the same code
-- [ ] `khipu check`, `test`, `run`, `api` and the edits served over the Model Context Protocol by one command, as the language server serves editors
+- [x] `khipu check`, `test`, `run`, `api` and the edits served over the Model Context Protocol by one command, as the language server serves editors
 
 ---
 

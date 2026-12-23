@@ -25,6 +25,24 @@ pub fn restricted() -> bool {
     GIVEN.get().is_some()
 }
 
+#[must_use]
+pub fn given() -> Option<String> {
+    let given = GIVEN.get()?;
+    let absolute = |item: &str| {
+        item.strip_prefix("file=")
+            .and_then(|path| real(Path::new(path)))
+            .map_or(item.to_string(), |path| format!("file={}", path.display()))
+    };
+    Some(
+        given
+            .text
+            .split(',')
+            .map(absolute)
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
 pub fn net(host: &str, port: u16) -> Result<(), String> {
     GIVEN.get().map_or(Ok(()), |given| given.net(host, port))
 }

@@ -108,6 +108,7 @@ fn every_message_in_the_source_has_a_code() {
                 "record.rs",
                 "names.rs",
                 "edit.rs",
+                "mcp.rs",
                 "package.rs",
                 "lsp.rs",
             ]

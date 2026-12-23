@@ -924,3 +924,186 @@ fn a_program_is_edited_by_its_names() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+struct Client {
+    server: std::process::Child,
+    replies: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+}
+
+impl Client {
+    fn new(args: &[&str], dir: &std::path::Path) -> Client {
+        use std::io::BufRead;
+        let mut server = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .args(args)
+            .current_dir(dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let replies = std::io::BufReader::new(server.stdout.take().unwrap()).lines();
+        Client { server, replies }
+    }
+
+    fn send(&mut self, line: &str) {
+        use std::io::Write;
+        writeln!(self.server.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    fn next(&mut self) -> serde_json::Value {
+        serde_json::from_str(&self.replies.next().unwrap().unwrap()).unwrap()
+    }
+
+    fn ask(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let id = serde_json::json!("one");
+        self.send(
+            &serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+                .to_string(),
+        );
+        let reply = self.next();
+        assert_eq!((&reply["id"], &reply["jsonrpc"]), (&id, &"2.0".into()));
+        reply
+    }
+
+    fn call(&mut self, tool: &str, arguments: serde_json::Value) -> (String, bool) {
+        let reply = self.ask(
+            "tools/call",
+            serde_json::json!({ "name": tool, "arguments": arguments }),
+        );
+        let result = &reply["result"];
+        let texts: Vec<&str> = result["content"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"))
+            .iter()
+            .map(|one| one["text"].as_str().unwrap())
+            .collect();
+        (texts.join("|"), result["isError"].as_bool().unwrap())
+    }
+}
+
+#[test]
+fn the_tools_are_served_to_old_and_new_clients() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("khipu-mcp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write(
+        "main.kp",
+        "fn area(w: number) -> number {\n    return w * 2\n}\n\nprint(area(2), Process.args())\n",
+    );
+    write("wrong.kp", "let a: number = \"x\"\n");
+    write("ask.kp", "print(input(\"> \"))\n");
+    write("loop.kp", "print(\"on\")\nwhile true {}\n");
+    write("in/secret.kp", "print(File.read(\"../wrong.kp\"))\n");
+    write("tests.kp", "test \"two\" {\n    assert_eq(1, 2)\n}\n");
+
+    let mut client = Client::new(&["mcp"], &dir);
+    let hello = client.ask(
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }),
+    );
+    assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(hello["result"]["serverInfo"]["name"], "khipu");
+    client.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    assert_eq!(client.ask("ping", json!({}))["result"], json!({}));
+    let listed = client.ask("tools/list", json!({}));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["check", "test", "run", "api", "rename", "move", "extract"]
+    );
+
+    let meta = |version: &str| json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} } });
+    let found = client.ask("server/discover", meta("2026-07-28"));
+    assert_eq!(found["result"]["resultType"], "complete");
+    assert_eq!(found["result"]["supportedVersions"][0], "2026-07-28");
+    let listed = client.ask("tools/list", meta("2026-07-28"));
+    assert_eq!(listed["result"]["cacheScope"], "public");
+    let old = client.ask("tools/list", meta("1900-01-01"));
+    assert_eq!(old["error"]["code"], -32022);
+    assert_eq!(old["error"]["data"]["requested"], "1900-01-01");
+    assert_eq!(client.ask("no/such", json!({}))["error"]["code"], -32601);
+    let unknown = client.ask("tools/call", json!({ "name": "rm" }));
+    assert_eq!(unknown["error"]["code"], -32602);
+    client.send("{");
+    assert_eq!(client.next()["error"]["code"], -32700);
+
+    assert_eq!(
+        client.call("check", json!({ "files": ["main.kp"] })),
+        ("no errors".to_string(), false)
+    );
+    let (said, failed) = client.call("check", json!({ "files": ["wrong.kp"] }));
+    assert!(said.contains("\"code\":\"K301\"") && !failed, "{said}");
+    let (said, failed) = client.call("test", json!({ "files": ["tests.kp"] }));
+    assert!(said.contains("\"failed\":1") && !failed, "{said}");
+    assert_eq!(
+        client.call("run", json!({ "file": "main.kp", "args": ["--json", "b"] })),
+        ("4 [\"--json\", \"b\"]\n".to_string(), false)
+    );
+    assert_eq!(
+        client.call("run", json!({ "file": "ask.kp", "input": "hi\n" })),
+        ("> hi\n".to_string(), false)
+    );
+    let (said, failed) = client.call("run", json!({ "file": "loop.kp", "seconds": 1 }));
+    assert_eq!(
+        (said.as_str(), failed),
+        ("on\n|stopped after 1 second", true)
+    );
+    assert!(
+        client
+            .call("api", json!({ "name": "File" }))
+            .0
+            .contains("fn read(")
+    );
+    let (said, failed) = client.call(
+        "rename",
+        json!({ "name": "main.kp:area", "to": "size", "dry_run": true }),
+    );
+    assert!(said.contains("+fn size(w: number)") && !failed, "{said}");
+    assert!(
+        std::fs::read_to_string(dir.join("main.kp"))
+            .unwrap()
+            .contains("fn area")
+    );
+    let (said, failed) = client.call(
+        "extract",
+        json!({ "file": "main.kp", "first": 2, "last": 2, "name": "twice" }),
+    );
+    assert!(said.contains("+    return twice(w)") && !failed, "{said}");
+    assert!(
+        client
+            .call("rename", json!({ "name": "nothing", "to": "x" }))
+            .1
+    );
+    for (tool, arguments) in [
+        ("check", json!({ "files": [] })),
+        ("check", json!({ "files": ["--json"] })),
+        ("run", json!({ "file": "main.kp", "secnds": 1 })),
+        ("rename", json!({ "name": "area" })),
+        ("run", json!({ "file": "main.kp", "folder": "missing" })),
+    ] {
+        assert!(client.call(tool, arguments.clone()).1, "{arguments}");
+    }
+
+    client.send(r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run","arguments":{"file":"loop.kp"}}}"#);
+    client.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"#);
+    assert_eq!(client.ask("ping", json!({}))["result"], json!({}));
+    client.send(r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"run","arguments":{"file":"loop.kp"}}}"#);
+    drop(client.server.stdin.take());
+    assert!(client.replies.next().is_none());
+    assert_eq!(client.server.wait().unwrap().code(), Some(0));
+
+    let mut limited = Client::new(&["--allow", "file=in", "mcp"], &dir);
+    let (said, _) = limited.call("run", json!({ "file": "secret.kp", "folder": "in" }));
+    assert!(said.contains("K804"), "{said}");
+    let widened = json!({ "file": "secret.kp", "folder": "in", "allow": ["file=.."] });
+    assert!(limited.call("run", widened).1);
+    drop(limited.server.stdin.take());
+    limited.server.wait().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

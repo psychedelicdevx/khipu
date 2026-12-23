@@ -41,6 +41,8 @@ pub mod lexer;
 pub mod limit;
 pub mod log;
 pub mod lsp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp;
 pub mod metrics;
 pub mod names;
 pub mod native;
