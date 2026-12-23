@@ -1,10 +1,14 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Value, types,
 };
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_jit::{
+    JITBuilder, JITMemoryKind, JITMemoryProvider, JITModule, SystemMemoryProvider,
+};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
 use crate::kernel::{Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt};
@@ -204,6 +208,8 @@ fn signature(module: &JITModule, kernel: &Kernel) -> cranelift_codegen::ir::Sign
     signature
 }
 
+static GROUPS: AtomicUsize = AtomicUsize::new(0);
+
 pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
@@ -213,6 +219,13 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
         .finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+    let mut memory = SystemMemoryProvider::new();
+    let group = GROUPS.fetch_add(1, Ordering::Relaxed);
+    let skipped = group * 448 % 3072 + group / 48 % 4 * 4096;
+    memory
+        .allocate(skipped, 64, JITMemoryKind::Executable)
+        .map_err(|e| e.to_string())?;
+    builder.memory_provider(Box::new(memory));
     builder.symbol("khipu_remainder", remainder as *const u8);
     builder.symbol("khipu_push_number", push_number as *const u8);
     builder.symbol("khipu_push_bool", push_bool as *const u8);
@@ -1405,6 +1418,23 @@ mod tests {
         assert_eq!(context.depth, 0, "{call} left the depth counter unbalanced");
         let want = interpreted(program, call);
         assert!(got == want, "{call}: native {got}, interpreter {want}");
+    }
+
+    #[test]
+    fn groups_compiled_one_after_another_do_not_start_at_the_same_place_in_a_page() {
+        let sources = sources("fn same(n) {\n    return n\n}");
+        let kernels = group(
+            "same",
+            &|name| sources.iter().find(|s| s.name == name).cloned(),
+            &[],
+            crate::kernel::Builtins::ALL,
+            &|_| None,
+        )
+        .unwrap();
+        let places: std::collections::HashSet<usize> = (0..12)
+            .map(|_| compile(&kernels).unwrap()[0].entry as usize % 4096)
+            .collect();
+        assert!(places.len() >= 6, "{places:?}");
     }
 
     const FIB: &str = "fn fib(n) {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}";
