@@ -366,6 +366,7 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
                     stmt: source.stmt.clone(),
                     vars: source.vars.clone(),
                     tier: std::cell::Cell::default(),
+                    woven: std::cell::Cell::default(),
                 })
             })
             .collect(),

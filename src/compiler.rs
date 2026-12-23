@@ -1019,6 +1019,7 @@ impl Compiler<'_> {
             stmt: stmt.clone(),
             vars,
             tier: Cell::new(Tier::default()),
+            woven: Cell::default(),
         };
         state.proto.loops.push(Rc::new(source));
         let index = (self.current().proto.loops.len() - 1) as u32;

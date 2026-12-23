@@ -383,7 +383,7 @@ These blocks are the smaller part of it. The generated code loads and stores thr
 
 ## Loops inside tasks
 
-How a loop in a task compiles, and that it holds its worker while it runs, is described in [the chapter on the scheduler](scheduler.md#loops-inside-tasks). What matters here is which gate applies where. A function's kernel needs `!self.preemptive`, and a loop's needs `!self.budgeted`:
+How a loop in a task compiles, and that it holds its worker while it runs, is described in [the chapter on the scheduler](scheduler.md#loops-inside-tasks). What matters here is which gate applies where. A function's kernel needs `!self.preemptive`, and a loop's, woven or not, needs `!self.budgeted`:
 
 | VM | `preemptive` | `budgeted` | Functions | Loops |
 |---|---|---|---|---|
@@ -395,6 +395,30 @@ How a loop in a task compiles, and that it holds its worker while it runs, is de
 The gate is on entering native code from the bytecode, not on what a kernel calls. A loop inside a task still calls the functions of its group natively.
 
 A fault in a task's loop follows the same rules. If the kernel wrote nothing, the loop runs again on the bytecode; if it wrote, the `Fault` becomes the task's error at the recorded line. Either way `report` in `src/task.rs` prints it as it prints any other error of a task.
+
+## Woven loops
+
+Several tasks at the same loop can run it in one kernel, `weave` in `src/kernel.rs`. When the worker does this is described in [the chapter on the scheduler](scheduler.md#loops-woven-together). The body of the loop is lowered once for each copy, each time with variables of its own, and the copies are put one after the other into one loop:
+
+```text
+ left = 100000
+ while left > 0 && condition of A && condition of B {
+     body of A
+     body of B
+     left = left - 1
+ }
+ return which conditions still hold, and left
+```
+
+The result is an ordinary `Kernel`, so `src/jit.rs` knows nothing about it. It takes the variables of all copies, which must fit in the 16 slots of the buffer, and writes them back like those of any loop.
+
+It stops before a turn in which any copy would not run, so every copy has always done whole turns, in its own order and with its own values. No result is computed in another way than alone. A copy that is not finished goes on from its variables. That works because a `while` has no other state: its body declares its own names again in every turn. A `for` has a counter that is not one of the program's variables, so it is not woven.
+
+What qualifies is narrow, so that a woven kernel has no way to fail: the variables are numbers and bools, and the body holds only assignments, `let` and `if`. There are no lists, calls, inner loops, `break`, `continue` or `return`. Nothing in such a loop can raise an error, so the question whose error it is does not come up.
+
+`worth_weaving` decides how many copies, from two numbers that `Pace` reads off the lowered body. The chain is how many cycles a turn needs to wait for the turn before, with a fixed latency for each operation. The work is how many instructions a turn has, divided by eight for what the core retires in a cycle. Copies gain as long as their work fits into the chain of one. A loop that should gain less than 1.5× with two copies is left alone. The numbers were measured on an Apple M5.
+
+`run_woven` in `src/native.rs` compiles a kernel for one, two and four copies when each is first needed. It keeps account of the turns each entry was good for. A loop that is entered again and again for a few turns loses more by coming together than it gains, and is not woven again on that worker.
 
 ## WebAssembly
 
