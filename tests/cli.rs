@@ -1,5 +1,9 @@
 use std::process::Command;
 
+#[cfg(unix)]
+#[path = "common/port.rs"]
+mod port;
+
 fn khipu(args: &[&str], dir: &std::path::Path) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_khipu"))
         .args(args)
@@ -715,11 +719,7 @@ fn a_replay_runs_the_tasks_in_the_order_they_ran() {
 fn a_replayed_server_answers_the_requests_it_had() {
     use std::io::{Read, Write};
     let tape = Recorded::new("replay-server");
-    let port = std::net::UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = port::free_port();
     tape.write(
         "main.kp",
         &format!(
