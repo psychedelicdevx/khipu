@@ -31,7 +31,7 @@ That number can be reached without meaning anything: a trace that is one iterati
 
 ## What was built
 
-Nothing that stays in the interpreter. The tracer is the one of [experiment 13](13-start-in-the-future.md), in the same commit of this branch and taken out again later. With `KHIPU_TRACE=instructions` it keeps the native tier off and writes one 32-bit symbol per executed instruction, with a table of what each symbol is. The prelude's own instructions, about 290 at start-up, are left out of the trace.
+Nothing that stays in the interpreter. The tracer is the one of [experiment 13](13-start-in-the-future.md), in the same commit, f1415eb, and taken out again later. With `KHIPU_TRACE=instructions` it keeps the native tier off and writes one 32-bit symbol per executed instruction, with a table of what each symbol is. The prelude's own instructions, about 290 at start-up, are left out of the trace.
 
 - [`sequitur.rs`](14-trace-grammar/sequitur.rs) is Sequitur as Nevill-Manning and Witten describe it, the choice of the twenty rules, and a replay. Coverage is computed on the derivation tree, where two occurrences are either nested or apart, so counting a position once is exact.
 - The **replay** is the closest thing to running the rules. It walks a trace from left to right, tries the rules that begin with the current instruction, the one that last succeeded first, and jumps over the rule that fits. A rule that was tried and did not fit is a bail. With no fit, one instruction is interpreted.

@@ -36,7 +36,7 @@ A predictor that is not a line, such as second differences, is measured too, but
 
 ## What was built
 
-Nothing that stays. A tracer (`src/trace.rs`, about 440 lines, with a hook before each bytecode instruction) was added in one commit of this branch, "The interpreter can log its instructions, its loops or its current line, for experiments 13 and 14 only", and taken out again in a later one. It keeps the native tier off and has three modes. Two serve this experiment:
+Nothing that stays. A tracer (`src/trace.rs`, about 440 lines, with a hook before each bytecode instruction) was added in one commit of this branch, f1415eb, and taken out again in a later one. It keeps the native tier off and has three modes. Two serve this experiment:
 
 - `KHIPU_TRACE=loops` writes, each time control reaches a loop's header, every variable of its state, and between headers every read and write of a list element or a field. The loops and their variables come from `LoopSource`, the same list the kernel compiler uses.
 - `KHIPU_TRACE=time` keeps the current source line in one atomic, and a second thread reads it every 50 microseconds or a little more.
