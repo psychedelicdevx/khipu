@@ -57,21 +57,21 @@ class Judge:
     def __init__(self, pair):
         self.pair = pair
         made = judge.values_program(pair, 12000 if pair.requires else 3000, 45)
-        code, out = khipu(judge.keeps_requires(pair, made), "run", limit=120)
+        code, out = khipu(judge.keeps_requires(pair, made), limit=120)
         assert code == 0, out[-800:]
         self.values = [v for v, ok in zip(made, out.split()) if ok == "true"][:3000]
-        code, self.written = khipu(judge.writes(pair, pair.source, self.values), "run", limit=120)
+        code, self.written = khipu(judge.writes(pair, pair.source, self.values), limit=120)
         assert code == 0, self.written[-800:]
         r = random.Random(46)
         texts = [json.loads(line) for line in self.written.split("\n") if line]
         self.texts = [judge.change(r.choice(texts), r) for _ in range(3000)] + texts[:500]
-        code, self.back = khipu(judge.reads(pair, pair.source, self.texts), "run", limit=120)
+        code, self.back = khipu(judge.reads(pair, pair.source, self.texts), limit=120)
         assert code == 0, self.back[-800:]
 
     def changes(self, text):
         for program, before in ((judge.writes(self.pair, text, self.values), self.written),
                                 (judge.reads(self.pair, text, self.texts), self.back)):
-            if khipu(program, "run", limit=5)[1] != before:
+            if khipu(program, limit=5)[1] != before:
                 return True
         return False
 

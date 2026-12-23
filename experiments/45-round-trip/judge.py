@@ -118,7 +118,24 @@ def writes(pair, text, made):
     )
 
 
+SHOWN = """
+fn numbers_in(data: bytes?) -> list<number> {
+    let found: list<number> = []
+    for i in range((data ?? bytes([])).len()) {
+        push(found, (data ?? bytes([]))[i])
+    }
+    return found
+}
+"""
+
+
 def reads(pair, text, texts):
-    return text + "\n" + listed("texts_", "string", [quoted(t) for t in texts]) + (
-        f"for item in texts_ {{\n    print([{pair.read}(item)])\n}}\n"
+    fields = re.search(rf"^struct {pair.type} \{{\n(.*?)^\}}", text, re.S | re.M) if pair.type != "bytes" else None
+    shown = "back"
+    if pair.type == "bytes":
+        shown += ", numbers_in(back)"
+    elif fields:
+        shown += "".join(f", numbers_in(back?.{name})" for name in re.findall(r"(\w+): bytes", fields.group(1)))
+    return text + "\n" + SHOWN + listed("texts_", "string", [quoted(t) for t in texts]) + (
+        f"for item in texts_ {{\n    let back = {pair.read}(item)\n    print([{shown}])\n}}\n"
     )
