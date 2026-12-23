@@ -629,6 +629,21 @@ fn response_stream_is_chunked_with_no_content_length() {
 }
 
 #[test]
+fn an_empty_chunk_does_not_end_a_stream_and_bytes_are_sent_as_they_are() {
+    let port = free_port();
+    start_server(
+        port,
+        "fn handle(request: Request) -> Response {\n    return Response.stream(fn(emit) {\n        emit(\"one\")\n        emit(\"\")\n        emit(bytes([]))\n        emit(bytes([104, 105]))\n    })\n}",
+    );
+    ready(port);
+    let answer = raw_get(port, "/");
+    assert!(
+        answer.ends_with("\r\n\r\n3\r\none\r\n2\r\nhi\r\n0\r\n\r\n"),
+        "{answer}"
+    );
+}
+
+#[test]
 fn a_handler_throwing_mid_stream_closes_without_a_zero_chunk_or_500() {
     let port = free_port();
     start_server(

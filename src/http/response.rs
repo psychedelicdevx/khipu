@@ -103,16 +103,21 @@ thread_local! {
 
 pub fn emit_chunk(args: &[Value]) -> Result<Value, String> {
     let chunk = match args.first() {
-        Some(Value::Str(text)) => text.to_string(),
-        Some(other) => other.to_string(),
-        None => String::new(),
+        Some(Value::Bytes(bytes)) => bytes.to_vec(),
+        Some(other) => other.to_string().into_bytes(),
+        None => Vec::new(),
     };
+    if chunk.is_empty() {
+        return Ok(Value::None);
+    }
     STREAM_OUT.with(|out| {
         if let Some(stream) = out.borrow().as_ref() {
             let mut stream = stream
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let _ = stream.write_all(format!("{:x}\r\n{}\r\n", chunk.len(), chunk).as_bytes());
+            let _ = stream.write_all(format!("{:x}\r\n", chunk.len()).as_bytes());
+            let _ = stream.write_all(&chunk);
+            let _ = stream.write_all(b"\r\n");
             let _ = stream.flush();
         }
         Ok(Value::None)
