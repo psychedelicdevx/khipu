@@ -265,8 +265,6 @@ pub struct Proto {
     pub loops: Vec<Rc<LoopSource>>,
     pub caches: Vec<FieldCache>,
     pub kernel_struct_layouts: Vec<(String, Vec<(String, Kind)>)>,
-    pub uid: u32,
-    pub mark: u64,
 }
 
 impl Proto {
@@ -291,8 +289,6 @@ impl Proto {
             loops: Vec::new(),
             caches: Vec::new(),
             kernel_struct_layouts: Vec::new(),
-            uid: 0,
-            mark: 0,
         }
     }
 
@@ -443,7 +439,6 @@ pub fn compile_script(
         .expect("the script function always exists");
     let mut proto = state.proto;
     proto.finish();
-    crate::probe::register(&mut proto, "<top>".to_string());
     let layouts = crate::kernel::struct_layouts(program);
     share_struct_layouts(&mut proto, &layouts);
     Ok((proto, ends_with_value))
@@ -1450,15 +1445,8 @@ impl Compiler<'_> {
             captures: finished.capture_names.clone(),
         }));
         self.line = line;
-        let path = self.fns.iter().skip(1).fold(String::new(), |path, state| {
-            format!("{path}{}/", state.proto.name)
-        });
         let protos = &mut self.current().proto.protos;
         finished.proto.finish();
-        crate::probe::register(
-            &mut finished.proto,
-            format!("{path}{name}#{}", protos.len()),
-        );
         protos.push(Rc::new(finished.proto));
         let index = (protos.len() - 1) as u32;
         self.emit(Code::Closure(index));

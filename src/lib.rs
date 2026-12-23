@@ -52,7 +52,6 @@ pub mod parser;
 pub mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
-pub mod probe;
 pub mod property;
 pub mod record;
 #[cfg(not(target_arch = "wasm32"))]
