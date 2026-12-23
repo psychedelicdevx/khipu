@@ -84,6 +84,7 @@ impl<'a> World<'a> {
             changed: HashSet::new(),
             library: crate::api::outline(crate::stdlib::PRELUDE)
                 .into_iter()
+                .filter(|item| !item.text.starts_with(&format!("fn {}.", item.name)))
                 .map(|item| item.name)
                 .chain(
                     crate::api::BUILTINS

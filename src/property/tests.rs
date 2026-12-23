@@ -176,6 +176,12 @@ fn a_function_that_cannot_be_tried_says_why() {
 }
 
 #[test]
+fn a_variable_named_like_a_type_is_a_variable() {
+    let source = "fn f(n: number) -> number\n    ensures result == n\n{\n    let number = n\n    return number\n}";
+    assert!(matches!(only(source), Outcome::Held(100)));
+}
+
+#[test]
 fn a_function_without_a_body_is_left_out_and_one_that_calls_it_waits() {
     let found = outcomes(
         "fn later(n: number)\n    requires n > 0\nfn now(n: number)\n    requires n > 0\n{\n    later(n)\n}\nfn plain(n: number) -> number {\n    return n\n}",
