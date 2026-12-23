@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value as Json, json};
 
 use crate::checker::Checker;
 use crate::error::{Error, underline};
 use crate::format::format;
-use crate::parser::{Parser, Type};
+use crate::names::{File, Id, Meaning, Project};
+use crate::parser::{Parser, Role, Type};
 
 const KEYWORDS: [&str; 20] = [
     "let", "fn", "return", "if", "else", "while", "for", "in", "break", "continue", "import",
@@ -267,6 +269,120 @@ fn position(params: &Json) -> (usize, usize) {
     )
 }
 
+#[cfg(target_arch = "wasm32")]
+fn path_of(_: &str) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn path_of(uri: &str) -> Option<PathBuf> {
+    let path = uri.strip_prefix("file://")?.replace('+', "%2B");
+    let path = PathBuf::from(crate::encoding::percent_decode(&path));
+    Some(path.canonicalize().unwrap_or(path))
+}
+
+fn uri_of(path: &Path, documents: &HashMap<String, Document>) -> String {
+    let open = documents
+        .keys()
+        .find(|uri| path_of(uri).as_deref() == Some(path));
+    open.cloned().unwrap_or_else(|| {
+        let mut uri = "file://".to_string();
+        for byte in path.to_string_lossy().bytes() {
+            if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
+                uri.push(char::from(byte));
+            } else {
+                uri.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        uri
+    })
+}
+
+fn offset(file: &File, line: usize, character: usize) -> usize {
+    let mut at = 0;
+    for _ in 0..line {
+        at = file.end_of(at);
+    }
+    let mut left = character;
+    while left > 0 && file.text.get(at).is_some_and(|&c| c != '\n') {
+        left = left.saturating_sub(file.text[at].len_utf16());
+        at += 1;
+    }
+    at
+}
+
+fn range(file: &File, start: usize, end: usize) -> Json {
+    let place = |at: usize| {
+        let units: usize = file.text[file.start_of(at)..at]
+            .iter()
+            .map(|c| c.len_utf16())
+            .sum();
+        json!({ "line": file.line_of(at) - 1, "character": units })
+    };
+    json!({ "start": place(start), "end": place(end) })
+}
+
+fn named_at(
+    documents: &HashMap<String, Document>,
+    uri: &str,
+    at: (usize, usize),
+) -> Option<(Project, Id)> {
+    let drafts = documents
+        .iter()
+        .filter_map(|(uri, document)| Some((path_of(uri)?, document.text.clone())))
+        .collect();
+    let mut project = Project::with(drafts);
+    let file = project.open(&path_of(uri)?).ok()?;
+    let place = &project.files[file];
+    let at = offset(place, at.0, at.1);
+    let mention = place.mentions.iter().position(|mention| {
+        !mention.name.is_empty()
+            && (mention.at..=mention.at + mention.name.chars().count()).contains(&at)
+            && mention.role != Role::Result
+    })?;
+    match project.meaning(file, mention) {
+        Meaning::Known(id) => Some((project, id)),
+        _ => None,
+    }
+}
+
+fn definition(
+    documents: &HashMap<String, Document>,
+    uri: &str,
+    at: (usize, usize),
+) -> Option<Json> {
+    let (project, id) = named_at(documents, uri, at)?;
+    let (file, start) = project.definition(&id)?;
+    let file = &project.files[file];
+    let name = id.member.as_ref().unwrap_or(&file.symbols[id.symbol].name);
+    Some(json!({
+        "uri": uri_of(&file.path, documents),
+        "range": range(file, start, start + name.chars().count()),
+    }))
+}
+
+fn rename(
+    documents: &HashMap<String, Document>,
+    uri: &str,
+    at: (usize, usize),
+    new: &str,
+) -> Result<(Json, String), String> {
+    let (mut project, id) =
+        named_at(documents, uri, at).ok_or("there is no name of this program here")?;
+    let plan = crate::edit::rename(&mut project, &id, new)?;
+    let mut changes = serde_json::Map::new();
+    for change in &plan.changes {
+        let file = project.files.iter().find(|file| file.path == change.path);
+        let edits = file.into_iter().flat_map(|file| {
+            change.edits.iter().map(
+                |(start, end, text)| json!({ "range": range(file, *start, *end), "newText": text }),
+            )
+        });
+        changes.insert(uri_of(&change.path, documents), edits.collect());
+    }
+    Ok((json!({ "changes": changes }), plan.warnings()))
+}
+
 pub fn serve() {
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
@@ -281,6 +397,7 @@ pub fn serve() {
             .unwrap_or("")
             .to_string();
         let mut publish = false;
+        let mut refused = None;
 
         let result = match method {
             "initialize" => Some(json!({
@@ -288,6 +405,8 @@ pub fn serve() {
                     "textDocumentSync": 1,
                     "hoverProvider": true,
                     "documentFormattingProvider": true,
+                    "definitionProvider": true,
+                    "renameProvider": true,
                     "completionProvider": { "triggerCharacters": ["."] },
                 },
                 "serverInfo": { "name": "khipu", "version": env!("CARGO_PKG_VERSION") },
@@ -334,6 +453,28 @@ pub fn serve() {
                     .and_then(Document::formatted)
                     .unwrap_or(json!([])),
             ),
+            "textDocument/definition" => {
+                Some(definition(&documents, &uri, position(params)).unwrap_or(Json::Null))
+            }
+            "textDocument/rename" => {
+                let new = params["newName"].as_str().unwrap_or("");
+                match rename(&documents, &uri, position(params), new) {
+                    Ok((edit, warnings)) => {
+                        if !warnings.is_empty() {
+                            send(
+                                &mut out,
+                                json!({ "jsonrpc": "2.0", "method": "window/showMessage",
+                                        "params": { "type": 2, "message": warnings.trim_end() } }),
+                            );
+                        }
+                        Some(edit)
+                    }
+                    Err(message) => {
+                        refused = Some(message);
+                        None
+                    }
+                }
+            }
             "textDocument/completion" => {
                 let (line, column) = position(params);
                 let items = documents.get(&uri).map(|d| d.completions(line, column));
@@ -344,6 +485,8 @@ pub fn serve() {
 
         if let Some(id) = id {
             let reply = match result {
+                None if refused.is_some() => json!({ "jsonrpc": "2.0", "id": id,
+                                "error": { "code": -32803, "message": refused } }),
                 Some(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                 None => json!({ "jsonrpc": "2.0", "id": id,
                                 "error": { "code": -32601, "message": format!("{method} is not supported") } }),
@@ -488,6 +631,44 @@ mod tests {
                 .formatted()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn finds_and_renames_across_open_and_saved_files() {
+        let dir = std::env::temp_dir().join(format!("khipu lsp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        std::fs::write(dir.join("khipu.json"), "{}").unwrap();
+        std::fs::write(dir.join("size.kp"), "fn old() {}\n").unwrap();
+        std::fs::write(
+            dir.join("use.kp"),
+            "import { size } from \"size.kp\"\nprint(size(1))\n",
+        )
+        .unwrap();
+        let uri = uri_of(&dir.join("size.kp"), &HashMap::new());
+        assert!(uri.contains("khipu%20lsp-"), "{uri}");
+        let text = "fn size(n: number) -> number {\n    return n\n}\nprint(\"🧵 ${size(2)}\")\n";
+        let documents = HashMap::from([(uri.clone(), Document::new(text.to_string()))]);
+
+        let found = definition(&documents, &uri, (3, 14)).unwrap();
+        assert_eq!(found["uri"], json!(uri));
+        assert_eq!(
+            found["range"],
+            json!({ "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 7 } })
+        );
+        assert_eq!(definition(&documents, &uri, (3, 2)), None);
+
+        let (edit, warnings) = rename(&documents, &uri, (0, 5), "length").unwrap();
+        assert_eq!(warnings, "");
+        assert_eq!(
+            edit["changes"][&uri][1],
+            json!({ "newText": "length", "range": {
+                "start": { "line": 3, "character": 12 }, "end": { "line": 3, "character": 16 } } })
+        );
+        let other = uri_of(&dir.join("use.kp"), &documents);
+        assert_eq!(edit["changes"][&other].as_array().unwrap().len(), 2);
+        assert!(rename(&documents, &uri, (0, 5), "fn").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
