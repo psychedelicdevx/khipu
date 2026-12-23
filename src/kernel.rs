@@ -85,6 +85,7 @@ pub struct Outer<'a> {
     builtins: Builtins,
     kind: &'a GlobalKinds<'a>,
     used: RefCell<Vec<(Slot, Kind)>>,
+    written: Cell<bool>,
     layouts: RefCell<Vec<Layout>>,
     closures: &'a [ClosureVar],
     strings: bool,
@@ -96,6 +97,7 @@ impl<'a> Outer<'a> {
             builtins,
             kind,
             used: RefCell::new(Vec::new()),
+            written: Cell::new(false),
             layouts: RefCell::new(structs.to_vec()),
             closures: &[],
             strings: false,
@@ -222,7 +224,9 @@ pub struct Kernel {
     pub layouts: Vec<(String, Vec<(String, Kind)>)>,
     pub param_bases: Vec<u32>,
     pub globals: Vec<(Slot, Kind)>,
+    pub writes_globals: bool,
     pub slots: Vec<u32>,
+    pub returned: Option<u32>,
     pub closures: Vec<(u32, Guard)>,
 }
 
@@ -714,7 +718,9 @@ pub fn lower(
         layouts: Vec::new(),
         param_bases: lowering.param_bases,
         globals: Vec::new(),
+        writes_globals: false,
         slots: Vec::new(),
+        returned: None,
         closures: Vec::new(),
     })
 }
@@ -798,7 +804,9 @@ pub fn lower_loop(
         layouts: Vec::new(),
         param_bases: lowering.param_bases,
         globals: Vec::new(),
+        writes_globals: false,
         slots: Vec::new(),
+        returned: None,
         closures: Vec::new(),
     })
 }
@@ -1123,6 +1131,7 @@ impl Lowering<'_> {
                         return unsupported("writing a global variable");
                     };
                     let value = self.operand(value, kind, "a global variable that changes type")?;
+                    self.outer.written.set(true);
                     return Ok(vec![Stmt::SetGlobal(at, value)]);
                 };
                 if self.locals[slot as usize] == Kind::Text
@@ -1655,6 +1664,7 @@ fn resolve_group(
             let layouts = outer.layouts.borrow();
             for kernel in &mut kernels {
                 kernel.globals = used.clone();
+                kernel.writes_globals = outer.written.get();
                 kernel.layouts = layouts.clone();
             }
             return Ok(kernels);

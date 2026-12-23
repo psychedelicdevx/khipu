@@ -853,3 +853,34 @@ fn a_remainder_of_fractions_keeps_every_other_value_of_the_loop() {
     let [quick, slow] = native_and_interpreted("live_values", before, &body, "\"${seen} ${xs}\"");
     assert_eq!(quick, slow);
 }
+
+#[test]
+fn a_function_called_from_the_bytecode_gives_the_same_answers_as_native_code() {
+    let program = "let level = -0.0\nlet flips = 0\nfn same(x) {\n    return x\n}\nfn under(x: number) -> number {\n    return x + level\n}\nfn flip(on: bool) -> bool {\n    return !on\n}\nfn count() {\n    flips = flips + 1\n}\nfn through(on: bool) -> bool {\n    count()\n    return flip(on)\n}\nlet out = \"\"\nfor i in range(100) {\n    out = \"${1 / same(-0.0)} ${same(0 / 0)} ${1 / under(-0.0)} ${flip(i > 50)} ${through(i < 50)} ${count()}\".lower()\n}\nlevel = 2\n\"${out} ${under(1)} ${flips} ${same(true)} ${same(\"text\")} ${same(7)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "-inf nan -inf false true none 3 200 true text 7");
+    assert_eq!(native, bytecode);
+    for name in ["same", "under", "flip", "count", "through"] {
+        assert!(crate::native::compiled(name), "{name} was not compiled");
+    }
+}
+
+#[test]
+fn records_and_structs_made_by_native_code_are_like_those_of_the_bytecode() {
+    let program = "fn pair(x: number) {\n    return { x: x, big: x > 2 }\n}\nfn made(x: number) -> P {\n    return P { y: x, x: -x }\n}\nstruct P {\n    x: number,\n    y: number,\n}\nlet pairs = []\nlet points = []\nfor i in range(100) {\n    push(pairs, pair(i))\n    push(points, made(i))\n    print(\"\")\n}\npairs[98].x = 7\npoints[98].y = 5\n\"${pairs[97]} ${pairs[98]} ${pairs[99]} ${points[98]} ${points[99]} ${pairs[1] == pair(1)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("pair") && crate::native::compiled("made"));
+
+    let mut interpreter = Interpreter::new();
+    run_in(
+        &mut interpreter,
+        "fn single(x: number) {\n    return { x: x }\n}\nlet last = none\nfor i in range(100) {\n    last = single(i)\n    print(\"\")\n}",
+    )
+    .unwrap();
+    let mut shape = || match run_in(&mut interpreter, "single(1)").unwrap() {
+        Some(Value::Record(record)) => std::rc::Rc::clone(&record.borrow().shape),
+        other => panic!("expected a record, got {other:?}"),
+    };
+    assert!(std::rc::Rc::ptr_eq(&shape(), &shape()));
+}
