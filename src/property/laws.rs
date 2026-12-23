@@ -139,7 +139,8 @@ fn candidates(target: &Target) -> Result<Vec<Candidate>, String> {
         return Ok(Vec::new());
     };
     let returns = match returns {
-        None | Some(Type::None) => return Err("it returns nothing".to_string()),
+        None => return Err("its return type is not written".to_string()),
+        Some(Type::None) => return Err("it returns nothing".to_string()),
         Some(returns) => returns,
     };
     if target.params.is_empty() {

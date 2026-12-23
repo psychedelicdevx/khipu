@@ -172,7 +172,7 @@ impl<'a> World<'a> {
 
     fn try_calls(
         &self,
-        target: &Target,
+        target: &Target<'a>,
         effort: &Effort,
         interpreter: &mut Interpreter,
     ) -> Outcome {
@@ -183,7 +183,8 @@ impl<'a> World<'a> {
             };
             types.push(ty);
         }
-        if let Some(effect) = self.effect(target.function, &mut HashSet::new()) {
+        let mut reached = Vec::new();
+        if let Some(effect) = self.effect(target.function, &mut reached) {
             return Outcome::Skipped(effect);
         }
         let mut making = Making {
@@ -195,7 +196,9 @@ impl<'a> World<'a> {
             size: 0,
             searching: effort.searching && std::env::var_os("KHIPU_PLAIN_INPUTS").is_none(),
         };
-        making.learn_constants(target.body);
+        for function in reached {
+            making.learn_constants(function);
+        }
         for (param, ty) in target.params.iter().zip(&types) {
             if making.value(ty, 0).is_none() {
                 return Outcome::Skipped(format!("parameter '{param}' has the type {ty}"));
@@ -338,10 +341,11 @@ impl<'a> World<'a> {
         }
     }
 
-    fn effect(&self, function: &'a Expr, seen: &mut HashSet<*const Expr>) -> Option<String> {
-        if !seen.insert(std::ptr::from_ref(function)) {
+    fn effect(&self, function: &'a Expr, seen: &mut Vec<&'a Expr>) -> Option<String> {
+        if seen.iter().any(|known| std::ptr::eq(*known, function)) {
             return None;
         }
+        seen.push(function);
         let bound = bound_in(function);
         let mut found = None;
         let mut reached: Vec<&'a Expr> = Vec::new();
@@ -481,8 +485,8 @@ struct Making<'a> {
 }
 
 impl Making<'_> {
-    fn learn_constants(&mut self, body: &Block) {
-        visit_block(body, &mut |node| {
+    fn learn_constants(&mut self, function: &Expr) {
+        visit_expr(function, &mut |node| {
             match node {
                 Node::Expr(Expr::Call(callee, _)) if matches!(&**callee, Expr::Variable(name) if name == "contract#") =>
                 {
