@@ -23,7 +23,9 @@ fn time(find: fn(&str, usize) -> Option<char>, text: &str, at: usize) -> f64 {
     let mut runs: Vec<f64> = (0..15)
         .map(|_| {
             let start = Instant::now();
-            (0..2000).for_each(|_| drop(black_box(find(black_box(text), black_box(at)))));
+            (0..2000).for_each(|_| {
+                let _ = black_box(find(black_box(text), black_box(at)));
+            });
             start.elapsed().as_nanos() as f64 / 2000.0
         })
         .collect();
@@ -34,7 +36,10 @@ fn time(find: fn(&str, usize) -> Option<char>, text: &str, at: usize) -> f64 {
 fn main() {
     let plain = "the quick brown fox ".repeat(3277);
     let wide = "thé quick brown fox ".repeat(3277);
-    println!("{:>10} {:>7} {:>10} {:>14} {:>14}", "text", "index", "walk", "test all", "test up to it");
+    println!(
+        "{:>10} {:>7} {:>10} {:>14} {:>14}",
+        "text", "index", "walk", "test all", "test up to it"
+    );
     for (name, text) in [("ASCII", &plain), ("not ASCII", &wide)] {
         for at in [1, 15, 100, 1000, 10000, 60000] {
             let [a, b, c] = [walk, whole, before].map(|find| time(find, text, at));
