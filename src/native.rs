@@ -919,16 +919,10 @@ fn result(
 
 #[cfg(not(target_arch = "wasm32"))]
 mod backend {
-    use std::cell::RefCell;
-
     use super::{Fault, Native};
     use crate::jit::{self, Context};
     use crate::kernel::Kernel;
     use crate::value::Value;
-
-    thread_local! {
-        static CONTEXT: RefCell<Context> = RefCell::new(Context::default());
-    }
 
     #[must_use]
     pub fn targets(kernels: &[Kernel]) -> Option<Vec<super::Target>> {
@@ -943,29 +937,27 @@ mod backend {
         globals: Option<&mut [f64; 16]>,
         depth: u32,
     ) -> Result<Option<f64>, Fault> {
-        CONTEXT.with(|context| {
-            let mut context = context.borrow_mut();
-            *context = Context {
-                depth,
-                globals: globals.map_or(0, |globals| globals.as_mut_ptr() as usize),
-                ..Context::default()
-            };
-            let raw = raw.as_mut_ptr();
-            let out = out.map_or(raw, |out| out.as_mut_ptr());
-            // SAFETY: `native.target` was produced by `jit::compile` for a kernel
-            // with `native.arity` values, `raw` and `out` each point at 16 f64
-            // slots (the same slots when the caller no longer needs the
-            // arguments: the entry reads them all before it stores a result),
-            // the context lives for the whole call, and its `globals` points at
-            // 16 f64 slots that outlive it whenever the kernel reads a global.
-            let value = unsafe { (native.target)(&raw mut *context, raw, out) };
-            if context.error == 0 {
-                return Ok(Some(value));
-            }
-            let fault = (context.wrote != 0).then(|| fault(&context));
-            *context = Context::default();
-            fault.map_or(Ok(None), Err)
-        })
+        let mut context = Context {
+            depth,
+            globals: globals.map_or(0, |globals| globals.as_mut_ptr() as usize),
+            ..Context::default()
+        };
+        let raw = raw.as_mut_ptr();
+        let out = out.map_or(raw, |out| out.as_mut_ptr());
+        // SAFETY: `native.target` was produced by `jit::compile` for a kernel
+        // with `native.arity` values, `raw` and `out` each point at 16 f64
+        // slots (the same slots when the caller no longer needs the
+        // arguments: the entry reads them all before it stores a result),
+        // the context lives for the whole call, and its `globals` points at
+        // 16 f64 slots that outlive it whenever the kernel reads a global.
+        let value = unsafe { (native.target)(&raw mut context, raw, out) };
+        if context.error == 0 {
+            return Ok(Some(value));
+        }
+        if context.wrote == 0 {
+            return Ok(None);
+        }
+        Err(fault(&context))
     }
 
     fn fault(context: &Context) -> Fault {

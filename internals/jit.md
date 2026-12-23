@@ -226,7 +226,7 @@ The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `l
 - `wrote` is set to 1 by every store into a list, every `push` and every store into a list of structs.
 - `globals` is the address of the globals buffer, or 0 when the kernel uses none.
 
-There is one `Context` per thread, reset by `run` before each call.
+`run` makes a new `Context` on the stack for each call.
 
 ## The three faults
 
@@ -249,9 +249,10 @@ Everything else that could go wrong is ruled out when the kernel is lowered, or 
 A kernel does not unwind. After each call to another kernel it loads `error` and, if it is not 0, jumps to `propagate` and leaves through its own `exit`. The fault travels up in this way until the wrapper returns to `run`, which looks at the context:
 
 ```excerpt src/native.rs
-            let fault = (context.wrote != 0).then(|| fault(&context));
-            *context = Context::default();
-            fault.map_or(Ok(None), Err)
+        if context.wrote == 0 {
+            return Ok(None);
+        }
+        Err(fault(&context))
 ```
 
 If nothing was written, the fault is dropped and the answer is `Ok(None)`: the kernel had no effect anyone could see, so the interpreter runs the same call or loop from the start on the bytecode, meets the same problem and reports it in its own way. The kernel's fault is only a signal to start over. This is the ordinary case:
@@ -405,7 +406,7 @@ A change here is safe when every one of these still holds.
 - **Every fault is known to both sides.** A new kind needs a constant, a case in `fault` in `src/native.rs` with the interpreter's own wording, a line, and a jump to `propagate`. The last arm of that `match` is the recursion message, so a forgotten kind is reported as too much recursion.
 - **Every path leaves through `exit`.** A block that returns directly leaks the text buffers and leaves `depth` too high.
 - **No two copies of one thing.** A list, instance, global or cell that reaches a kernel twice must be refused, at lowering if it can be seen there and otherwise at the boundary. The borrows in `Held` do this for lists, `items_table` for instances and `load_globals` for cells.
-- **A kernel never calls back into the interpreter.** The borrows, the cached pointers and the thread's `Context`, which stays borrowed for the whole call, all rely on it.
+- **A kernel never calls back into the interpreter.** The borrows and the cached pointers rely on it.
 - **`Context` and its offsets change together.** So do the 16 slots of the buffers and the limits in `valid_signature` and `Lowering::global`.
 - **`wasmgen.rs` refuses what it does not emit.** A new `Stmt` or `Expr` needs a case in `unsupported_kernel`, or in the emitter; its last arms are `unreachable!()`.
 - **Compiled code is leaked, so compiling is bounded.** Anything new that compiles goes through `install` and its count.
