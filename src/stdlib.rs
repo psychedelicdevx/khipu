@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::value::{Native, Value, equal, expect_number as number, expect_text as text};
+use crate::value::{Native, Value, charge, equal, expect_number as number, expect_text as text};
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
@@ -77,7 +77,11 @@ fn whole(value: &Value, what: &str) -> Result<i64, String> {
 
 fn items(value: &Value, what: &str) -> Result<Vec<Value>, String> {
     match value {
-        Value::List(items) => Ok(items.borrow().to_vec()),
+        Value::List(items) => {
+            let items = items.borrow().to_vec();
+            charge(items.len());
+            Ok(items)
+        }
         other => Err(format!("{what} needs a list, got {}", other.type_name())),
     }
 }
@@ -177,6 +181,7 @@ fn slice(args: &[Value]) -> Result<Value, String> {
     match &args[0] {
         Value::Bytes(bytes) => {
             let (start, end) = bounds(bytes.len(), &args[1], &args[2])?;
+            charge(end - start);
             Ok(Value::Bytes(Rc::new(bytes[start..end].to_vec())))
         }
         Value::Str(whole) => {
@@ -239,6 +244,7 @@ fn position(list: &Value, index: &Value, extra: usize, what: &str) -> Result<usi
 fn insert(args: &[Value]) -> Result<Value, String> {
     let at = position(&args[0], &args[1], 1, "insert")?;
     if let Value::List(items) = &args[0] {
+        charge(items.borrow().len() - at);
         items.borrow_mut().insert(at, args[2].clone());
     }
     Ok(Value::None)
@@ -247,7 +253,10 @@ fn insert(args: &[Value]) -> Result<Value, String> {
 fn remove(args: &[Value]) -> Result<Value, String> {
     let at = position(&args[0], &args[1], 0, "remove")?;
     match &args[0] {
-        Value::List(items) => Ok(items.borrow_mut().remove(at)),
+        Value::List(items) => {
+            charge(items.borrow().len() - at);
+            Ok(items.borrow_mut().remove(at))
+        }
         _ => Ok(Value::None),
     }
 }
@@ -268,9 +277,13 @@ fn reversed(args: &[Value]) -> Result<Value, String> {
 }
 
 fn order(a: &Value, b: &Value) -> Result<std::cmp::Ordering, String> {
+    charge(1);
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => Ok(x.total_cmp(y)),
-        (Value::Str(x), Value::Str(y)) => Ok(x.cmp(y)),
+        (Value::Str(x), Value::Str(y)) => {
+            charge(x.len().min(y.len()));
+            Ok(x.cmp(y))
+        }
         (x, y) => Err(format!(
             "can only sort numbers or strings, got {} and {}",
             x.type_name(),
@@ -480,6 +493,7 @@ fn bytes_from(args: &[Value]) -> Result<Value, String> {
             args[0].type_name()
         ));
     };
+    charge(items.borrow().len());
     items
         .borrow()
         .iter()
@@ -594,7 +608,9 @@ fn contract(args: &[Value]) -> Result<Value, String> {
 }
 
 fn show(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::Str(format!("{:?}", args[0]).into()))
+    let shown = format!("{:?}", args[0]);
+    charge(shown.len());
+    Ok(Value::Str(shown.into()))
 }
 
 #[cfg(test)]

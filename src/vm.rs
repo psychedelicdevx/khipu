@@ -12,11 +12,11 @@ use crate::parser::{Op, Parser};
 use crate::task;
 use crate::value::{
     Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, StructDef,
-    Value, binary, equal, expected, write_number,
+    Value, append_text, binary, charge, equal, expected, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
-const SLICE: u32 = 10_000;
+pub const SLICE: u32 = 10_000;
 const SPARE_CAPACITY: usize = 4096;
 
 pub type Modules = Rc<RefCell<HashMap<PathBuf, Rc<RefCell<Record>>>>>;
@@ -55,6 +55,7 @@ fn reusable(value: &Value) -> bool {
 }
 
 fn append(text: &mut String, value: &Value) {
+    let before = text.len();
     match value {
         Value::Str(s) => text.push_str(s),
         Value::Number(n) => {
@@ -64,6 +65,7 @@ fn append(text: &mut String, value: &Value) {
             let _ = write!(text, "{other}");
         }
     }
+    charge(text.len() - before);
 }
 
 impl Vm {
@@ -158,6 +160,11 @@ impl Vm {
             }
             _ => Rc::new(String::with_capacity(capacity)),
         }
+    }
+
+    #[must_use]
+    pub fn turns_left(&self) -> u32 {
+        self.budget
     }
 
     pub fn sync_globals(&mut self, names: &[String]) {
@@ -595,7 +602,7 @@ impl Vm {
                             }
                         }
                         (Value::Str(x), Value::Str(y)) if matches!($op, Op::Add) => {
-                            Rc::make_mut(x).push_str(y);
+                            append_text(x, y);
                         }
                         _ => match binary($op, place.clone(), value) {
                             Ok(result) => *place = result,
@@ -1723,6 +1730,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
             Ok(items.get(at).unwrap_or(Value::None))
         }
         Value::Str(text) => {
+            charge(text.len());
             let chars: Vec<char> = text.chars().collect();
             let at = position(index, chars.len())?;
             Ok(Value::str(&chars[at].to_string()))

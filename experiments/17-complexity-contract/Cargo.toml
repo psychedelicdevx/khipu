@@ -1,0 +1,15 @@
+[package]
+name = "complexity"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+khipu = { path = "../.." }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"

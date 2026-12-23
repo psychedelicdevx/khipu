@@ -1,0 +1,238 @@
+library n map: xs.map(fn(x: number) -> number { return x * 2 })
+library n filter: xs.filter(fn(x: number) -> bool { return x > 400000 })
+library nlogn sort: xs.sorted()
+right n reduce: xs.reduce(0, fn(a: number, x: number) -> number { return a + x })
+right nlogn sort_by: xs.sort_by(fn(x: number) -> number { return -x })
+right n contains: xs.contains(-1)
+right n reversed: xs.reversed()
+right n join: xs.join(",")
+right n pairs_sum
+    let total = 0
+    for i in range(1, xs.len()) {
+        total = total + (xs[i] - xs[i - 1]).abs()
+    }
+    return total
+right n build_text
+    let s = ""
+    for x in xs {
+        s = s + "ab"
+    }
+    return s
+right logn binary_search
+    let low = 0
+    let high = xs.len()
+    while low < high {
+        let middle = ((low + high) / 2).floor()
+        if xs[middle] < 300000 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    return low
+right one last_index: xs[xs.len() - 1]
+right nlogn merge_sort
+    if xs.len() < 2 {
+        return xs
+    }
+    let half = (xs.len() / 2).floor()
+    let a = merge_sort(xs.slice(0, half))
+    let b = merge_sort(xs.slice(half, xs.len()))
+    let out: list<number> = []
+    let i = 0
+    let j = 0
+    while i < a.len() && j < b.len() {
+        if a[i] <= b[j] {
+            out.push(a[i])
+            i = i + 1
+        } else {
+            out.push(b[j])
+            j = j + 1
+        }
+    }
+    while i < a.len() {
+        out.push(a[i])
+        i = i + 1
+    }
+    while j < b.len() {
+        out.push(b[j])
+        j = j + 1
+    }
+    return out
+right nn insertion_sort
+    let out = xs.slice(0, xs.len())
+    for i in range(1, out.len()) {
+        let j = i
+        while j > 0 && out[j - 1] > out[j] {
+            let kept = out[j]
+            out[j] = out[j - 1]
+            out[j - 1] = kept
+            j = j - 1
+        }
+    }
+    return out
+right nn count_inversions
+    let total = 0
+    for i in range(xs.len()) {
+        for j in range(i) {
+            if xs[j] > xs[i] {
+                total = total + 1
+            }
+        }
+    }
+    return total
+right n first_hundred_kept
+    let kept: list<number> = []
+    for x in xs {
+        if kept.len() < 100 && !kept.contains(x) {
+            kept.push(x)
+        }
+    }
+    return kept
+wrong n dedupe
+    let seen: list<number> = []
+    for x in xs {
+        if !seen.contains(x) {
+            seen.push(x)
+        }
+    }
+    return seen
+wrong n text_in_template
+    let s = ""
+    for x in xs {
+        s = "${s},${x}"
+    }
+    return s
+wrong n nested_loops
+    let total = 0
+    for a in xs {
+        for b in xs {
+            if a == b {
+                total = total + 1
+            }
+        }
+    }
+    return total
+wrong n concat_in_loop
+    let out: list<number> = []
+    for x in xs {
+        out = out.concat([x])
+    }
+    return out
+wrong n first_in_loop
+    let total = 0
+    for x in xs {
+        total = total + (xs.first() ?? 0)
+    }
+    return total
+wrong n queue_from_the_front
+    let left = xs.slice(0, xs.len())
+    let total = 0
+    while left.len() > 0 {
+        total = total + left.remove(0)
+    }
+    return total
+wrong n letters_by_index
+    let text = xs.map(fn(x: number) -> string { return "a" }).join("")
+    let total = 0
+    for i in range(xs.len()) {
+        if text[i] == "a" {
+            total = total + 1
+        }
+    }
+    return total
+wrong n hidden_sort: xs.sorted().first()
+wrong n map_then_sort: xs.map(fn(x: number) -> number { return x % 1000 }).sorted()
+wrong nlogn sort_in_loop
+    let out: list<number> = []
+    for x in xs {
+        out.push(x)
+        out = out.sorted()
+    }
+    return out
+wrong nlogn quicksort_first_pivot
+    let left = [xs]
+    let done = 0
+    while left.len() > 0 {
+        let part = left.pop() ?? []
+        if part.len() > 1 {
+            let pivot = part[0]
+            left.push(part.filter(fn(x: number) -> bool { return x < pivot }))
+            left.push(part.filter(fn(x: number) -> bool { return x > pivot }))
+        }
+        done = done + 1
+    }
+    return done
+wrong logn slicing_search
+    let part = xs
+    while part.len() > 1 {
+        let half = (part.len() / 2).floor()
+        if part[half] <= 300000 {
+            part = part.slice(half, part.len())
+        } else {
+            part = part.slice(0, half)
+        }
+    }
+    return part
+wrong logn linear_search: xs.index_of(-1)
+wrong one length_by_hand
+    let n = 0
+    for x in xs {
+        n = n + 1
+    }
+    return n
+wrong n costly_20_then_dedupe
+    let seen: list<number> = []
+    for x in xs {
+        let y = x
+        for i in range(20) {
+            y = y + i
+        }
+        if !seen.contains(x) {
+            seen.push(x)
+        }
+    }
+    return seen
+wrong n costly_300_then_dedupe
+    let seen: list<number> = []
+    for x in xs {
+        let y = x
+        for i in range(300) {
+            y = y + i
+        }
+        if !seen.contains(x) {
+            seen.push(x)
+        }
+    }
+    return seen
+wrong n costly_300_then_loops_over_a_hundredth
+    let total = 0
+    for x in xs {
+        for i in range(300) {
+            total = total + i
+        }
+        for i in range((xs.len() / 100).floor()) {
+            total = total + i
+        }
+    }
+    return total
+wrong n costly_20_then_sort
+    let out: list<number> = []
+    for x in xs {
+        let y = x
+        for i in range(20) {
+            y = y + i
+        }
+        out.push(y)
+    }
+    return out.sorted()
+wrong n costly_300_then_sort
+    let out: list<number> = []
+    for x in xs {
+        let y = x
+        for i in range(300) {
+            y = y + i
+        }
+        out.push(y)
+    }
+    return out.sorted()
