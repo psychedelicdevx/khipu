@@ -1,6 +1,6 @@
 # Experiment 27 — what a request costs
 
-**Verdict: yes.** Six kept changes take the CPU time of a request from 30.0 to 21.8 µs on `/hello`, 1.38×, and from 33.3 to 22.8 µs on `/json`, 1.46×, with no loss elsewhere. The largest single gain on `/hello` came from the queue between the event loop and the workers, which woke two threads for each job.
+**Verdict: yes.** Six kept changes take the CPU time of a request from 30.0 to 21.5 µs on `/hello`, 1.40×, and from 32.3 to 22.2 µs on `/json`, 1.46×, with no loss elsewhere. The largest single gain on `/hello` came from the queue between the event loop and the workers, which woke two threads for each job.
 
 ## Hypothesis and threshold, written before anything was measured
 
@@ -23,7 +23,7 @@ Here the loop is run on the HTTP server and not on the six benchmarks: `/hello` 
 | | |
 |---|---|
 | date | 2026-12-23 |
-| base | `main` at 8613044 for the attempts, 4020b1a for the final comparison |
+| base | `main` at 8613044 for the attempts, e300caa for the final comparison |
 | cpu, os | Apple M5, 10 cores, macOS 27.2 |
 | an attempt | `python3 experiments/27-what-a-request-costs/load.py 9 /hello before after`, then `/json` |
 | other loads | the same with `LOAD=4,100` or `LOAD=1,1` in the environment (threads, connections) |
@@ -72,7 +72,7 @@ Attempt 8 was tried as a prototype with five runs of one second. Attempts 4 and 
 
 **3. The response.** A header was copied into two strings, lowered into a third and formatted into a fourth; the body was copied before it was copied into the response. All is now written once. `split`, `lines`, `chars` and `Json.stringify` made a string and then copied it into the value, and no longer do. They charge the same work to the counter behind `costs`.
 
-**4. The allocator.** One line and one crate, and the numbers pass the rule for keeping it. It is left out of the kept changes all the same, a decision taken after seeing them: it adds a dependency written in C to a project that counts its dependencies, it changes every Khipu program and not only the server, and the server's peak memory under 100 connections rose from 77 MB to 102. On top of the six kept changes it is worth 1.08× on `/hello` and 1.10× on `/json`. The suite was not run with it.
+**4. The allocator.** One line and one crate, and the numbers pass the rule for keeping it. It is left out of the kept changes all the same, a decision taken after seeing them: it adds a dependency written in C to a project that counts its dependencies, it changes every Khipu program and not only the server, and the server's peak memory under 100 connections rose from 77 MB to 102. On top of the six kept changes, on `main` at 4020b1a, it is worth 1.08× on `/hello` and 1.10× on `/json`. The suite was not run with it.
 
 **5. The matcher.** `match_path` in the prelude split the pattern and the path into lists for every route it tried. It is now a built-in that walks both once. This gain looked too large, so it was checked on its own: a program that makes the two calls of a `/json` request saves 34.1 thousand instructions per pair, and the server saved 34.2 thousand per request. It grows with the number of routes ahead of the one that matches.
 
@@ -98,34 +98,34 @@ All of them make one `recv` and one `send` for each request, and the loops a `ke
 
 ## The final comparison
 
-The branch was moved to a newer `main`, which had begun to count the work of built-ins for `khipu test`, and both were built again. The built-ins changed here charge the same work for the same strings, except `match_path`, which charges the length of the pattern and the path where it used to charge for its lists. One interleaved run per row, nine rounds, µs of CPU per request:
+The branch was moved to a newer `main`, e300caa, and both were built again. By then `main` counted the work of built-ins for `khipu test`, and gave a task, and so a worker, only the globals it reaches. The built-ins changed here charge the same work for the same strings, except `match_path`, which charges the length of the pattern and the path where it used to charge for its lists. One interleaved run per row, nine rounds, µs of CPU per request:
 
 | Load | Route | `main` | with the six changes | |
 |---|---|---|---|---|
-| 32 connections | `/hello` | 30.04 (27.79–30.48) | 21.76 (21.08–22.70) | **1.381×** |
-| | `/json` | 33.25 (32.58–33.43) | 22.81 (22.65–23.14) | **1.458×** |
-| | `/file` | 76.18 (71.17–77.62) | 66.36 (61.79–67.11) | 1.148× |
-| 100 connections | `/hello` | 28.06 (26.92–28.78) | 21.85 (20.42–22.58) | 1.284× |
-| | `/json` | 31.52 (31.14–32.12) | 23.22 (23.02–23.43) | 1.358× |
-| 1 connection | `/hello` | 12.71 (12.55–13.75) | 8.92 (8.63–9.20) | 1.424× |
-| | `/json` | 14.60 (14.25–14.83) | 10.69 (10.09–12.05) | 1.366× |
+| 32 connections | `/hello` | 30.04 (28.89–30.85) | 21.49 (20.52–22.64) | **1.398×** |
+| | `/json` | 32.34 (31.99–32.79) | 22.15 (21.83–22.84) | **1.460×** |
+| | `/file` | 78.03 (76.96–78.85) | 67.85 (66.41–68.89) | 1.150× |
+| 100 connections | `/hello` | 26.74 (26.33–27.00) | 21.01 (19.74–21.35) | 1.273× |
+| | `/json` | 30.52 (30.02–30.69) | 22.60 (22.42–22.88) | 1.350× |
+| 1 connection | `/hello` | 12.24 (12.07–12.42) | 8.59 (8.38–8.70) | 1.426× |
+| | `/json` | 14.16 (13.35–14.49) | 10.17 (9.95–10.36) | 1.393× |
 
 | | `main` | with the six changes |
 |---|---|---|
-| an empty program, 41 runs | 5.56 ms (4.92–14.96) | 5.50 ms (5.00–13.63) |
-| peak memory, `/json`, 100 connections, three runs | 77, 70, 81 MB | 78, 71, 77 MB |
+| an empty program, 41 runs | 4.62 ms (4.28–11.20) | 4.52 ms (4.24–10.92) |
+| peak memory, `/json`, 100 connections, three runs | 67, 73, 76 MB | 68, 68, 70 MB |
 
-This run was noisier than those of the attempts, and `main` slower in it than before. The product of the kept attempts, each measured in a quiet turn, is 1.45× on `/hello` and 1.44× on `/json`, which agrees.
+In every row of the first table all runs of the branch lie below all runs of `main`. Instructions per request, which hardly depend on the load of the machine, say the same: 119.7 to 79.2 thousand on `/hello` and 148.5 to 88.9 thousand on `/json`, with 32 connections.
 
-After this run the branch was moved once more, onto e300caa, which changed what a task is given when it starts and with it what a worker is given. The numbers above are from before that move.
+The same comparison had been made once before, against `main` at 4020b1a, and gave 1.38× on `/hello` and 1.46× on `/json`. The product of the kept attempts, each measured in its own turn, is 1.45× and 1.44×.
 
-The same profile script on the final binary counts 3.3 Unix system calls for a `/hello` where the base made 5.0, 1.00 context switches where it made 1.14, and no mach calls where it made 0.26. Its samples no longer say where the time goes, since a worker now sleeps inside `recvfrom`.
+The profile script, run on the branch at that earlier point, counts 3.3 Unix system calls for a `/hello` where the base made 5.0, 1.00 context switches where it made 1.14, and no mach calls where it made 0.26. Its samples no longer say where the time goes, since a worker now sleeps inside `recvfrom`.
 
 The answers were compared byte for byte: ten kinds of request, among them a pipelined pair, HTTP/1.0, a missing route and a malformed one, and one connection kept open with requests sent in two pieces and pauses of up to 0.2 s. With the made-up ids masked, the 2,138 bytes are the same from `main`, from every attempt and from the final binary.
 
 ## What this does not show
 
-- Requests per second rose far less than CPU time fell, by 1.15× on `/hello` and 1.11× on `/json` in the final run, whose ranges overlap on `/hello`. Between the first turn and the seventh they went from 140 to 154 thousand on `/hello` and from 136 to 151 on `/json`. `wrk` and the server share ten cores, and the time the server saves is partly spent idle.
+- Requests per second rose far less than CPU time fell, by 1.07× on `/hello`, where the ranges overlap, and 1.12× on `/json` in the final run. Between the first turn and the seventh they went from 140 to 154 thousand on `/hello` and from 136 to 151 on `/json`. `wrk` and the server share ten cores, and the time the server saves is partly spent idle.
 - Everything was measured on macOS. The timed read, the queue and the ids are the same code on Linux, but their gains there are unknown.
 - Two routes with handlers of one line. In a handler that asks a database, a gain of 8 µs is invisible.
 - `/json` is the second route of three. The matcher gains less on a server with one route and more on one with many.
