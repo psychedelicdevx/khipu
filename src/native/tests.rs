@@ -744,3 +744,12 @@ fn a_range_past_exact_whole_numbers_ends_after_as_many_turns() {
     assert_eq!(native, bytecode);
     assert!(crate::native::compiled("far_range"));
 }
+
+#[test]
+fn a_function_received_twice_calls_what_each_copy_came_with() {
+    let program = "fn double(n: number) -> number {\n    return n * 2\n}\nfn triple(n: number) -> number {\n    return n * 3\n}\nlet pick = double\nfn apply_pick(n: number) -> number {\n    return pick(n)\n}\nlet copies = channel()\nsend(copies, apply_pick)\npick = triple\nsend(copies, apply_pick)\nlet a = receive(copies)\nlet b = receive(copies)\nlet last = 0\nfor _ in range(200) {\n    last = a(10)\n}\n\"${last} ${b(10)} ${a(10)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "20 30 20");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("apply_pick"));
+}

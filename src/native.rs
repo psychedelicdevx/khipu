@@ -32,16 +32,11 @@ pub struct Binding {
 fn bound(native: &Native, store: &GlobalStore) -> bool {
     let globals = store.borrow();
     native.bindings.iter().all(|binding| {
-        let slot = binding.slot as usize;
-        globals
-            .names
-            .get(slot)
-            .is_some_and(|name| *name == binding.name)
-            && match (&globals.values[slot], &binding.proto) {
-                (Some(Value::Function(callee)), Some(proto)) => Rc::ptr_eq(&callee.proto, proto),
-                (Some(Value::Native(native)), None) => native.name == binding.name,
-                _ => false,
-            }
+        match (globals.values.get(binding.slot as usize), &binding.proto) {
+            (Some(Some(Value::Function(callee))), Some(proto)) => Rc::ptr_eq(&callee.proto, proto),
+            (Some(Some(Value::Native(native))), None) => native.name == binding.name,
+            _ => false,
+        }
     })
 }
 
@@ -92,7 +87,11 @@ pub fn entry(closure: &Closure) -> Option<Native> {
     let proto = &closure.proto;
     let generation = GENERATION.get();
     let count = match proto.tier.get() {
-        Tier::Native(native) if native.generation == generation => return Some(native),
+        Tier::Native(native)
+            if native.generation == generation && bound(&native, &closure.globals) =>
+        {
+            return Some(native);
+        }
         Tier::Rejected(when) if when == generation => return None,
         Tier::Counting(count) => count + 1,
         Tier::Native(_) | Tier::Rejected(_) => 1,
