@@ -1324,6 +1324,7 @@ mod tests {
             bool_params: 0,
             plain: false,
             returns: kernels[0].signature.returns,
+            shape: None,
             generation: 0,
             bindings: &[],
         };

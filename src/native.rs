@@ -7,7 +7,7 @@ use crate::compiler::Proto;
 use crate::kernel::{
     self, Builtins, ClosureVar, Elem, Guard, Kernel, Kind, LoopSource, Slot, Source,
 };
-use crate::value::{Closure, GlobalStore, Instance, List, Value};
+use crate::value::{Closure, GlobalStore, Instance, List, Record, Shape, Value};
 
 const CALLS_BEFORE_COMPILING: u32 = if cfg!(test) { 64 } else { 1_024 };
 
@@ -19,6 +19,7 @@ pub struct Native {
     pub bool_params: u16,
     pub plain: bool,
     pub returns: Kind,
+    pub shape: Option<&'static Shape>,
     pub generation: u32,
     pub bindings: &'static [Binding],
 }
@@ -218,6 +219,17 @@ impl Lookup<'_> {
     }
 }
 
+fn returned_shape(kernel: &Kernel) -> Option<&'static Shape> {
+    let Kind::Struct(index) = kernel.signature.returns else {
+        return None;
+    };
+    let (name, layout) = &kernel.layouts[index as usize];
+    kernel::is_record(name).then(|| {
+        let shape = layout.iter().map(|(field, _)| Rc::from(field.as_str()));
+        &*Box::leak(Box::new(shape.collect()))
+    })
+}
+
 fn install(
     kernels: &[kernel::Kernel],
     protos: &HashMap<String, Rc<Proto>>,
@@ -243,6 +255,7 @@ fn install(
                 .iter()
                 .all(|kind| matches!(kind, Kind::Num | Kind::Bool)),
             returns: kernel.signature.returns,
+            shape: returned_shape(kernel),
             generation,
             bindings,
         };
@@ -930,19 +943,19 @@ fn returned(
     globals: &GlobalStore,
 ) -> Option<Value> {
     let (name, layout) = &native.kernel.layouts[index as usize];
-    if kernel::is_record(name) {
-        let fields = layout
+    if let Some(shape) = native.shape {
+        let values = layout
             .iter()
             .zip(raw)
-            .map(|((field, kind), raw)| {
-                let value = match kind {
-                    Kind::Bool => Value::Bool(*raw != 0.0),
-                    _ => Value::Number(*raw),
-                };
-                (Rc::from(field.as_str()), value)
+            .map(|((_, kind), raw)| match kind {
+                Kind::Bool => Value::Bool(*raw != 0.0),
+                _ => Value::Number(*raw),
             })
             .collect();
-        return Some(Value::record(fields));
+        return Some(Value::shaped(Record {
+            shape: Rc::clone(shape),
+            values,
+        }));
     }
     let def = args
         .iter()
