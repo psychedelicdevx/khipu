@@ -1,0 +1,154 @@
+# Files
+
+`File` reads and writes files. A path is relative to the folder the program was started in, unless it starts with `/`. Every function here is `uses File`, and one run with [`--allow`](../09-errors.md#what-a-program-may-reach) that does not list the path is refused. No function creates a folder.
+
+The reason at the end of an error is `it does not exist` or `permission denied` for those two cases, and the operating system's own words for any other. When writing fails with `it does not exist`, it is the folder that is missing.
+
+## read, lines
+
+```text
+fn File.read(path: string) -> string uses File
+fn File.lines(path: string) -> list<string> uses File
+```
+
+The whole file as a string, and as a list of its lines without line ends (see [`string.lines`](strings.md#lines)). Both read the file in one go, so it has to fit in memory.
+
+```js
+File.write("notes.txt", "tea\ncoffee\n")
+print(File.read("notes.txt").len(), File.lines("notes.txt"))
+```
+
+```output
+11 ["tea", "coffee"]
+```
+
+| Case | Error |
+|---|---|
+| no such file | `cannot read notes.txt: it does not exist` |
+| the file is not UTF-8 text | `cannot read logo.png: stream did not contain valid UTF-8`; use `read_bytes` |
+| the path is a folder | `cannot read data: Is a directory (os error 21)` |
+
+## write, append
+
+```text
+fn File.write(path: string, text: string) uses File
+fn File.append(path: string, text: string) uses File
+```
+
+`write` makes the file hold exactly the text, replacing what was there. `append` adds the text to the end. Both create the file if it does not exist, and neither adds a line end.
+
+```js
+File.write("log.txt", "one\n")
+File.append("log.txt", "two\n")
+print(File.lines("log.txt"))
+```
+
+```output
+["one", "two"]
+```
+
+| Case | Error |
+|---|---|
+| the folder does not exist | `cannot write no/such/a.txt: it does not exist`, or `cannot append to ...` |
+| the file may not be written | `cannot write /etc/hosts: permission denied` |
+
+## read_bytes
+
+```text
+fn File.read_bytes(path: string) -> bytes uses File
+```
+
+The whole file as [bytes](bytes.md), whatever it holds.
+
+```js
+File.write("word.txt", "né")
+print(File.read_bytes("word.txt").len())
+```
+
+```output
+3
+```
+
+It fails as `read` does, except that any content is accepted.
+
+## write_bytes
+
+```text
+fn File.write_bytes(path: string, data: bytes) uses File
+```
+
+Makes the file hold exactly these bytes.
+
+```js
+File.write_bytes("dot.bin", bytes([0, 255]))
+print(File.read_bytes("dot.bin")[1])
+```
+
+```output
+255
+```
+
+It fails as `write` does.
+
+## exists
+
+```text
+fn File.exists(path: string) -> bool uses File
+```
+
+Whether there is a file or a folder at the path. It is also `false` when the program is not permitted to look.
+
+```js
+File.write("here.txt", "")
+print(File.exists("here.txt"), File.exists("gone.txt"), File.exists("."))
+```
+
+```output
+true false true
+```
+
+## delete
+
+```text
+fn File.delete(path: string) uses File
+```
+
+Deletes a file for good. It does not delete folders.
+
+```js
+File.write("old.txt", "")
+File.delete("old.txt")
+print(File.exists("old.txt"))
+```
+
+```output
+false
+```
+
+| Case | Error |
+|---|---|
+| no such file | `cannot delete old.txt: it does not exist` |
+| a folder | `cannot delete data: ` and the system's reason, which is `permission denied` on macOS |
+
+## list
+
+```text
+fn File.list(folder: string) -> list<string> uses File
+```
+
+The names of the files and folders in a folder, sorted, hidden ones included. They are names and not paths, so put the folder in front to open one. It does not look inside the folders it finds.
+
+```js
+File.write("a.csv", "")
+File.write("b.csv", "")
+print(File.list(".").filter(fn(name: string) -> bool { return name.ends_with(".csv") }))
+```
+
+```output
+["a.csv", "b.csv"]
+```
+
+| Case | Error |
+|---|---|
+| no such folder | `cannot list data: it does not exist` |
+| the path is a file | `cannot list a.csv: Not a directory (os error 20)` |

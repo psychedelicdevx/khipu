@@ -1,0 +1,313 @@
+# Lists
+
+A list holds items in order, at positions from 0. `push`, `pop`, `insert` and `remove` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
+
+## len, is_empty
+
+```text
+fn list.len<T>(self: list<T>) -> number
+fn list.is_empty<T>(self: list<T>) -> bool
+```
+
+The number of items, and whether it is 0.
+
+```js
+print([4, 5].len(), [].is_empty())
+```
+
+```output
+2 true
+```
+
+## push, pop
+
+```text
+fn list.push<T>(self: list<T>, item: T)
+fn list.pop<T>(self: list<T>) -> T?
+```
+
+`push` adds an item at the end. `pop` takes the last item off and gives it, or gives `none` when the list is empty.
+
+```js
+let stack = ["a"]
+stack.push("b")
+print(stack.pop(), stack.pop(), stack.pop(), stack)
+```
+
+```output
+b a none []
+```
+
+## insert, remove
+
+```text
+fn list.insert<T>(self: list<T>, index: number, item: T)
+fn list.remove<T>(self: list<T>, index: number) -> T
+```
+
+`insert` puts an item at a position and moves the ones from there on up by one; the position may be the length of the list, which adds at the end. `remove` takes the item at a position out and gives it.
+
+```js
+let queue = ["b", "c"]
+queue.insert(0, "a")
+queue.insert(3, "d")
+print(queue.remove(1), queue)
+```
+
+```output
+b ["a", "c", "d"]
+```
+
+| Case | Error |
+|---|---|
+| `insert` below 0 or past the length | `insert index 3 is outside a list of length 2` |
+| `remove` where there is no item | `remove index 2 is outside a list of length 2` |
+| a position that is not whole | `insert needs a whole number, got 0.5` |
+
+Unlike in `slice`, a negative position does not count from the end.
+
+## first, last
+
+```text
+fn list.first<T>(self: list<T>) -> T?
+fn list.last<T>(self: list<T>) -> T?
+```
+
+The item at either end, or `none` when the list is empty.
+
+```js
+let empty: list<number> = []
+print([3, 4, 5].first(), [3, 4, 5].last(), empty.first() ?? 0)
+```
+
+```output
+3 5 0
+```
+
+## contains, index_of
+
+```text
+fn list.contains<T>(self: list<T>, item: T) -> bool
+fn list.index_of<T>(self: list<T>, item: T) -> number?
+```
+
+Whether an equal item is in the list, and the position of the first one or `none`. Items are compared with `==`, so lists and records match by what they hold.
+
+```js
+let points = [{ x: 1 }, { x: 2 }]
+print(points.contains({ x: 2 }), points.index_of({ x: 2 }), points.index_of({ x: 3 }))
+```
+
+```output
+true 1 none
+```
+
+## slice
+
+```text
+fn list.slice<T>(self: list<T>, start: number, end: number) -> list<T>
+```
+
+A new list of the items from `start` up to but not including `end`. A negative position counts back from the end, a position past either end stops at that end, and when `end` comes before `start` the result is empty.
+
+```js
+let items = [1, 2, 3, 4]
+print(items.slice(1, 3), items.slice(-2, 99), items.slice(3, 1))
+```
+
+```output
+[2, 3] [3, 4] []
+```
+
+| Case | Error |
+|---|---|
+| a position that is not whole | `slice needs a whole number, got 0.5` |
+
+## concat, reversed
+
+```text
+fn list.concat<T>(self: list<T>, other: list<T>) -> list<T>
+fn list.reversed<T>(self: list<T>) -> list<T>
+```
+
+A new list with the items of both, and a new list with the items in the opposite order.
+
+```js
+let items = [1, 2]
+print(items.concat([3]), items.reversed(), items)
+```
+
+```output
+[1, 2, 3] [2, 1] [1, 2]
+```
+
+## sorted, sort_by
+
+```text
+fn list.sorted<T>(self: list<T>) -> list<T>
+fn list.sort_by<T>(self: list<T>, key: fn(T) -> any) -> list<T>
+```
+
+A new list from smallest to largest. `sorted` compares the items themselves, and `sort_by` the key the function gives for each, which it calls once per item. Strings are compared by code point, so every capital comes before every small letter. Items with equal keys keep the order they had. For the opposite order, call `reversed` on the result.
+
+```js
+print([10, 9, 2].sorted(), ["b", "a", "C"].sorted())
+let people = [{ name: "Ada", born: 1815 }, { name: "Alan", born: 1912 }, { name: "Mary", born: 1780 }]
+print(people.sort_by(fn(person: record) -> any { return person.born }).map(fn(person: record) -> string { return person.name }))
+```
+
+```output
+[2, 9, 10] ["C", "a", "b"]
+["Mary", "Ada", "Alan"]
+```
+
+| Case | Error |
+|---|---|
+| items or keys that are neither all numbers nor all strings | `can only sort numbers or strings, got number and string` |
+
+## join
+
+```text
+fn list.join<T>(self: list<T>, separator: string) -> string
+```
+
+One string of all the items with the separator between them. Items that are not strings are written as `print` writes them.
+
+```js
+print(["a", "b"].join(", "), [1, 2, 3].join("+"))
+```
+
+```output
+a, b 1+2+3
+```
+
+## sum, min, max
+
+```text
+fn list.sum(self: list<number>) -> number
+fn list.min(self: list<number>) -> number?
+fn list.max(self: list<number>) -> number?
+```
+
+The total, the smallest and the largest of a list of numbers. An empty list has the sum 0, and `none` as its `min` and `max`.
+
+```js
+let empty: list<number> = []
+print([3, 1, 2].sum(), [3, 1, 2].min(), [3, 1, 2].max())
+print(empty.sum(), empty.min())
+```
+
+```output
+6 1 3
+0 none
+```
+
+| Case | Error |
+|---|---|
+| a list of another type | `list.sum needs a list<number>, got list<string>` |
+| an item that turns out not to be a number | `sum needs a number, got string` |
+
+## map
+
+```text
+fn list.map<T, U>(self: list<T>, f: fn(T) -> U) -> list<U>
+```
+
+A new list of what the function gives for each item.
+
+```js
+print([1, 2, 3].map(fn(n: number) -> number { return n * n }))
+```
+
+```output
+[1, 4, 9]
+```
+
+## filter
+
+```text
+fn list.filter<T>(self: list<T>, keep: fn(T) -> bool) -> list<T>
+```
+
+A new list of the items for which the function gives `true`.
+
+```js
+print([5, 12, 8, 20].filter(fn(n: number) -> bool { return n > 7 }))
+```
+
+```output
+[12, 8, 20]
+```
+
+## reduce
+
+```text
+fn list.reduce<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> A
+```
+
+Goes through the list with a running value: it begins as `start`, and the function gets it with each item and gives the next one. The last is the result, so an empty list gives `start`.
+
+```js
+print([2, 3, 4].reduce(1, fn(product: number, n: number) -> number { return product * n }))
+```
+
+```output
+24
+```
+
+## find
+
+```text
+fn list.find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
+```
+
+The first item for which the function gives `true`, or `none`. Later items are not looked at.
+
+```js
+print([5, 12, 8].find(fn(n: number) -> bool { return n > 7 }), [5].find(fn(n: number) -> bool { return n > 7 }))
+```
+
+```output
+12 none
+```
+
+## any, all, count
+
+```text
+fn list.any<T>(self: list<T>, test: fn(T) -> bool) -> bool
+fn list.all<T>(self: list<T>, test: fn(T) -> bool) -> bool
+fn list.count<T>(self: list<T>, test: fn(T) -> bool) -> number
+```
+
+Whether the function gives `true` for at least one item, whether it does for every item, and for how many. `any` and `all` stop at the item that settles it. For an empty list `any` is `false`, `all` is `true` and `count` is 0.
+
+```js
+fn even(n: number) -> bool {
+    return n % 2 == 0
+}
+
+let empty: list<number> = []
+print([1, 2, 4].any(even), [1, 2, 4].all(even), [1, 2, 4].count(even), empty.all(even))
+```
+
+```output
+true false 2 true
+```
+
+## When the function given is wrong
+
+A function of the wrong type is found before the program runs:
+
+```js
+print([1, 2].filter(fn(n: number) -> number { return n }))
+```
+
+```error
+error[K302]: argument 1 of 'list.filter' should be fn(number) -> bool, got fn(number) -> number
+ --> main.kp:1
+  |
+1 | print([1, 2].filter(fn(n: number) -> number { return n }))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+An error inside the function stops the program like any other. The list may be changed by the function while a method goes through it, and items pushed that way are visited too, so a function that pushes to its own list on every call never finishes.

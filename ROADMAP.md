@@ -15,7 +15,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 8. Performance and final audit | `██████████` 18 / 18 |
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
-| 11. Documentation | `████░░░░░░` 2 / 5 |
+| 11. Documentation | `██████░░░░` 3 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
 
@@ -201,7 +201,7 @@ Written once the language has settled and the code is clean.
 
 - [x] The Khipu Book: teaches the language
 - [x] Khipu Language Reference: exactly how everything behaves
-- [ ] Standard Library Reference: every API, with examples
+- [x] Standard Library Reference: every API, with examples
 - [ ] Khipu Internals: the Rust implementation, compiler, VM, garbage collector and scheduler
 - [ ] Documentation site that hosts all four
 

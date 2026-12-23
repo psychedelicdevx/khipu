@@ -1,0 +1,245 @@
+# Strings
+
+A string is a sequence of Unicode characters and never changes: each of these methods gives a new value. Positions and lengths count characters, from 0. A character is one code point, so `"é"` has length 1 when it is written as a single code point, and an emoji built from several has the length of its parts.
+
+## len, is_empty
+
+```text
+fn string.len(self: string) -> number
+fn string.is_empty(self: string) -> bool
+```
+
+The number of characters, and whether it is 0. A string of spaces is not empty; use `trim` first.
+
+```js
+print("héllo".len(), "".is_empty(), " ".is_empty())
+```
+
+```output
+5 true false
+```
+
+## upper, lower
+
+```text
+fn string.upper(self: string) -> string
+fn string.lower(self: string) -> string
+```
+
+The string in upper or lower case, by Unicode's rules for every alphabet. The length can change: `"ß".upper()` is `"SS"`. Characters without case stay as they are.
+
+```js
+print("Straße 5".upper(), "ÇA VA".lower())
+```
+
+```output
+STRASSE 5 ça va
+```
+
+## trim
+
+```text
+fn string.trim(self: string) -> string
+```
+
+The string without the spaces, tabs and line ends at its start and end.
+
+```js
+print("[" + "  two words \n".trim() + "]")
+```
+
+```output
+[two words]
+```
+
+## split
+
+```text
+fn string.split(self: string, separator: string) -> list<string>
+```
+
+The pieces between the separators. Two separators in a row give an empty string between them, an empty string gives a list of one empty string, and an empty separator splits into characters.
+
+```js
+print("a,,b".split(","), "".split(","), "abc".split(""))
+```
+
+```output
+["a", "", "b"] [""] ["a", "b", "c"]
+```
+
+## lines
+
+```text
+fn string.lines(self: string) -> list<string>
+```
+
+The lines, without their line ends; `\n` and the Windows `\r\n` both end one. A line end at the very end of the string does not add an empty line, which is where this differs from `split("\n")`.
+
+```js
+print("one\ntwo\n".lines(), "one\ntwo\n".split("\n"), "".lines())
+```
+
+```output
+["one", "two"] ["one", "two", ""] []
+```
+
+## chars
+
+```text
+fn string.chars(self: string) -> list<string>
+```
+
+A list with each character as a string of its own.
+
+```js
+print("añb".chars())
+```
+
+```output
+["a", "ñ", "b"]
+```
+
+## contains, starts_with, ends_with
+
+```text
+fn string.contains(self: string, part: string) -> bool
+fn string.starts_with(self: string, part: string) -> bool
+fn string.ends_with(self: string, part: string) -> bool
+```
+
+Whether the string has the part in it, at its start or at its end. Case matters. An empty part is in every string, so it gives `true`.
+
+```js
+let file = "report.csv"
+print(file.contains("port"), file.starts_with("Report"), file.ends_with(".csv"), file.contains(""))
+```
+
+```output
+true false true true
+```
+
+## replace
+
+```text
+fn string.replace(self: string, old: string, new: string) -> string
+```
+
+The string with every `old` replaced by `new`, from the left. When `old` is not there, or is empty, the string comes back as it was.
+
+```js
+print("a-b-c".replace("-", "+"), "aaa".replace("aa", "b"), "abc".replace("", "-"))
+```
+
+```output
+a+b+c ba abc
+```
+
+## index_of
+
+```text
+fn string.index_of(self: string, part: string) -> number?
+```
+
+The position of the first character of the first match, or `none`. An empty part is found at 0.
+
+```js
+print("héllo".index_of("l"), "héllo".index_of("z"))
+```
+
+```output
+2 none
+```
+
+## slice
+
+```text
+fn string.slice(self: string, start: number, end: number) -> string
+```
+
+The characters from `start` up to but not including `end`. A negative position counts back from the end. A position past either end stops at that end, and when `end` comes before `start` the result is empty, so no whole number is an error.
+
+```js
+let word = "khipu"
+print(word.slice(1, 3), word.slice(-2, word.len()), word.slice(2, 99), "[" + word.slice(3, 1) + "]")
+```
+
+```output
+hi pu ipu []
+```
+
+| Case | Error |
+|---|---|
+| a position that is not whole | `slice needs a whole number, got 0.5` |
+
+## repeat
+
+```text
+fn string.repeat(self: string, count: number) -> string
+```
+
+The string that many times over.
+
+```js
+print("ab".repeat(3), "[" + "ab".repeat(0) + "]")
+```
+
+```output
+ababab []
+```
+
+| Case | Error |
+|---|---|
+| a count below 0 | `repeat needs a count of 0 or more, got -1` |
+| a count that is not whole | `repeat needs a whole number, got 1.5` |
+| a result over 1 GB | `repeat would make a string longer than 1 GB` |
+
+## to_number
+
+```text
+fn string.to_number(self: string) -> number?
+```
+
+The number the string holds, or `none` if it does not hold exactly one. Spaces around it are allowed. A sign, a decimal point and an exponent are read; hexadecimal, underscores, `inf` and `NaN` are not.
+
+```js
+print(" 42 ".to_number(), "-1.5e3".to_number(), "12px".to_number(), "".to_number(), "0x10".to_number())
+print("7".to_number() ?? 0)
+```
+
+```output
+42 -1500 none none none
+7
+```
+
+## to_bytes
+
+```text
+fn string.to_bytes(self: string) -> bytes
+```
+
+The string's UTF-8 encoding, as [bytes](bytes.md).
+
+```js
+print("é".to_bytes(), "é".to_bytes()[0])
+```
+
+```output
+<2 bytes> 195
+```
+
+## to_string
+
+```text
+fn string.to_string(self: string) -> string
+```
+
+The string itself. It is there so that code handling numbers, bools and strings alike can call `to_string` on all of them.
+
+```js
+print("same".to_string() == "same")
+```
+
+```output
+true
+```
