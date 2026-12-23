@@ -1,0 +1,20 @@
+let TASKS = 40
+let N = 100000
+let done = channel()
+
+fn rings(turns: number) {
+    for i in range(turns) {
+        let loop: list<any> = [i, i, i, i, i, i, i, i]
+        push(loop, loop)
+    }
+    send(done, turns)
+}
+
+for _ in range(TASKS) {
+    spawn(rings, N)
+}
+let sum = 0
+for _ in range(TASKS) {
+    sum = sum + receive(done)
+}
+print(sum)

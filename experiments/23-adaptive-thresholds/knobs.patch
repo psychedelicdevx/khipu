@@ -1,0 +1,83 @@
+diff --git a/src/gc.rs b/src/gc.rs
+index c77bcf6..9c074d0 100644
+--- a/src/gc.rs
++++ b/src/gc.rs
+@@ -26,7 +26,7 @@ enum Live {
+     Globals(Rc<RefCell<Globals>>),
+ }
+ 
+-const MIN_THRESHOLD: usize = 32_768;
++static MIN_THRESHOLD: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| crate::knob("GC", 32_768));
+ const PRUNE_EVERY: usize = 4_096;
+ 
+ impl Tracked {
+@@ -53,11 +53,11 @@ struct Heap {
+ }
+ 
+ thread_local! {
+-    static HEAP: RefCell<Heap> = const {
++    static HEAP: RefCell<Heap> = {
+         RefCell::new(Heap {
+             objects: Vec::new(),
+             since: 0,
+-            threshold: MIN_THRESHOLD,
++            threshold: *MIN_THRESHOLD,
+             prune_at: PRUNE_EVERY,
+         })
+     };
+@@ -305,7 +305,7 @@ pub fn collect() {
+         heap.objects = survivors;
+         heap.since = 0;
+         heap.prune_at = next_prune(heap.objects.len());
+-        heap.threshold = work.max(MIN_THRESHOLD);
++        heap.threshold = work.max(*MIN_THRESHOLD);
+     });
+ }
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index 91b4efc..b919d42 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -71,3 +71,7 @@ pub mod web;
+ 
+ #[cfg(target_arch = "wasm32")]
+ mod wasm;
++
++pub fn knob(name: &str, fixed: usize) -> usize {
++    std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(fixed)
++}
+diff --git a/src/native.rs b/src/native.rs
+index 89f321a..e16edfb 100644
+--- a/src/native.rs
++++ b/src/native.rs
+@@ -9,7 +9,7 @@ use crate::kernel::{
+ };
+ use crate::value::{Closure, GlobalStore, Instance, List, Value};
+ 
+-const CALLS_BEFORE_COMPILING: u32 = 64;
++static CALLS_BEFORE_COMPILING: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| crate::knob("CALLS", 64) as u32);
+ 
+ #[derive(Clone, Copy)]
+ pub struct Native {
+@@ -98,7 +98,7 @@ pub fn entry(closure: &Closure) -> Option<Native> {
+         Tier::Native(_) | Tier::Rejected(_) => 1,
+     };
+     let source = proto.source.as_ref()?;
+-    if count < CALLS_BEFORE_COMPILING && !source.looping {
++    if count < *CALLS_BEFORE_COMPILING && !source.looping {
+         proto.tier.set(Tier::Counting(count));
+         return None;
+     }
+diff --git a/src/task.rs b/src/task.rs
+index 957e8e6..914a23c 100644
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -1029,7 +1029,7 @@ pub fn spawn(_: &[Value]) -> Result<Value, String> {
+ #[cfg(not(target_arch = "wasm32"))]
+ fn workers() -> &'static [Worker] {
+     WORKERS.get_or_init(|| {
+-        let count = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
++        let count = crate::knob("WORKERS", 10);
+         for index in 0..count {
+             std::thread::Builder::new()
+                 .name(format!("khipu-worker-{index}"))

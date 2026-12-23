@@ -1,0 +1,22 @@
+let TASKS = 8
+let WORK = 40000000
+let results = channel()
+
+fn crunch(turns: number) {
+    let total = 0
+    let i = 0
+    while i < turns {
+        total = (total + i * 7) % 1000003
+        i = i + 1
+    }
+    send(results, turns)
+}
+
+for _ in range(TASKS) {
+    spawn(crunch, WORK / TASKS)
+}
+let sum = 0
+for _ in range(TASKS) {
+    sum = sum + receive(results)
+}
+print(sum)

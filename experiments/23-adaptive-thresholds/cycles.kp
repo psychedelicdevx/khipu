@@ -1,0 +1,9 @@
+let N = 400000
+let last = 0
+for i in range(N) {
+    let ring = [0, 0, 0, 0, 0, 0, 0, 0]
+    let loop: list<any> = [ring]
+    push(loop, loop)
+    last = i
+}
+print(last)

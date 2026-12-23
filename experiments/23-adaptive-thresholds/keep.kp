@@ -1,0 +1,6 @@
+let N = 400000
+let kept = []
+for i in range(N) {
+    push(kept, { id: i, next: none })
+}
+print(len(kept))

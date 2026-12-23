@@ -336,7 +336,7 @@ There are two places. The first is step 2 of `enter!`:
                     {
 ```
 
-`entry` counts the calls and gives nothing until the function has been called `CALLS_BEFORE_COMPILING` times, which is 64, or at once if it contains a loop. If the native function runs, its result is pushed and no frame was ever made. If it answers `Ok(None)`, it could not take these arguments or gave up, and the call goes on in bytecode.
+`entry` counts the calls and gives nothing until the function has been called `CALLS_BEFORE_COMPILING` times, which is 1,024 and in the unit tests 64, or at once if it contains a loop. If the native function runs, its result is pushed and no frame was ever made. If it answers `Ok(None)`, it could not take these arguments or gave up, and the call goes on in bytecode.
 
 The second is the `Loop(index, exit)` before every loop that qualifies. `native_loop` emits it when the loop's variables are plain locals and globals, no more than 16 of them; a cell or a captured variable rules the loop out. The VM copies the variables' values into a list and calls `loop_entry` and `run_loop`. On success it writes them back and jumps to `exit`, past the loop. If the loop does not compile, or stops with `Ok(None)`, the VM goes on to the next instruction, which is the loop in bytecode. The bytecode is always there.
 

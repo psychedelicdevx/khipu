@@ -1,0 +1,7 @@
+let N = 2000000
+let last = 0
+for i in range(N) {
+    let item = { id: i, parts: [i] }
+    last = item.id
+}
+print(last)

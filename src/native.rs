@@ -9,7 +9,7 @@ use crate::kernel::{
 };
 use crate::value::{Closure, GlobalStore, Instance, List, Value};
 
-const CALLS_BEFORE_COMPILING: u32 = 64;
+const CALLS_BEFORE_COMPILING: u32 = if cfg!(test) { 64 } else { 1_024 };
 
 #[derive(Clone, Copy)]
 pub struct Native {
