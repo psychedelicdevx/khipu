@@ -44,7 +44,7 @@ def program(name, copies, tasks, each, turns):
     return "\n".join(lines) + "\n"
 
 
-binary, runs, settings, names = sys.argv[1], int(sys.argv[2]), sys.argv[2].split(","), sys.argv[4].split(",")
+binary, runs, settings, names = sys.argv[1], int(sys.argv[2]), sys.argv[3].split(","), sys.argv[4].split(",")
 scale = int(sys.argv[5]) if len(sys.argv) > 5 else 1
 with tempfile.TemporaryDirectory() as folder:
     for setting in settings:
