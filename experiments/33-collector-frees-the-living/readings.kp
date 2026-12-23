@@ -1,0 +1,33 @@
+struct Reading {
+    city: string,
+    day: number,
+    warmest: number,
+    coldest: number,
+}
+
+fn parse(line: string) -> Reading {
+    let parts = line.split(",")
+    return Reading {
+        city: parts[0],
+        day: parts[1].to_number() ?? 0,
+        warmest: parts[2].to_number() ?? 0,
+        coldest: parts[3].to_number() ?? 0,
+    }
+}
+
+let readings: list<Reading> = []
+for line in File.lines(Process.env("READINGS") ?? "readings.csv") {
+    if !line.is_empty() {
+        readings.push(parse(line))
+    }
+}
+
+let widest = 0
+let where = ""
+for reading in readings {
+    if reading.warmest - reading.coldest > widest {
+        widest = reading.warmest - reading.coldest
+        where = "${reading.city} on day ${reading.day}"
+    }
+}
+print(readings.len(), widest, where)

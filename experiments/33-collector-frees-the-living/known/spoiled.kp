@@ -1,0 +1,22 @@
+fn row(n: number) -> list<number> {
+    let out: list<number> = []
+    for i in range(100) {
+        out.push(n * i)
+    }
+    return out
+}
+fn next(before: list<number>) -> list<number> {
+    let out: list<number> = []
+    for n in before {
+        out.push(n + 1)
+    }
+    return out
+}
+
+let source = row(1)
+let kept: list<list<number>> = []
+for i in range(100) {
+    kept.push(next(source))
+}
+source[0] = 5
+print(kept.len())

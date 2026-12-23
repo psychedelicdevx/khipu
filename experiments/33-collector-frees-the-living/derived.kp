@@ -1,0 +1,26 @@
+let N = 2000
+let POINTS = 64
+
+fn curve(seed: number) -> list<number> {
+    let points: list<number> = []
+    let x = seed
+    for i in range(POINTS) {
+        x = (x * 16807 + i) % 2147483647
+        points.push(x / 2147483647)
+    }
+    return points
+}
+
+let table: list<list<number>> = []
+for i in range(N) {
+    table.push(curve(i + 1))
+}
+
+let total = 0
+for round in range(4) {
+    for i in range(N) {
+        let row = table[(i * 7919 + round) % N]
+        total = total + row[round] + row[POINTS - 1]
+    }
+}
+print(total)
