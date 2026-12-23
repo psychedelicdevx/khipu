@@ -770,3 +770,86 @@ fn a_function_received_twice_calls_what_each_copy_came_with() {
     assert_eq!(native, bytecode);
     assert!(crate::native::compiled("apply_pick"));
 }
+
+fn native_and_interpreted(name: &str, before: &str, body: &str, after: &str) -> [String; 2] {
+    let answer = |owner: &str, keep: &str| {
+        let program = format!(
+            "{before}\nfn {owner}(xs, ys, n) {{\n    let total = 0\n    {}\n    return total\n}}\nlet seen = {owner}(xs, ys, 6)\n{after}",
+            body.replace("KEEP", keep)
+        );
+        match crate::testing::run(&program) {
+            Ok(Some(Value::Str(text))) => text.to_string(),
+            Ok(other) => panic!("expected a string, got {other:?}"),
+            Err(error) => format!("{}: {}", error.line, error.message),
+        }
+    };
+    let quick = format!("{name}_quick");
+    let slow = format!("{name}_slow");
+    let answers = [
+        answer(&quick, "total = total + 0"),
+        answer(&slow, "let kept = \"${total}\".split(\"\")"),
+    ];
+    assert!(super::compiled(&quick), "{name} did not compile");
+    assert!(
+        !super::compiled(&slow),
+        "{name} was meant to stay on the bytecode"
+    );
+    answers
+}
+
+#[test]
+fn conditions_in_native_loops_stop_where_the_interpreter_does() {
+    let before = "let xs = [3, 1, 4, 1, 5, 9]\nlet ys = [2, 7, 1, 8, 2, 8]";
+    let after = "\"${seen} ${xs}\"";
+    for (name, body) in [
+        (
+            "guarded_and",
+            "let i = 0\n    while i < len(xs) && xs[i] < 9 {\n        KEEP\n        total = total + xs[i]\n        i = i + 1\n    }",
+        ),
+        (
+            "guarded_and_to_the_end",
+            "let i = 0\n    while i < len(xs) && xs[i] < 10 {\n        KEEP\n        total = total + xs[i]\n        i = i + 1\n    }",
+        ),
+        (
+            "guarded_or",
+            "for i in range(9) {\n        KEEP\n        if i >= len(xs) || xs[i] == 1 {\n            total = total + 100\n        } else {\n            total = total + 1\n        }\n    }",
+        ),
+        (
+            "guarded_not",
+            "for i in range(9) {\n        KEEP\n        if !(i >= len(xs) || !(xs[i] > 1 && ys[i] < 8)) {\n            total = total + i\n        } else {\n            total = total + 100\n        }\n    }",
+        ),
+        (
+            "nested_choices",
+            "for i in range(64) {\n        KEEP\n        let a = i % 2 == 0\n        let b = i % 4 < 2\n        let c = i % 8 < 4\n        if (a || b) && !(b && c) || !a && c {\n            total = total + i * i\n        }\n    }",
+        ),
+        (
+            "not_a_number",
+            "let nan = 0 / 0\n    for i in range(4) {\n        KEEP\n        if !(nan < i) && !(nan >= i) {\n            total = total + 1\n        }\n    }",
+        ),
+    ] {
+        let [quick, slow] = native_and_interpreted(name, before, body, after);
+        assert_eq!(quick, slow, "{name}");
+    }
+}
+
+#[test]
+fn a_remainder_of_fractions_keeps_every_other_value_of_the_loop() {
+    let lines = |from: usize, to: usize, make: &dyn Fn(usize) -> String| {
+        (from..to).map(make).collect::<Vec<_>>().join("\n")
+    };
+    let body = format!(
+        "{}\n    for i in range(50) {{\n        KEEP\n{}\n        for j in range(n) {{\n            KEEP\n{}\n            total = total + (i * xs[j]) % 7 + (i * 0.3) % 7\n        }}\n{}\n    }}\n{}",
+        lines(0, 8, &|k| format!("    let v{k} = {k}")),
+        lines(8, 22, &|k| format!("        let v{k} = {k} - i")),
+        lines(0, 22, &|k| format!(
+            "            v{k} = v{k} + (i - j * {k}.25) % ({k} + 1.5)"
+        )),
+        lines(8, 22, &|k| format!(
+            "        total = total * 3 % 1000003 + v{k}"
+        )),
+        lines(0, 8, &|k| format!("    total = total * 3 % 1000003 + v{k}")),
+    );
+    let before = "let xs = [3, 1, 4, 1, 5, 9]\nlet ys = [2, 7, 1, 8, 2, 8]";
+    let [quick, slow] = native_and_interpreted("live_values", before, &body, "\"${seen} ${xs}\"");
+    assert_eq!(quick, slow);
+}

@@ -134,7 +134,7 @@ The generation belongs to a thread, while each task has its own copy of the glob
 
 ## Building the Cranelift IR
 
-`compile` in `src/jit.rs` takes a group and returns one `Entry` per kernel. It makes a new `JITModule` with `opt_level` set to `speed`, registers the addresses of the eight helper functions, declares every kernel before it defines any, so that they can call each other in any order, and defines two functions for each:
+`compile` in `src/jit.rs` takes a group and returns one `Entry` per kernel. It makes a new `JITModule` with `opt_level` set to `speed`, registers the addresses of the eight helper functions, declares every kernel before it defines any, so that they can call each other in any order, defines the slow path of `%` once for the group, and defines two functions for each:
 
 - `k{index}` is the kernel, with a typed signature: the context pointer, for a loop also the pointer to its variables, then each flat parameter in its own type. It returns each flat result as a value.
 - `e{index}` is a small wrapper with the one signature Rust calls, `Entry`. It loads the flat parameters from a buffer of `f64`, calls `k{index}`, and stores the results in another.
@@ -163,7 +163,7 @@ Every kernel has the same frame around its body:
 
 There is one exit. A normal return, a fault and a fault in a callee all reach it, so what must happen on every path, freeing the text buffers and taking the depth back down, is written once. On a failing path the results are `failure_values`, `NaN` and 0, which nobody reads.
 
-Each local of the `Kernel` becomes a Cranelift `Variable`, set with `def_var` and read with `use_var`. `cranelift_frontend` turns those into SSA values and block parameters, so the lowering never builds a phi for a variable itself; it does so by hand only for a value that is not a variable, such as the result of `&&` or of the two paths of `%`. For this to work each block must be sealed, with `seal_block`, once every branch to it has been created. For most blocks that is as soon as they are entered. A loop's header is sealed after the body, when the jump back exists, and a `for` loop's `latch`, where `continue` goes, after the body too.
+Each local of the `Kernel` becomes a Cranelift `Variable`, set with `def_var` and read with `use_var`. `cranelift_frontend` turns those into SSA values and block parameters, so the lowering never builds a phi for a variable itself; it does so by hand only for a value that is not a variable, such as the result of a `&&` that is stored or returned, or of the two paths of `%`. For this to work each block must be sealed, with `seal_block`, once every branch to it has been created. For most blocks that is as soon as they are entered. A loop's header is sealed after the body, when the jump back exists, and a `for` loop's `latch`, where `continue` goes, after the body too.
 
 `terminated` records that the current block already ends in a jump, after a `return`, `break` or `continue`. `block` stops there, since Cranelift does not accept an instruction after a terminator. An `if` whose two arms both terminate leaves a `merge` block no one jumps to, and that block is given a jump to `exit` so that it is well formed.
 
@@ -171,7 +171,8 @@ Each local of the `Kernel` becomes a Cranelift `Variable`, set with `def_var` an
 
 - **Indexing.** `in_range` checks that the index is whole, not negative and less than the length, all in `f64`. Each of the three comparisons is false for `NaN`, so `NaN` fails. Only then is the index converted with `fcvt_to_sint_sat`, which saturates rather than trapping, multiplied by the element's size and added to the data pointer. A `for item in list` skips the check, because its counter was compared with the length at the head of the same turn and a kernel never shortens a list.
 - **`push`** calls a helper with the handle, the address of the `Vec`. The helper returns the data pointer after the push, and the kernel replaces its cached pointer and adds one to its cached length.
-- **`%`** takes the integer `srem` when both sides are whole, smaller than 2^53 and the divisor is not zero, and otherwise calls Rust's `%`. `srem` traps on a zero divisor, so that test is not only for speed. `fcopysign` then gives the result the sign of the left side, which an integer remainder of zero has lost.
+- **`%`** takes the integer `srem` when both sides are whole, smaller than 2^53 and the divisor is not zero, and otherwise calls Rust's `%`. `srem` traps on a zero divisor, so that test is not only for speed. `fcopysign` then gives the result the sign of the left side, which an integer remainder of zero has lost. Rust's `%` is reached through `define_remainder`, a small function with the calling convention `PreserveAll`. An ordinary call may overwrite the floating-point registers, so Cranelift would keep every running total of the loop on the stack, on the quick path too. A function with that convention cannot return a value, so the answer goes through the context.
+- **A condition** of an `if` or a `while` is never made into a bool when it is built from `&&`, `||` and `!`. `branch` gives each part its own jump to the block that follows from it, so Cranelift sees that the body runs only after every part of a `&&` was computed, and does not compute the same thing again there.
 - **A range** has its bounds checked once by `Stmt::Whole`, before the loop: finite and whole. The loop then counts in a 64-bit integer, converted from the bounds with the same saturation as the bytecode's `range`, and converts it to an `f64` for the loop's variable on each turn. A counter kept as an `f64` would stop moving at 2^53.
 - **An item of a list of structs** is read at `row * width * 8 + field * 8` in a table of `f64`, since every field, a bool too, takes one slot.
 
@@ -215,16 +216,18 @@ pub struct Context {
     pub index: f64,
     pub length: f64,
     pub globals: usize,
+    pub remainder: f64,
 }
 ```
 
-The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `line` at 8, `wrote` at 12, `index` at 16, `length` at 24 and `globals` at 32. Those offsets are plain numbers in the lowering, not computed from the structure, so the fields cannot be moved without changing them.
+The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `line` at 8, `wrote` at 12, `index` at 16, `length` at 24, `globals` at 32 and `remainder` at 40. Except for the last, which is `REMAINDER`, those offsets are plain numbers in the lowering, not computed from the structure, so the fields cannot be moved without changing them.
 
 - `depth` starts at the number of frames the interpreter has, so recursion that alternates between bytecode and native code is counted once. Each kernel adds one on entry and takes one off at its exit.
 - `error` is 0 while all is well, and otherwise says which fault happened.
 - `line`, `index` and `length` describe the fault.
 - `wrote` is set to 1 by every store into a list, every `push` and every store into a list of structs.
 - `globals` is the address of the globals buffer, or 0 when the kernel uses none.
+- `remainder` is where the slow path of `%` leaves its answer.
 
 There is one `Context` per thread, reset by `run` before each call.
 
