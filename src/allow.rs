@@ -26,21 +26,8 @@ pub fn restricted() -> bool {
 }
 
 #[must_use]
-pub fn given() -> Option<String> {
-    let given = GIVEN.get()?;
-    let absolute = |item: &str| {
-        item.strip_prefix("file=")
-            .and_then(|path| real(Path::new(path)))
-            .map_or(item.to_string(), |path| format!("file={}", path.display()))
-    };
-    Some(
-        given
-            .text
-            .split(',')
-            .map(absolute)
-            .collect::<Vec<_>>()
-            .join(","),
-    )
+pub fn given() -> Option<Result<String, String>> {
+    GIVEN.get().map(Given::passed_on)
 }
 
 pub fn net(host: &str, port: u16) -> Result<(), String> {
@@ -98,6 +85,31 @@ impl Given {
             }
         }
         Ok(given)
+    }
+
+    fn passed_on(&self) -> Result<String, String> {
+        let mut files = self.file.iter();
+        let mut items = Vec::new();
+        for item in self.text.split(',') {
+            let folder = if item.starts_with("file") {
+                files.next().and_then(Option::as_ref)
+            } else {
+                None
+            };
+            items.push(match folder {
+                None => item.to_string(),
+                Some(folder) => match folder.to_str() {
+                    Some(path) if !path.contains(',') => format!("file={path}"),
+                    _ => {
+                        return Err(format!(
+                            "--allow {item} leads to {}, and a list cannot hold a path with a comma or one that is not UTF-8",
+                            folder.display()
+                        ));
+                    }
+                },
+            });
+        }
+        Ok(items.join(","))
     }
 
     fn refuse(&self, what: &str) -> Result<(), String> {

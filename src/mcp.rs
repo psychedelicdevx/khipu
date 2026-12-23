@@ -188,7 +188,7 @@ fn call_for(name: &str, args: &Json) -> Result<Call, String> {
                     "this server was started with --allow, which a call cannot change".to_string(),
                 );
             }
-            (Some(given), true) => Some(given),
+            (Some(given), true) => Some(given?),
             (None, false) => Some(asked),
             (None, true) => None,
         };

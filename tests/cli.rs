@@ -1171,6 +1171,21 @@ fn the_tools_are_served_to_old_and_new_clients() {
     assert!(!dir.join("in/tape").exists());
     drop(limited.server.stdin.take());
     limited.server.wait().unwrap();
+
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(dir.join("data,env")).unwrap();
+        std::os::unix::fs::symlink("data,env", dir.join("link")).unwrap();
+        write(
+            "home.kp",
+            "let home = Process.env(\"HOME\")\nprint(\"reached\")\n",
+        );
+        let mut linked = Client::new(&["--allow", "file=link", "mcp"], &dir);
+        let (said, failed) = linked.call("run", json!({ "file": "home.kp" }));
+        assert!(said.contains("a path with a comma") && failed, "{said}");
+        drop(linked.server.stdin.take());
+        linked.server.wait().unwrap();
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

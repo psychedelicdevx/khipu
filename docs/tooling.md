@@ -84,7 +84,7 @@ Every tool also takes `folder`, the folder to work in; without it, that is where
 
 Each call runs in a process of its own. A program is stopped after 30 seconds, or after `seconds`, at most 600, and when the client cancels the call or goes away; what it had printed is given back. No more than 200,000 bytes of each output are kept.
 
-`run` and `test` run code with everything your user can reach. To limit that, start the server with a list, `khipu --allow file=data mcp`: it then holds for every call, and no call can change it. Without one, a call can limit itself with `allow` ([What a program may reach](../reference/09-errors.md#what-a-program-may-reach)). The edits write `.kp` files wherever they are asked to, with or without a list.
+`run` and `test` run code with everything your user can reach. To limit that, start the server with a list, `khipu --allow file=data mcp`: it then holds for every call, and no call can change it. A folder is the one its path led to when the server started, and `run` and `test` refuse to start a program if that path has a comma in it. Without one, a call can limit itself with `allow` ([What a program may reach](../reference/09-errors.md#what-a-program-may-reach)). The edits write `.kp` files wherever they are asked to, with or without a list.
 
 The server speaks revision 2026-07-28 of the protocol, and 2025-11-25, 2025-06-18 and 2024-11-05 with clients that open with `initialize`.
 
