@@ -166,6 +166,11 @@ impl Lookup<'_> {
                     Slot::Captured(_, at) => Some(*at),
                 })
                 .collect::<Option<_>>()?;
+            if let Kind::Struct(index) = kernel.signature.returns {
+                let name = &kernel.layouts[index as usize].0;
+                let slot = self.globals.names.iter().position(|n| n == name);
+                kernel.returned = slot.map(|slot| slot as u32);
+            }
         }
         Some(())
     }
@@ -966,9 +971,8 @@ fn returned(
             _ => None,
         })
         .or_else(|| {
-            let globals = globals.borrow();
-            let slot = globals.names.iter().position(|known| known == name)?;
-            match &globals.values[slot] {
+            let slot = native.kernel.returned?;
+            match &globals.borrow().values[slot as usize] {
                 Some(Value::StructDef(def)) => Some(Rc::clone(def)),
                 _ => None,
             }

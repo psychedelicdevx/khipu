@@ -225,6 +225,7 @@ pub struct Kernel {
     pub globals: Vec<(Slot, Kind)>,
     pub writes_globals: bool,
     pub slots: Vec<u32>,
+    pub returned: Option<u32>,
     pub closures: Vec<(u32, Guard)>,
 }
 
@@ -718,6 +719,7 @@ pub fn lower(
         globals: Vec::new(),
         writes_globals: false,
         slots: Vec::new(),
+        returned: None,
         closures: Vec::new(),
     })
 }
@@ -803,6 +805,7 @@ pub fn lower_loop(
         globals: Vec::new(),
         writes_globals: false,
         slots: Vec::new(),
+        returned: None,
         closures: Vec::new(),
     })
 }
