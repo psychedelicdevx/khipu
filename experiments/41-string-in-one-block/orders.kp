@@ -1,0 +1,24 @@
+struct Order {
+    id: number,
+    customer: string,
+    invoice: string,
+}
+
+let orders: list<Order> = []
+for id in range(100000) {
+    let amount = id * 7919 % 9000 + 100
+    let customer = "customer-${id * 31 % 5000}"
+    orders.push(Order {
+        id: id,
+        customer: customer,
+        invoice: "Invoice ${id} for ${customer}: ${amount} to pay within thirty days",
+    })
+}
+
+let found = 0
+for order in orders {
+    if order.customer == "customer-4711" {
+        found = found + 1
+    }
+}
+print(found, orders[99].invoice)

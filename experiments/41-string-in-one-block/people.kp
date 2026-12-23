@@ -1,0 +1,14 @@
+let parts: list<string> = []
+for i in range(40000) {
+    parts.push("{\"name\":\"person ${i}\",\"mail\":\"person.${i}@example.com\",\"city\":\"Cusco\",\"age\":${i % 80}}")
+}
+let text = "[" + parts.join(",") + "]"
+parts = []
+let people = Json.parse(text)
+let old = 0
+for person in people {
+    if person.age > 70 {
+        old = old + 1
+    }
+}
+print(len(people), old, people[17].mail)

@@ -1,0 +1,16 @@
+let groups: list<list<number>> = []
+for i in range(60000) {
+    groups.push([])
+}
+let seed = 11
+for i in range(600000) {
+    seed = seed * 16807 % 2147483647
+    groups[seed % 60000].push(i)
+}
+let longest = 0
+for group in groups {
+    if group.len() > longest {
+        longest = group.len()
+    }
+}
+print(longest, groups[5])
