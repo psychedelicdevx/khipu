@@ -262,7 +262,7 @@ fn work_that_outgrows_its_cost_is_reported_with_its_class() {
             "return xs.sorted()",
             "like len(xs) * log(len(xs))",
         ),
-        ("1", "return xs.first()", "like len(xs)"),
+        ("1", "return xs.sum()", "like len(xs)"),
         ("log(len(xs))", "return xs.contains(-1)", "like len(xs)"),
         (
             "len(xs)",

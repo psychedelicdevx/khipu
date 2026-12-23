@@ -413,17 +413,21 @@ fn max(args: &[Value]) -> Result<Value, String> {
 }
 
 fn first(args: &[Value]) -> Result<Value, String> {
-    Ok(items(&args[0], "first")?
-        .first()
-        .cloned()
-        .unwrap_or(Value::None))
+    match &args[0] {
+        Value::List(items) => Ok(items.borrow().get(0).unwrap_or(Value::None)),
+        other => Err(format!("first needs a list, got {}", other.type_name())),
+    }
 }
 
 fn last(args: &[Value]) -> Result<Value, String> {
-    Ok(items(&args[0], "last")?
-        .last()
-        .cloned()
-        .unwrap_or(Value::None))
+    match &args[0] {
+        Value::List(items) => {
+            let items = items.borrow();
+            let at = items.len().wrapping_sub(1);
+            Ok(items.get(at).unwrap_or(Value::None))
+        }
+        other => Err(format!("last needs a list, got {}", other.type_name())),
+    }
 }
 
 fn lines(args: &[Value]) -> Result<Value, String> {

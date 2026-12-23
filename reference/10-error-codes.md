@@ -1274,26 +1274,26 @@ print(double(4))
 
 ### K505: work that grows faster than its cost
 
-`khipu test` ran the function on larger and larger arguments, and the work grew faster than `costs` says. The message names the growth it saw. Either the function does more than it should, often a `contains`, a `first` or a string copied inside a loop, or the promise is wrong.
+`khipu test` ran the function on larger and larger arguments, and the work grew faster than `costs` says. The message names the growth it saw. Either the function does more than it should, often a `contains`, a `sum` or a string copied inside a loop, or the promise is wrong.
 
 ```js
-fn total_of_firsts(xs: list<number>) -> number
+fn share_of_each(xs: list<number>) -> number
     costs len(xs)
 {
     let total = 0
     for x in xs {
-        total = total + (xs.first() ?? 0)
+        total = total + x / xs.sum()
     }
     return total
 }
 
-test "total_of_firsts" {
-    assert_eq(total_of_firsts([2, 3]), 4)
+test "share_of_each" {
+    assert_eq(share_of_each([2, 2]), 1)
 }
 ```
 
 ```error
-error[K505]: total_of_firsts costs len(xs), but 8 times len(xs) took 63 times the work, like len(xs) * len(xs)
+error[K505]: share_of_each costs len(xs), but 8 times len(xs) took 63 times the work, like len(xs) * len(xs)
  --> main.kp:2
   |
 2 |     costs len(xs)
@@ -1303,19 +1303,19 @@ error[K505]: total_of_firsts costs len(xs), but 8 times len(xs) took 63 times th
 Right:
 
 ```js
-fn total_of_firsts(xs: list<number>) -> number
+fn share_of_each(xs: list<number>) -> number
     costs len(xs)
 {
-    let first = xs.first() ?? 0
+    let whole = xs.sum()
     let total = 0
     for x in xs {
-        total = total + first
+        total = total + x / whole
     }
     return total
 }
 
-test "total_of_firsts" {
-    assert_eq(total_of_firsts([2, 3]), 4)
+test "share_of_each" {
+    assert_eq(share_of_each([2, 2]), 1)
 }
 ```
 

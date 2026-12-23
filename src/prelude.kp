@@ -251,14 +251,14 @@ fn list#remove<T>(self: list<T>, index: number) -> T
 }
 
 fn list#first<T>(self: list<T>) -> T?
-    costs len(self)
+    costs 1
     example [1, 2].first() == 1
 {
     return first#(self)
 }
 
 fn list#last<T>(self: list<T>) -> T?
-    costs len(self)
+    costs 1
     example [1, 2].last() == 2
 {
     return last#(self)
