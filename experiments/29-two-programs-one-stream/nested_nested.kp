@@ -1,0 +1,28 @@
+let args = Process.args()
+let WOVEN = args[0] == "woven"
+let ROUNDS = args[1].to_number() ?? 0
+let COUNT = args[2].to_number() ?? 0
+
+let first = 0
+let second = 0
+
+if WOVEN {
+    for round in range(ROUNDS) {
+        for i in range(COUNT) {
+            first = first + (round * i) % 7
+            second = second + ((round + 1000) * i) % 7
+        }
+    }
+} else {
+    for round in range(ROUNDS) {
+        for i in range(COUNT) {
+            first = first + (round * i) % 7
+        }
+    }
+    for round in range(ROUNDS) {
+        for i in range(COUNT) {
+            second = second + ((round + 1000) * i) % 7
+        }
+    }
+}
+print(first, second)

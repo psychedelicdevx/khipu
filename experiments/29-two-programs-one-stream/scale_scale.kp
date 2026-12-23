@@ -1,0 +1,36 @@
+let args = Process.args()
+let WOVEN = args[0] == "woven"
+let ROUNDS = args[1].to_number() ?? 0
+let COUNT = args[2].to_number() ?? 0
+
+let xs = []
+let ys = []
+let us = []
+let vs = []
+for i in range(COUNT) {
+    push(xs, (i % 7) * 0.1)
+    push(ys, (i % 8) * 0.2)
+    push(us, (i % 9) * 0.3)
+    push(vs, (i % 10) * 0.4)
+}
+
+if WOVEN {
+    for round in range(ROUNDS) {
+        for i in range(COUNT) {
+            ys[i] = ys[i] + 3 * xs[i]
+            vs[i] = vs[i] + 3 * us[i]
+        }
+    }
+} else {
+    for round in range(ROUNDS) {
+        for i in range(COUNT) {
+            ys[i] = ys[i] + 3 * xs[i]
+        }
+    }
+    for round in range(ROUNDS) {
+        for i in range(COUNT) {
+            vs[i] = vs[i] + 3 * us[i]
+        }
+    }
+}
+print(ys[1], ys[COUNT - 1], vs[1], vs[COUNT - 1])
