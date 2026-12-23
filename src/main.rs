@@ -230,20 +230,26 @@ fn run_program(path: &str, source: &str) {
     if let Err(error) =
         parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
     {
-        khipu::record::ending(Vec::new());
+        khipu::record::ending(khipu::task::Unfinished::default());
         eprintln!("{}", error.report(path, source));
         process::exit(1);
     }
-    let waiting = khipu::task::still_waiting(std::time::Duration::from_millis(50));
-    let waiting = khipu::record::ending(waiting);
-    if !waiting.is_empty() {
-        let tasks = match waiting.len() {
+    let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
+    let left = khipu::record::ending(left);
+    for (names, doing) in [
+        (left.waiting, "waiting on a channel"),
+        (left.running, "running"),
+    ] {
+        if names.is_empty() {
+            continue;
+        }
+        let tasks = match names.len() {
             1 => "1 task was".to_string(),
             count => format!("{count} tasks were"),
         };
         let message = format!(
-            "the program ended while {tasks} still waiting on a channel: {}",
-            waiting.join(", ")
+            "the program ended while {tasks} still {doing}: {}",
+            names.join(", ")
         );
         if error::json() {
             eprintln!("{}", json!({ "kind": "warning", "message": message }));

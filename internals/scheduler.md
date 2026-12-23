@@ -33,11 +33,11 @@ struct World {
     live: usize,
     blocked: usize,
     names: HashMap<u64, Arc<str>>,
-    waiting: HashSet<u64>,
+    waiting: HashMap<u64, bool>,
 }
 ```
 
-`live` counts the top level and every task spawned and not finished, started or not. `blocked` counts those of them waiting on channels that only the program can send to. `names` maps each task started by `spawn` to the name of its function, and `waiting` holds the tasks that are blocked right now; both serve the warning at the end of the program.
+`live` counts the top level and every task spawned and not finished, started or not. `blocked` counts those of them waiting on channels that only the program can send to. `names` maps each task started by `spawn` to the name of its function, and `waiting` holds the tasks that are blocked right now, each with whether its wait is counted; both serve the warning at the end of the program.
 
 ## Spawning a task
 
@@ -138,9 +138,9 @@ and on the sender's side
 
 ```excerpt src/task.rs
     fn woken(&self) {
-        if self.counted {
+        {
             let mut world = lock(&self.program.world);
-            world.blocked -= 1;
+            world.blocked -= usize::from(self.counted);
             world.waiting.remove(&self.task);
         }
         match self.worker {
@@ -153,13 +153,13 @@ and on the sender's side
     }
 ```
 
-When nothing was ready, a task in a counted wait inserts its number into `waiting`, notifies `wake` so the top level can look at the counts again, and returns `BLOCKED`. When a sender later wins the swap, `Waiter::woken` subtracts from `blocked`, removes the task from `waiting`, and calls `wake(worker, task)`, which pushes the task number onto that worker's inbox and signals it. The worker moves the task from `parked` to `ready` the next time round its loop.
+When nothing was ready, the task inserts its number into `waiting`, notifies `wake` so the top level can look at the counts again, and returns `BLOCKED`. When a sender later wins the swap, `Waiter::woken` subtracts from `blocked` if the wait was counted, removes the task from `waiting`, and calls `wake(worker, task)`, which pushes the task number onto that worker's inbox and signals it. The worker moves the task from `parked` to `ready` the next time round its loop.
 
 The worker cannot miss this wake-up. The task is put in `parked` by the same thread that ran it, right after `resume` returns, and that thread only reads its inbox at the top of its loop, after that. A wake-up for a task the worker has not parked is dropped, which happens only when the task had already found a value on a later channel of its own walk and carried on.
 
 ### Why socket waits are not counted
 
-A channel with a `port` is fed from outside the program: a websocket by the server's event loop, a Redis subscription by its reader thread, each through `deliver` or `deliver_record`, which call `push`. A `send` on such a channel never touches its queue or its waiters; it goes straight to `Endpoint::send`, which writes to the socket. Nothing the program does decides whether a value will come, so a task waiting on one is not stuck even if every other task is. `counted` is false when any channel in the wait has a port, so a `select` over a plain channel and a socket is not counted either. An uncounted wait still registers its `Waiter` and is woken the same way; it only leaves `blocked` and `waiting` alone, which keeps it out of the deadlock check and out of the warning at the end.
+A channel with a `port` is fed from outside the program: a websocket by the server's event loop, a Redis subscription by its reader thread, each through `deliver` or `deliver_record`, which call `push`. A `send` on such a channel never touches its queue or its waiters; it goes straight to `Endpoint::send`, which writes to the socket. Nothing the program does decides whether a value will come, so a task waiting on one is not stuck even if every other task is. `counted` is false when any channel in the wait has a port, so a `select` over a plain channel and a socket is not counted either. An uncounted wait still registers its `Waiter` and is woken the same way; it only leaves `blocked` alone and is marked as not counted in `waiting`, which keeps it out of the deadlock check and out of the warning at the end.
 
 ## The top level waits differently
 
@@ -245,13 +245,13 @@ A task from `spawn_with` carries a `done` callback. The websocket server starts 
 
 ## When the program ends
 
-When the top level of a file run by `khipu` finishes without an error, `run_file` in `src/main.rs` calls `still_waiting` with 50 milliseconds:
+When the top level of a file run by `khipu` finishes without an error, `run_file` in `src/main.rs` calls `unfinished` with 50 milliseconds:
 
 ```excerpt src/main.rs
-    let waiting = khipu::task::still_waiting(std::time::Duration::from_millis(50));
+    let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
 ```
 
-`still_waiting` sleeps on `wake` for up to that long, for as long as some task in `names` is not in `waiting`, that is, until every task started by `spawn` has either finished or blocked on a counted wait. It then returns the names of the tasks in `waiting`, in the order of their task numbers, which is the order they were spawned. If there are any, `run_file` prints the warning on standard error and the program still exits with status 0:
+`unfinished` sleeps on `wake` for up to that long, for as long as some task in `names` is not in `waiting`, that is, until every task started by `spawn` has either finished or blocked on a channel. It then returns the names of the tasks blocked on a counted wait and of those not blocked at all, each in the order of their task numbers, which is the order they were spawned; a task in an uncounted wait is in neither list. If there are any, `run_file` prints the warning on standard error and the program still exits with status 0:
 
 ```js
 fn waiter() {
@@ -270,7 +270,7 @@ done
 warning: the program ended while 1 task was still waiting on a channel: waiter
 ```
 
-The 50 milliseconds are a grace for tasks that have not reached their `receive` yet, often because a worker has not even started them, and they make the warning the same on every run when the remaining tasks all end up waiting. A task still computing when the time is up is stopped without a warning, as is any task in an uncounted wait. Tasks from `spawn_with` have no name, so they neither hold up the grace nor appear in it. When the top level stops with an error, `run_file` exits before this check. In every case the worker threads are not joined: the process exits and takes them with it.
+The 50 milliseconds are a grace for tasks that have not reached their `receive` yet, often because a worker has not even started them, and they make the warning the same on every run when the remaining tasks all end up waiting. A task still computing when the time is up is stopped too, and named in a warning of its own, `the program ended while 1 task was still running: work`. A task in an uncounted wait is stopped without one. Tasks from `spawn_with` have no name, so they neither hold up the grace nor appear in it. When the top level stops with an error, `run_file` exits before this check. In every case the worker threads are not joined: the process exits and takes them with it.
 
 ## Recording and replaying
 

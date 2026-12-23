@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use serde_json::{Value as Json, json};
 
 use crate::encoding::{base64, base64_decode};
-use crate::task::{self, Channel};
+use crate::task::{self, Channel, Unfinished};
 use crate::value::{Fields, Native, Value};
 
 const RECORDING: u8 = 1;
@@ -372,14 +372,23 @@ pub fn last(name: &str, detail: Json) -> Result<Json, String> {
     Ok(detail)
 }
 
-pub fn ending(waiting: Vec<Arc<str>>) -> Vec<Arc<str>> {
-    let names: Vec<&str> = waiting.iter().map(|name| &**name).collect();
-    match last("end", json!(names)) {
-        Ok(Json::Array(names)) if replaying() => names
-            .iter()
-            .filter_map(|name| name.as_str().map(Arc::from))
-            .collect(),
-        _ => waiting,
+pub fn ending(left: Unfinished) -> Unfinished {
+    let names = |tasks: &[Arc<str>]| tasks.iter().map(|name| json!(&**name)).collect::<Json>();
+    let written = json!({ "waiting": names(&left.waiting), "running": names(&left.running) });
+    match last("end", written) {
+        Ok(recorded) if replaying() => {
+            let names = |tasks: &Json| {
+                let tasks = tasks.as_array().into_iter().flatten();
+                tasks
+                    .filter_map(|name| name.as_str().map(Arc::from))
+                    .collect()
+            };
+            Unfinished {
+                waiting: names(&recorded["waiting"]),
+                running: names(&recorded["running"]),
+            }
+        }
+        _ => left,
     }
 }
 

@@ -111,6 +111,15 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
         khipu(&["main.kp"], &dir).2,
         "warning: the program ended while 1 task was still waiting on a channel: waiter\n"
     );
+    std::fs::write(
+        dir.join("main.kp"),
+        "fn work() {\n    while true {\n    }\n}\nfn waiter() {\n    receive(channel())\n}\nspawn(work)\nspawn(waiter)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        khipu(&["main.kp"], &dir).2,
+        "warning: the program ended while 1 task was still waiting on a channel: waiter\nwarning: the program ended while 1 task was still running: work\n"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -794,7 +803,7 @@ fn a_recording_is_refused_when_it_is_not_one_and_stops_where_it_was_cut() {
     assert_eq!(out, "1\n2\n3\n");
     let place = tape.dir.join("run.tape");
     let text = std::fs::read_to_string(&place).unwrap();
-    std::fs::write(&place, &text[..text.len() - 50]).unwrap();
+    std::fs::write(&place, &text[..text.rfind("print").unwrap()]).unwrap();
     let (code, out, err) = tape.replay();
     assert_eq!((code, out.as_str()), (0, "1\n2\n"));
     assert_eq!(

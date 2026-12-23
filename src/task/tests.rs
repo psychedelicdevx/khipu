@@ -120,8 +120,46 @@ fn a_task_waiting_on_a_channel_is_named_when_the_program_ends() {
         "fn waiter() {\n    receive(channel())\n}\nfn done() {\n}\nspawn(waiter)\nspawn(done)";
     crate::testing::run(program).unwrap();
     assert_eq!(
-        super::still_waiting(std::time::Duration::from_secs(10)),
-        vec![std::sync::Arc::from("waiter")]
+        super::unfinished(std::time::Duration::from_secs(10)),
+        super::Unfinished {
+            waiting: vec![std::sync::Arc::from("waiter")],
+            running: vec![],
+        }
+    );
+}
+
+#[test]
+fn a_task_still_working_when_the_program_ends_is_named() {
+    let program = "fn work() {\n    let i = 0\n    while i < 300000000 {\n        i = i + 1\n    }\n}\nspawn(work)";
+    crate::testing::run(program).unwrap();
+    assert_eq!(
+        super::unfinished(std::time::Duration::from_millis(1)),
+        super::Unfinished {
+            waiting: vec![],
+            running: vec![std::sync::Arc::from("work")],
+        }
+    );
+}
+
+#[test]
+fn a_task_listening_to_the_outside_is_not_named_when_the_program_ends() {
+    struct Silent;
+    impl super::Endpoint for Silent {
+        fn send(&self, _: &crate::value::Value) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&self, _: u16, _: &str) {}
+        fn protocol(&self) -> Option<String> {
+            None
+        }
+    }
+    let program = "fn listen(c: channel) {\n    receive(c)\n}\nlisten";
+    let listen = crate::testing::run(program).unwrap().unwrap();
+    let outside = super::endpoint(|_| std::sync::Arc::new(Silent));
+    super::spawn(&[listen, crate::value::Value::Channel(outside)]).unwrap();
+    assert_eq!(
+        super::unfinished(std::time::Duration::from_secs(10)),
+        super::Unfinished::default()
     );
 }
 

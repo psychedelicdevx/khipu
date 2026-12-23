@@ -110,9 +110,9 @@ struct Waiter {
 
 impl Waiter {
     fn woken(&self) {
-        if self.counted {
+        {
             let mut world = lock(&self.program.world);
-            world.blocked -= 1;
+            world.blocked -= usize::from(self.counted);
             world.waiting.remove(&self.task);
         }
         match self.worker {
@@ -709,7 +709,7 @@ struct World {
     live: usize,
     blocked: usize,
     names: HashMap<u64, Arc<str>>,
-    waiting: HashSet<u64>,
+    waiting: HashMap<u64, bool>,
 }
 
 struct Bookkeeping {
@@ -735,7 +735,7 @@ fn program() -> Program {
                     live: 1,
                     blocked: 0,
                     names: HashMap::new(),
-                    waiting: HashSet::new(),
+                    waiting: HashMap::new(),
                 }),
                 wake: Condvar::new(),
             })
@@ -856,10 +856,8 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
             drop(world);
             return received(tape, index, value);
         }
-        if counted {
-            world.waiting.insert(task);
-            program.wake.notify_all();
-        }
+        world.waiting.insert(task, counted);
+        program.wake.notify_all();
         return Err(BLOCKED.to_string());
     }
     loop {
@@ -1207,12 +1205,22 @@ fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task
     program.wake.notify_all();
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Unfinished {
+    pub waiting: Vec<Arc<str>>,
+    pub running: Vec<Arc<str>>,
+}
+
 #[must_use]
-pub fn still_waiting(within: std::time::Duration) -> Vec<Arc<str>> {
+pub fn unfinished(within: std::time::Duration) -> Unfinished {
     let program = program();
     let deadline = std::time::Instant::now() + within;
     let mut world = lock(&program.world);
-    while world.names.keys().any(|task| !world.waiting.contains(task)) {
+    while world
+        .names
+        .keys()
+        .any(|task| !world.waiting.contains_key(task))
+    {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             break;
@@ -1223,12 +1231,17 @@ pub fn still_waiting(within: std::time::Duration) -> Vec<Arc<str>> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0;
     }
-    let mut tasks: Vec<u64> = world.waiting.iter().copied().collect();
+    let mut tasks: Vec<_> = world.names.iter().collect();
     tasks.sort_unstable();
-    tasks
-        .iter()
-        .filter_map(|task| world.names.get(task).cloned())
-        .collect()
+    let mut left = Unfinished::default();
+    for (task, name) in tasks {
+        match world.waiting.get(task) {
+            Some(true) => left.waiting.push(Arc::clone(name)),
+            Some(false) => {}
+            None => left.running.push(Arc::clone(name)),
+        }
+    }
+    left
 }
 
 #[cfg(not(target_arch = "wasm32"))]
