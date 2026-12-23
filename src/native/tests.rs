@@ -735,3 +735,12 @@ fn a_function_kept_under_an_old_name_calls_the_new_one() {
     assert_eq!(bytecode, "200 200");
     assert_eq!(native, bytecode);
 }
+
+#[test]
+fn a_range_past_exact_whole_numbers_ends_after_as_many_turns() {
+    let program = "let xs = [0]\nlet c = 0\nlet sum = 0\nfn far_range(start: number, stop: number) {\n    for i in range(start, stop) {\n        xs[0] = xs[0] + 1\n        c = c + 1\n        sum = sum + i % 1000\n    }\n    print(\"\")\n}\nfar_range(9007199254740992, 9007199254740996)\nfar_range(-9007199254740996, -9007199254740992)\nfar_range(10000000000000000000, 20000000000000000000)\n\"${c} ${xs[0]} ${sum}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "8 8 -4");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("far_range"));
+}

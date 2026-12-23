@@ -1,6 +1,7 @@
 use crate::kernel::{Arith, Cmp, Expr, Kernel, Kind, Stmt};
 
 const MAX_DEPTH: i32 = 10_000;
+const EXACT: f64 = 9_007_199_254_740_992.0;
 const F64: u8 = 0x7c;
 const I32: u8 = 0x7f;
 const EMPTY: u8 = 0x40;
@@ -275,7 +276,6 @@ fn remainder_body() -> Vec<u8> {
     leb(&mut out, 3);
     out.push(F64);
     let (x, y, r, d, t) = (0, 1, 2, 3, 4);
-    let limit = 9_007_199_254_740_992.0;
     let local_set = |out: &mut Vec<u8>, index: u32| {
         out.push(LOCAL_SET);
         leb(out, index);
@@ -320,12 +320,12 @@ fn remainder_body() -> Vec<u8> {
     out.push(I32_AND);
     local_get(&mut out, x);
     out.push(F64_ABS);
-    f64_const(&mut out, limit);
+    f64_const(&mut out, EXACT);
     out.push(F64_LT);
     out.push(I32_AND);
     local_get(&mut out, y);
     out.push(F64_ABS);
-    f64_const(&mut out, limit);
+    f64_const(&mut out, EXACT);
     out.push(F64_LT);
     out.push(I32_AND);
     out.extend_from_slice(&[IF, EMPTY]);
@@ -520,8 +520,8 @@ impl Emitter<'_> {
                     self.out.push(F64_EQ);
                     local_get(&mut self.out, *slot);
                     self.out.push(F64_ABS);
-                    f64_const(&mut self.out, f64::INFINITY);
-                    self.out.push(F64_LT);
+                    f64_const(&mut self.out, EXACT);
+                    self.out.push(F64_LE);
                     self.out.push(I32_AND);
                     self.out.push(I32_AND);
                 }

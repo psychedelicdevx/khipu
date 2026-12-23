@@ -257,6 +257,7 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(types::I64));
         sig.params.push(AbiParam::new(types::I64));
+        sig.params.push(AbiParam::new(types::I64));
         sig.returns.push(AbiParam::new(types::F64));
         let id = module
             .declare_function(&format!("e{index}"), Linkage::Local, &sig)
@@ -853,15 +854,21 @@ impl Lowering<'_, '_> {
                 let inner = self.b.create_block();
                 let latch = self.b.create_block();
                 let after = self.b.create_block();
+                let start = self.b.use_var(self.locals[*counter as usize]);
+                let start = self.b.ins().fcvt_to_sint_sat(types::I64, start);
+                let end = self.b.use_var(self.locals[*limit as usize]);
+                let end = self.b.ins().fcvt_to_sint_sat(types::I64, end);
+                let at = self.b.declare_var(types::I64);
+                self.b.def_var(at, start);
                 self.b.ins().jump(header, &[]);
                 self.b.switch_to_block(header);
-                let current = self.b.use_var(self.locals[*counter as usize]);
-                let end = self.b.use_var(self.locals[*limit as usize]);
-                let more = self.b.ins().fcmp(FloatCC::LessThan, current, end);
+                let current = self.b.use_var(at);
+                let more = self.b.ins().icmp(IntCC::SignedLessThan, current, end);
                 self.b.ins().brif(more, inner, &[], after, &[]);
                 self.b.switch_to_block(inner);
                 self.b.seal_block(inner);
-                let current = self.b.use_var(self.locals[*counter as usize]);
+                let current = self.b.use_var(at);
+                let current = self.b.ins().fcvt_from_sint(types::F64, current);
                 self.b.def_var(self.locals[*var as usize], current);
                 self.loops.push((latch, after));
                 self.terminated = false;
@@ -872,10 +879,9 @@ impl Lowering<'_, '_> {
                 self.loops.pop();
                 self.b.switch_to_block(latch);
                 self.b.seal_block(latch);
-                let current = self.b.use_var(self.locals[*counter as usize]);
-                let one = self.b.ins().f64const(1.0);
-                let next = self.b.ins().fadd(current, one);
-                self.b.def_var(self.locals[*counter as usize], next);
+                let current = self.b.use_var(at);
+                let next = self.b.ins().iadd_imm_s(current, 1);
+                self.b.def_var(at, next);
                 self.b.ins().jump(header, &[]);
                 self.b.seal_block(header);
                 self.b.switch_to_block(after);
