@@ -357,7 +357,15 @@ fn document(rng: &mut Rng, depth: usize, out: &mut String) {
     out.push_str(rng.pick(&BLANKS));
     match rng.below(if depth == 0 { 4 } else { 8 }) {
         0 => out.push_str(rng.pick(&["null", "true", "false"])),
-        1 | 2 => {
+        1 => {
+            let size = 1 << (rng.below(30) + 1);
+            let whole = rng.below(size) as i64 - 500;
+            let more = rng.below(1 << 31) as u64 * rng.below(1 << 31) as u64;
+            let more = format!("{more:020}");
+            let more = &more[rng.below(20)..];
+            out.push_str(&format!("{whole}.{more}"));
+        }
+        2 => {
             let safe = rng.below(8) > 0;
             let number = rng.pick(&NUMBERS[..if safe { 14 } else { NUMBERS.len() }]);
             out.push_str(number);

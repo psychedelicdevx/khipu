@@ -1,10 +1,13 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use serde_json::Deserializer;
+
 use super::{from_json, to_json};
 use crate::value::{List, Nesting, Record, Shape, Value, charge, expect_str};
 
 const MAX_DEPTH: usize = 127;
+const MAX_DIGITS: usize = 19;
 const KNOWN: usize = 8;
 
 type Layout = (Shape, Rc<[u32]>);
@@ -48,6 +51,8 @@ impl<'a> Reader<'a> {
     fn read(text: &'a str) -> Option<Value> {
         let mut reader = Reader {
             text,
+            names: Vec::with_capacity(16),
+            values: Vec::with_capacity(16),
             ..Reader::default()
         };
         let value = reader.value()?;
@@ -80,7 +85,7 @@ impl<'a> Reader<'a> {
         self.blanks();
         match self.peek()? {
             b'"' => {
-                let text = self.string()?.into_owned();
+                let text = self.string()?;
                 self.work += text.len();
                 Some(Value::Str(Rc::new(text)))
             }
@@ -101,45 +106,59 @@ impl<'a> Reader<'a> {
     }
 
     fn number(&mut self) -> Option<f64> {
-        let rest = &self.text[self.at..];
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let end = digits
-            + rest[digits..]
-                .bytes()
-                .take_while(|byte| matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
-                .count();
-        self.at += end;
-        let number = &rest[..end];
-        if end == digits && (1..=15).contains(&end) && (end == 1 || !number.starts_with('0')) {
-            let whole = number
-                .bytes()
-                .fold(0, |whole, digit| whole * 10 + u64::from(digit - b'0'));
-            return Some(whole as f64);
+        let rest = &self.text.as_bytes()[self.at..];
+        let negative = rest[0] == b'-';
+        let start = usize::from(negative);
+        let (mut digits, mut scale) = (0u64, 1u64);
+        let mut at = start;
+        let mut point = None;
+        while let Some(byte) = rest.get(at) {
+            match byte {
+                b'0'..=b'9' => {
+                    digits = digits.wrapping_mul(10).wrapping_add(u64::from(byte - b'0'));
+                    if point.is_some() {
+                        scale = scale.wrapping_mul(10);
+                    }
+                }
+                b'.' if point.is_none() => point = Some(at),
+                b'.' | b'e' | b'E' => return self.long_number(),
+                _ => break,
+            }
+            at += 1;
         }
-        serde_json::from_str(number).ok()
+        let whole = point.unwrap_or(at) - start;
+        if whole == 0 || whole > 1 && rest[start] == b'0' || point == Some(at - 1) {
+            return None;
+        }
+        if at - start > MAX_DIGITS {
+            return self.long_number();
+        }
+        self.at += at;
+        let size = digits as f64 / scale as f64;
+        Some(if negative { -size } else { size })
     }
 
-    fn string(&mut self) -> Option<Cow<'a, str>> {
-        let start = self.at;
-        let mut escaped = false;
-        self.at += 1;
-        loop {
-            match self.peek()? {
-                b'"' => break,
-                b'\\' => {
-                    escaped = true;
-                    self.at += 2;
-                }
-                0..=0x1f => return None,
-                _ => self.at += 1,
-            }
+    fn long_number(&mut self) -> Option<f64> {
+        let mut found = Deserializer::from_str(&self.text[self.at..]).into_iter();
+        let number = found.next()?.ok()?;
+        self.at += found.byte_offset();
+        Some(number)
+    }
+
+    fn string(&mut self) -> Option<String> {
+        let mut found = Deserializer::from_str(&self.text[self.at..]).into_iter();
+        let text = found.next()?.ok()?;
+        self.at += found.byte_offset();
+        Some(text)
+    }
+
+    fn name(&mut self) -> Option<Cow<'a, str>> {
+        let mut found = Deserializer::from_str(&self.text[self.at..]).into_iter::<&str>();
+        if let Some(Ok(name)) = found.next() {
+            self.at += found.byte_offset();
+            return Some(name.into());
         }
-        self.at += 1;
-        if escaped {
-            let text: String = serde_json::from_str(&self.text[start..self.at]).ok()?;
-            return Some(text.into());
-        }
-        Some(self.text[start + 1..self.at - 1].into())
+        self.string().map(Cow::from)
     }
 
     fn nested(&mut self, read: fn(&mut Self) -> Option<Value>) -> Option<Value> {
@@ -180,7 +199,7 @@ impl<'a> Reader<'a> {
                 if self.peek()? != b'"' {
                     return None;
                 }
-                let name = self.string()?;
+                let name = self.name()?;
                 self.names.push(name);
                 if !self.eat(b':') {
                     return None;
@@ -235,11 +254,12 @@ fn remember(layouts: &mut Vec<Layout>, layout: Layout) -> usize {
 }
 
 fn sorted<T: AsRef<str>>(names: &[T]) -> Option<Rc<[u32]>> {
-    let mut order: Vec<u32> = (0..names.len() as u32).collect();
-    order.sort_unstable_by_key(|&at| names[at as usize].as_ref());
+    let mut order: Rc<[u32]> = (0..names.len() as u32).collect();
+    let name = |&at: &u32| names[at as usize].as_ref();
+    Rc::get_mut(&mut order)?.sort_unstable_by_key(name);
     order
-        .is_sorted_by(|&a, &b| names[a as usize].as_ref() < names[b as usize].as_ref())
-        .then(|| order.into())
+        .is_sorted_by(|a, b| name(a) < name(b))
+        .then_some(order)
 }
 
 #[derive(Default)]
