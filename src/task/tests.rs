@@ -341,7 +341,7 @@ fn a_kernel_in_a_copied_function_finds_the_struct_it_returns() {
     let Some(Value::List(made)) = crate::testing::run(program).unwrap() else {
         panic!("expected a list");
     };
-    let values = super::unpack(super::pack(&made.borrow().to_vec()));
+    let values = super::unpack(&super::pack(&made.borrow().to_vec()));
     let mut vm = crate::vm::Vm::task(std::path::Path::new("."));
     vm.preemptive = false;
     let caller = "fn call(pass: any, hits: any) -> any {\n    let last = none\n    for n in range(500) {\n        last = pass(hits, n)\n    }\n    return [last.x, last.y, hits[0]]\n}\ncall";
@@ -365,7 +365,7 @@ fn code_that_goes_from_task_to_task_is_not_copied_again() {
     };
     let first = super::pack(&[function]);
     let sent = code(&first);
-    let again = std::thread::spawn(move || code(&super::pack(&super::unpack(first))));
+    let again = std::thread::spawn(move || code(&super::pack(&super::unpack(&first))));
     assert_eq!(again.join().unwrap(), sent);
 }
 
@@ -378,4 +378,66 @@ fn a_range_waits_for_its_task_as_two_numbers() {
     ));
     let program = "let out = channel()\nfn work(xs: list, none_left: list) {\n    push(xs, \"end\")\n    push(none_left, true)\n    send(out, \"${xs} ${none_left}\")\n}\nlet xs = range(3)\nspawn(work, xs, range(4, 4))\n\"${receive(out)} ${len(xs)}\"";
     assert_eq!(string(program), "[0, 1, 2, \"end\"] [true] 3");
+}
+
+#[test]
+fn a_copy_shares_the_text_and_the_field_names_that_were_shared() {
+    let program = "let word = \"wo\" + \"rd\"\nlet made = [1, 2].map(fn(n) { return { n: n, word: word } })\npush(made, { n: 3, word: \"wo\" + \"rd\" })\nmade";
+    let made = crate::testing::run(program).unwrap().unwrap();
+    let graph = super::pack(&[made]);
+    let shown = |graph: &super::Graph| {
+        let copies = super::unpack(graph);
+        let [Value::List(rows)] = &copies[..] else {
+            panic!("expected a list");
+        };
+        let rows: Vec<_> = rows
+            .borrow()
+            .iter()
+            .map(|row| {
+                let Value::Record(row) = row else {
+                    panic!("expected a record");
+                };
+                let row = row.borrow();
+                let Some(Value::Str(word)) = row.get("word") else {
+                    panic!("expected a word");
+                };
+                (std::rc::Rc::clone(&row.shape), word)
+            })
+            .collect();
+        assert!(std::rc::Rc::ptr_eq(&rows[0].0, &rows[1].0));
+        assert!(std::rc::Rc::ptr_eq(&rows[0].0, &rows[2].0));
+        assert!(std::rc::Rc::ptr_eq(&rows[0].1, &rows[1].1));
+        assert!(!std::rc::Rc::ptr_eq(&rows[0].1, &rows[2].1));
+        copies[0].to_string()
+    };
+    let expected = "[{n: 1, word: \"word\"}, {n: 2, word: \"word\"}, {n: 3, word: \"word\"}]";
+    std::thread::scope(|scope| {
+        let copies = [(); 4].map(|()| scope.spawn(|| shown(&graph)));
+        for copy in copies {
+            assert_eq!(copy.join().unwrap(), expected);
+        }
+    });
+}
+
+#[test]
+fn a_change_to_one_copy_is_not_seen_in_another() {
+    let program = "let word = \"wo\" + \"rd\"\nlet row = { word: word, tags: [word] }\n[row, row]";
+    let graph = super::pack(&[crate::testing::run(program).unwrap().unwrap()]);
+    let change = crate::testing::run(
+        "fn change(rows: any) {\n    rows[0].word = rows[0].word + \"s\"\n    push(rows[1].tags, 1)\n}\nchange",
+    )
+    .unwrap()
+    .unwrap();
+    let first = super::unpack(&graph);
+    crate::vm::Vm::task(std::path::Path::new("."))
+        .call(change, first.clone())
+        .unwrap();
+    assert_eq!(
+        first[0].to_string(),
+        "[{word: \"words\", tags: [\"word\", 1]}, {word: \"words\", tags: [\"word\", 1]}]"
+    );
+    assert_eq!(
+        super::unpack(&graph)[0].to_string(),
+        "[{word: \"word\", tags: [\"word\"]}, {word: \"word\", tags: [\"word\"]}]"
+    );
 }
