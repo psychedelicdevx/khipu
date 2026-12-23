@@ -996,6 +996,36 @@ let shape = Shape.Circle(2)
 
 ## Values
 
+### K314: a cost that is not made of sizes
+
+`costs` takes numbers, parameters that are numbers, the `len` of lists and strings, and `log`, added and multiplied.
+
+```js
+fn total(xs: list<number>) -> number
+    costs xs
+{
+    return xs.sum()
+}
+```
+
+```error
+error[K314]: costs needs a number, got list<number>
+ --> main.kp:2
+  |
+2 |     costs xs
+  |     ^^^^^^^^
+```
+
+Right:
+
+```js
+fn total(xs: list<number>) -> number
+    costs len(xs)
+{
+    return xs.sum()
+}
+```
+
 ### K401: an index outside the list
 
 The first item is at 0, so the last is at the length minus 1.
@@ -1240,6 +1270,53 @@ fn double(n: number) -> number {
     return n * 2
 }
 print(double(4))
+```
+
+### K505: work that grows faster than its cost
+
+`khipu test` ran the function on larger and larger arguments, and the work grew faster than `costs` says. The message names the growth it saw. Either the function does more than it should, often a `contains`, a `first` or a string copied inside a loop, or the promise is wrong.
+
+```js
+fn total_of_firsts(xs: list<number>) -> number
+    costs len(xs)
+{
+    let total = 0
+    for x in xs {
+        total = total + (xs.first() ?? 0)
+    }
+    return total
+}
+
+test "total_of_firsts" {
+    assert_eq(total_of_firsts([2, 3]), 4)
+}
+```
+
+```error
+error[K505]: total_of_firsts costs len(xs), but 8 times len(xs) took 63 times the work, like len(xs) * len(xs)
+ --> main.kp:2
+  |
+2 |     costs len(xs)
+  |     ^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+fn total_of_firsts(xs: list<number>) -> number
+    costs len(xs)
+{
+    let first = xs.first() ?? 0
+    let total = 0
+    for x in xs {
+        total = total + first
+    }
+    return total
+}
+
+test "total_of_firsts" {
+    assert_eq(total_of_firsts([2, 3]), 4)
+}
 ```
 
 ## Tasks

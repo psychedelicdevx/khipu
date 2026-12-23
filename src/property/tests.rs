@@ -185,3 +185,156 @@ fn a_function_without_a_body_is_left_out_and_one_that_calls_it_waits() {
         matches!(&found[0], (name, Outcome::Needs(needed)) if name == "now" && needed == "later")
     );
 }
+
+fn costed(source: &str) -> Vec<String> {
+    let program = Parser::parse(source).unwrap();
+    let mut interpreter = Interpreter::new();
+    interpreter.run(&program).unwrap();
+    check_costs(&program, &mut interpreter)
+        .into_iter()
+        .map(|cost| match cost.measured {
+            Measured::Kept(_) => format!("{} keeps {}", cost.name, cost.text),
+            Measured::Broke(error) => format!("{}: {}", error.line, error.message),
+            Measured::Skipped(reason) => format!("{} skipped, {reason}", cost.name),
+        })
+        .collect()
+}
+
+fn on_list(costs: &str, body: &str) -> String {
+    let mut found = costed(&format!(
+        "fn f(xs: list<number>) -> any\n    costs {costs}\n{{\n    {body}\n}}"
+    ));
+    assert_eq!(found.len(), 1);
+    found.remove(0)
+}
+
+const DEDUPE: &str = "let seen: list<number> = []\n    for x in xs {\n        if !seen.contains(x) {\n            seen.push(x)\n        }\n    }\n    return seen";
+
+#[test]
+fn a_cost_that_holds_is_kept() {
+    for (costs, body) in [
+        ("1", "return xs[xs.len() - 1]"),
+        (
+            "len(xs)",
+            "return xs.map(fn(x: number) -> number { return x * 2 })",
+        ),
+        (
+            "xs.len()",
+            "return xs.filter(fn(x: number) -> bool { return x > 400000 })",
+        ),
+        ("len(xs) * log(len(xs))", "return xs.sorted()"),
+        ("len(xs) * len(xs)", DEDUPE),
+        (
+            "log(len(xs))",
+            "let n = xs.len()\n    while n > 1 {\n        n = (n / 2).floor()\n    }\n    return n",
+        ),
+        (
+            "len(xs)",
+            "let s = \"\"\n    for x in xs {\n        s = s + \"ab\"\n    }\n    return s",
+        ),
+    ] {
+        assert_eq!(on_list(costs, body), format!("f keeps {costs}"), "{body}");
+    }
+    assert_eq!(
+        costed(
+            "struct Stack {\n    items: list<string>,\n    fn top(self) -> string?\n        costs 1\n    {\n        if self.items.len() == 0 {\n            return none\n        }\n        return self.items[self.items.len() - 1]\n    }\n    fn shown(self, by: string) -> string\n        costs len(self.items) * len(by)\n    {\n        return self.items.join(by)\n    }\n}\nfn triangle(n: number) -> number\n    costs n\n{\n    let total = 0\n    for i in range(n) {\n        total = total + i\n    }\n    return total\n}\nfn both(a: list<number>, b: string) -> number\n    costs len(a) + len(b)\n{\n    return a.sum() + b.chars().len()\n}\nfn twice<T, U>(xs: list<T>, f: fn(T) -> U) -> list<U>\n    costs len(xs)\n{\n    return xs.map(f)\n}"
+        ),
+        [
+            "Stack.top keeps 1",
+            "Stack.shown keeps len(self.items) * len(by)",
+            "triangle keeps n",
+            "both keeps len(a) + len(b)",
+            "twice keeps len(xs)",
+        ]
+    );
+}
+
+#[test]
+fn work_that_outgrows_its_cost_is_reported_with_its_class() {
+    let line = |rest: &str| format!("2: f costs {rest}");
+    assert_eq!(
+        on_list("len(xs)", DEDUPE),
+        line("len(xs), but 8 times len(xs) took 62 times the work, like len(xs) * len(xs)")
+    );
+    for (costs, body, class) in [
+        (
+            "len(xs)",
+            "return xs.sorted()",
+            "like len(xs) * log(len(xs))",
+        ),
+        ("1", "return xs.first()", "like len(xs)"),
+        ("log(len(xs))", "return xs.contains(-1)", "like len(xs)"),
+        (
+            "len(xs)",
+            "let s = \"\"\n    for x in xs {\n        s = \"${s}-\"\n    }\n    return s",
+            "like len(xs) * len(xs)",
+        ),
+        (
+            "len(xs) * log(len(xs))",
+            "let n = 0\n    for a in xs {\n        for b in xs {\n            n = n + 1\n        }\n    }\n    return n",
+            "like len(xs) * len(xs)",
+        ),
+        (
+            "len(xs)",
+            "let last = 0\n    for x in xs {\n        if x < last {\n            return 0\n        }\n        last = x\n    }\n    for a in xs {\n        for b in xs {\n            last = b\n        }\n    }\n    return 0",
+            "like len(xs) * len(xs), on items in order",
+        ),
+    ] {
+        let found = on_list(costs, body);
+        assert!(found.ends_with(class), "{body}\n{found}");
+    }
+    let two = "fn f(xs: list<number>, ys: list<number>) -> number\n    costs COSTS\n{\n    let n = 0\n    for x in xs {\n        for y in ys {\n            n = n + 1\n        }\n    }\n    return n\n}";
+    assert_eq!(
+        costed(&two.replace("COSTS", "len(xs) * len(ys)")),
+        ["f keeps len(xs) * len(ys)"]
+    );
+    let found = costed(&two.replace("COSTS", "len(xs) + len(ys)"));
+    assert!(
+        found[0].contains("but 8 times len(xs) and len(ys) took")
+            && found[0].ends_with("like n * n"),
+        "{found:?}"
+    );
+    let found = costed(&two.replace("COSTS", "len(xs)"));
+    assert!(
+        found[0].contains("but 8 times len(ys) took") && found[0].ends_with("like len(ys)"),
+        "{found:?}"
+    );
+    let found = costed(
+        "fn fib(n: number) -> number\n    costs n\n{\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}",
+    );
+    assert!(
+        found[0].starts_with("2: fib costs n, but 4 times n took more than"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_cost_that_cannot_be_measured_says_why() {
+    assert_eq!(
+        costed(
+            "fn a(xs: list<number>)\n    costs len(xs)\n{\n    print(xs)\n}\nfn b(xs)\n    costs len(xs)\n{\n}\nfn c() -> number\n    costs 1\n{\n    return 1\n}\nfn d(xs: list<number>)\n    requires xs.len() < 50\n    costs len(xs)\n{\n}\nfn e(xs: list<number>)\n    costs len(xs)\n"
+        ),
+        [
+            "a skipped, it uses print",
+            "b skipped, parameter 'xs' has no type",
+            "c skipped, it has nothing that can grow",
+            "d skipped, no call could be measured at four sizes",
+        ]
+    );
+}
+
+#[test]
+fn the_costs_of_the_standard_library_hold() {
+    let program = crate::lexer::lex_prelude(crate::stdlib::PRELUDE)
+        .and_then(|tokens| Parser::new(tokens).parse_program())
+        .unwrap();
+    let costs = check_costs(&program, &mut Interpreter::new());
+    assert!(costs.len() > 20, "{}", costs.len());
+    for cost in costs {
+        match cost.measured {
+            Measured::Kept(_) => {}
+            Measured::Broke(error) => panic!("{}", error.message),
+            Measured::Skipped(reason) => panic!("{}: {reason}", cost.name),
+        }
+    }
+}

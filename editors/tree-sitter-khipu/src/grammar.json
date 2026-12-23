@@ -264,6 +264,10 @@
                     },
                     {
                       "type": "STRING",
+                      "value": "costs"
+                    },
+                    {
+                      "type": "STRING",
                       "value": "example"
                     }
                   ]

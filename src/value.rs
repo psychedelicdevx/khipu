@@ -8,6 +8,28 @@ use crate::gc::{self, Tracked};
 use crate::parser::Op;
 use crate::task::{self, Channel};
 
+thread_local! {
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+pub fn charge(units: usize) {
+    WORK.set(WORK.get().wrapping_add(units as u64));
+}
+
+#[must_use]
+pub fn charged() -> u64 {
+    WORK.get()
+}
+
+pub fn append_text(text: &mut Rc<String>, more: &str) {
+    if Rc::strong_count(text) > 1 {
+        charge(text.len());
+    }
+    charge(more.len());
+    Rc::make_mut(text).push_str(more);
+}
+
 pub type NativeFn = fn(&[Value]) -> Result<Value, String>;
 pub type Fields = Vec<(Rc<str>, Value)>;
 pub type Cell = Rc<RefCell<Value>>;
@@ -73,6 +95,7 @@ impl FieldCache {
         {
             return Some(*at as usize);
         }
+        charge(shape.len());
         let at = shape.iter().position(|field| &**field == name)?;
         *self.0.borrow_mut() = Some((Rc::clone(shape), at as u32));
         Some(at)
@@ -159,6 +182,7 @@ impl List {
 
     fn widen(&mut self) -> &mut Vec<Value> {
         if !matches!(self, List::Values(_)) {
+            charge(self.len());
             *self = List::Values(self.to_vec());
         }
         match self {
@@ -474,11 +498,13 @@ impl Value {
 
     #[must_use]
     pub fn list(items: Vec<Value>) -> Value {
+        charge(items.len());
         Value::from_list(List::from_values(items))
     }
 
     #[must_use]
     pub fn str(text: &str) -> Value {
+        charge(text.len());
         Value::Str(Rc::new(text.to_string()))
     }
 }
@@ -489,7 +515,10 @@ pub(crate) fn expected(what: &str, want: &str, found: &str) -> String {
 
 pub(crate) fn expect_text(value: &Value, what: &str) -> Result<String, String> {
     match value {
-        Value::Str(text) => Ok(text.to_string()),
+        Value::Str(text) => {
+            charge(text.len());
+            Ok(text.to_string())
+        }
         other => Err(expected(what, "a string", other.type_name())),
     }
 }
@@ -676,21 +705,31 @@ pub fn write_number(out: &mut impl fmt::Write, n: f64) -> fmt::Result {
 #[must_use]
 pub fn equal(a: &Value, b: &Value) -> Option<bool> {
     let _guard = Nesting::enter()?;
+    if matches!(a, Value::Record(_) | Value::Instance(_) | Value::Enum(_)) {
+        charge(1);
+    }
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => Some(x == y),
         (Value::Bool(x), Value::Bool(y)) => Some(x == y),
-        (Value::Str(x), Value::Str(y)) => Some(x == y),
+        (Value::Str(x), Value::Str(y)) => {
+            if x.len() == y.len() {
+                charge(x.len());
+            }
+            Some(x == y)
+        }
         (Value::List(x), Value::List(y)) => {
             if Rc::ptr_eq(x, y) {
                 return Some(true);
             }
             let (x, y) = (x.borrow(), y.borrow());
-            Some(
-                x.len() == y.len()
-                    && x.iter()
-                        .zip(y.iter())
-                        .all(|(a, b)| equal(&a, &b).unwrap_or(false)),
-            )
+            let mut compared = 0;
+            let same = x.len() == y.len()
+                && x.iter().zip(y.iter()).all(|(a, b)| {
+                    compared += 1;
+                    equal(&a, &b).unwrap_or(false)
+                });
+            charge(compared);
+            Some(same)
         }
         (Value::Record(x), Value::Record(y)) => {
             if Rc::ptr_eq(x, y) {
@@ -726,7 +765,12 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
                         .zip(y.values.iter())
                         .all(|(a, b)| equal(a, b).unwrap_or(false)),
         ),
-        (Value::Bytes(x), Value::Bytes(y)) => Some(x == y),
+        (Value::Bytes(x), Value::Bytes(y)) => {
+            if x.len() == y.len() {
+                charge(x.len());
+            }
+            Some(x == y)
+        }
         (Value::Channel(x), Value::Channel(y)) => Some(Arc::ptr_eq(x, y)),
         (Value::None, other) | (other, Value::None) => Some(matches!(other, Value::None)),
         _ => None,
@@ -746,7 +790,7 @@ pub fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     match (op, a, b) {
         (Op::Add, Number(x), Number(y)) => Ok(Number(x + y)),
         (Op::Add, Str(mut x), Str(y)) => {
-            Rc::make_mut(&mut x).push_str(&y);
+            append_text(&mut x, &y);
             Ok(Str(x))
         }
         (Op::Add, a @ Str(_), b) | (Op::Add, a, b @ Str(_)) => Err(format!(
@@ -907,7 +951,10 @@ fn arguments<'a, const N: usize>(name: &str, args: &'a [Value]) -> Result<&'a [V
 fn len(args: &[Value]) -> Result<Value, String> {
     match arguments::<1>("len", args)? {
         [Value::List(items)] => Ok(Value::Number(items.borrow().len() as f64)),
-        [Value::Str(s)] => Ok(Value::Number(s.chars().count() as f64)),
+        [Value::Str(s)] => {
+            charge(s.len());
+            Ok(Value::Number(s.chars().count() as f64))
+        }
         [Value::Bytes(bytes)] => Ok(Value::Number(bytes.len() as f64)),
         [Value::Record(fields)] => Ok(Value::Number(fields.borrow().len() as f64)),
         [other] => Err(format!(

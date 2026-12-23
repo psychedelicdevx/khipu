@@ -28,6 +28,10 @@ const PURE: [&str; 9] = [
     "Json",
 ];
 
+mod costs;
+
+pub use costs::{Cost, Measured, check_costs};
+
 pub enum Outcome {
     Held(usize),
     Broke { call: String, error: Error },
@@ -156,17 +160,21 @@ impl<'a> World<'a> {
         });
     }
 
-    fn try_calls(&self, target: &Target, interpreter: &mut Interpreter) -> Outcome {
+    fn typed<'t>(&self, target: &'t Target<'a>) -> Result<Vec<&'t Type>, String> {
         let mut types = Vec::new();
         for (param, ty) in target.params.iter().zip(&target.types) {
             let Some(ty) = ty else {
-                return Outcome::Skipped(format!("parameter '{param}' has no type"));
+                return Err(format!("parameter '{param}' has no type"));
             };
             types.push(ty);
         }
-        if let Some(effect) = self.effect(target.function, &mut HashSet::new()) {
-            return Outcome::Skipped(effect);
+        match self.effect(target.function, &mut HashSet::new()) {
+            Some(effect) if !target.name.contains('#') => Err(effect),
+            _ => Ok(types),
         }
+    }
+
+    fn making<'t>(&'t self, target: &Target<'t>) -> Making<'t> {
         let mut making = Making {
             world: self,
             type_params: target.type_params,
@@ -176,6 +184,15 @@ impl<'a> World<'a> {
             size: 0,
         };
         making.learn_constants(target.body);
+        making
+    }
+
+    fn try_calls(&self, target: &Target<'a>, interpreter: &mut Interpreter) -> Outcome {
+        let types = match self.typed(target) {
+            Ok(types) => types,
+            Err(reason) => return Outcome::Skipped(reason),
+        };
+        let mut making = self.making(target);
         for (param, ty) in target.params.iter().zip(&types) {
             if making.value(ty, 0).is_none() {
                 return Outcome::Skipped(format!("parameter '{param}' has the type {ty}"));
@@ -381,8 +398,8 @@ impl Target<'_> {
         self.owner.is_some() && self.params.first().is_some_and(|first| first == "self")
     }
 
-    fn call(&self, args: &[Expr], interpreter: &mut Interpreter) -> Called {
-        let call = match self.owner {
+    fn call_of(&self, args: &[Expr]) -> Expr {
+        match self.owner {
             Some(owner) => {
                 let method = self.name[owner.len() + 1..].to_string();
                 let (target, args) = if self.has_self() {
@@ -396,8 +413,12 @@ impl Target<'_> {
                 )
             }
             None => Expr::Call(Box::new(Expr::Variable(self.name.clone())), args.to_vec()),
-        };
-        match interpreter.run_with_budget(&vec![(0, Stmt::Expr(call))], SLICES) {
+        }
+    }
+
+    fn call(&self, args: &[Expr], interpreter: &mut Interpreter) -> Called {
+        let call = vec![(0, Stmt::Expr(self.call_of(args)))];
+        match interpreter.run_with_budget(&call, SLICES) {
             Ok(_) => Called::Held,
             Err(error) if error.stage.is_some() => Called::Untyped(error.message),
             Err(error) if error.message == crate::interpreter::OUT_OF_TIME => Called::TooLong,

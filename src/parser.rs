@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::compiler::Check;
+use crate::cost::{Amount, Costs};
 use crate::error::Error;
 use crate::lexer::{StringPart, Token, scan};
 
@@ -143,6 +144,7 @@ pub enum Expr {
         param_types: Vec<Option<Type>>,
         returns: Option<Type>,
         uses: Option<Vec<String>>,
+        costs: Option<Costs>,
         body: Arc<Block>,
     },
     Call(Box<Expr>, Vec<Expr>),
@@ -1007,6 +1009,7 @@ impl Parser {
 
         let mut clauses: Vec<(usize, String, Expr, String)> = Vec::new();
         let mut uses = None;
+        let mut costs = None;
         loop {
             let mut ahead = self.pos;
             while matches!(self.tokens.get(ahead), Some((Token::Newline, _))) {
@@ -1015,7 +1018,13 @@ impl Parser {
             let Some((Token::Ident(word), line)) = self.tokens.get(ahead).cloned() else {
                 break;
             };
-            if !matches!(word.as_str(), "uses" | "requires" | "ensures" | "example") {
+            let after = self.tokens.get(ahead + 1).map(|(token, _)| token);
+            let is_clause = match word.as_str() {
+                "uses" | "requires" | "ensures" | "example" => true,
+                "costs" => matches!(after, Some(Token::Number(_) | Token::Ident(_))),
+                _ => false,
+            };
+            if !is_clause {
                 break;
             }
             self.pos = ahead + 1;
@@ -1028,6 +1037,7 @@ impl Parser {
                 continue;
             }
             let start = self.pos;
+            let mentioned = self.index.mentions.len();
             let condition = match word.as_str() {
                 "example" => self.inside(Scope::Outside, Self::restricted_expression)?,
                 "ensures" => self.inside(Scope::Block, |parser| {
@@ -1044,10 +1054,33 @@ impl Parser {
                 .iter()
                 .map(|(token, _)| token.clone())
                 .collect();
-            clauses.push((line, word, condition, crate::format::tokens_text(&words)));
+            let text = crate::format::tokens_text(&words);
+            if word == "costs" {
+                if costs.is_some() {
+                    return Err(self.error("'costs' is listed twice".to_string()));
+                }
+                if self.blocks > 0 {
+                    return Err(self.error(
+                        "costs can only be written on top-level functions and methods".to_string(),
+                    ));
+                }
+                let Some(amount) = Amount::read(&condition, &params) else {
+                    return Err(self.error(format!(
+                        "costs can only add and multiply numbers above 0, parameters, len(...) and log(...), got {text}"
+                    )));
+                };
+                let own = self.index.mentions.split_off(mentioned);
+                self.index.mentions.extend(
+                    own.into_iter()
+                        .filter(|mention| mention.name != "log" || params.contains(&mention.name)),
+                );
+                costs = Some(Costs { line, text, amount });
+                continue;
+            }
+            clauses.push((line, word, condition, text));
         }
         let signature_end = self.pos;
-        let has_clause = uses.is_some() || !clauses.is_empty();
+        let has_clause = uses.is_some() || costs.is_some() || !clauses.is_empty();
         if has_clause {
             self.skip_newlines();
         }
@@ -1133,6 +1166,7 @@ impl Parser {
             param_types,
             returns,
             uses,
+            costs,
             body: Arc::new(checks),
         })
     }
@@ -1880,6 +1914,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             param_types,
             returns,
             uses,
+            costs,
             body,
         } if name.is_empty() => Expr::Function {
             name: new_name.to_string(),
@@ -1888,6 +1923,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             param_types,
             returns,
             uses,
+            costs,
             body,
         },
         other => other,

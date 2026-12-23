@@ -113,13 +113,14 @@ What the address is for is the `FieldCache`. Each instruction of a `Proto` has o
         {
             return Some(*at as usize);
         }
+        charge(shape.len());
         let at = shape.iter().position(|field| &**field == name)?;
         *self.0.borrow_mut() = Some((Rc::clone(shape), at as u32));
         Some(at)
     }
 ```
 
-On a hit the field is found without walking the names. On a miss they are walked and the cache is replaced, so an instruction that meets two shapes in turn misses every time and still gives the right answer. The comparison of the name is there because `record[key]` runs through the same function with a different name each time. `FieldCache::constant` leaves it out, and is called only for the fields of struct instances in `value.field`, where the name is part of the instruction. The cache holds a counted pointer to the shape, so the address it compares cannot be freed and given to another shape while it is cached. The audit gives the gain when shapes and caches came in: `records` from 197 to 160 ms and `record_access` from 365 to 209 ms, both on the bytecode.
+On a hit the field is found without walking the names. On a miss they are walked and the cache is replaced, so an instruction that meets two shapes in turn misses every time and still gives the right answer. `charge` adds the walk to the count of work that `khipu test` compares with a function's `costs`. The comparison of the name is there because `record[key]` runs through the same function with a different name each time. `FieldCache::constant` leaves it out, and is called only for the fields of struct instances in `value.field`, where the name is part of the instruction. The cache holds a counted pointer to the shape, so the address it compares cannot be freed and given to another shape while it is cached. The audit gives the gain when shapes and caches came in: `records` from 197 to 160 ms and `record_access` from 365 to 209 ms, both on the bytecode.
 
 ## Struct instances
 

@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::json;
 
 use crate::compiler::Check;
+use crate::cost::{Amount, Costs};
 use crate::error::{Error, Stage};
 use crate::parser::{
     Arm, ArmBody, Block, EnumDecl, Expr, Import, Op, Pattern, Stmt, StructDecl, Type,
@@ -821,6 +822,7 @@ impl Checker {
                         param_types,
                         returns,
                         uses,
+                        costs,
                         body,
                         ..
                     } = function
@@ -836,6 +838,7 @@ impl Checker {
                             body,
                             Some(&self_type),
                         )?;
+                        self.costs(costs.as_ref(), params, &checked)?;
                         if let Type::Function(_, inferred) = checked
                             && let Some(found) = self
                                 .structs
@@ -967,6 +970,46 @@ impl Checker {
             signature,
             Box::new(returns.unwrap_or(inferred)),
         ))
+    }
+
+    fn costs(
+        &mut self,
+        costs: Option<&Costs>,
+        params: &[String],
+        function: &Type,
+    ) -> Result<(), Error> {
+        let (Some(costs), Type::Function(types, _)) = (costs, function) else {
+            return Ok(());
+        };
+        let outer = std::mem::replace(&mut self.line, costs.line);
+        let mut places = Vec::new();
+        costs.amount.visit(&mut |amount| match amount {
+            Amount::Value(place) => places.push((place, false)),
+            Amount::Length(place) => places.push((place, true)),
+            _ => {}
+        });
+        for (place, length) in places {
+            let mut parts = place.split('.');
+            let first = parts.next().unwrap_or_default();
+            let mut ty = params
+                .iter()
+                .position(|param| param == first)
+                .map_or(Type::Any, |at| types[at].clone());
+            for part in parts {
+                ty = self.field(&ty, part)?;
+            }
+            match (&ty, length) {
+                (Type::Any, _)
+                | (Type::Number, false)
+                | (Type::List(_) | Type::Str | Type::Bytes, true) => {}
+                (_, false) => return self.fail(format!("costs needs a number, got {ty}")),
+                (_, true) => {
+                    return self.fail(format!("costs needs a list or a string in len, got {ty}"));
+                }
+            }
+        }
+        self.line = outer;
+        Ok(())
     }
 
     fn mark(&mut self, name: &str) {
@@ -1198,6 +1241,7 @@ impl Checker {
                 param_types,
                 returns,
                 uses,
+                costs,
                 body,
             } => {
                 let label = if name.is_empty() {
@@ -1207,7 +1251,7 @@ impl Checker {
                 };
                 let checked = !name.is_empty() && self.functions.is_empty();
                 let uses = uses.as_deref().or(checked.then_some(&[]));
-                self.function(
+                let function = self.function(
                     label,
                     type_params,
                     params,
@@ -1216,7 +1260,9 @@ impl Checker {
                     uses,
                     body,
                     None,
-                )?
+                )?;
+                self.costs(costs.as_ref(), params, &function)?;
+                function
             }
             Expr::StructLit(name, fields) => self.struct_literal(name, fields)?,
             Expr::Match(scrutinee, arms) => self.match_expr(scrutinee, arms, wanted.as_ref())?,

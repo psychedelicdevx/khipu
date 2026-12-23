@@ -19,6 +19,7 @@ pub struct Interpreter {
     globals: Globals,
     vm: Vm,
     builtins: usize,
+    slices: u64,
 }
 
 impl Default for Interpreter {
@@ -63,6 +64,7 @@ impl Interpreter {
             globals,
             vm,
             builtins: 0,
+            slices: 0,
         };
         let prelude = lex_prelude(stdlib::PRELUDE)
             .and_then(|tokens| Parser::new(tokens).parse_program())
@@ -110,6 +112,7 @@ impl Interpreter {
         for _ in 0..slices {
             match &result {
                 Err(error) if error.message == crate::task::YIELDED => {
+                    self.slices += 1;
                     result = self.vm.resume().map(Some);
                 }
                 _ => break,
@@ -122,6 +125,14 @@ impl Interpreter {
             return Err(Error::new(0, OUT_OF_TIME));
         }
         result
+    }
+
+    pub fn work_of(&mut self, call: &Block, slices: usize) -> Result<u64, Error> {
+        let (left, charged) = (self.vm.turns_left(), crate::value::charged());
+        self.slices = 0;
+        self.run_with_budget(call, slices)?;
+        let turns = self.slices * u64::from(crate::vm::SLICE) + u64::from(left);
+        Ok(turns - u64::from(self.vm.turns_left()) + crate::value::charged() - charged)
     }
 
     fn execute(

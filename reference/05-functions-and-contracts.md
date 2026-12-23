@@ -1,6 +1,6 @@
 # 5. Functions and contracts
 
-Functions are values. A function can state what it needs from its caller (`requires`), what it promises in return (`ensures`), and examples of its use (`example`); `test` blocks hold further checks. The parser (`function` in `src/parser.rs`) turns each contract clause into ordinary code at the start or end of the body, the checker types the function (`src/checker.rs`), the VM runs it (`src/vm.rs`), and `khipu test` (`test_files` in `src/main.rs`) runs the examples and tests.
+Functions are values. A function can state what it needs from its caller (`requires`), what it promises in return (`ensures`), what it costs as its arguments grow (`costs`), and examples of its use (`example`); `test` blocks hold further checks. The parser (`function` in `src/parser.rs`) turns each contract clause into ordinary code at the start or end of the body, the checker types the function (`src/checker.rs`), the VM runs it (`src/vm.rs`), and `khipu test` (`test_files` in `src/main.rs`) runs the examples and tests.
 
 ## Declarations
 
@@ -9,7 +9,7 @@ declaration = "fn" name function ;
 function    = [ "<" name { "," name } ">" ] "(" [ param { "," param } ] ")" [ "->" type ]
               ( { clause } block | clause { clause } ) ;
 param       = name [ ":" type ] ;
-clause      = ( "requires" | "ensures" | "example" ) expression ;
+clause      = ( "requires" | "ensures" | "example" ) expression | "costs" amount ;
 ```
 
 `fn name(...) { ... }` binds `name` to a new function, like `let name = fn(...) { ... }`; the name is bound when the statement runs (see [Scope](04-statements.md#scope)). Parameters without a type are `any`, and a function without `-> type` returns, to the checker, the type its returns give, or `any` ([Inference](02-types.md#inference)). Type parameters in `<...>` are described in [Generics](02-types.md#generics).
@@ -345,6 +345,52 @@ What does not count: `print`, `Log` and `Metrics`, which only tell someone what 
 
 The checker sees only what it knows the type of. A function imported from another file, a parameter that is a function, and a method of a value of type `any` are not followed, so what they use is not reported. `uses` is for the reader; what a program may really reach is set when it is started, with [`--allow`](09-errors.md#what-a-program-may-reach).
 
+### `costs`
+
+`costs` says how the work of a call grows with its arguments. `khipu test` [measures it](#measured-costs); a plain run of the program does not, so it costs nothing there. A function has at most one.
+
+```ebnf
+amount = number | place | "len" "(" place ")" | place "." "len" "(" ")" | "log" "(" amount ")"
+       | amount "+" amount | amount "*" amount | "(" amount ")" ;
+place  = param { "." field } ;
+```
+
+A place names a parameter, or a field of a parameter that is a struct. On its own it must be a number and stands for its value; in `len` it must be a list, a string or `bytes`. `log` is the logarithm to base 2, at least 1, and exists only in this clause. There is no division, subtraction or other function. Numbers in the amount say that something does not depend on the arguments, as in `costs 1`; `costs 2 * len(xs)` promises the same as `costs len(xs)`, since only the growth is measured.
+
+```js
+fn common(a: list<number>, b: list<number>) -> list<number>
+    costs len(a) * len(b)
+{
+    return a.filter(fn(x: number) -> bool { return b.contains(x) })
+}
+
+print(common([1, 2, 3], [2, 3, 4]))
+```
+
+```output
+[2, 3]
+```
+
+A `costs` that is anything else, or a place of the wrong type, is an error before the program runs:
+
+```js
+fn total(xs: list<number>) -> number
+    costs xs
+{
+    return xs.sum()
+}
+```
+
+```error
+error[K314]: costs needs a number, got list<number>
+ --> main.kp:2
+  |
+2 |     costs xs
+  |     ^^^^^^^^
+```
+
+`costs` is a word of its own only here, when a number or a name follows it. `costs = 2` and `costs(2)` after a [function without a body](#functions-without-a-body) are the statements they look like, so an amount cannot begin with `(`: write `costs n * (m + 1)`. Like an example, it can be written only on a function that is not inside a block.
+
 ### Functions without a body
 
 A function declared with `fn name` at the top level, or a method of a struct there, may leave out its body when it has at least one clause. Its signature and clauses are checked like any other function's, with `result` having the declared result type, so a file of such functions says what is to be written and can be checked before any of it is. Calling one checks its `requires` clauses and then stops with `<name> has no body yet`, on the line of the call:
@@ -429,6 +475,51 @@ A function is not called when random arguments could do harm or could not be mad
 - a parameter has no type, or one that cannot be made up: `any`, `list` without an item type, `record`, `bytes`, `channel` or a function;
 - no call met its `requires`, or every call ran too long.
 
+### Measured costs
+
+Last, `khipu test` measures every top-level function and method that has a `costs`. It calls the function with arguments of size 16, 32 and so on up to 4096, counts the work of each call, and fails when the work grows faster than the amount.
+
+```js
+fn unique(xs: list<number>) -> list<number>
+    costs len(xs)
+{
+    let seen: list<number> = []
+    for x in xs {
+        if !seen.contains(x) {
+            seen.push(x)
+        }
+    }
+    return seen
+}
+
+test "unique" {
+    assert_eq(unique([1, 2, 1]), [1, 2])
+}
+```
+
+```error
+error[K505]: unique costs len(xs), but 8 times len(xs) took 62 times the work, like len(xs) * len(xs)
+ --> main.kp:2
+  |
+2 |     costs len(xs)
+  |     ^^^^^^^^^^^^^
+```
+
+The work is a count, not a time, so the same file gives the same answer on every machine, however busy. It is the number of loop turns and calls the function makes, itself or in what it calls, plus the items and bytes the built-in functions go through, copy or compare. The checks of `requires` and `ensures` count too, since they run on every call.
+
+The work at all the sizes is then fitted with a constant, never below 0, plus a multiple of the amount, and with one plus a multiple of each class that grows faster, from `log(n)` to `n * n * n * log(n)`. The cost fails when three things hold: the work grew at least half again as much as the amount; the work for each unit of the amount was higher at each of the three largest sizes than at any of the three smallest; and one of those classes fits with less than half the squared error of the amount. The message names the best of them. It also fails when a call makes ten million turns and the amount says it should have finished well before.
+
+What grows:
+
+- every place the amount names, all together, and each of them alone when there are several;
+- then the lists and strings it does not name, and then the numbers, while those it names stay small. So `costs len(xs)` promises that no other parameter matters, and `costs 1` that none does. Lists and strings in a struct count, its numbers do not.
+
+Lists and strings are tried in mixed order, in order, in reverse and with every item the same. When only one of the last three fails, the message ends with it, as in `, on items in order`. A parameter that is a function gets one that does no work of its own.
+
+A function that kept its cost is listed as `✓ total: costs len(xs), up to a size of 4096`. One that cannot be called with random arguments [cannot be measured](#random-calls) either, and neither can one whose calls fail or are refused by `requires` before four sizes are done; both are listed with the reason, as in `- save: costs not measured, it uses File`.
+
+What the count does not see: how long a turn takes, memory and its caches, waiting, and a class that shows only on inputs larger than these or of another kind, such as the one bad order of a sort. A sort at the end of a function that already does twenty turns or more for each item is not seen either. A function that keeps its cost can still be slow.
+
 ## `assert` and `assert_eq`
 
 `assert(condition)` and `assert(condition, message)` do nothing when the condition is `true`. When it is `false` the program stops with `assertion failed` or `assertion failed: <message>`. A condition that is not a bool is `assert needs a bool, got <kind>`.
@@ -455,7 +546,7 @@ test = "test" string block ;
 
 A `test "name" { ... }` statement belongs at the top level of a file. Inside any block, a function, a loop, an `if`, a `match` arm or another test, it is the error `tests can only be written at the top level`. A plain run of the program checks every test and example but runs none.
 
-`khipu test file.kp ...` runs each file in three steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. Last it tries the contracts with [random calls](#random-calls). It is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`, followed by `, <n> unimplemented` when the files have [functions without a body](#functions-without-a-body). It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
+`khipu test file.kp ...` runs each file in four steps. First it runs every statement of the file that is not a test, in order. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. Then it tries the contracts with [random calls](#random-calls), and last it [measures the costs](#measured-costs). A test is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`, followed by `, <n> unimplemented` when the files have [functions without a body](#functions-without-a-body). It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
 
 ```js
 let base = 10

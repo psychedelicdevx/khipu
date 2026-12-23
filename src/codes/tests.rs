@@ -1,7 +1,7 @@
 use super::*;
 use crate::error::Error;
 
-const FRAGMENTS: [&str; 12] = [
+const FRAGMENTS: [&str; 14] = [
     "it does not exist",
     ", but it returned ",
     "internal server error",
@@ -14,6 +14,8 @@ const FRAGMENTS: [&str; 12] = [
     "append to",
     "1, use \"${...}\" to put values inside a string",
     "'$1') => depth -= 1,\n                        Some('",
+    "1 times 1 took more than 1 times the work",
+    "1 times 1 took 1 times the work, like 1",
 ];
 
 fn literal(text: &str) -> Option<(String, &str)> {
@@ -171,6 +173,11 @@ fn a_code_follows_what_went_wrong_and_not_the_words_of_the_program() {
             "this function ensures result > 0, but it returned 0",
             RUNTIME,
             Some("K502"),
+        ),
+        (
+            "f costs len(xs), but 8 times len(xs) took 63 times the work, like len(xs) * len(xs)",
+            RUNTIME,
+            Some("K505"),
         ),
         (
             "in a spawned task: index 2 is out of range, the length is 2",

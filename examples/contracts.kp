@@ -9,6 +9,7 @@ fn divide(a: number, b: number) -> number
 
 fn average(numbers: list<number>) -> number
     requires numbers.len() > 0
+    costs len(numbers)
     ensures result >= (numbers.min() ?? 0) && result <= (numbers.max() ?? 0)
     example average([2, 4, 6]) == 4
 {
