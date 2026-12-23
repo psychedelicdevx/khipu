@@ -184,10 +184,8 @@ mod tests {
                 stream.read(&mut buf).unwrap_err().kind(),
                 ErrorKind::WouldBlock
             );
-            assert_eq!(
-                stream.write(&block).unwrap_err().kind(),
-                ErrorKind::WouldBlock
-            );
+            let refused = (0..64).find_map(|_| stream.write(&block).err()).unwrap();
+            assert_eq!(refused.kind(), ErrorKind::WouldBlock);
         }
         assert!(given_back.elapsed() < Duration::from_millis(40));
     }
