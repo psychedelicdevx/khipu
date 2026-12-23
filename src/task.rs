@@ -404,6 +404,11 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
     };
     proto.finish();
     let proto = Rc::new(proto);
+    PACKED.with(|cache| {
+        cache
+            .borrow_mut()
+            .insert(address(&proto), (Rc::clone(&proto), Arc::clone(packed)))
+    });
     UNPACKED.with(|cache| {
         cache
             .borrow_mut()

@@ -311,3 +311,22 @@ fn a_kernel_in_a_copied_function_finds_the_struct_it_returns() {
     let got = vm.call(caller, values).unwrap();
     assert_eq!(got.to_string(), "[499, 2, 500]");
 }
+
+#[test]
+fn code_that_goes_from_task_to_task_is_not_copied_again() {
+    let function = crate::testing::run("fn f() {\n}\nf").unwrap().unwrap();
+    let code = |graph: &super::Graph| {
+        graph
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                super::Node::Function(proto, ..) => Some(std::sync::Arc::as_ptr(proto) as usize),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let first = super::pack(&[function]);
+    let sent = code(&first);
+    let again = std::thread::spawn(move || code(&super::pack(&super::unpack(first))));
+    assert_eq!(again.join().unwrap(), sent);
+}
