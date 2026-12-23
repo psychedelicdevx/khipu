@@ -7,7 +7,7 @@ use crate::compiler::Proto;
 use crate::kernel::{
     self, Builtins, ClosureVar, Elem, Guard, Kernel, Kind, LoopSource, Slot, Source,
 };
-use crate::value::{Closure, GlobalStore, Instance, List, Record, Shape, Value};
+use crate::value::{Closure, GlobalStore, Instance, List, Record, Shape, StructDef, Value};
 
 const CALLS_BEFORE_COMPILING: u32 = if cfg!(test) { 64 } else { 1_024 };
 
@@ -386,18 +386,12 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
                     let same = items.iter().all(|item| {
                         matches!(item, Value::Instance(other) if Rc::ptr_eq(&other.def, &first.def))
                     });
-                    let layout = layouts.iter().position(|(name, fields)| {
-                        *name == *first.def.name
-                            && fields.len() == first.def.fields.len()
-                            && fields
-                                .iter()
-                                .zip(first.def.fields.iter())
-                                .all(|((field, _), known)| field.as_str() == &**known)
-                    })?;
-                    same.then_some(Kind::List(Elem::Struct(layout as u32)))
+                    let layout = layout_of(first, &layouts)?;
+                    same.then_some(Kind::List(Elem::Struct(layout)))
                 }
                 _ => None,
             },
+            Value::Instance(instance) => Some(Kind::Struct(layout_of(instance, &layouts)?)),
             Value::Record(record) => {
                 let fields: Vec<(String, Kind)> = record
                     .try_borrow()
@@ -468,6 +462,23 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
         None => Tier::Rejected(generation),
     });
     native
+}
+
+fn layout_of(instance: &Instance, layouts: &[kernel::Layout]) -> Option<u32> {
+    let at = layouts
+        .iter()
+        .position(|layout| has_layout(&instance.def, layout))?;
+    Some(at as u32)
+}
+
+fn has_layout(def: &StructDef, (name, fields): &kernel::Layout) -> bool {
+    *def.name == **name
+        && def.fields.len() == fields.len()
+        && def
+            .fields
+            .iter()
+            .zip(fields)
+            .all(|(known, (field, _))| &**known == field.as_str())
 }
 
 fn numbers(value: &Value) -> bool {
@@ -776,7 +787,7 @@ pub fn arguments<'a>(
                 if at + 3 > raw.len() {
                     return None;
                 }
-                let table = items_table(&native.kernel.layouts[*index as usize], items)?;
+                let table = items_table(&native.kernel.layouts[*index as usize], items, args)?;
                 raw[at] = 0.0;
                 raw[at + 1] = f64::from_bits(table.as_ptr() as u64);
                 raw[at + 2] = (table.len() / native.kernel.layouts[*index as usize].1.len()) as f64;
@@ -870,27 +881,31 @@ pub fn arguments<'a>(
     Some(())
 }
 
-fn items_table(layout: &kernel::Layout, items: &Rc<RefCell<List>>) -> Option<Vec<f64>> {
-    let (name, fields) = layout;
+fn items_table(
+    layout: &kernel::Layout,
+    items: &Rc<RefCell<List>>,
+    args: &[Value],
+) -> Option<Vec<f64>> {
+    let fields = &layout.1;
     let items = items.try_borrow().ok()?;
     let List::Values(items) = &*items else {
         return None;
     };
     let mut table = Vec::with_capacity(items.len() * fields.len());
-    let mut seen = Vec::with_capacity(items.len());
-    let mut known: Option<&Rc<crate::value::StructDef>> = None;
+    let mut seen: Vec<_> = args
+        .iter()
+        .filter_map(|arg| match arg {
+            Value::Instance(instance) => Some(Rc::as_ptr(instance)),
+            _ => None,
+        })
+        .collect();
+    let mut known: Option<&Rc<StructDef>> = None;
     for item in items {
         let Value::Instance(instance) = item else {
             return None;
         };
         if !known.is_some_and(|def| Rc::ptr_eq(def, &instance.def)) {
-            let names = instance.def.fields.iter();
-            if *instance.def.name != **name
-                || instance.def.fields.len() != fields.len()
-                || !names
-                    .zip(fields)
-                    .all(|(known, (field, _))| &**known == field.as_str())
-            {
+            if !has_layout(&instance.def, layout) {
                 return None;
             }
             known = Some(&instance.def);

@@ -884,3 +884,43 @@ fn records_and_structs_made_by_native_code_are_like_those_of_the_bytecode() {
     };
     assert!(std::rc::Rc::ptr_eq(&shape(), &shape()));
 }
+
+const HELD: &str = "struct Wind {\n    x: number,\n    on: bool,\n}\nstruct Dot {\n    x: number,\n    y: number,\n}\n";
+
+#[test]
+fn a_loop_reads_a_struct_held_in_a_variable() {
+    let program = format!(
+        "{HELD}fn held_struct(wind, n) {{\n    let total = 0\n    for i in range(n) {{\n        if wind.on {{\n            total = total + wind.x * i\n        }}\n    }}\n    return total\n}}\nlet wind = Wind {{ x: 3, on: true }}\nlet first = held_struct(wind, 100)\nwind.x = 5\nlet second = held_struct(wind, 100)\nwind.on = false\n\"${{first}} ${{second}} ${{held_struct(wind, 100)}}\""
+    );
+    let (native, bytecode) = both_ways(&program);
+    assert_eq!(bytecode, "14850 24750 0");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("held_struct"));
+}
+
+#[test]
+fn a_loop_over_structs_sees_its_writes_through_a_variable_that_shares_one() {
+    let program = format!(
+        "{HELD}fn blown(dots, by) {{\n    for dot in dots {{\n        dot.x = dot.x + by.x\n    }}\n    return \"${{dots}}\"\n}}\nlet dots = [Dot {{ x: 1, y: 1 }}, Dot {{ x: 2, y: 2 }}]\nlet apart = blown(dots, Dot {{ x: 10, y: 0 }})\nlet shared = blown(dots, dots[0])\n\"${{apart}} ${{shared}}\""
+    );
+    let (native, bytecode) = both_ways(&program);
+    assert_eq!(
+        bytecode,
+        "[Dot { x: 11, y: 1 }, Dot { x: 12, y: 2 }] [Dot { x: 22, y: 1 }, Dot { x: 34, y: 2 }]"
+    );
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("blown"));
+}
+
+#[test]
+fn a_loop_leaves_a_struct_in_a_variable_it_writes_or_cannot_flatten_to_the_bytecode() {
+    let program = format!(
+        "{HELD}struct Named {{\n    x: number,\n    name: string,\n}}\nfn written_struct(dot, n) {{\n    for i in range(n) {{\n        dot.x = dot.x + i\n    }}\n    return dot.x\n}}\nfn named_struct(named, n) {{\n    let total = 0\n    for i in range(n) {{\n        total = total + named.x\n    }}\n    return total\n}}\nfn swapped_struct(dot, n) {{\n    let total = 0\n    for i in range(n) {{\n        total = total + dot.x\n    }}\n    return total\n}}\nlet dot = Dot {{ x: 1, y: 2 }}\nlet w = written_struct(dot, 10)\nlet m = named_struct(Named {{ x: 2, name: \"a\" }}, 10)\nlet s = swapped_struct(dot, 10) + swapped_struct(Wind {{ x: 1, on: true }}, 10) + swapped_struct({{ y: 1, x: 7 }}, 10)\n\"${{w}} ${{dot.x}} ${{m}} ${{s}}\""
+    );
+    let (native, bytecode) = both_ways(&program);
+    assert_eq!(bytecode, "46 46 20 540");
+    assert_eq!(native, bytecode);
+    assert!(!crate::native::compiled("written_struct"));
+    assert!(!crate::native::compiled("named_struct"));
+    assert!(crate::native::compiled("swapped_struct"));
+}

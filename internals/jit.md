@@ -59,7 +59,7 @@ A variable has one kind for the whole kernel. An assignment that would change it
 
 For a function the kinds come from `assumed_signature`. A parameter with no annotation is assumed to be a number, and so is a return with no annotation, unless the body returns nothing or every `return` is a record literal with the same field names. An assumption can be wrong. The lowering may then refuse the body, and otherwise the boundary finds a value of another kind in the arguments and runs the call on the bytecode. A function's list parameters can only be `list<number>` and `list<bool>`.
 
-For a loop the kinds come from the values. `loop_entry` looks at what each variable holds the first time the loop is reached, so a loop can take what no annotation describes: a record, a list of lists of numbers, a list of instances of one struct, a closure. An empty list has the representation of a list of numbers, so when a loop does not lower that way, `loop_entry` tries once more with every empty list taken as a list of bools.
+For a loop the kinds come from the values. `loop_entry` looks at what each variable holds the first time the loop is reached, so a loop can take what no annotation describes: a record, an instance of a struct, a list of lists of numbers, a list of instances of one struct, a closure. An empty list has the representation of a list of numbers, so when a loop does not lower that way, `loop_entry` tries once more with every empty list taken as a list of bools.
 
 ### What is refused to keep one copy of the truth
 
@@ -195,7 +195,7 @@ What each kind puts in the buffer:
 - A list of numbers or bools puts the address of its `Vec`, its data pointer and its length. The list is borrowed mutably and the borrow is kept in `Held` until the kernel has returned. If the same list arrives twice, the second borrow fails and the call runs on the bytecode, so one list never has two cached lengths.
 - A list of lists puts a pointer to a table with a data pointer and a length for each row. The outer list and every row are borrowed for the call. A row that is also passed as a list of its own fails one of the two borrows.
 - A list of structs is copied into a table. `items_table` refuses a list that holds one instance twice, since a write through one row would not be seen through the other. `write_items` copies the table back into the instances afterwards.
-- A record or an instance puts its fields, found by name for a record.
+- A record or an instance puts its fields, found by name for a record. When the kernel also takes a list of structs, `items_table` refuses an instance that is both in a variable and in the list, since the variable's fields are a copy that a write through the list would not change.
 
 A returned record or struct is built from the same buffer. `Native::shape` keeps the field names of a record, so that all records from one function share them as they do on the bytecode, and `Kernel::returned` keeps the slot of the struct's type.
 
