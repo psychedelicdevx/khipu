@@ -142,6 +142,7 @@ enum Node {
     List(Vec<Slot>),
     Range(i64, i64),
     Text(String),
+    Bytes(Vec<u8>),
     Shape(Vec<String>),
     Record(usize, Vec<Slot>),
     Cell(Slot),
@@ -422,11 +423,13 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
 }
 
 const RECENT_SHAPES: usize = 8;
-const SMALL_GRAPH: usize = 64;
+const COPIED_APART: usize = 1024;
+const BLOCK: usize = 48;
 
 #[derive(Default)]
 struct Packer {
     seen: HashMap<usize, usize>,
+    apart: usize,
     recent: [Option<(Shape, usize)>; RECENT_SHAPES],
     shapes: usize,
     nodes: Vec<Node>,
@@ -474,6 +477,18 @@ impl Packer {
         }
     }
 
+    fn apart(&mut self, holders: usize, len: usize) -> bool {
+        if holders == 1 {
+            return true;
+        }
+        let after = self.apart + BLOCK + len;
+        let fits = after <= COPIED_APART;
+        if fits {
+            self.apart = after;
+        }
+        fits
+    }
+
     fn shape(&mut self, shape: &Shape) -> usize {
         let known = self
             .recent
@@ -501,11 +516,14 @@ impl Packer {
             Value::Number(n) => return Slot::Number(*n),
             Value::Bool(b) => return Slot::Bool(*b),
             Value::None => return Slot::None,
-            Value::Str(text) if Rc::strong_count(text) == 1 || self.nodes.len() < SMALL_GRAPH => {
+            Value::Str(text) if self.apart(Rc::strong_count(text), text.len()) => {
                 return Slot::Str(text.to_string());
             }
             Value::Str(text) => self.node(address(text), |_| Node::Text(text.to_string())),
-            Value::Bytes(bytes) => return Slot::Bytes(bytes.to_vec()),
+            Value::Bytes(bytes) if self.apart(Rc::strong_count(bytes), bytes.len()) => {
+                return Slot::Bytes(bytes.to_vec());
+            }
+            Value::Bytes(bytes) => self.node(address(bytes), |_| Node::Bytes(bytes.to_vec())),
             Value::Native(native) => return Slot::Native(native),
             Value::Channel(channel) => return Slot::Channel(Arc::clone(channel)),
             Value::Cell(cell) => self.cell(cell),
@@ -587,6 +605,7 @@ pub fn unpack(graph: &Graph) -> Vec<Value> {
                 Some(Made::Value(Value::from_list(List::Numbers(numbers))))
             }
             Node::Text(text) => Some(Made::Value(Value::str(text))),
+            Node::Bytes(bytes) => Some(Made::Value(Value::Bytes(Rc::new(bytes.clone())))),
             Node::Shape(shape) => Some(Made::Shape(names(shape))),
             Node::Record(shape, _) => match &made[*shape] {
                 Some(Made::Shape(shape)) => Some(Made::Value(Value::shaped(Record {

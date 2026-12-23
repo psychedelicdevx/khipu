@@ -417,6 +417,40 @@ fn a_large_copy_shares_the_text_and_the_field_names_that_were_shared() {
 }
 
 #[test]
+fn a_flat_list_of_one_text_is_packed_once_however_long_the_text() {
+    let large = "x".repeat(1_000_000);
+    for (text, most_apart) in [(large.as_str(), 0), ("short", 1024 / 53)] {
+        let bytes = std::rc::Rc::new(text.as_bytes().to_vec());
+        for shared in [Value::str(text), Value::Bytes(bytes)] {
+            let graph = super::pack(&[Value::list(vec![shared; 10_000])]);
+            let [super::Node::List(items), kept] = &graph.nodes[..] else {
+                panic!("expected a list and what it shares");
+            };
+            assert!(matches!(kept, super::Node::Text(_) | super::Node::Bytes(_)));
+            let apart = items
+                .iter()
+                .filter(|item| !matches!(item, super::Slot::Node(1)))
+                .count();
+            assert_eq!(apart, most_apart);
+            let copies = super::unpack(&graph);
+            let Value::List(items) = &copies[0] else {
+                panic!("expected a list");
+            };
+            let same = match (items.borrow().get(5_000), items.borrow().get(9_999)) {
+                (Some(Value::Str(one)), Some(Value::Str(other))) => {
+                    std::rc::Rc::ptr_eq(&one, &other)
+                }
+                (Some(Value::Bytes(one)), Some(Value::Bytes(other))) => {
+                    std::rc::Rc::ptr_eq(&one, &other)
+                }
+                _ => false,
+            };
+            assert!(same);
+        }
+    }
+}
+
+#[test]
 fn a_change_to_one_copy_is_not_seen_in_another() {
     let program = "let word = \"wo\" + \"rd\"\nlet row = { word: word, tags: [word] }\n[row, row]";
     let graph = super::pack(&[crate::testing::run(program).unwrap().unwrap()]);

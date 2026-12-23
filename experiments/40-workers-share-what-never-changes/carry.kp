@@ -1,11 +1,13 @@
 let ch = channel()
 let word = "wo" + "rd"
+let long = "0123456789".repeat(200)
 let kind = Process.env("KIND") ?? "number"
 let values: record = {
     number: 1,
     string: word,
     record: { id: 1, name: word, price: 2.5 },
     list: [word, word, "other"],
+    long: { id: 1, text: long, again: long },
     ask: { ask: { id: 1 }, reply: ch },
 }
 let value = values[kind]
