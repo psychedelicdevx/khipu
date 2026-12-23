@@ -1116,7 +1116,7 @@ struct Response {
     fn file(path: string) -> Response uses File
         example Response.file("src/prelude.kp").status == 200
     {
-        return Response { status: 200, body: read_bytes#(path), headers: { "content-type": "application/octet-stream" } }
+        return Response { status: 200, body: read_bytes#(path, true), headers: { "content-type": "application/octet-stream" } }
     }
 
     fn stream(producer: any) -> any

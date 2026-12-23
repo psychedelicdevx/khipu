@@ -455,8 +455,13 @@ fn read_file(args: &[Value]) -> Result<Value, String> {
 fn read_bytes(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.read_bytes")?;
     crate::allow::file(&path)?;
-    std::fs::read(path.as_str())
-        .map(|contents| Value::Bytes(Rc::new(contents)))
+    let contents = match args.get(1) {
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(_) => crate::kept::read(&path),
+        _ => std::fs::read(path.as_str()).map(Rc::new),
+    };
+    contents
+        .map(Value::Bytes)
         .map_err(|error| failed("read", &path, error))
 }
 
