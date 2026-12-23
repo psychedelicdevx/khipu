@@ -1,0 +1,14 @@
+let step = 1
+fn row(n: number) -> list<number> {
+    let out: list<number> = []
+    for i in range(100) {
+        out.push(n * i * step)
+    }
+    return out
+}
+let kept: list<list<number>> = []
+for i in range(100) {
+    step = i
+    kept.push(row(i))
+}
+print(kept.len())

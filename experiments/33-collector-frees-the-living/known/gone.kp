@@ -1,0 +1,8 @@
+fn read() -> list<string> {
+    return File.lines("examples/fizzbuzz.kp")
+}
+let kept: list<list<string>> = []
+for i in range(100) {
+    kept.push(read())
+}
+print(kept.len())

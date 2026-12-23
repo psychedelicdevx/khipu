@@ -36,6 +36,8 @@ The other benchmarks hold a handful of values. They are run too, to check that t
 
 Native code is off, so that every value is seen. Counted are the values made on the heap after the program's first line: strings, bytes, lists, records, instances, enum values, closures and cells, each with its block, its buffer by capacity, and the rounding of the allocator to 16 bytes. The largest heap is the moment when the sum of these is highest, for each thread by itself.
 
+Added after the counter was tried on small programs whose answers are known, and before it was run on anything else: the moment taken is the last one at which the heap is within 1% of its largest. The very largest moment is often inside the call that makes the last value, where that value has no maker yet.
+
 **The maker** of a value is any of these, if the value has not been changed since it ended:
 
 - the instruction that built it, such as a list literal or a string template,
