@@ -612,9 +612,10 @@ pub fn run_loop(
     }
     let rows = inner_lists(native, values);
     let mut held = Held::default();
-    let Some(mut raw) = arguments(native, values, &rows, &mut held) else {
+    let mut raw = [0.0; 16];
+    if arguments(native, values, &rows, &mut held, &mut raw).is_none() {
         return Ok(None);
-    };
+    }
     let mut out = [0.0; 16];
     let outcome = run_with_globals(native, &mut raw, Some(&mut out), globals, values, depth);
     if matches!(outcome, Ok(None)) {
@@ -648,7 +649,7 @@ pub fn call(
         return call_with_lists(native, args, globals, depth);
     }
     let mut raw = [0.0; 16];
-    if !plain_arguments(native, args, &mut raw) {
+    if plain_arguments(native, args, &mut raw).is_none() {
         return Ok(None);
     }
     enter(native, &mut raw, args, globals, depth)
@@ -663,9 +664,10 @@ fn call_with_lists(
 ) -> Result<Option<Value>, Fault> {
     let rows = inner_lists(native, args);
     let mut held = Held::default();
-    let Some(mut raw) = arguments(native, args, &rows, &mut held) else {
+    let mut raw = [0.0; 16];
+    if arguments(native, args, &rows, &mut held, &mut raw).is_none() {
         return Ok(None);
-    };
+    }
     enter(native, &mut raw, args, globals, depth)
 }
 
@@ -690,19 +692,19 @@ fn enter(
 }
 
 #[inline(always)]
-fn plain_arguments(native: &Native, args: &[Value], raw: &mut [f64; 16]) -> bool {
+fn plain_arguments(native: &Native, args: &[Value], raw: &mut [f64; 16]) -> Option<()> {
     if args.len() != native.arity as usize {
-        return false;
+        return None;
     }
     for (at, arg) in args.iter().enumerate() {
         let wants_bool = native.bool_params & (1 << at) != 0;
         raw[at] = match (arg, wants_bool) {
             (Value::Number(n), false) => *n,
             (Value::Bool(b), true) => f64::from(*b),
-            _ => return false,
+            _ => return None,
         };
     }
-    true
+    Some(())
 }
 
 #[inline]
@@ -711,10 +713,10 @@ pub fn arguments<'a>(
     args: &'a [Value],
     rows: &'a [Rc<RefCell<List>>],
     held: &mut Held<'a>,
-) -> Option<[f64; 16]> {
-    let mut raw = [0.0; 16];
+    raw: &mut [f64; 16],
+) -> Option<()> {
     if native.plain {
-        return plain_arguments(native, args, &mut raw).then_some(raw);
+        return plain_arguments(native, args, raw);
     }
     if args.len() != native.arity as usize {
         return None;
@@ -848,7 +850,7 @@ pub fn arguments<'a>(
             return None;
         }
     }
-    Some(raw)
+    Some(())
 }
 
 fn items_table(layout: &kernel::Layout, items: &Rc<RefCell<List>>) -> Option<Vec<f64>> {
