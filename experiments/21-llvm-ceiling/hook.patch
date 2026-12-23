@@ -1,0 +1,95 @@
+diff --git a/src/jit.rs b/src/jit.rs
+index c1b6ae1..9f8e11d 100644
+--- a/src/jit.rs
++++ b/src/jit.rs
+@@ -38,6 +38,14 @@ extern "C" fn remainder(x: f64, y: f64) -> f64 {
+     x % y
+ }
+ 
++pub fn helpers() -> [*const u8; 3] {
++    [
++        remainder as *const u8,
++        push_number as *const u8,
++        push_bool as *const u8,
++    ]
++}
++
+ fn grow<T>(list: *mut Vec<T>, value: T) -> *mut T {
+     // SAFETY: `list` is the handle `native::arguments` took from a `List`
+     // it holds borrowed mutably for the whole kernel call, so it points at a
+@@ -422,6 +430,8 @@ fn define_kernel(
+ ) -> Result<(), String> {
+     let mut context = module.make_context();
+     context.func.signature = signature(module, kernel);
++    let dump = std::env::var_os("KHIPU_DUMP").is_some();
++    context.set_disasm(dump);
+     let callees: Vec<FuncRef> = ids
+         .iter()
+         .map(|callee| module.declare_func_in_func(*callee, &mut context.func))
+@@ -573,6 +583,9 @@ fn define_kernel(
+     module
+         .define_function(id, &mut context)
+         .map_err(|e| format!("{e:?}"))?;
++    if dump && let Some(code) = context.compiled_code() {
++        eprintln!("== {}\n{}", kernel.name, code.vcode.as_deref().unwrap_or(""));
++    }
+     module.clear_context(&mut context);
+     Ok(())
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+index 91b4efc..0e3a524 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -33,6 +33,8 @@ pub mod format;
+ pub mod gc;
+ pub mod http;
+ pub mod interpreter;
++#[path = "../experiments/21-llvm-ceiling/clang.rs"]
++pub mod clang;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod jit;
+ pub mod jwt;
+diff --git a/src/native.rs b/src/native.rs
+index 89f321a..e56e119 100644
+--- a/src/native.rs
++++ b/src/native.rs
+@@ -926,12 +926,22 @@ mod backend {
+     use crate::kernel::Kernel;
+     use crate::value::Value;
+ 
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static SPENT: AtomicU64 = AtomicU64::new(0);
++    static ENTRIES: AtomicU64 = AtomicU64::new(0);
++
+     thread_local! {
+         static CONTEXT: RefCell<Context> = RefCell::new(Context::default());
+     }
+ 
+     #[must_use]
+     pub fn targets(kernels: &[Kernel]) -> Option<Vec<super::Target>> {
++        if let Ok(flags) = std::env::var("KHIPU_CLANG") {
++            match crate::clang::compile(kernels, &flags) {
++                Ok(entries) => return Some(entries),
++                Err(reason) => eprintln!("cranelift for {}: {reason}", kernels[0].name),
++            }
++        }
+         let compiled = jit::compile(kernels).ok()?;
+         Some(compiled.into_iter().map(|c| c.entry).collect())
+     }
+@@ -958,7 +968,16 @@ mod backend {
+             // arguments: the entry reads them all before it stores a result),
+             // the context lives for the whole call, and its `globals` points at
+             // 16 f64 slots that outlive it whenever the kernel reads a global.
++            let start = std::time::Instant::now();
+             let value = unsafe { (native.target)(&raw mut *context, raw, out) };
++            SPENT.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
++            if ENTRIES.fetch_add(1, Ordering::Relaxed) == 0 {
++                extern "C" fn report() {
++                    eprintln!("kernel-ns {} entries {}", SPENT.load(Ordering::Relaxed), ENTRIES.load(Ordering::Relaxed));
++                }
++                // SAFETY: `report` is a plain function that reads two atomics.
++                unsafe { libc::atexit(report) };
++            }
+             if context.error == 0 {
+                 return Ok(Some(value));
+             }
