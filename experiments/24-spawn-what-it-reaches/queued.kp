@@ -1,0 +1,22 @@
+let tasks = (Process.env("TASKS") ?? "0").to_number() ?? 0
+let ready = channel()
+
+fn hold() {
+    let i = 0
+    while i < 10000000000 {
+        i = i + 1
+    }
+}
+
+fn wait(n: number) {
+    send(ready, n)
+}
+
+for _ in range(64) {
+    spawn(hold)
+}
+for n in range(tasks) {
+    spawn(wait, n)
+}
+print("queued")
+Process.exit(0)
