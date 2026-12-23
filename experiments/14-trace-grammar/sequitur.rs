@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 const RULE: u32 = 1 << 31;
 const GUARD: u32 = 1 << 30;
@@ -226,43 +227,33 @@ fn top(grammar: &[Vec<u32>], count: usize, limit: u64) -> Vec<Top> {
     chosen
 }
 
-const BASE: u64 = 1_000_003;
-const PRIME: u128 = (1 << 61) - 1;
-fn mix(hash: u64, by: u64, add: u64) -> u64 { ((u128::from(hash) * u128::from(by) + u128::from(add)) % PRIME) as u64 }
-fn hash(values: &[u32]) -> u64 { values.iter().fold(0, |h, v| mix(h, BASE, u64::from(*v) + 1)) }
+fn hash(values: &[u32]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    values.hash(&mut hasher);
+    hasher.finish()
+}
 
-fn replay(pieces: &[Vec<u32>], trace: &[u32]) -> (f64, f64) {
+fn replay(pieces: &[Vec<u32>], trace: &[u32]) -> (f64, f64, Vec<u64>) {
     let mut starts: HashMap<u32, Vec<usize>> = HashMap::new();
     for (at, piece) in pieces.iter().enumerate() { starts.entry(piece[0]).or_default().push(at) }
-    let (mut prefix, mut power) = (vec![0u64], vec![1u64]);
-    for v in trace {
-        prefix.push(mix(*prefix.last().unwrap(), BASE, u64::from(*v) + 1));
-        power.push(mix(*power.last().unwrap(), BASE, 0));
-    }
-    let hashes: Vec<u64> = pieces.iter().map(|piece| hash(piece)).collect();
-    let fits = |piece: usize, at: usize| {
-        let end = at + pieces[piece].len();
-        end < prefix.len() && mix(prefix[at], power[end - at], hashes[piece]) == prefix[end]
-    };
-    let (mut at, mut covered, mut entries, mut bails) = (0, 0, 0u64, 0u64);
+    let (mut at, mut covered, mut entries, mut hits) = (0, 0, 0u64, vec![0u64; pieces.len()]);
     while at < trace.len() {
         let mut step = 1;
         if let Some(here) = starts.get_mut(&trace[at]) {
-            for turn in 0..here.len() {
-                entries += 1;
-                if fits(here[turn], at) {
-                    let hit = here.remove(turn);
-                    here.insert(0, hit);
-                    step = pieces[hit].len();
-                    covered += step;
-                    break;
-                }
-                bails += 1;
+            let turn = here.iter().position(|piece| trace[at..].starts_with(&pieces[*piece]));
+            entries += turn.map_or(here.len(), |turn| turn + 1) as u64;
+            if let Some(turn) = turn {
+                let hit = here.remove(turn);
+                here.insert(0, hit);
+                hits[hit] += 1;
+                step = pieces[hit].len();
+                covered += step;
             }
         }
         at += step;
     }
-    (100.0 * covered as f64 / trace.len() as f64, 100.0 * bails as f64 / entries.max(1) as f64)
+    let bails = entries - hits.iter().sum::<u64>();
+    (100.0 * covered as f64 / trace.len() as f64, 100.0 * bails as f64 / entries.max(1) as f64, hits)
 }
 
 fn period(text: &[u32]) -> usize {
@@ -326,7 +317,7 @@ fn main() {
     let grammar = Sequitur::grammar(&trace);
     if trace.len() < 3_000_000 { verify(&trace) }
     let size: usize = grammar.iter().map(Vec::len).sum();
-    println!("trace {} distinct {} rules {} size {size}", trace.len(), names.len(), grammar.len() - 1);
+    println!("trace {} rules {} size {size}", trace.len(), grammar.len() - 1);
     let known: Option<HashSet<(usize, u64)>> = other.as_ref().map(|other| {
         let g = Sequitur::grammar(other);
         (1..g.len()).map(|r| expansion(&g, r)).map(|e| (e.len(), hash(&e))).collect()
@@ -339,16 +330,20 @@ fn main() {
         let chosen = top(&grammar, 20, limit);
         let gain: u64 = chosen.iter().map(|t| t.gain).sum();
         let pieces: Vec<Vec<u32>> = chosen.iter().map(|t| expansion(&grammar, t.rule)).collect();
-        let (own, own_bails) = replay(&pieces, &trace);
+        let (own, own_bails, hits) = replay(&pieces, &trace);
         print!("  {} rules, {}: cover {:.2}% as {} instructions of straight code; replayed {own:.1}% bails {own_bails:.0}%", chosen.len(),
             if limit == 256 { "at most 256" } else { "any length" }, 100.0 * gain as f64 / trace.len() as f64, pieces.iter().map(Vec::len).sum::<usize>());
         if let (Some(other), Some(known)) = (&other, &known) {
-            let (theirs, bails) = replay(&pieces, other);
+            let (theirs, bails, _) = replay(&pieces, other);
             let kept = pieces.iter().filter(|e| known.contains(&(e.len(), hash(e)))).count();
             print!("; other input: {kept} of {} are rules there too, replayed {theirs:.1}% bails {bails:.0}%", pieces.len());
         }
         println!();
         if args.last().unwrap() != "rules" { continue }
+        let listed: Vec<String> = pieces.iter().zip(hits).map(|(piece, hits)| {
+            format!("{hits}\n{}\n", piece.iter().map(|v| names[*v as usize].as_str()).collect::<Vec<_>>().join("\n"))
+        }).collect();
+        std::fs::write(format!("{}.rules", args[1]), listed.join("\n")).unwrap();
         for (t, piece) in chosen.iter().zip(&pieces) {
             let p = period(piece);
             let lines: Vec<&str> = piece[..p].iter().map(|v| names[*v as usize].split('\t').nth(1).unwrap()).collect();

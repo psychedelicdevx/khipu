@@ -38,6 +38,8 @@ for name in sys.argv[4:] or SIZES:
     for size in growing:
         print(f"== {name} N={size}")
         report(trace(name, size))
+    subprocess.run([SEQUITUR, trace(name, growing[-1]), "-", "rules"], stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([sys.executable, Path(__file__).with_name("static.py"), SEQUITUR, WORK / f"{name}-{growing[-1]}.trace"], check=True)
     print(f"== {name} N={full} against N={other}")
     report(trace(name, full), trace(name, other), "rules")
     if name == "mandelbrot":
