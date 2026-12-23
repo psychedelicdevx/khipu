@@ -1020,16 +1020,16 @@ impl Lowering<'_> {
             Some(index) => *index,
             None => return unsupported("unknown struct"),
         };
-        let names = self.struct_layouts[layout_index].0.clone();
+        let (names, kinds) = self.struct_layouts[layout_index].clone();
         if field_exprs.len() != names.len() {
             return unsupported("a struct literal with the wrong number of fields");
         }
         let mut lowered = Vec::with_capacity(names.len());
-        for field in &names {
+        for (field, kind) in names.iter().zip(kinds) {
             let Some((_, expr)) = field_exprs.iter().find(|(given, _)| given == field) else {
                 return unsupported("a struct literal missing a field");
             };
-            lowered.push(self.expression(expr)?.0);
+            lowered.push(self.operand(expr, kind, "a struct field given another type")?);
         }
         Ok((layout_index, lowered))
     }
@@ -1325,7 +1325,9 @@ impl Lowering<'_> {
                 if !self.fresh.contains(&base) {
                     return unsupported("writing a field of a struct this function did not create");
                 }
-                let value = self.expression(value)?.0;
+                let kind = def.fields[offset as usize].1;
+                let value =
+                    self.operand(value, kind, "writing a value of another type into a field")?;
                 Stmt::SetField(base, offset, value)
             }
             AstStmt::Import(..) => return unsupported("an import"),
@@ -1836,7 +1838,7 @@ pub fn struct_layouts(program: &Block) -> Vec<(String, Vec<(String, Kind)>)> {
                     Err(_) => flat = false,
                 }
             }
-            if flat {
+            if flat && !fields.is_empty() {
                 out.push((decl.name.clone(), fields));
             }
         }

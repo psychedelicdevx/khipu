@@ -679,3 +679,34 @@ fn a_list_of_structs_out_of_range_fails_like_the_interpreter() {
         "ps[0].x went up once a round: {after}"
     );
 }
+
+fn both_ways(source: &str) -> (String, String) {
+    let mut bytecode = String::new();
+    for line in source.lines() {
+        bytecode.push_str(line);
+        bytecode.push('\n');
+        if ["fn ", "for "]
+            .iter()
+            .any(|start| line.trim_start().starts_with(start))
+        {
+            bytecode.push_str("if false {\n    print(\"\")\n}\n");
+        }
+    }
+    (string(source), string(&bytecode))
+}
+
+#[test]
+fn a_struct_field_given_another_kind_stays_on_the_bytecode() {
+    let program = "struct P {\n    on: bool,\n    x: number,\n}\nfn made(v) {\n    let p = P { on: v, x: 1 }\n    if p.on {\n        return 1\n    }\n    return 0\n}\nfn written(v) {\n    let p = P { on: false, x: 1 }\n    p.on = v\n    if p.on {\n        return 1\n    }\n    return 0\n}\nlet made_total = 0\nlet written_total = 0\nfor i in range(100) {\n    made_total = made_total + made(true)\n    written_total = written_total + written(true)\n}\n\"${made_total} ${written_total}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "100 100");
+    assert_eq!(native, bytecode);
+}
+
+#[test]
+fn a_list_of_structs_without_fields_stays_on_the_bytecode() {
+    let program = "struct E {\n}\nlet es = [E {}, E {}]\nlet n = 0\nfor i in range(3) {\n    n = n + len(es)\n}\nfor e in es {\n    n = n + 1\n}\n\"${n}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "8");
+    assert_eq!(native, bytecode);
+}
