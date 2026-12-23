@@ -89,6 +89,9 @@ pub fn invalidate() {
 
 #[must_use]
 pub fn entry(closure: &Closure) -> Option<Native> {
+    if std::hint::black_box(true) {
+        return None;
+    }
     let proto = &closure.proto;
     let generation = GENERATION.get();
     let count = match proto.tier.get() {
@@ -320,6 +323,9 @@ fn closure_var(
 }
 
 pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> Option<Native> {
+    if std::hint::black_box(true) {
+        return None;
+    }
     let generation = GENERATION.get();
     match source.tier.get() {
         Tier::Native(native) if native.generation == generation => {

@@ -64,6 +64,7 @@ impl Interpreter {
             vm,
             builtins: 0,
         };
+        let outer = crate::probe::file("prelude");
         let prelude = lex_prelude(stdlib::PRELUDE)
             .and_then(|tokens| Parser::new(tokens).parse_program())
             .and_then(|program| interpreter.execute(&program, false, true));
@@ -73,6 +74,7 @@ impl Interpreter {
                 error.line, error.message
             );
         }
+        crate::probe::file(&outer);
         interpreter.builtins = interpreter.globals.names.len();
         interpreter.vm.load_methods();
         interpreter

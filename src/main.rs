@@ -16,6 +16,7 @@ const STACK_SIZE: usize = 256 * 1024 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
+    khipu::probe::at_exit();
     let mut args: Vec<String> = std::env::args().collect();
     let first_file = args
         .iter()
@@ -226,6 +227,7 @@ fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
 
 fn run_program(path: &str, source: &str) {
     khipu::task::set_program(path, source);
+    khipu::probe::file(path);
     let dir = Path::new(path).parent().unwrap_or(Path::new("."));
     if let Err(error) =
         parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
@@ -478,6 +480,12 @@ fn test_files(paths: &[String]) {
     let (mut passed, mut failed, mut unimplemented) = (0, 0, 0);
     for path in paths {
         let source = read(path);
+        khipu::probe::phase(0);
+        khipu::probe::file(if source == khipu::stdlib::PRELUDE {
+            "prelude"
+        } else {
+            path
+        });
         let parsed = if source == khipu::stdlib::PRELUDE {
             lexer::lex_prelude(&source).and_then(|tokens| Parser::new(tokens).parse_program())
         } else {
@@ -517,6 +525,7 @@ fn test_files(paths: &[String]) {
                 println!("  ○ {name} is unimplemented");
             }
         }
+        khipu::probe::phase(1);
         for (line, stmt) in tests {
             let Stmt::Test(title, body) = stmt else {
                 unreachable!()
@@ -559,6 +568,7 @@ fn test_files(paths: &[String]) {
                 }
             }
         }
+        khipu::probe::phase(2);
         for (name, outcome) in whole
             .iter()
             .flat_map(|program| property::check_contracts(program, &mut interpreter))

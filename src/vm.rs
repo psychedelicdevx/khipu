@@ -624,6 +624,7 @@ impl Vm {
             loop {
                 let op_code = code[ip];
                 ip += 1;
+                crate::probe::see(&self.stack, base, op_code, &closure, ip - 1, &self.methods);
                 match op_code {
                     Code::Constant(index) => {
                         self.stack.push(proto.constants[index as usize].clone());
@@ -1688,7 +1689,10 @@ impl Vm {
         let dir = file.parent().unwrap_or(Path::new("."));
         let mut module =
             Interpreter::with_modules(dir, Rc::clone(&self.modules), Rc::clone(&self.loading));
-        module.run(&program)?;
+        let outer = crate::probe::file(&file.display().to_string());
+        let ran = module.run(&program);
+        crate::probe::file(&outer);
+        ran?;
         Ok(module.exports())
     }
 }

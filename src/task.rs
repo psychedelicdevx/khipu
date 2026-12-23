@@ -193,6 +193,8 @@ pub struct PortableProto {
     top_level: bool,
     loops: Vec<PortableLoop>,
     kernel_struct_layouts: Vec<(String, Vec<(String, Kind)>)>,
+    uid: u32,
+    mark: u64,
 }
 
 type Packed = HashMap<usize, (Rc<Proto>, Arc<PortableProto>)>;
@@ -276,6 +278,8 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
             })
             .collect(),
         kernel_struct_layouts: proto.kernel_struct_layouts.clone(),
+        uid: proto.uid,
+        mark: proto.mark,
         structs: proto
             .structs
             .iter()
@@ -362,6 +366,8 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
             .collect(),
         caches: Vec::new(),
         kernel_struct_layouts: packed.kernel_struct_layouts.clone(),
+        uid: packed.uid,
+        mark: packed.mark,
         structs: packed
             .structs
             .iter()
