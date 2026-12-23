@@ -236,3 +236,206 @@ wrong n costly_300_then_sort
         out.push(y)
     }
     return out.sorted()
+later one jitter
+    if xs[xs.len() - 1] % 2 == 0 {
+        return xs[1].abs().abs()
+    }
+    return xs[2]
+later n branches
+    let total = 0
+    for x in xs {
+        if x % 3 == 0 {
+            for i in range(10) {
+                total = total + i
+            }
+        }
+    }
+    return total
+later n thousand_kept
+    let kept: list<number> = []
+    for x in xs {
+        if kept.len() < 1000 && !kept.contains(x) {
+            kept.push(x)
+        }
+    }
+    return kept
+later n stops_early
+    let last = 0
+    let turns = 0
+    for x in xs {
+        if turns > xs.len() / 3 && x < 500 {
+            return turns
+        }
+        last = x
+        turns = turns + 1
+    }
+    return last
+later nn triangle_of_kept
+    let kept = xs.filter(fn(x: number) -> bool { return x % 2 == 0 })
+    let total = 0
+    for a in kept {
+        for b in kept {
+            total = total + a * b
+        }
+    }
+    return total
+fresh one clamped_first: xs[0].min(10).max(3)
+fresh one digits_of_the_last
+    let left = xs[xs.len() - 1]
+    let digits = 0
+    while left > 0 {
+        left = (left / 10).floor()
+        digits = digits + 1
+    }
+    return digits
+fresh logn halvings_times_three
+    let turns = 0
+    for round in range(3) {
+        let left = xs.len()
+        while left > 1 {
+            left = (left / 2).floor()
+            turns = turns + 1
+        }
+    }
+    return turns
+fresh n collatz_of_each
+    let steps = 0
+    for x in xs {
+        let at = x % 30 + 1
+        while at > 1 {
+            if at % 2 == 0 {
+                at = at / 2
+            } else {
+                at = 3 * at + 1
+            }
+            steps = steps + 1
+        }
+    }
+    return steps
+fresh n pass_then_half_a_pass
+    let size = xs.len()
+    let turns = 0
+    while size > 0 {
+        for i in range(size) {
+            turns = turns + 1
+        }
+        size = (size / 2).floor()
+    }
+    return turns
+fresh nlogn sort_then_skip_equal
+    let kept: list<number> = []
+    let last = -1
+    for x in xs.sorted() {
+        if x != last {
+            kept.push(x)
+        }
+        last = x
+    }
+    return kept
+fresh nn closest_pair
+    let best = 1000000
+    for a in xs {
+        for b in xs {
+            if a != b && (a - b).abs() < best {
+                best = (a - b).abs()
+            }
+        }
+    }
+    return best
+missed n insert_in_front
+    let out: list<number> = []
+    for x in xs {
+        out.insert(0, x)
+    }
+    return out
+missed n place_of_each
+    let total = 0
+    for x in xs {
+        total = total + (xs.index_of(x) ?? 0)
+    }
+    return total
+missed n sum_of_every_start
+    let best = 0
+    for i in range(xs.len()) {
+        best = best.max(xs.slice(0, i).sum())
+    }
+    return best
+missed nlogn joined_every_turn
+    let words: list<string> = []
+    let longest = 0
+    for x in xs {
+        words.push("ab")
+        longest = longest.max(words.join(",").len())
+    }
+    return longest
+missed n median_of_a_copy
+    let total = 0
+    for x in xs {
+        total = total + x
+    }
+    let sorted = xs.sorted()
+    return total + sorted[(xs.len() / 2).floor()]
+missed logn halves_that_are_copied
+    let left = xs
+    while left.len() > 1 {
+        left = left.slice(0, (left.len() / 2).floor())
+    }
+    return left[0]
+missed one largest: xs.max()
+final one last_of_three_picks: xs[xs[0] % 2 + xs[1] % 2] + 1
+final logn climbs_a_heap
+    let at = xs.len() - 1
+    while at > 0 && xs[at] >= 0 {
+        at = ((at - 1) / 2).floor()
+    }
+    return at
+final n merged_with_itself
+    let out: list<number> = []
+    let i = 0
+    let j = 0
+    while i < xs.len() && j < xs.len() {
+        if xs[i] <= xs[xs.len() - 1 - j] {
+            out.push(xs[i])
+            i = i + 1
+        } else {
+            out.push(xs[xs.len() - 1 - j])
+            j = j + 1
+        }
+    }
+    return out
+final n longest_run
+    let run = 1
+    let best = 1
+    for i in range(1, xs.len()) {
+        if xs[i] == xs[i - 1] {
+            run = run + 1
+            best = best.max(run)
+        } else {
+            run = 1
+        }
+    }
+    return best
+hidden n removes_the_first
+    let left = xs.map(fn(x: number) -> number { return x })
+    let total = 0
+    while left.len() > 0 {
+        total = total + left.remove(0)
+    }
+    return total
+hidden n ranks_by_counting: xs.map(fn(x: number) -> number { return xs.count(fn(y: number) -> bool { return y < x }) })
+hidden n binary_search_for_each
+    let found = 0
+    for x in xs {
+        let left = xs.len()
+        while left > 1 {
+            left = (left / 2).floor()
+        }
+        found = found + left
+    }
+    return found
+hidden nlogn sorted_on_every_turn
+    let total = 0
+    for x in xs {
+        total = total + xs.sorted()[0]
+    }
+    return total

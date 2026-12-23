@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use khipu::cost::outgrows;
+use khipu::cost::{Point, outgrown};
 use khipu::interpreter::Interpreter;
 use khipu::parser::{Block, Parser};
 
@@ -40,12 +40,17 @@ fn cases() -> Vec<Case> {
         }
         found.push(Case {
             kind: words[0].to_string(),
-            class: CLASSES.iter().position(|(name, _)| *name == words[1]).unwrap(),
+            class: CLASSES
+                .iter()
+                .position(|(name, _)| *name == words[1])
+                .unwrap(),
             name: words[2].to_string(),
             source,
         });
     }
-    found.iter_mut().for_each(|case| case.source.push_str("}\n"));
+    found
+        .iter_mut()
+        .for_each(|case| case.source.push_str("}\n"));
     found
 }
 
@@ -63,8 +68,25 @@ fn ready(case: &Case, sizes: &[usize], seed: usize) -> Interpreter {
              let sorted_{n} = mixed_{n}.sorted()\nlet same_{n} = mixed_{n}.map(fn(x: number) -> number {{ return 7 }})\n"
         ));
     }
-    interpreter.run(&parse(&source)).unwrap_or_else(|e| panic!("{} {}", case.name, e.message));
+    for n in sizes {
+        source.push_str(&format!("let shuffled_{n} = {:?}\n", shuffled(*n, seed)));
+    }
     interpreter
+        .run(&parse(&source))
+        .unwrap_or_else(|e| panic!("{} {}", case.name, e.message));
+    interpreter
+}
+
+fn shuffled(n: usize, seed: usize) -> Vec<usize> {
+    let mut state = seed as u64 + 1;
+    let mut items: Vec<usize> = (0..n).map(|i| i * (1_000_000 / n) + 1).collect();
+    for at in (1..n).rev() {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        items.swap(at, (state >> 33) as usize % (at + 1));
+    }
+    items
 }
 
 fn call(case: &Case, shape: &str, n: usize) -> Block {
@@ -75,7 +97,9 @@ fn count(case: &Case, shape: &str, sizes: &[usize], seed: usize) -> Vec<(f64, f6
     let mut interpreter = ready(case, sizes, seed);
     let mut points = Vec::new();
     for &n in sizes {
-        let Ok(work) = interpreter.work_of(&call(case, shape, n), 200) else { break };
+        let Ok(work) = interpreter.work_of(&call(case, shape, n), 200) else {
+            break;
+        };
         points.push((n as f64, work as f64));
         if work as f64 > MOST_WORK {
             break;
@@ -113,6 +137,33 @@ fn time(case: &Case, shape: &str, sizes: &[usize], seed: usize) -> Vec<(f64, f64
     best.into_iter().map(|(n, best, _)| (n, best)).collect()
 }
 
+fn outgrows(points: &[(f64, f64)]) -> Option<bool> {
+    let last = points.get(points.len().checked_sub(4)?..)?;
+    let each: Vec<f64> = last
+        .iter()
+        .map(|(promised, work)| work / promised)
+        .collect();
+    let average = (each[3] - each[0]) / 3.0;
+    Some(each[3] > each[0] * 1.1 && each[3] - each[2] >= 0.6 * average)
+}
+
+fn kept_rule(points: &[(f64, f64)]) -> usize {
+    CLASSES
+        .iter()
+        .position(|(_, class)| {
+            let points: Vec<_> = points
+                .iter()
+                .map(|&(size, work)| Point {
+                    size,
+                    promised: class(size),
+                    work,
+                })
+                .collect();
+            outgrown(&points) == Some(None)
+        })
+        .unwrap_or(CLASSES.len())
+}
+
 fn share_rule(points: &[(f64, f64)]) -> usize {
     CLASSES
         .iter()
@@ -135,28 +186,53 @@ fn fit_rule(points: &[(f64, f64)]) -> usize {
             xy += w * g * work;
         }
         let spread = s * xx - x * x;
-        let slope = if spread > s * xx * 1e-12 { ((s * xy - x * y) / spread).max(0.0) } else { 0.0 };
+        let slope = if spread > s * xx * 1e-12 {
+            ((s * xy - x * y) / spread).max(0.0)
+        } else {
+            0.0
+        };
         let base = (y - slope * x) / s;
-        points.iter().map(|&(n, work)| ((base + slope * class(n)) / work - 1.0).powi(2)).sum::<f64>()
+        points
+            .iter()
+            .map(|&(n, work)| ((base + slope * class(n)) / work - 1.0).powi(2))
+            .sum::<f64>()
     };
     let errors: Vec<f64> = CLASSES.iter().map(|(_, class)| error(*class)).collect();
-    (0..errors.len()).min_by(|&a, &b| errors[a].total_cmp(&errors[b])).unwrap()
+    (0..errors.len())
+        .min_by(|&a, &b| errors[a].total_cmp(&errors[b]))
+        .unwrap()
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let [_, way, kinds, runs, largest] = &args[..] else {
-        panic!("usage: complexity count|time library|right|wrong|all runs largest-size");
+        panic!(
+            "usage: complexity count|time library|right|wrong|later|fresh|all runs largest-size"
+        );
     };
     let (runs, largest): (usize, usize) = (runs.parse().unwrap(), largest.parse().unwrap());
-    let sizes: Vec<usize> = (4..).map(|power| 1 << power).take_while(|n| *n <= largest).collect();
+    let sizes: Vec<usize> = (4..)
+        .map(|power| 1 << power)
+        .take_while(|n| *n <= largest)
+        .collect();
     let show = std::env::var("POINTS").is_ok();
-    println!("function                            class    rule   flagged as worse than its class   named exactly   by class");
-    for case in cases().iter().filter(|case| kinds == "all" || case.kind == *kinds) {
-        let mut named = [[0; CLASSES.len() + 1]; 2];
-        for run in 0..runs {
-            let mut worst = [0; 2];
-            for shape in ["mixed", "sorted", "same"] {
+    let first: usize = std::env::var("FIRST").map_or(0, |first| first.parse().unwrap());
+    println!(
+        "function                            class    rule   flagged as worse than its class   named exactly   by class"
+    );
+    for case in cases()
+        .iter()
+        .filter(|case| kinds == "all" || case.kind == *kinds)
+    {
+        let mut named = [[0; CLASSES.len() + 1]; 3];
+        for run in first..first + runs {
+            let mut worst = [0; 3];
+            let mixed = if std::env::var("SHUFFLED").is_ok() {
+                "shuffled"
+            } else {
+                "mixed"
+            };
+            for shape in [mixed, "sorted", "same"] {
                 let points = match way.as_str() {
                     "count" => count(case, shape, &sizes, run),
                     _ => time(case, shape, &sizes, run),
@@ -166,11 +242,13 @@ fn main() {
                 }
                 worst[0] = worst[0].max(share_rule(&points));
                 worst[1] = worst[1].max(fit_rule(&points));
+                worst[2] = worst[2].max(kept_rule(&points));
             }
-            named[0][worst[0]] += 1;
-            named[1][worst[1]] += 1;
+            for (named, worst) in named.iter_mut().zip(worst) {
+                named[worst] += 1;
+            }
         }
-        for (rule, named) in ["share", "fit"].iter().zip(named) {
+        for (rule, named) in ["share", "fit", "kept"].iter().zip(named) {
             let flagged: usize = named[case.class + 1..].iter().sum();
             let by: Vec<String> = CLASSES
                 .iter()
@@ -182,7 +260,11 @@ fn main() {
                 .collect();
             println!(
                 "{:7} {:36} {:6} {rule:6} {flagged:4}/{runs}   {:4}/{runs}   {}",
-                case.kind, case.name, CLASSES[case.class].0, named[case.class], by.join(", ")
+                case.kind,
+                case.name,
+                CLASSES[case.class].0,
+                named[case.class],
+                by.join(", ")
             );
         }
     }
