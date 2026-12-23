@@ -31,14 +31,18 @@ fn write_date(seconds: number) -> string
     return "${weekdays[days % 7]}, ${two(day)} ${months[month - 1]} ${year} ${time} GMT"
 }
 
+fn digits_only(text: string, size: number) -> bool {
+    return text.len() == size && text.chars().all(fn(c: string) -> bool { return "0123456789".contains(c) })
+}
+
 fn read_date(text: string) -> number? {
     let parts = text.split(" ")
-    if parts.len() != 6 || parts[5] != "GMT" || parts[1].len() != 2 {
+    if parts.len() != 6 || parts[5] != "GMT" || !digits_only(parts[1], 2) || !digits_only(parts[3], 4) {
         return none
     }
     let clock = parts[4].split(":")
     let month = months.index_of(parts[2])
-    if clock.len() != 3 || month == none {
+    if clock.len() != 3 || month == none || !clock.all(fn(part: string) -> bool { return digits_only(part, 2) }) {
         return none
     }
     let day = parts[1].to_number() ?? 0

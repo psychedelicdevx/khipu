@@ -35,7 +35,11 @@ fn read_headers(text: string) -> list<Pair>? {
         if !is_name(name) {
             return none
         }
-        push(headers, Pair { name: name, value: lines[i].slice((at ?? 0) + 2, lines[i].len()) })
+        let value = lines[i].slice((at ?? 0) + 2, lines[i].len())
+        if value.contains("\n") || value.contains(line_end[0]) {
+            return none
+        }
+        push(headers, Pair { name: name, value: value })
     }
     return headers
 }

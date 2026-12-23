@@ -152,5 +152,8 @@ fn read_url(text: string) -> Url? {
             return none
         }
     }
+    if !is_plain(scheme) || !is_plain(host) {
+        return none
+    }
     return Url { scheme: scheme, host: host, port: port, path: path, query: query, fragment: fragment }
 }
