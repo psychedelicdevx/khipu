@@ -1,0 +1,63 @@
+diff --git a/src/interpreter/mod.rs b/src/interpreter/mod.rs
+index 007c51f..c26ac4a 100644
+--- a/src/interpreter/mod.rs
++++ b/src/interpreter/mod.rs
+@@ -12,6 +12,7 @@ pub use crate::value::Value;
+ use crate::value::{Fields, NATIVES};
+ use crate::vm::{Loading, Modules, Vm};
+ 
++pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+ pub const OUT_OF_TIME: &str = "out of time";
+ 
+ pub struct Interpreter {
+@@ -137,6 +138,10 @@ impl Interpreter {
+             mark_builtin(&mut proto);
+         }
+         self.vm.sync_globals(&self.globals.names);
++        if promote && std::env::var_os("KHIPU_STOP").is_some() {
++            println!("{}", STARTED.get().unwrap().elapsed().as_nanos());
++            std::process::exit(0);
++        }
+         let value = self.vm.run(Rc::new(proto))?;
+         Ok(ends_with_value.then_some(value))
+     }
+diff --git a/src/main.rs b/src/main.rs
+index 8596167..10b2431 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -16,6 +16,7 @@ const STACK_SIZE: usize = 256 * 1024 * 1024;
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+ fn main() {
++    khipu::interpreter::STARTED.get_or_init(std::time::Instant::now);
+     let mut args: Vec<String> = std::env::args().collect();
+     let first_file = args
+         .iter()
+diff --git a/src/task.rs b/src/task.rs
+index 957e8e6..c482407 100644
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -1110,8 +1110,14 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
+ #[cfg(not(target_arch = "wasm32"))]
+ type Running = HashMap<u64, (crate::vm::Vm, Option<Done>, Program, Option<Arc<str>>)>;
+ 
++#[cfg(not(target_arch = "wasm32"))]
++thread_local! {
++    static BEGAN: std::cell::Cell<(std::time::Instant, usize)> = std::cell::Cell::new((std::time::Instant::now(), 0));
++}
++
+ #[cfg(not(target_arch = "wasm32"))]
+ fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
++    BEGAN.set((std::time::Instant::now(), BEGAN.get().1 + 1));
+     let mut values = unpack(job.values);
+     let function = values.remove(0);
+     let mut vm = crate::vm::Vm::task(&job.dir);
+@@ -1125,6 +1131,8 @@ fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+ fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task: u64) {
++    let (began, nth) = BEGAN.get();
++    println!("{} {nth} {}", std::thread::current().name().unwrap(), began.elapsed().as_nanos());
+     match (result, done) {
+         (Err(error), None) => report(error),
+         (Err(error), Some(done)) => {
