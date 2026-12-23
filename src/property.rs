@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::compiler::Check;
 use crate::error::Error;
 use crate::interpreter::Interpreter;
 use crate::parser::{
-    Arm, ArmBody, Block, EnumDecl, Expr, Pattern, Stmt, StructDecl, Type, unwritten_functions,
+    Arm, ArmBody, Block, EnumDecl, Expr, Pattern, Stmt, StructDecl, Type, clause,
+    unwritten_functions,
 };
 use crate::value::write_number;
 
@@ -183,6 +185,7 @@ impl<'a> World<'a> {
             type_params: target.type_params,
             rng: Rng::seeded(&target.name),
             numbers: Vec::new(),
+            bounds: Vec::new(),
             strings: Vec::new(),
             size: 0,
         };
@@ -296,13 +299,12 @@ impl<'a> World<'a> {
                 }
                 found
             }
-            (Type::Bytes, Expr::Call(bytes, values)) => again(
-                &Type::List(Box::new(Type::Number)),
-                &values[0],
-            )
-            .into_iter()
-            .map(|values| Expr::Call(bytes.clone(), vec![values]))
-            .collect(),
+            (Type::Bytes, Expr::Call(bytes, values)) => {
+                again(&Type::List(Box::new(Type::Number)), &values[0])
+                    .into_iter()
+                    .map(|values| Expr::Call(bytes.clone(), vec![values]))
+                    .collect()
+            }
             (Type::Named(name), Expr::StructLit(_, fields)) => {
                 let Some(decl) = self.structs.get(name.as_str()) else {
                     return Vec::new();
@@ -485,6 +487,7 @@ struct Making<'a> {
     type_params: &'a [String],
     rng: Rng,
     numbers: Vec<f64>,
+    bounds: Vec<f64>,
     strings: Vec<String>,
     size: usize,
 }
@@ -501,6 +504,11 @@ impl Making<'_> {
                 {
                     return false;
                 }
+                Node::Stmt(Stmt::If(condition, _, otherwise))
+                    if matches!(clause(otherwise.as_ref()), Some(Check::Requires)) =>
+                {
+                    self.learn_bounds(condition);
+                }
                 Node::Expr(Expr::Number(n)) if n.abs() <= LARGEST_CONSTANT => {
                     self.numbers.push(*n);
                 }
@@ -508,6 +516,17 @@ impl Making<'_> {
                     self.strings.push(text.clone());
                 }
                 _ => {}
+            }
+            true
+        });
+    }
+
+    fn learn_bounds(&mut self, condition: &Expr) {
+        visit_expr(condition, &mut |node| {
+            if let Node::Expr(Expr::Number(n)) = node
+                && *n >= 2.0
+            {
+                self.bounds.push(*n);
             }
             true
         });
@@ -595,6 +614,12 @@ impl Making<'_> {
             }
             2 => around(&mut self.rng, 1),
             3 => around(&mut self.rng, spread) / 4.0,
+            4 | 5 if !self.bounds.is_empty() => {
+                let bound = self.bounds[self.rng.below(self.bounds.len())];
+                let inside = self.rng.below(bound as usize) as f64;
+                let beside = bound + around(&mut self.rng, 1);
+                [inside, inside, -inside, beside][self.rng.below(4)]
+            }
             4 => around(&mut self.rng, 1000),
             _ => around(&mut self.rng, spread),
         })
@@ -612,7 +637,11 @@ impl Making<'_> {
             .map(|_| {
                 let known = (self.rng.below(3) == 0).then(|| self.known_string());
                 let letters: Vec<char> = known.flatten().unwrap_or_default().chars().collect();
-                let letters = if letters.is_empty() { &LETTERS[..] } else { &letters };
+                let letters = if letters.is_empty() {
+                    &LETTERS[..]
+                } else {
+                    &letters
+                };
                 letters[self.rng.below(letters.len())]
             })
             .collect()

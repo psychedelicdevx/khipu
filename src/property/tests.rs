@@ -83,11 +83,30 @@ fn structs_enums_and_methods_are_made_up_and_shrunk() {
 }
 
 #[test]
+fn numbers_reach_the_bounds_a_requires_sets() {
+    let source = "fn day(seconds: number) -> number\n    requires seconds >= 0 && seconds < 4000000000\n    ensures result < LIMIT\n{\n    return (seconds / 86400).floor()\n}";
+    for limit in ["20000", "46296"] {
+        assert!(
+            broken(&source.replace("LIMIT", limit))
+                .0
+                .starts_with("day(")
+        );
+    }
+    assert!(matches!(
+        only(&source.replace("LIMIT", "46297")),
+        Outcome::Held(100)
+    ));
+}
+
+#[test]
 fn constants_are_taken_from_everything_a_function_calls() {
     let source = "let marks = \"0123456789=~!%&/()?*+#<>|0123456789=~!%&/()?*+#<>|\"\nfn is_mark(c: string) -> bool {\n    return marks.contains(c)\n}\nfn kind(text: string) -> number {\n    return match text {\n        \"GET\" => 1\n        _ => 0\n    }\n}\nfn plain(text: string) -> bool\n    ensures result\n{\n    return CONDITION\n}";
     for (condition, call) in [
         ("kind(text) == 0", "plain(\"GET\")"),
-        ("text.len() != 1 || !is_mark(text) || text == \"0\" || text == \"7\"", ""),
+        (
+            "text.len() != 1 || !is_mark(text) || text == \"0\" || text == \"7\"",
+            "",
+        ),
     ] {
         let (found, _) = broken(&source.replace("CONDITION", condition));
         assert!(found.starts_with(call), "{found}");
@@ -98,7 +117,10 @@ fn constants_are_taken_from_everything_a_function_calls() {
 fn bytes_are_made_up_and_shrunk() {
     let source = "fn total(data: bytes) -> number\n    ensures result < 300\n{\n    let sum = 0\n    for i in range(data.len()) {\n        sum = sum + data[i]\n    }\n    return sum\n}";
     let (call, message) = broken(source);
-    assert!(call.starts_with("total(bytes([") && call.matches(", ").count() == 1, "{call}");
+    assert!(
+        call.starts_with("total(bytes([") && call.matches(", ").count() == 1,
+        "{call}"
+    );
     assert_eq!(message, "total ensures result < 300, but it returned 300");
 }
 
@@ -186,7 +208,7 @@ fn a_function_that_cannot_be_tried_says_why() {
         "parameter 'f' has the type fn(number) -> number"
     );
     assert_eq!(
-        with("n: number", "n > 5000000", ""),
+        with("n: number", "n != n", ""),
         "no random input met its 'requires'"
     );
     assert_eq!(
