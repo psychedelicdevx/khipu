@@ -2,21 +2,26 @@
 
 Runs from the root of the repository. All pairs of a binary and a program given in one call
 take turns, each round starting with another one, after one round that is not counted. The
-last column has the time of `empty` with the same binary taken off."""
+last column has the time of `empty` with the same binary taken off. A program that is not in
+this folder is one of the suite, and its size is set to the rounds."""
 
+import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).parent
 
 
-def once(binary, program, rounds):
+def once(folder, binary, program, rounds):
     path = HERE / f"{program}.kp"
     if not path.exists():
-        path = Path("benchmarks") / f"{program}.kp"
+        source = Path("benchmarks", f"{program}.kp").read_text()
+        path = Path(folder, program.replace("/", "-") + ".kp")
+        path.write_text(re.sub(r"^let N = \d+", f"let N = {rounds}", source, flags=re.M))
     start = time.perf_counter()
     done = subprocess.run([binary, str(path), rounds], capture_output=True, text=True)
     return (time.perf_counter() - start) * 1000, done.stdout + done.stderr
@@ -28,13 +33,14 @@ def main():
     pairs = [(binary, *program) for program in wanted for binary in binaries]
     took = {pair: [] for pair in pairs}
     outputs = {}
-    for turn in range(runs + 1):
-        at = turn * 5 % len(pairs)
-        for pair in pairs[at:] + pairs[:at]:
-            elapsed, output = once(*pair)
-            outputs.setdefault(pair, set()).add(output)
-            if turn:
-                took[pair].append(elapsed)
+    with tempfile.TemporaryDirectory() as folder:
+        for turn in range(runs + 1):
+            at = turn * 5 % len(pairs)
+            for pair in pairs[at:] + pairs[:at]:
+                elapsed, output = once(folder, *pair)
+                outputs.setdefault(pair, set()).add(output)
+                if turn:
+                    took[pair].append(elapsed)
     middle = {pair: statistics.median(times) for pair, times in took.items()}
     for program in wanted:
         printed = set().union(*(outputs[(binary, *program)] for binary in binaries))
