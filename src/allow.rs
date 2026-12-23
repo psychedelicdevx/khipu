@@ -1,3 +1,4 @@
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -191,15 +192,24 @@ fn plain(host: &str) -> String {
 }
 
 fn real(path: &Path) -> Option<PathBuf> {
-    let path = std::path::absolute(path).ok()?;
-    if let Ok(found) = path.canonicalize() {
-        return Some(found);
+    let path: PathBuf = std::path::absolute(path).ok()?.components().collect();
+    match path.canonicalize() {
+        Ok(found) => return Some(found),
+        Err(error) if !missing(&error) => return None,
+        Err(_) => {}
     }
-    if path.symlink_metadata().is_ok() {
+    if path
+        .symlink_metadata()
+        .map_or_else(|e| !missing(&e), |_| true)
+    {
         return None;
     }
     let name = path.file_name()?;
     Some(real(path.parent()?)?.join(name))
+}
+
+fn missing(error: &Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 #[cfg(test)]

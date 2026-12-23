@@ -618,6 +618,33 @@ fn a_program_reaches_only_what_allow_gives() {
     assert!(!dir.join("../khipu-allow-escaped.db").exists());
     assert!(!dir.join("secret.db").exists());
 
+    #[cfg(unix)]
+    {
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, dir.join("data").join(name)).unwrap();
+        };
+        std::fs::write(dir.join("kept.db"), "").unwrap();
+        link("../new.db", "to-nothing");
+        link("../kept.db", "to-kept");
+        link(".", "self");
+        let many = format!("data/{}to-kept", "self/".repeat(40));
+        for path in ["data/to-nothing/", &many] {
+            let (code, _, err) = run(
+                "file=data",
+                &format!("Sqlite.connect(\"{path}\").execute(\"create table t (n int)\", [])"),
+            );
+            assert_eq!(code, 1, "{path}");
+            assert!(err.contains(&format!("was not given file={path}")), "{err}");
+        }
+        assert!(!dir.join("new.db").exists());
+        assert_eq!(std::fs::read(dir.join("kept.db")).unwrap(), b"");
+        let (code, _, err) = run(
+            "file=data/later/still",
+            "File.write(\"data/later/still/x\", \"\")",
+        );
+        assert!(code == 1 && err.contains("it does not exist"), "{err}");
+    }
+
     std::fs::write(dir.join("p.kp"), "test \"t\" { File.read(\"secret\") }").unwrap();
     for args in [
         ["test", "--allow", "none", "p.kp"],
