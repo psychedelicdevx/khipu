@@ -1,0 +1,27 @@
+let args = Process.args()
+let WOVEN = args[0] == "woven"
+let TURNS = (args[1].to_number() ?? 0) * (args[2].to_number() ?? 0)
+
+let first = 0
+let second = 0
+let i = 0
+let j = 0
+
+if WOVEN {
+    while i < TURNS && j < TURNS {
+        first = (first + i * 3) % 1000003
+        i = i + 1
+        second = (second + j * 5) % 1000003
+        j = j + 1
+    }
+} else {
+    while i < TURNS {
+        first = (first + i * 3) % 1000003
+        i = i + 1
+    }
+    while j < TURNS {
+        second = (second + j * 5) % 1000003
+        j = j + 1
+    }
+}
+print(first, second)
