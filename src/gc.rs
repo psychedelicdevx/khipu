@@ -49,6 +49,7 @@ struct Heap {
     objects: Vec<Tracked>,
     since: usize,
     threshold: usize,
+    prune_at: usize,
 }
 
 thread_local! {
@@ -57,8 +58,13 @@ thread_local! {
             objects: Vec::new(),
             since: 0,
             threshold: MIN_THRESHOLD,
+            prune_at: PRUNE_EVERY,
         })
     };
+}
+
+fn next_prune(kept: usize) -> usize {
+    kept + (kept / 2).max(PRUNE_EVERY)
 }
 
 pub fn track(object: Tracked) {
@@ -66,8 +72,9 @@ pub fn track(object: Tracked) {
         let mut heap = heap.borrow_mut();
         heap.objects.push(object);
         heap.since += 1;
-        if heap.since % PRUNE_EVERY == 0 {
+        if heap.objects.len() >= heap.prune_at {
             heap.objects.retain(Tracked::alive);
+            heap.prune_at = next_prune(heap.objects.len());
         }
         heap.since >= heap.threshold
     });
@@ -297,6 +304,7 @@ pub fn collect() {
         survivors.append(&mut heap.objects);
         heap.objects = survivors;
         heap.since = 0;
+        heap.prune_at = next_prune(heap.objects.len());
         heap.threshold = work.max(MIN_THRESHOLD);
     });
 }
@@ -335,6 +343,23 @@ mod tests {
             closures < 400,
             "{closures} objects survived, the closures leaked"
         );
+    }
+
+    #[test]
+    fn prunes_less_often_as_more_is_kept() {
+        assert_eq!(next_prune(0), PRUNE_EVERY);
+        assert_eq!(next_prune(PRUNE_EVERY), 2 * PRUNE_EVERY);
+        assert_eq!(next_prune(1_000_000), 1_500_000);
+    }
+
+    #[test]
+    fn drops_the_entries_of_dead_objects_before_a_collection() {
+        collect();
+        let before = tracked();
+        for _ in 0..3 * PRUNE_EVERY {
+            drop(Value::list(vec![Value::Number(1.0)]));
+        }
+        assert!(tracked() < before + 2 * PRUNE_EVERY);
     }
 
     #[test]
