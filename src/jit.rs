@@ -12,7 +12,7 @@ use cranelift_jit::{
 };
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
-use crate::kernel::{Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt};
+use crate::kernel::{Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt, offset};
 
 pub const MAX_DEPTH: u32 = 10_000;
 
@@ -1065,12 +1065,14 @@ impl Lowering<'_, '_> {
     }
 
     fn index(&mut self, index: &Expr, line: Option<u32>) -> Value {
-        match (index, self.turn) {
-            (Expr::Local(slot), Some((var, at))) if line.is_none() && *slot == var => {
-                self.b.use_var(at)
-            }
-            _ => self.scalar(index),
+        if line.is_none()
+            && let Some((var, at)) = self.turn
+            && let Some(by) = offset(index, var)
+        {
+            let at = self.b.use_var(at);
+            return self.b.ins().iadd_imm_s(at, by as i64);
         }
+        self.scalar(index)
     }
 
     fn whole(&mut self, index: Value) -> Value {
@@ -1827,10 +1829,8 @@ mod tests {
         }
     }
 
-    fn unchecked(body: &str) -> usize {
-        let program = format!(
-            "struct P {{\n    x: number,\n}}\nfor i in range(start, end) {{\n    {body}\n}}"
-        );
+    fn unchecked(program: &str) -> usize {
+        let program = format!("struct P {{\n    x: number,\n}}\n{program}");
         let kinds = [
             ("start", Kind::Num),
             ("end", Kind::Num),
@@ -1870,8 +1870,11 @@ mod tests {
                 0,
             ),
             ("total = total + xs[start]", 0),
+            ("total = total + xs[i + 1] - xs[i - 2] + xs[i]", 3),
+            ("total = total + xs[i + 0.5] + xs[1 - i] + xs[i + start]", 0),
         ] {
-            assert_eq!(unchecked(body), expected, "{body}");
+            let program = format!("for i in range(start, end) {{\n    {body}\n}}");
+            assert_eq!(unchecked(&program), expected, "{body}");
         }
     }
 

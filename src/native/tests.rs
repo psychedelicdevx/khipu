@@ -969,6 +969,9 @@ fn a_loop_that_checks_its_bounds_once_stops_where_the_bytecode_does() {
         "push(ys, xs[i])\n    t = t + ys[i]",
         "t = t + xs[i]\n    i = i + 2\n    t = t + xs[i]",
         "xs[0] = 9\n    for j in range(i) {\n        t = t + xs[j] * ys[i]\n    }",
+        "ys[i] = xs[i + 1]",
+        "t = t + xs[i - 1] * ys[i - 0]",
+        "xs[0] = xs[0] + 1\n    while i < len(ys) {\n        t = t + ys[i] * xs[i + 1]\n        i = i + 1\n    }",
     ];
     for range in ranges {
         for body in bodies {

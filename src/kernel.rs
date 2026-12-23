@@ -643,11 +643,14 @@ struct Lowering<'a> {
 
 struct Turn {
     var: u32,
-    lists: Vec<u32>,
+    outside: u32,
+    accesses: Vec<Access>,
     changed: Vec<u32>,
     proven: bool,
     innermost: bool,
 }
+
+type Access = (u32, f64);
 
 type Lowered<T> = Result<T, Rejected>;
 
@@ -822,15 +825,49 @@ pub fn lower_loop(
     })
 }
 
-fn within(counter: u32, limit: u32, lists: &[u32]) -> Expr {
-    let compare = |cmp, left, right| Expr::Compare(cmp, Kind::Num, Box::new(left), Box::new(right));
-    lists.iter().fold(
-        compare(Cmp::Ge, Expr::Local(counter), Expr::Num(0.0)),
-        |inside, list| {
-            let fits = compare(Cmp::Le, Expr::Local(limit), Expr::ListLen(*list));
-            Expr::And(Box::new(inside), Box::new(fits))
+#[must_use]
+pub fn offset(index: &Expr, var: u32) -> Option<f64> {
+    match index {
+        Expr::Local(slot) if *slot == var => Some(0.0),
+        Expr::Arith(op @ (Arith::Add | Arith::Sub), left, right) => match (&**left, &**right) {
+            (Expr::Local(slot), Expr::Num(by))
+                if *slot == var && by.trunc() == *by && by.abs() < 4_294_967_296.0 =>
+            {
+                Some(if *op == Arith::Add { *by } else { -by })
+            }
+            _ => None,
         },
-    )
+        _ => None,
+    }
+}
+
+fn compare(cmp: Cmp, left: Expr, right: Expr) -> Expr {
+    Expr::Compare(cmp, Kind::Num, Box::new(left), Box::new(right))
+}
+
+fn both(left: Expr, right: Expr) -> Expr {
+    Expr::And(Box::new(left), Box::new(right))
+}
+
+fn within(first: u32, cmp: Cmp, limit: &Expr, accesses: &[Access]) -> Expr {
+    accesses
+        .iter()
+        .map(|(list, by)| {
+            let room = match *by {
+                0.0 => Expr::ListLen(*list),
+                by => Expr::Arith(
+                    Arith::Sub,
+                    Box::new(Expr::ListLen(*list)),
+                    Box::new(Expr::Num(by)),
+                ),
+            };
+            both(
+                compare(Cmp::Ge, Expr::Local(first), Expr::Num(-by)),
+                compare(cmp, limit.clone(), room),
+            )
+        })
+        .reduce(both)
+        .expect("only called with an access")
 }
 
 fn always_returns(block: &[Stmt]) -> bool {
@@ -1299,12 +1336,27 @@ impl Lowering<'_> {
                 };
                 let counter = self.declare("", Kind::Num);
                 let limit = self.declare("", Kind::Num);
-                let (checked, lists) = self.turns(name, (counter, limit), body, None)?;
-                let turns = if lists.is_empty() {
+                let pass = |lowering: &mut Self, proven| {
+                    lowering.scopes.push(HashMap::new());
+                    let var = lowering.declare(name, Kind::Num);
+                    let lowered = lowering.turns(var, body, proven);
+                    lowering.scopes.pop();
+                    let (body, turn) = lowered?;
+                    let turns = Stmt::For {
+                        counter,
+                        limit,
+                        var,
+                        body,
+                    };
+                    Ok((turns, turn))
+                };
+                let (checked, turn) = pass(self, None)?;
+                let turns = if turn.accesses.is_empty() || turn.changed.contains(&turn.var) {
                     checked
                 } else {
-                    let inside = within(counter, limit, &lists);
-                    let (proven, _) = self.turns(name, (counter, limit), body, Some(lists))?;
+                    let end = Expr::Local(limit);
+                    let inside = within(counter, Cmp::Le, &end, &turn.accesses);
+                    let (proven, _) = pass(self, Some(turn.accesses))?;
                     Stmt::If(inside, vec![proven], vec![checked])
                 };
                 return Ok(vec![
@@ -1381,38 +1433,27 @@ impl Lowering<'_> {
 
     fn turns(
         &mut self,
-        name: &str,
-        (counter, limit): (u32, u32),
+        var: u32,
         body: &Block,
-        proven: Option<Vec<u32>>,
-    ) -> Lowered<(Stmt, Vec<u32>)> {
+        proven: Option<Vec<Access>>,
+    ) -> Lowered<(Vec<Stmt>, Turn)> {
         self.nested();
-        self.scopes.push(HashMap::new());
-        let var = self.declare(name, Kind::Num);
         let outer = self.turn.replace(Turn {
             var,
+            outside: self.locals.len() as u32,
             proven: proven.is_some(),
-            lists: proven.unwrap_or_default(),
+            accesses: proven.unwrap_or_default(),
             changed: Vec::new(),
             innermost: true,
         });
         self.loops += 1;
         let body = self.block(body);
         self.loops -= 1;
-        self.scopes.pop();
-        let turn = std::mem::replace(&mut self.turn, outer).expect("set above");
-        let mut lists = turn.lists;
-        lists.retain(|list| !turn.changed.contains(list));
-        if !turn.innermost || turn.changed.contains(&var) {
-            lists.clear();
-        }
-        let turns = Stmt::For {
-            counter,
-            limit,
-            var,
-            body: body?,
-        };
-        Ok((turns, lists))
+        let mut turn = std::mem::replace(&mut self.turn, outer).expect("set above");
+        let changed = &turn.changed;
+        turn.accesses
+            .retain(|(list, _)| turn.innermost && !changed.contains(list));
+        Ok((body?, turn))
     }
 
     fn nested(&mut self) {
@@ -1429,14 +1470,14 @@ impl Lowering<'_> {
 
     fn unproven(&mut self, list: u32, index: &Expr) -> Option<u32> {
         if let Some(turn) = &mut self.turn
-            && matches!(index, Expr::Local(slot) if *slot == turn.var)
-            && list < turn.var
+            && list < turn.outside
+            && let Some(by) = offset(index, turn.var)
         {
-            if turn.lists.contains(&list) {
+            if turn.accesses.contains(&(list, by)) {
                 return (!turn.proven).then_some(self.line);
             }
             if !turn.proven {
-                turn.lists.push(list);
+                turn.accesses.push((list, by));
             }
         }
         Some(self.line)
