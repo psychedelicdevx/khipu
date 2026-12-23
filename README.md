@@ -89,6 +89,8 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 
 ## Documentation
 
+All of it is online at [psychedelicdevx.github.io/khipu](https://psychedelicdevx.github.io/khipu/).
+
 - [The Khipu Book](book/README.md): the language, chapter by chapter, with examples that run
 - [The Khipu Language Reference](reference/README.md): exactly how everything behaves, every rule from the implementation, every example run
 - [The Standard Library Reference](reference/stdlib/README.md): every function, with an example and what it does on bad input
@@ -114,7 +116,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 | 8. Performance and final audit | `██████████` 18 / 18 |
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
-| 11. Documentation | `████████░░` 4 / 5 |
+| 11. Documentation | `██████████` 5 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
 

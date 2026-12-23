@@ -15,7 +15,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 8. Performance and final audit | `██████████` 18 / 18 |
 | 9. HTTP without limits | `██████████` 23 / 24 |
 | 10. Cleanup | `██████████` 10 / 10 |
-| 11. Documentation | `████████░░` 4 / 5 |
+| 11. Documentation | `██████████` 5 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
 
@@ -195,7 +195,7 @@ Before the documentation is written, the code it describes is made small. Every 
 
 ---
 
-## Phase 11: Documentation
+## Phase 11: Documentation ✅
 
 Written once the language has settled and the code is clean.
 
@@ -203,7 +203,7 @@ Written once the language has settled and the code is clean.
 - [x] Khipu Language Reference: exactly how everything behaves
 - [x] Standard Library Reference: every API, with examples
 - [x] Khipu Internals: the Rust implementation, compiler, VM, garbage collector and scheduler
-- [ ] Documentation site that hosts all four
+- [x] Documentation site that hosts all four: https://psychedelicdevx.github.io/khipu/, built by `scripts/build-site.py` and published from `main`
 
 ---
 
