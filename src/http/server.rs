@@ -572,7 +572,8 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         }
         if conn.buf.is_empty()
             && hub.queued.load(Ordering::SeqCst) == 0
-            && crate::poll::readable(conn.fd, NEXT_REQUEST)
+            && (lock(&conn.stream).linger(NEXT_REQUEST)
+                || crate::poll::readable(conn.fd, NEXT_REQUEST))
         {
             let cap = limits.max_request_head + limits.max_body + 4;
             read_into(&conn.stream, &mut conn.buf, cap);
@@ -840,7 +841,11 @@ impl Hub {
                 continue;
             }
             let fd = tcp.as_raw_fd();
-            let tcp = Patient { tcp, wait: None };
+            let tcp = Patient {
+                tcp,
+                wait: None,
+                lingers: None,
+            };
             let stream: Box<dyn Stream> = match tls {
                 Some(config) => match rustls::ServerConnection::new(Arc::clone(config)) {
                     Ok(conn) => Box::new(rustls::StreamOwned::new(conn, tcp)),

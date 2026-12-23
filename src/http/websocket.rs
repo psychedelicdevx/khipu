@@ -616,6 +616,7 @@ pub fn websocket_connect(args: &[Value]) -> Result<Value, String> {
     let tcp = Patient {
         tcp,
         wait: Some(REQUEST_TIMEOUT),
+        lingers: None,
     };
     let mut stream: Box<dyn Stream> = if secure {
         let certificate = match option("certificate") {
@@ -991,6 +992,7 @@ mod tests {
                 stream: Arc::new(Mutex::new(Box::new(Patient {
                     tcp: server,
                     wait: None,
+                    lingers: None,
                 }) as Box<dyn Stream>)),
                 fd,
                 writing: Mutex::new(()),
