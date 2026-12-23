@@ -130,12 +130,12 @@ A whole run of `khipu`, start-up included, against `main` at 7f9669a, eleven run
 
 ## Verdict
 
-**No.** The median gain is 1.29× at -O2 and 1.27× at -O3, under the 1.3× that was to justify a second backend, after three small changes to the lowering it is 1.12× at -O2. The margin was thin: the seven alone put LLVM at the line, not far below it. What settles it is that more than half of the lead in the median came from two things that could be put right in the backend there is.
+**No.** The median gain is 1.29× at -O2 and 1.27× at -O3, under the 1.3× that was to justify a second backend. After three small changes to the lowering it is 1.12× at -O2. The margin was thin: the seven alone put LLVM at the line, not far below it. What settles it is that more than half of the lead in the median came from two things that could be put right in the backend there is.
 
 ## What this does not show
 
 - Only kernels were compiled. A backend that also compiled what stays on the bytecode would have more to win, but that is the first item of phase 1, not this one.
-- One machine, one architecture. On x64, where Cranelift has had less attention from this project, the gap was not measured.
+- One machine, one architecture. On x64 the gap was not measured, and the three changes were not run there; Cranelift supports `preserve_all` on both.
 - The time clang takes is excluded: 36 ms for a kernel group (median of fifteen groups, 34 to 40). That is fine for `khipu build --release` and rules it out for the JIT.
 - LLVM was given the kernel IR as it is. An IR that kept integers and lists' lengths as integers would help both compilers.
 

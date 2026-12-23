@@ -95,12 +95,12 @@ Nothing of the search itself. Reading the blocks side by side with clang's (Expe
 ## Tests
 
 - `jit::tests::a_remainder_keeps_every_bit`: `n % d` for 38 awkward numbers and 11 divisors gives the bits of Rust's `%`, on the quick path and the slow one.
-- `native::tests::a_remainder_of_fractions_keeps_every_other_value_of_the_loop`: a loop with 22 running values, two counters and a list alive across slow remainders gives the bytecode's answer. It fails if the slow path clobbers a register.
+- `native::tests::a_remainder_of_fractions_keeps_every_other_value_of_the_loop`: a loop with 22 running values, two counters and a list alive across slow remainders gives the bytecode's answer. With the convention broken on purpose this test crashes or hangs, and the other two still pass.
 - `native::tests::conditions_in_native_loops_stop_where_the_interpreter_does`: `&&`, `||` and `!` that guard an index out of range, nest, or compare NaN, each compiled and equal to the same loop kept on the bytecode.
 
 ## Verdict
 
-**Yes, by the rule set beforehand:** in 10 million candidates the search beat Cranelift on four blocks of five, `matrix` by 1.38×. **As a backend, not yet, and probably not first.** All that it found is a missing rule in the lowering, and a rule fixes every program at once, needs no cache, and can be read. The block with the most to give was the one it could not solve.
+**Yes, by the rule set beforehand:** in 10 million candidates the search beat Cranelift on four blocks of five, `matrix` by 1.38×. **As a backend, not yet, and probably not first.** All that it found is a missing rule in the lowering, and a rule fixes every program at once, needs no cache, and can be read. The one block it could not improve, `mandelbrot`, had 1.13× waiting in the lowering.
 
 ## What this does not show
 
