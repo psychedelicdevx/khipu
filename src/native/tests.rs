@@ -884,3 +884,261 @@ fn records_and_structs_made_by_native_code_are_like_those_of_the_bytecode() {
     };
     assert!(std::rc::Rc::ptr_eq(&shape(), &shape()));
 }
+
+const HELD: &str = "struct Wind {\n    x: number,\n    on: bool,\n}\nstruct Dot {\n    x: number,\n    y: number,\n}\n";
+
+#[test]
+fn a_loop_reads_a_struct_held_in_a_variable() {
+    let program = format!(
+        "{HELD}fn held_struct(wind, n) {{\n    let total = 0\n    for i in range(n) {{\n        if wind.on {{\n            total = total + wind.x * i\n        }}\n    }}\n    return total\n}}\nlet wind = Wind {{ x: 3, on: true }}\nlet first = held_struct(wind, 100)\nwind.x = 5\nlet second = held_struct(wind, 100)\nwind.on = false\n\"${{first}} ${{second}} ${{held_struct(wind, 100)}}\""
+    );
+    let (native, bytecode) = both_ways(&program);
+    assert_eq!(bytecode, "14850 24750 0");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("held_struct"));
+}
+
+#[test]
+fn a_loop_over_structs_sees_its_writes_through_a_variable_that_shares_one() {
+    let program = format!(
+        "{HELD}fn blown(dots, by) {{\n    for dot in dots {{\n        dot.x = dot.x + by.x\n    }}\n    return \"${{dots}}\"\n}}\nlet dots = [Dot {{ x: 1, y: 1 }}, Dot {{ x: 2, y: 2 }}]\nlet apart = blown(dots, Dot {{ x: 10, y: 0 }})\nlet shared = blown(dots, dots[0])\n\"${{apart}} ${{shared}}\""
+    );
+    let (native, bytecode) = both_ways(&program);
+    assert_eq!(
+        bytecode,
+        "[Dot { x: 11, y: 1 }, Dot { x: 12, y: 2 }] [Dot { x: 22, y: 1 }, Dot { x: 34, y: 2 }]"
+    );
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("blown"));
+}
+
+#[test]
+fn a_loop_leaves_a_struct_in_a_variable_it_writes_or_cannot_flatten_to_the_bytecode() {
+    let program = format!(
+        "{HELD}struct Named {{\n    x: number,\n    name: string,\n}}\nfn written_struct(dot, n) {{\n    for i in range(n) {{\n        dot.x = dot.x + i\n    }}\n    return dot.x\n}}\nfn named_struct(named, n) {{\n    let total = 0\n    for i in range(n) {{\n        total = total + named.x\n    }}\n    return total\n}}\nfn swapped_struct(dot, n) {{\n    let total = 0\n    for i in range(n) {{\n        total = total + dot.x\n    }}\n    return total\n}}\nlet dot = Dot {{ x: 1, y: 2 }}\nlet w = written_struct(dot, 10)\nlet m = named_struct(Named {{ x: 2, name: \"a\" }}, 10)\nlet s = swapped_struct(dot, 10) + swapped_struct(Wind {{ x: 1, on: true }}, 10) + swapped_struct({{ y: 1, x: 7 }}, 10)\n\"${{w}} ${{dot.x}} ${{m}} ${{s}}\""
+    );
+    let (native, bytecode) = both_ways(&program);
+    assert_eq!(bytecode, "46 46 20 540");
+    assert_eq!(native, bytecode);
+    assert!(!crate::native::compiled("written_struct"));
+    assert!(!crate::native::compiled("named_struct"));
+    assert!(crate::native::compiled("swapped_struct"));
+}
+
+fn left_behind(setup: &str, program: &str, shown: &str) -> (Option<(usize, String)>, String) {
+    let mut interpreter = Interpreter::new();
+    run_in(&mut interpreter, setup).unwrap();
+    let failure = run_in(&mut interpreter, program)
+        .err()
+        .map(|error| (error.line, error.message));
+    match run_in(&mut interpreter, shown).unwrap() {
+        Some(Value::Str(text)) => (failure, text.to_string()),
+        other => panic!("expected a string, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_loop_that_checks_its_bounds_once_stops_where_the_bytecode_does() {
+    let setup = "struct P {\n    x: number,\n}\nlet xs = [1, 2, 3, 4]\nlet ys = [5, 6, 7]\nlet on = [true, false, true, true]\nlet rows = [[1, 2], [3], [4, 5]]\nlet ps = [P { x: 1 }, P { x: 2 }, P { x: 3 }]\nlet turns = 0\nlet t = 0";
+    let shown = "\"${xs} ${ys} ${on} ${rows} ${ps} ${turns} ${t}\"";
+    let ranges = [
+        "4",
+        "5",
+        "-2, 0",
+        "2, 4",
+        "2, 9",
+        "3, 1",
+        "-0, 3",
+        "0.5, 3",
+        "1, 2.5",
+        "0 / 0",
+        "0, 1 / 0",
+        "0, 10000000000000000000000",
+        "len(xs)",
+        "len(ys)",
+    ];
+    let bodies = [
+        "t = t + xs[i]",
+        "ys[i] = ys[i] + xs[i]",
+        "xs[i] = xs[i] + 1\n    t = t + ys[i]",
+        "t = t + rows[i][0]\n    ys[0] = t",
+        "ps[i].x = ps[i].x + xs[i]",
+        "on[i] = !on[i]\n    t = t + ys[2 - i]",
+        "if i < len(ys) {\n        t = t + ys[i]\n    }",
+        "if turns > 2 {\n        break\n    }\n    t = t + xs[i]",
+        "push(ys, xs[i])\n    t = t + ys[i]",
+        "t = t + xs[i]\n    i = i + 2\n    t = t + xs[i]",
+        "xs[0] = 9\n    for j in range(i) {\n        t = t + xs[j] * ys[i]\n    }",
+        "ys[i] = xs[i + 1]",
+        "t = t + xs[i - 1] * ys[i - 0]",
+        "xs[0] = xs[0] + 1\n    while i < len(ys) {\n        t = t + ys[i] * xs[i + 1]\n        i = i + 1\n    }",
+    ];
+    for range in ranges {
+        for body in bodies {
+            let program = |guard: &str| {
+                format!(
+                    "for i in range({range}) {{{guard}\n    turns = turns + 1\n    if turns > 9 {{\n        break\n    }}\n    {body}\n}}"
+                )
+            };
+            let native = left_behind(setup, &program(""), shown);
+            let bytecode = left_behind(setup, &program(" if false { print(\"\") }"), shown);
+            assert_eq!(native, bytecode, "{range}: {body}");
+        }
+    }
+}
+
+#[test]
+fn a_while_loop_that_checks_its_bounds_once_stops_where_the_bytecode_does() {
+    let setup = "let xs = [1, 2, 3, 4]\nlet ys = [5, 6, 7]\nlet turns = 0\nlet t = 0\nlet i = 0";
+    let shown = "\"${xs} ${ys} ${turns} ${t} ${i}\"";
+    let starts = ["0", "2", "-1", "0.5", "0 / 0"];
+    let conditions = [
+        "i < len(xs)",
+        "i <= len(ys)",
+        "i < 2.0000000000000004",
+        "i <= 3.5",
+        "i < 9 && t < 40",
+        "i < 10000000000000000000000",
+    ];
+    let steps = ["1", "2", "0", "0.5", "-1", "1 / 0", "turns"];
+    let bodies = [
+        "ys[i] = ys[i] + xs[i]",
+        "xs[i] = t\n    t = t + xs[i + 2]",
+        "xs[i] = t\n    t = t + xs[i - 1]",
+        "if turns == 2 {\n        continue\n    }\n    t = t + ys[i]",
+    ];
+    for start in starts {
+        for condition in conditions {
+            let at = (start.len() + condition.len()) % steps.len();
+            for (step, body) in bodies
+                .iter()
+                .enumerate()
+                .flat_map(|(nth, body)| [("1", body), (steps[(at + nth) % steps.len()], body)])
+            {
+                let program = |guard: &str| {
+                    format!(
+                        "i = {start}\nwhile {condition} {{{guard}\n    turns = turns + 1\n    if turns > 9 {{\n        break\n    }}\n    {body}\n    i = i + {step}\n}}"
+                    )
+                };
+                let native = left_behind(setup, &program(""), shown);
+                let bytecode = left_behind(setup, &program(" if false { print(\"\") }"), shown);
+                assert_eq!(native, bytecode, "{start}, {condition}, {step}: {body}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_loop_compiles_when_a_function_has_a_variable_of_the_same_name() {
+    let program = "fn own_names(n) {\n    let twice = fn(total: number) {\n        let i = total * 2\n        for step in range(1) {\n            i = i + step\n        }\n        return i\n    }\n    let total = 0\n    for step in range(n) {\n        let i = step + 1\n        total = total + i\n    }\n    return twice(total)\n}\nlet sum = own_names(10)\nif sum > 0 {\n    let i = 0\n    while i < 10 {\n        sum = sum + i\n        i = i + 1\n    }\n}\n\"${sum}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "155");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("own_names"));
+}
+
+#[test]
+fn a_name_an_inner_function_uses_before_or_outside_its_own_is_still_captured() {
+    for (body, expected) in [
+        (
+            "let f = fn() {\n    x = x + 1\n    let x = 50\n    x = x + 1\n}\nf()\nf()",
+            "3",
+        ),
+        (
+            "let f = fn() {\n    let x = x + 1\n    return x\n}\nx = f() + f()",
+            "4",
+        ),
+        (
+            "let f = fn() {\n    if true {\n        let x = 9\n    }\n    x = x + 4\n}\nf()",
+            "5",
+        ),
+        (
+            "let f = fn() {\n    for x in range(x + 2) {\n        x = 7\n    }\n    x = x + 1\n}\nf()",
+            "2",
+        ),
+        (
+            "let f = fn(y) {\n    match y {\n        1 => { x = 20 }\n        x => { x = 30 }\n    }\n}\nf(2)\nf(1)",
+            "20",
+        ),
+        (
+            "let f = fn(x) {\n    return fn() {\n        x = x + 1\n        return x\n    }\n}\nlet g = f(5)\ng()\nx = x + g()",
+            "8",
+        ),
+        (
+            "let f = fn() {\n    let g = fn() {\n        x = x + 10\n    }\n    g()\n    let x = 3\n}\nf()",
+            "11",
+        ),
+        (
+            "let f = fn(n) {\n    if n == 0 {\n        return x\n    }\n    return f(n - 1) + 1\n}\nx = f(5)",
+            "6",
+        ),
+    ] {
+        let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
+        let program =
+            format!("fn holds() {{\n    let x = 1\n{inner}    return x\n}}\n\"${{holds()}}\"");
+        assert_eq!(string(&program), expected, "{body}");
+        assert_eq!(
+            string(&format!("let x = 1\n{body}\n\"${{x}}\"")),
+            expected,
+            "{body}"
+        );
+        assert_eq!(
+            string(&format!(
+                "let out = 0\nif true {{\n    let x = 1\n{inner}    out = x\n}}\n\"${{out}}\""
+            )),
+            expected,
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_function_called_in_a_loop_may_change_its_limit_its_variable_or_its_list() {
+    let globals = "let limit = 3\nlet at = 0\nfn widen() {\n    limit = limit + 1\n    return 1\n}\nfn skip() {\n    at = at + 2\n    return 1\n}\nfn put(zs: list<number>, place: number) -> number {\n    zs[place] = 9\n    return 1\n}\nfn grow(zs: list<number>) {\n    push(zs, 1)\n    return 1\n}";
+    for (name, native_code, body, expected) in [
+        (
+            "widened",
+            true,
+            "let i = 0\n    while i < limit {\n        t = t + xs[i] * widen()\n        i = i + 1\n    }",
+            "index 5 is out of range, the length is 5",
+        ),
+        (
+            "skipped",
+            true,
+            "at = 0\n    while at < len(xs) {\n        t = t + skip()\n        t = t + xs[at]\n        at = at + 1\n    }",
+            "index 5 is out of range, the length is 5",
+        ),
+        (
+            "written",
+            true,
+            "for i in range(len(xs)) {\n        t = t + put(xs, 4 - i)\n        t = t + xs[i]\n    }",
+            "35 [9, 9, 9, 9, 9]",
+        ),
+        (
+            "grown",
+            false,
+            "for i in range(8) {\n        t = t + grow(xs)\n        t = t + xs[i]\n    }",
+            "26 [1, 2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 1, 1]",
+        ),
+    ] {
+        let program = |owner: &str, guard: &str| {
+            format!(
+                "{globals}\nlet xs = [1, 2, 3, 4, 5]\nfn {owner}(xs: list<number>) -> number {{\n    let t = 0\n    {}\n    return t\n}}\nlet t = {owner}(xs)\n\"${{t}} ${{xs}}\"",
+                body.replacen(" {\n", &format!(" {{{guard}\n"), 1)
+            )
+        };
+        let answer = |program: &str| match crate::testing::run(program) {
+            Ok(Some(Value::Str(text))) => text.to_string(),
+            Ok(other) => panic!("expected a string, got {other:?}"),
+            Err(error) => error.message,
+        };
+        let native = answer(&program(name, ""));
+        let bytecode = answer(&program(
+            &format!("{name}_slow"),
+            " if false { print(\"\") }",
+        ));
+        assert_eq!(native, bytecode, "{name}");
+        assert_eq!(bytecode, expected, "{name}");
+        assert_eq!(crate::native::compiled(name), native_code, "{name}");
+    }
+}

@@ -148,10 +148,11 @@ pub enum Expr {
     Struct(u32, u32),
     GetField(u32, u32),
     ListLen(u32),
-    IndexList(u32, Elem, Box<Expr>, u32),
-    IndexRow(u32, Box<Expr>, Box<Expr>, u32),
+    IndexList(u32, Elem, Box<Expr>, Option<u32>),
+    IndexRow(u32, Box<Expr>, Box<Expr>, Option<u32>, u32),
     Neg(Box<Expr>),
     Not(Box<Expr>),
+    IsWhole(Box<Expr>),
     Arith(Arith, Box<Expr>, Box<Expr>),
     Compare(Cmp, Kind, Box<Expr>, Box<Expr>),
     And(Box<Expr>, Box<Expr>),
@@ -194,7 +195,7 @@ pub enum Stmt {
     Discard(Expr),
     MakeStruct(u32, Vec<Expr>),
     SetField(u32, u32, Expr),
-    SetIndexList(u32, Elem, Box<Expr>, Expr, u32),
+    SetIndexList(u32, Elem, Box<Expr>, Expr, Option<u32>),
     SetItemField(u32, Box<Expr>, u32, Expr, Option<u32>),
     Text(u32, Vec<Part>),
 }
@@ -638,7 +639,19 @@ struct Lowering<'a> {
     captures: Option<&'a ClosureVar>,
     loop_root: bool,
     items: HashMap<u32, (u32, u32)>,
+    turn: Option<Turn>,
 }
+
+struct Turn {
+    var: u32,
+    outside: u32,
+    accesses: Vec<Access>,
+    changed: Vec<u32>,
+    proven: bool,
+    innermost: bool,
+}
+
+type Access = (u32, f64);
 
 type Lowered<T> = Result<T, Rejected>;
 
@@ -677,6 +690,7 @@ pub fn lower(
         captures: outer.closure(source),
         loop_root: false,
         items: HashMap::new(),
+        turn: None,
     };
     for (index, (name, fields)) in structs.iter().enumerate() {
         lowering.struct_index.insert(name.clone(), index);
@@ -757,6 +771,7 @@ pub fn lower_loop(
         captures: None,
         loop_root: true,
         items: HashMap::new(),
+        turn: None,
     };
     for (index, (name, fields)) in structs.iter().enumerate() {
         lowering.struct_index.insert(name.clone(), index);
@@ -809,6 +824,96 @@ pub fn lower_loop(
         returned: None,
         closures: Vec::new(),
     })
+}
+
+#[must_use]
+pub fn offset(index: &Expr, var: u32) -> Option<f64> {
+    match index {
+        Expr::Local(slot) if *slot == var => Some(0.0),
+        Expr::Arith(op @ (Arith::Add | Arith::Sub), left, right) => match (&**left, &**right) {
+            (Expr::Local(slot), Expr::Num(by))
+                if *slot == var && by.trunc() == *by && by.abs() < 4_294_967_296.0 =>
+            {
+                Some(if *op == Arith::Add { *by } else { -by })
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn compare(cmp: Cmp, left: Expr, right: Expr) -> Expr {
+    Expr::Compare(cmp, Kind::Num, Box::new(left), Box::new(right))
+}
+
+fn both(left: Expr, right: Expr) -> Expr {
+    Expr::And(Box::new(left), Box::new(right))
+}
+
+fn whole(value: &Expr) -> Expr {
+    both(
+        compare(Cmp::Ge, value.clone(), Expr::Num(0.0)),
+        Expr::IsWhole(Box::new(value.clone())),
+    )
+}
+
+fn within(first: u32, cmp: Cmp, limit: &Expr, accesses: &[Access]) -> Expr {
+    accesses
+        .iter()
+        .map(|(list, by)| {
+            let room = match *by {
+                0.0 => Expr::ListLen(*list),
+                by => Expr::Arith(
+                    Arith::Sub,
+                    Box::new(Expr::ListLen(*list)),
+                    Box::new(Expr::Num(by)),
+                ),
+            };
+            both(
+                compare(Cmp::Ge, Expr::Local(first), Expr::Num(-by)),
+                compare(cmp, limit.clone(), room),
+            )
+        })
+        .reduce(both)
+        .expect("only called with an access")
+}
+
+fn upper_bound(condition: &Expr, var: u32) -> Option<(Cmp, &Expr)> {
+    match condition {
+        Expr::Compare(cmp @ (Cmp::Lt | Cmp::Le), Kind::Num, left, right) if matches!(**left, Expr::Local(slot) if slot == var) => {
+            Some((*cmp, right))
+        }
+        Expr::And(left, right) => upper_bound(left, var).or_else(|| upper_bound(right, var)),
+        _ => None,
+    }
+}
+
+fn counted(condition: &Expr, body: &[Stmt], turn: &Turn) -> Option<Expr> {
+    let var = turn.var;
+    let (cmp, limit) = upper_bound(condition, var)?;
+    let Some(Stmt::Set(last, Expr::Arith(Arith::Add, from, step))) = body.last() else {
+        return None;
+    };
+    let steady = |value: &Expr| match value {
+        Expr::Num(_) => true,
+        Expr::Local(slot) | Expr::ListLen(slot) => {
+            *slot < turn.outside && !turn.changed.contains(slot)
+        }
+        _ => false,
+    };
+    let counts = *last == var
+        && matches!(**from, Expr::Local(slot) if slot == var)
+        && turn.changed.iter().filter(|slot| **slot == var).count() == 1
+        && steady(limit)
+        && steady(step);
+    if !counts || turn.accesses.is_empty() {
+        return None;
+    }
+    let cmp = if cmp == Cmp::Lt { Cmp::Le } else { Cmp::Lt };
+    Some(both(
+        both(whole(&Expr::Local(var)), whole(step)),
+        within(var, cmp, limit, &turn.accesses),
+    ))
 }
 
 fn always_returns(block: &[Stmt]) -> bool {
@@ -986,7 +1091,8 @@ impl Lowering<'_> {
                     return Ok(None);
                 };
                 let index = self.operand(index, Kind::Num, "a list index that is not a number")?;
-                (list, index, Some(self.line))
+                let line = self.unproven(list, &index);
+                (list, index, line)
             }
             _ => return Ok(None),
         };
@@ -1146,6 +1252,7 @@ impl Lowering<'_> {
                 if matches!(kind, Kind::List(_)) {
                     return unsupported("assigning a list variable");
                 }
+                self.changes(slot);
                 Stmt::Set(slot, value)
             }
             AstStmt::If(condition, then, otherwise) => {
@@ -1159,10 +1266,23 @@ impl Lowering<'_> {
             }
             AstStmt::While(condition, body) => {
                 let condition = self.condition(condition)?;
-                self.loops += 1;
-                let body = self.block(body);
-                self.loops -= 1;
-                Stmt::While(condition, body?)
+                let last = match body.last() {
+                    Some((_, AstStmt::Assign(name, _))) => self.resolve(name),
+                    _ => None,
+                };
+                let var = last.unwrap_or(u32::MAX);
+                let (checked, turn) = self.turns(var, body, None)?;
+                match counted(&condition, &checked, &turn) {
+                    Some(inside) => {
+                        let (proven, _) = self.turns(var, body, Some(turn.accesses))?;
+                        Stmt::If(
+                            inside,
+                            vec![Stmt::While(condition.clone(), proven)],
+                            vec![Stmt::While(condition, checked)],
+                        )
+                    }
+                    None => Stmt::While(condition, checked),
+                }
             }
             AstStmt::Break => Stmt::Break,
             AstStmt::Continue => Stmt::Continue,
@@ -1213,6 +1333,7 @@ impl Lowering<'_> {
                     return unsupported("a push onto a list passed in from another kernel");
                 }
                 let value = self.operand(value, elem.kind(), "pushing a value of another type")?;
+                self.changes(base);
                 Stmt::Push(base, elem, value)
             }
             AstStmt::Expr(expr) => Stmt::Discard(self.expression(expr)?.0),
@@ -1234,6 +1355,7 @@ impl Lowering<'_> {
                     }
                     _ => self.declare(name, elem.kind()),
                 };
+                self.nested();
                 self.loops += 1;
                 let lowered = self.block(body);
                 self.loops -= 1;
@@ -1272,22 +1394,34 @@ impl Lowering<'_> {
                 };
                 let counter = self.declare("", Kind::Num);
                 let limit = self.declare("", Kind::Num);
-                self.scopes.push(HashMap::new());
-                let var = self.declare(name, Kind::Num);
-                self.loops += 1;
-                let lowered = self.block(body);
-                self.loops -= 1;
-                self.scopes.pop();
+                let pass = |lowering: &mut Self, proven| {
+                    lowering.scopes.push(HashMap::new());
+                    let var = lowering.declare(name, Kind::Num);
+                    let lowered = lowering.turns(var, body, proven);
+                    lowering.scopes.pop();
+                    let (body, turn) = lowered?;
+                    let turns = Stmt::For {
+                        counter,
+                        limit,
+                        var,
+                        body,
+                    };
+                    Ok((turns, turn))
+                };
+                let (checked, turn) = pass(self, None)?;
+                let turns = if turn.accesses.is_empty() || turn.changed.contains(&turn.var) {
+                    checked
+                } else {
+                    let end = Expr::Local(limit);
+                    let inside = within(counter, Cmp::Le, &end, &turn.accesses);
+                    let (proven, _) = pass(self, Some(turn.accesses))?;
+                    Stmt::If(inside, vec![proven], vec![checked])
+                };
                 return Ok(vec![
                     Stmt::Set(counter, start),
                     Stmt::Set(limit, end),
                     Stmt::Whole(vec![counter, limit], self.line),
-                    Stmt::For {
-                        counter,
-                        limit,
-                        var,
-                        body: lowered?,
-                    },
+                    turns,
                 ]);
             }
             AstStmt::SetIndex(target, index, value) => {
@@ -1306,7 +1440,8 @@ impl Lowering<'_> {
                     elem.kind(),
                     "writing a value of another type into a list",
                 )?;
-                Stmt::SetIndexList(base, elem, Box::new(index), value, self.line)
+                let line = self.unproven(base, &index);
+                Stmt::SetIndexList(base, elem, Box::new(index), value, line)
             }
             AstStmt::SetField(target, field_name, value, _) => {
                 if let Some((list, index, offset, line)) = self.item(target, field_name)? {
@@ -1352,6 +1487,58 @@ impl Lowering<'_> {
             AstStmt::Import(..) => return unsupported("an import"),
             AstStmt::Struct(_) | AstStmt::Enum(_) => return unsupported("a struct or enum"),
         }])
+    }
+
+    fn turns(
+        &mut self,
+        var: u32,
+        body: &Block,
+        proven: Option<Vec<Access>>,
+    ) -> Lowered<(Vec<Stmt>, Turn)> {
+        self.nested();
+        let outer = self.turn.replace(Turn {
+            var,
+            outside: self.locals.len() as u32,
+            proven: proven.is_some(),
+            accesses: proven.unwrap_or_default(),
+            changed: Vec::new(),
+            innermost: true,
+        });
+        self.loops += 1;
+        let body = self.block(body);
+        self.loops -= 1;
+        let mut turn = std::mem::replace(&mut self.turn, outer).expect("set above");
+        let changed = &turn.changed;
+        turn.accesses
+            .retain(|(list, _)| turn.innermost && !changed.contains(list));
+        Ok((body?, turn))
+    }
+
+    fn nested(&mut self) {
+        if let Some(turn) = &mut self.turn {
+            turn.innermost = false;
+        }
+    }
+
+    fn changes(&mut self, slot: u32) {
+        if let Some(turn) = &mut self.turn {
+            turn.changed.push(slot);
+        }
+    }
+
+    fn unproven(&mut self, list: u32, index: &Expr) -> Option<u32> {
+        if let Some(turn) = &mut self.turn
+            && list < turn.outside
+            && let Some(by) = offset(index, turn.var)
+        {
+            if turn.accesses.contains(&(list, by)) {
+                return (!turn.proven).then_some(self.line);
+            }
+            if !turn.proven {
+                turn.accesses.push((list, by));
+            }
+        }
+        Some(self.line)
     }
 
     fn text(&mut self, expr: &Ast) -> Lowered<Option<Vec<Part>>> {
@@ -1552,8 +1739,9 @@ impl Lowering<'_> {
                 let row = self.operand(row, Kind::Num, "a list index that is not a number")?;
                 let column =
                     self.operand(column, Kind::Num, "a list index that is not a number")?;
+                let line = self.unproven(base, &row);
                 (
-                    Expr::IndexRow(base, Box::new(row), Box::new(column), self.line),
+                    Expr::IndexRow(base, Box::new(row), Box::new(column), line, self.line),
                     Kind::Num,
                 )
             }
@@ -1570,8 +1758,9 @@ impl Lowering<'_> {
                     );
                 }
                 let index = self.operand(index, Kind::Num, "a list index that is not a number")?;
+                let line = self.unproven(base, &index);
                 (
-                    Expr::IndexList(base, elem, Box::new(index), self.line),
+                    Expr::IndexList(base, elem, Box::new(index), line),
                     elem.kind(),
                 )
             }

@@ -1,0 +1,19 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+let COUNT = args[1]
+
+let xs = []
+let ys = []
+for i in range(COUNT) {
+    push(xs, i % 10)
+    push(ys, 0)
+}
+
+for round in range(ROUNDS) {
+    let i = 0
+    while i < len(xs) {
+        ys[i] = ys[i] + 3 * xs[i]
+        i = i + 1
+    }
+}
+print(ys[0], ys[COUNT - 1])
