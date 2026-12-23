@@ -1,0 +1,28 @@
+fn sale(n: number) -> record {
+    return { id: n, name: "item ${n}", price: (n * 37) % 100, count: 1 + n % 7 }
+}
+
+let sales = range(0, 60).map(sale)
+
+fn row(s: record) -> string {
+    return "<tr><td>${s.id}</td><td>${s.name}</td><td>${s.price * s.count}</td></tr>"
+}
+
+fn report(request: Request, params: list<list<string>>) -> Response {
+    let least = (request.query_params.least).to_number() ?? 0
+    let chosen = sales.filter(fn(s: record) -> bool { return s.price >= least })
+    let total = 0
+    for s in chosen {
+        total = total + s.price * s.count
+    }
+    return Response.html("<h1>${chosen.len()} sales, ${total}</h1><table>${chosen.map(row).join("")}</table>")
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+Http.serve(port, Http.router([
+    Route { method: "GET", pattern: "/report", handler: report },
+], missing))
