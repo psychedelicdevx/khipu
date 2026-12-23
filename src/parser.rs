@@ -1436,6 +1436,7 @@ impl Parser {
 
         let mut parser = Parser::new(tokens);
         parser.line = line;
+        parser.blocks = self.blocks;
         if !self.spans.is_empty() {
             parser.text = Arc::clone(&self.text);
             parser.spans = spans
@@ -1444,6 +1445,7 @@ impl Parser {
                 .collect();
         }
         let expr = parser.expression()?;
+        self.examples.append(&mut parser.examples);
         self.index.mentions.append(&mut parser.index.mentions);
         match parser.peek() {
             None => Ok(expr),

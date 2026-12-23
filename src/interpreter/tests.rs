@@ -735,6 +735,28 @@ fn reports_errors_inside_interpolation_on_the_right_line() {
 }
 
 #[test]
+fn an_example_inside_a_string_is_a_test() {
+    let titles = |source: &str| -> Vec<String> {
+        Parser::parse(source)
+            .unwrap()
+            .into_iter()
+            .filter_map(|(_, stmt)| match stmt {
+                crate::parser::Stmt::Test(title, _) => Some(title),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        titles("let s = \"${fn(x) example 1 == 2 { return x }}\""),
+        ["this function: 1 == 2"]
+    );
+    assert_eq!(
+        error("fn f() {\n    return \"${fn(x) example 1 == 2 { return x }}\"\n}").message,
+        "examples can only be written on top-level functions and methods"
+    );
+}
+
+#[test]
 fn calls_functions_and_returns_values() {
     assert_eq!(number("fn add(a, b) {\n  return a + b\n}\nadd(2, 3)"), 5.0);
     assert_eq!(
