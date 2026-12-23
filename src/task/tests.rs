@@ -330,3 +330,14 @@ fn code_that_goes_from_task_to_task_is_not_copied_again() {
     let again = std::thread::spawn(move || code(&super::pack(&super::unpack(first))));
     assert_eq!(again.join().unwrap(), sent);
 }
+
+#[test]
+fn a_range_waits_for_its_task_as_two_numbers() {
+    let graph = super::pack(&[Value::range(2, 3_000_000)]);
+    assert!(matches!(
+        graph.nodes[..],
+        [super::Node::Range(2, 3_000_000)]
+    ));
+    let program = "let out = channel()\nfn work(xs: list, none_left: list) {\n    push(xs, \"end\")\n    push(none_left, true)\n    send(out, \"${xs} ${none_left}\")\n}\nlet xs = range(3)\nspawn(work, xs, range(4, 4))\n\"${receive(out)} ${len(xs)}\"";
+    assert_eq!(string(program), "[0, 1, 2, \"end\"] [true] 3");
+}

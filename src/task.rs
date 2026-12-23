@@ -139,6 +139,7 @@ pub enum Slot {
 enum Node {
     Pending,
     List(Vec<Slot>),
+    Range(i64, i64),
     Record(Vec<(String, Slot)>),
     Cell(Slot),
     Globals(Arc<Vec<String>>, Vec<(u32, Slot)>),
@@ -481,8 +482,9 @@ impl Packer {
             Value::Native(native) => return Slot::Native(native),
             Value::Channel(channel) => return Slot::Channel(Arc::clone(channel)),
             Value::Cell(cell) => self.cell(cell),
-            Value::List(items) => self.node(address(items), |packer| {
-                Node::List(items.borrow().iter().map(|v| packer.slot(&v)).collect())
+            Value::List(items) => self.node(address(items), |packer| match &*items.borrow() {
+                List::Range(start, end) => Node::Range(*start, *end),
+                items => Node::List(items.iter().map(|v| packer.slot(&v)).collect()),
             }),
             Value::Record(fields) => self.node(address(fields), |packer| {
                 Node::Record(
@@ -555,6 +557,10 @@ pub fn unpack(graph: Graph) -> Vec<Value> {
         .iter()
         .map(|node| match node {
             Node::List(_) => Some(Made::Value(Value::list(Vec::new()))),
+            Node::Range(start, end) => {
+                let numbers = (*start..*end).map(|n| n as f64).collect();
+                Some(Made::Value(Value::from_list(List::Numbers(numbers))))
+            }
             Node::Record(_) => Some(Made::Value(Value::record(Vec::new()))),
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
             Node::Globals(names, _) => Some(Made::Globals(
