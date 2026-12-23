@@ -576,6 +576,16 @@ fn a_hole_lists_the_names_that_fit_and_the_contracts_that_apply() {
 }
 
 #[test]
+fn a_hole_in_a_function_given_back_is_not_what_the_outer_one_returns() {
+    let (errors, holes) = checked(
+        "fn make() -> fn() -> number {\n    if true {\n        let f = fn() -> number {\n            let y = ?\n            return 1\n        }\n        return f\n    }\n    return fn() -> number { return 1 }\n}",
+    );
+    assert!(errors.is_empty());
+    assert_eq!(holes.len(), 1);
+    assert_eq!(holes[0].expected.to_string(), "any");
+}
+
+#[test]
 fn a_hole_in_a_promise_is_listed_once_and_sees_the_result() {
     let (_, holes) = checked(
         "fn f(n: number) -> number\n    ensures result > ?\n{\n    if n > 1 {\n        return 1\n    }\n    return 2\n}",

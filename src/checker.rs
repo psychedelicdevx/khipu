@@ -683,6 +683,7 @@ impl Checker {
     fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
         match stmt {
             Stmt::Let(name, None, function @ Expr::Function { .. }) if self.scopes.len() > 1 => {
+                self.given_back = None;
                 self.predeclare(stmt)?;
                 let actual = self.expression(function)?;
                 self.declare(name, widen(actual));
