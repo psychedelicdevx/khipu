@@ -83,6 +83,10 @@ fn has_a_standard_library() {
         7.0
     );
     assert_eq!(
+        string("let none_yet: list<number> = []\nnone_yet.sum().to_string()"),
+        "0"
+    );
+    assert_eq!(
         error("[\"a\"].sum()").message,
         "list.sum needs a list<number>, got list<string>"
     );

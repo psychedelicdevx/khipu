@@ -380,7 +380,8 @@ fn numbers(value: &Value, what: &str) -> Result<Vec<f64>, String> {
 }
 
 fn sum(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::Number(numbers(&args[0], "sum")?.iter().sum()))
+    let total: f64 = numbers(&args[0], "sum")?.iter().sum();
+    Ok(Value::Number(0.0 + total))
 }
 
 fn min(args: &[Value]) -> Result<Value, String> {
