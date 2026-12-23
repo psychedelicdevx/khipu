@@ -49,3 +49,147 @@ The program must look from outside as if nothing had happened. A task that has t
 The prototype does the first three and refuses the others with an error.
 
 Right is judged on standard output and the exit code: the same bytes as the ordinary `khipu`, once each, in the same order. These programs have one right output whatever the order of their tasks.
+
+---
+
+Everything above was written before the measurements, everything below after. The counts were changed once, as allowed: `parallel` 3,800 tasks, `long` 7.8 billion turns, `pipeline` 650,000 pages. `thin` got 5 million numbers, which is five seconds and not a minute: its queue grows by about 100 bytes a number even in the ordinary `khipu`, and a minute of it would need gigabytes.
+
+Machine: Apple M5, 10 cores, 16 GB, macOS 27.2. Khipu at 904897e. Every timing alternates the two sides; medians, with the range in brackets.
+
+## The ceiling
+
+What a task weighs when it is taken in the middle of its work, every 20 ms, packed, thrown away and made again from the bytes:
+
+| Task | Size | Saving | Loading |
+|---|---:|---:|---:|
+| `long`, `parallel`: in the middle of a native loop | 159 B | 7–11 µs | 4–5 µs |
+| `thin`: receive, multiply, send | 151 B | 1 µs | 1 µs |
+| blocked on a channel (`waiting.kp`, 20,000 of them) | 104 B | 1.4 µs | 2 µs |
+| `pipeline`: a page of words in its hands | 9 KB, at most 12 | 8–9 µs | 36–42 µs |
+| a list of a million numbers (`numbers.kp`) | 8.0 MB | 0.4–0.9 ms | 0.4–0.9 ms |
+| a list of 100,000 structs (`structs.kp`) | 4.4 MB | 3.1 ms | 7.2 ms, at most 16 |
+
+The outputs stayed the same in every run, with about 690 moves in each run of `long`. The million numbers are far cheaper than expected, because a list of numbers is one copy of memory. What costs is the number of objects, not the number of bytes.
+
+Two things had to be made first:
+
+- **Code is not saved, only named.** Every process has the same program, so a function is a number in a table that all of them build in the same order.
+- **A native loop can be stopped.** The outermost `while` of a loop in native code reads one flag each turn. When it is set, the loop writes its variables back and leaves, and starts again where it was. No cost was visible: `long` took 2.28–2.60 s with it and 2.28–2.32 without, with one slow run.
+
+A message through a Unix socket (`message.c`):
+
+| Size | Asked and answered | One way | One way, 64 at a time |
+|---|---:|---:|---:|
+| 16 B | 4.9 µs | 0.54 µs | 0.02 µs |
+| 1.5 KB | 4.3 µs | 0.8–0.9 µs | |
+| 4 KB | 4.7 µs | 2.1–2.4 µs | |
+
+A page of `pipeline` is about 240 µs of work, so a message to another process is about 1% of it. `thin` does 0.85 µs for each number: it can only live if nobody waits for an answer and messages travel together. Both limits set in advance hold, so the prototype was built.
+
+## What was built
+
+`khipu cluster <file> <folder> <number> <count>` starts one of the processes. They meet through Unix sockets in the folder; nothing listens on the network. The program is the ordinary file, unchanged.
+
+1. **Every 50 ms all processes stop at one moment.** The first one says "save number n". Each stops its workers at a safe point, sends a mark on every link, and waits for the mark of every other. What arrives before the mark belongs to the save, so no message is lost between two processes.
+2. **Each takes what changed** since the last save: the tasks that ran, what was added to and taken from its channels, what was printed. Then the program runs on, and the bytes are sent to all the others. The stop is 0.3 to 0.5 ms.
+3. **When everybody has all parts, the save counts.** Only then is what was printed written to the file, at the place where it belongs. Each process holds the state of the whole program.
+4. **When one dies**, the others go back to the last save that all of them have, share its tasks, and go on. The one that is started again gets the whole state from the first process and takes a share.
+
+A channel lives in one process, and moves to the process of its receiver when only one receives from it.
+
+It is 2,600 lines with the packing and the measuring, kept as [`prototype.patch`](39-cannot-be-killed/prototype.patch) against 904897e.
+
+## A kill every second, for a minute
+
+| Program | `khipu` | Three processes, a kill every second | Against `khipu` | Without kills | Kills | Wrong | Memory together |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `parallel` | 62.7 s (61.9–62.9) | 65.7 s (65.6–65.8) | 1.05× | 1.01× | 195 in 3 runs | 0 | 55 MB |
+| `long` | 61.6 s (61.5–61.9) | 64.0 s (63.9–64.2) | 1.04× | 1.01× | 190 in 3 runs | 0 | 46 MB |
+| `pipeline` | 45.7 s | 74.5 s | **1.63×** | not run | 73 in 1 run | 0 | **4.7 GB** |
+| `thin`, 5 s and not a minute | 4.8 s (4.5–5.6) | 5.3 s (5.2–5.8) | 1.11× | not run | 29 in 6 runs | 0 | 1.2 GB |
+
+"Without kills" is one run. The way back, from noticing the death to running again, is 0.3 to 0.4 ms for the first three and 7 ms for `thin`.
+
+**`pipeline` fails, and only at its full length.** Shorter versions of the same file, one run each with a kill every second:
+
+| Pages | `khipu` | Three processes | Against `khipu` | Memory together |
+|---:|---:|---:|---:|---:|
+| 100,000 | 9.7 s | 6.9 s | 0.71× | 1.2 GB |
+| 200,000 | 19.8 s | 14.3 s | 0.72× | 2.0 GB |
+| 650,000 | 45.7 s | 74.5 s | 1.63× | 4.7 GB |
+
+At the speed of the 200,000 pages, the full run would have taken 46 s. What is measured is that memory grows with the length of the run, while the ordinary `khipu` holds 193 MB at 200,000 pages without kills. A channel in Khipu has no limit, so when one stage is slower than the one before it, the messages pile up, and here they pile up in three processes. A process that comes back needs all of it: the test found one still missing when the next kill was due, and looked again 394 times, against none in the shorter runs.
+
+What is not known is how the 28 s divide between copying that state and a machine short of memory. The long run was also made once only, while someone was working on the machine, so its time is less certain than the others. It was not repeated: the memory is no accident of timing, and a second run would have gone over what the machine could spare.
+
+`pipeline` and `thin` have four tasks, so without kills one of the three processes has no task and only holds the copy. After a kill the tasks are spread anew.
+
+How often to save matters little between 20 and 100 ms (three rounds, a kill every second, programs of about 6 and 4 s):
+
+| Save every | `parallel` | `pipeline` |
+|---:|---:|---:|
+| 20 ms | 1.06 (1.06–1.13) | 0.70 (0.64–0.87) |
+| 50 ms | 1.06 (1.05–1.06) | 0.87 (0.67–0.96) |
+| 100 ms | 1.07 (1.04–1.09) | 0.75 (0.71–0.91) |
+| 200 ms | 1.18 (1.13–1.21) | 0.80 (0.66–0.95) |
+
+## Kills at random moments
+
+One process, chosen at random, killed after 0.05 to 0.6 s, again and again until the program ends. Output, exit code and error message compared with the ordinary `khipu`, eight runs of each program:
+
+| Program | Kills | Wrong | Time |
+|---|---:|---:|---:|
+| `parallel`, short | 53 | 0 | 0.87× |
+| `long`, short | 68 | 0 | 0.99× |
+| `pipeline`, short | 35 | 0 | 0.87× |
+| `thin`, short | 56 | 0 | 1.26× |
+| `mixed.kp`: channels sent through channels, tasks that spawn tasks, 9 receivers on one channel, random numbers, printing everywhere | 20 | 0 | 1.14× |
+| `fails.kp`: ends with an error in a task | 54 | 0 | 1.10× |
+| `waiting.kp`, 20,000 blocked tasks | 137 | 0 | 1.10× |
+| `numbers.kp` | 66 | 0 | 1.21× |
+| `structs.kp` | 78 | 0 | 1.40× |
+| **together** | **567** | **0** | |
+
+These times were taken while other work ran on the machine and are only a guide.
+
+**The first version failed this test.** `parallel` stopped for ever in one of its runs. A process that was killed, started again and killed again before the others had noticed the first death was taken for its former self, and they waited for a link that no longer existed. A process is now known by its number and the moment it was born. The table is from after that.
+
+**The test can fail.** Three faults were put in on purpose (`KHIPU_WRONG` in the patch): forgetting the messages that arrived during a save hangs `mixed.kp`, not taking received messages out of the copy gives a wrong count, and writing the output at the end of the file in place of its own position prints a piece twice. All three were caught in the first run.
+
+## Where the border is
+
+**Messages that wait.** This is what decides `pipeline`, and `thin` would meet it too: it holds 1.2 GB after five seconds.
+
+**Large state that changes.** With kills at random moments, a list of a million numbers cost 1.21× and 100,000 structs 1.40×, close to the threshold.
+
+The state that changed is what costs, not the state there is. A list of a million numbers in the hands of a task that is running is copied at every save, even if one number changed, because a task is saved whole.
+
+Memory is the other price. Every process holds the whole program, so three of them hold three copies of every message that waits.
+
+## The same thing with one process and a file
+
+With `KHIPU_KEEP=1` a single process writes its state to a file in place of sending it, and when it is killed it is started again and reads the file. Three runs of each of the nine programs above, 185 kills at random moments, no wrong answer, 1.00 to 1.32×; `thin` took 1.70×. No second process, no links, no agreement on who is alive. The file is not forced to the disk, so this survives the death of the process and not a power cut.
+
+## Verdict
+
+**No, by the rule set in advance.** `pipeline` took 1.63× at its full length, over the 1.5× allowed.
+
+The other half of the thesis held. No answer was wrong in 487 kills at one a second and 567 at random moments. `parallel` and `long` stay at 1.05× and 1.04×, and a task does move in the middle of a native loop. `thin` was expected to fail and took 1.11×, but over five seconds and not the minute the threshold asks for, so it does not count as passed.
+
+The border is not the size of a task, as the item in the roadmap feared, but how much waits in the channels. A program whose tasks keep up with each other pays about 5%. One whose queues grow pays for every waiting message three times, and again each time a process comes back.
+
+**What might change the answer, and was not tried:** holding back a task that sends into a channel which was already long at the last save, for a limited time so that nothing can lock up; and giving a returning process its copy in pieces while the program runs. Either would need the full `pipeline` again.
+
+## What it does not show
+
+- **A split network.** With processes on one machine a closed socket means a dead process. Between machines it does not, and two halves could both go on. The rule would be that only a side with more than half of the processes goes on: two of three. The prototype does not have it, and goes on with one.
+- **Effects outside.** Files, requests and databases are refused with an error. What the table above says about them is a design. So is `select`, imports of other files, and channels that nobody uses any more: they are never given back.
+- **More than one death at a time.** The test kills one and starts it again. With no second process alive, all is lost.
+- **Loops that do not stop.** Only `while` loops at the outside of a native loop read the flag. A long `for` in native code holds up the save of the whole program until it ends.
+- **Many processes.** Each sends everything to all others. With ten that is ten copies; two or three holders for each state would do.
+
+## Cheap and worth having alone
+
+1. **Save a program to a file and continue it later.** It is the part with one process: the packing (`src/vm/save.rs`, 730 lines), a stop of all workers, and a way to refuse what cannot be saved. A small task is 100 to 160 bytes and a few microseconds.
+2. **The flag in native loops.** Today a long native loop holds its worker until it ends, and other tasks wait. It is about 45 lines, and nothing was measurable in the loops.
+3. **Packing messages flat.** The short runs of `pipeline` were faster than the ordinary `khipu`, which hints that sending a message as bytes is cheaper than building it twice. It needs its own measurement.

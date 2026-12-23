@@ -1,0 +1,2881 @@
+diff --git a/src/cluster.rs b/src/cluster.rs
+new file mode 100644
+index 0000000..ebc43ff
+--- /dev/null
++++ b/src/cluster.rs
+@@ -0,0 +1,1738 @@
++use std::cell::Cell;
++use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
++use std::fs;
++use std::io::{Read, Write};
++use std::os::unix::fs::FileExt;
++use std::os::unix::net::{UnixListener, UnixStream};
++use std::path::{Path, PathBuf};
++use std::rc::Rc;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
++use std::time::{Duration, Instant};
++
++use crate::error::Error;
++use crate::interpreter::Interpreter;
++use crate::jit::STOP;
++use crate::parser::Parser;
++use crate::task::{self, BLOCKED, YIELDED};
++use crate::value::{Closure, Native, Value};
++use crate::vm::Vm;
++use crate::vm::save::{self, Fast};
++
++type Bytes = Arc<[u8]>;
++
++const TOP: u64 = 1;
++const START: u8 = 0;
++const RESUME: u8 = 1;
++
++const SEND: u8 = 0;
++const WANT: u8 = 1;
++const VALUE: u8 = 2;
++const CLOSE: u8 = 3;
++const CLOSED: u8 = 4;
++const SPAWN: u8 = 5;
++const TAKE: u8 = 6;
++const MARK: u8 = 7;
++const PAUSE: u8 = 8;
++const DELTA: u8 = 9;
++const HAVE: u8 = 10;
++const LOST: u8 = 11;
++const VIEW: u8 = 12;
++const FULL: u8 = 13;
++const JOIN: u8 = 14;
++const HURRY: u8 = 15;
++const EXIT: u8 = 16;
++
++#[derive(Default)]
++struct Out(Vec<u8>);
++
++impl Out {
++    fn u8(&mut self, n: u8) -> &mut Self {
++        self.0.push(n);
++        self
++    }
++
++    fn u64(&mut self, n: u64) -> &mut Self {
++        self.0.extend_from_slice(&n.to_le_bytes());
++        self
++    }
++
++    fn bytes(&mut self, bytes: &[u8]) -> &mut Self {
++        self.u64(bytes.len() as u64);
++        self.0.extend_from_slice(bytes);
++        self
++    }
++
++    fn list<T>(&mut self, items: &[T], mut each: impl FnMut(&mut Self, &T)) -> &mut Self {
++        self.u64(items.len() as u64);
++        items.iter().for_each(|item| each(self, item));
++        self
++    }
++}
++
++struct In<'a>(&'a [u8]);
++
++impl<'a> In<'a> {
++    fn take(&mut self, count: usize) -> &'a [u8] {
++        let (taken, rest) = self.0.split_at(count);
++        self.0 = rest;
++        taken
++    }
++
++    fn u8(&mut self) -> u8 {
++        self.take(1)[0]
++    }
++
++    fn u64(&mut self) -> u64 {
++        u64::from_le_bytes(self.take(8).try_into().expect("eight bytes"))
++    }
++
++    fn bytes(&mut self) -> &'a [u8] {
++        let len = self.u64() as usize;
++        self.take(len)
++    }
++
++    fn list<T>(&mut self, mut each: impl FnMut(&mut Self) -> T) -> Vec<T> {
++        let count = self.u64();
++        (0..count).map(|_| each(self)).collect()
++    }
++}
++
++type Who = (u8, u64);
++
++struct Link {
++    peer: u8,
++    born: u64,
++    out: Mutex<Vec<u8>>,
++    ready: Condvar,
++    dead: AtomicBool,
++}
++
++impl Link {
++    fn put(&self, epoch: u64, kind: u8, body: &[u8]) {
++        let mut out = lock(&self.out);
++        let was_empty = out.is_empty();
++        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
++        out.push(kind);
++        out.extend_from_slice(&epoch.to_le_bytes());
++        out.extend_from_slice(body);
++        if was_empty {
++            self.ready.notify_one();
++        }
++    }
++}
++
++enum Waiter {
++    Here(usize, u64),
++    There(u8),
++}
++
++#[derive(Default)]
++struct Chan {
++    queue: VecDeque<Bytes>,
++    saved: usize,
++    popped: usize,
++    closed: bool,
++    waiters: VecDeque<Waiter>,
++    takers: HashSet<u8>,
++    awaiting: bool,
++    arrived: VecDeque<Bytes>,
++    arrived_saved: bool,
++}
++
++#[derive(Clone, Default)]
++struct ChanChange {
++    id: u64,
++    home: u8,
++    owned: bool,
++    popped: u64,
++    added: Vec<Bytes>,
++    closed: bool,
++    arrived: Vec<Bytes>,
++}
++
++#[derive(Clone, Default)]
++struct Delta {
++    node: u8,
++    tasks: Vec<(u64, Option<Bytes>)>,
++    chans: Vec<ChanChange>,
++    printed: Vec<(u64, Bytes)>,
++    finished: Option<(u64, String)>,
++}
++
++impl Delta {
++    fn write(&self) -> Vec<u8> {
++        let mut out = Out::default();
++        out.u8(self.node);
++        out.list(&self.tasks, |out, (id, state)| {
++            out.u64(*id).u8(u8::from(state.is_some()));
++            if let Some(state) = state {
++                out.bytes(state);
++            }
++        });
++        out.list(&self.chans, |out, chan| {
++            out.u64(chan.id).u8(chan.home).u8(u8::from(chan.owned));
++            out.u64(chan.popped).u8(u8::from(chan.closed));
++            for items in [&chan.added, &chan.arrived] {
++                out.list(items, |out, item| {
++                    out.bytes(item);
++                });
++            }
++        });
++        out.list(&self.printed, |out, (clock, text)| {
++            out.u64(*clock).bytes(text);
++        });
++        out.u8(u8::from(self.finished.is_some()));
++        if let Some((code, error)) = &self.finished {
++            out.u64(*code).bytes(error.as_bytes());
++        }
++        out.0
++    }
++
++    fn read(bytes: &[u8]) -> Delta {
++        let mut from = In(bytes);
++        let node = from.u8();
++        let tasks = from.list(|from| {
++            let id = from.u64();
++            let state = (from.u8() == 1).then(|| Arc::from(from.bytes()));
++            (id, state)
++        });
++        let chans = from.list(|from| ChanChange {
++            id: from.u64(),
++            home: from.u8(),
++            owned: from.u8() == 1,
++            popped: from.u64(),
++            closed: from.u8() == 1,
++            added: from.list(|from| Arc::from(from.bytes())),
++            arrived: from.list(|from| Arc::from(from.bytes())),
++        });
++        let printed = from.list(|from| (from.u64(), Arc::from(from.bytes())));
++        let finished = (from.u8() == 1).then(|| {
++            let code = from.u64();
++            (code, String::from_utf8_lossy(from.bytes()).into_owned())
++        });
++        Delta {
++            node,
++            tasks,
++            chans,
++            printed,
++            finished,
++        }
++    }
++}
++
++#[derive(Clone, Default)]
++struct MirrorChan {
++    home: u8,
++    queue: VecDeque<Bytes>,
++    closed: bool,
++    arrived: BTreeMap<u8, Vec<Bytes>>,
++}
++
++#[derive(Clone, Default)]
++struct Mirror {
++    at: u64,
++    tasks: BTreeMap<u64, (u8, Bytes)>,
++    chans: BTreeMap<u64, MirrorChan>,
++    written: u64,
++    last: Vec<u8>,
++    finished: Option<(u64, String)>,
++}
++
++impl Mirror {
++    fn apply(&mut self, at: u64, deltas: &BTreeMap<u8, Delta>) {
++        self.at = at;
++        self.written += self.last.len() as u64;
++        let mut printed = Vec::new();
++        for delta in deltas.values() {
++            for (id, state) in &delta.tasks {
++                match state {
++                    Some(state) => {
++                        self.tasks.insert(*id, (delta.node, Arc::clone(state)));
++                    }
++                    None => {
++                        self.tasks.remove(id);
++                    }
++                }
++            }
++            for change in &delta.chans {
++                let chan = self.chans.entry(change.id).or_insert_with(|| MirrorChan {
++                    home: home_of(change.id),
++                    ..MirrorChan::default()
++                });
++                if change.owned {
++                    chan.home = change.home;
++                    if !wrong("popped") {
++                        chan.queue.drain(..change.popped as usize);
++                    }
++                    chan.queue.extend(change.added.iter().cloned());
++                    chan.closed = change.closed;
++                }
++                if change.arrived.is_empty() {
++                    chan.arrived.remove(&delta.node);
++                } else {
++                    chan.arrived.insert(delta.node, change.arrived.clone());
++                }
++            }
++            for (at, (clock, text)) in delta.printed.iter().enumerate() {
++                printed.push((*clock, delta.node, at, Arc::clone(text)));
++            }
++            if delta.finished.is_some() {
++                self.finished.clone_from(&delta.finished);
++            }
++        }
++        printed.sort_unstable_by_key(|(clock, node, at, _)| (*clock, *node, *at));
++        self.last.clear();
++        for (.., text) in &printed {
++            self.last.extend_from_slice(text);
++        }
++    }
++
++    fn place(&mut self, members: &[u8]) {
++        let mut load: BTreeMap<u8, usize> = members.iter().map(|node| (*node, 0)).collect();
++        for (node, _) in self.tasks.values() {
++            if let Some(count) = load.get_mut(node) {
++                *count += 1;
++            }
++        }
++        let fair = self.tasks.len().div_ceil(members.len());
++        for (node, _) in self.tasks.values_mut() {
++            let stays = load.get(node).is_some_and(|count| *count <= fair);
++            if !stays {
++                if let Some(count) = load.get_mut(node) {
++                    *count -= 1;
++                }
++                let (to, count) = load
++                    .iter_mut()
++                    .min_by_key(|(_, count)| **count)
++                    .expect("somebody is left");
++                *node = *to;
++                *count += 1;
++            }
++        }
++        for (at, chan) in self.chans.values_mut().enumerate() {
++            let mut arrived = std::mem::take(&mut chan.arrived);
++            if wrong("arrived") {
++                arrived.clear();
++            }
++            for item in arrived
++                .into_values()
++                .rev()
++                .flat_map(|v| v.into_iter().rev())
++            {
++                chan.queue.push_front(item);
++            }
++            if !members.contains(&chan.home) {
++                chan.home = members[at % members.len()];
++            }
++        }
++    }
++
++    fn write(&self) -> Vec<u8> {
++        let mut out = Out::default();
++        out.u64(self.at).u64(self.written).bytes(&self.last);
++        out.u64(self.tasks.len() as u64);
++        for (id, (node, state)) in &self.tasks {
++            out.u64(*id).u8(*node).bytes(state);
++        }
++        out.u64(self.chans.len() as u64);
++        for (id, chan) in &self.chans {
++            out.u64(*id).u8(chan.home).u8(u8::from(chan.closed));
++            out.u64(chan.queue.len() as u64);
++            chan.queue.iter().for_each(|item| {
++                out.bytes(item);
++            });
++            out.u64(chan.arrived.len() as u64);
++            for (node, items) in &chan.arrived {
++                out.u8(*node).list(items, |out, item| {
++                    out.bytes(item);
++                });
++            }
++        }
++        out.u8(u8::from(self.finished.is_some()));
++        if let Some((code, error)) = &self.finished {
++            out.u64(*code).bytes(error.as_bytes());
++        }
++        out.0
++    }
++
++    fn read(bytes: &[u8]) -> Mirror {
++        let mut from = In(bytes);
++        let (at, written) = (from.u64(), from.u64());
++        let last = from.bytes().to_vec();
++        let tasks = from.list(|from| (from.u64(), (from.u8(), Arc::from(from.bytes()))));
++        let chans = from.list(|from| {
++            let id = from.u64();
++            let chan = MirrorChan {
++                home: from.u8(),
++                closed: from.u8() == 1,
++                queue: from.list(|from| Arc::from(from.bytes())).into(),
++                arrived: from
++                    .list(|from| (from.u8(), from.list(|from| Arc::from(from.bytes()))))
++                    .into_iter()
++                    .collect(),
++            };
++            (id, chan)
++        });
++        let finished = (from.u8() == 1).then(|| {
++            let code = from.u64();
++            (code, String::from_utf8_lossy(from.bytes()).into_owned())
++        });
++        Mirror {
++            at,
++            tasks: tasks.into_iter().collect(),
++            chans: chans.into_iter().collect(),
++            written,
++            last,
++            finished,
++        }
++    }
++}
++
++struct Lives {
++    epoch: u64,
++    broken: bool,
++    pausing: bool,
++    marking: bool,
++    captured: u64,
++    marks: HashMap<u8, Vec<(u64, u8)>>,
++    stopped: usize,
++    view: Vec<u8>,
++    peers: HashMap<u8, Arc<Link>>,
++    links: HashMap<Who, Arc<Link>>,
++    departed: HashSet<Who>,
++    homes: HashMap<u64, u8, Fast>,
++    chans: HashMap<u64, Chan, Fast>,
++    touched: HashSet<u64, Fast>,
++    jobs: VecDeque<(u64, Bytes)>,
++    changed: HashMap<u64, Option<Bytes>, Fast>,
++    inbox: Vec<Vec<u64>>,
++    idle: Vec<usize>,
++    next: u64,
++    turn: usize,
++    clock: u64,
++    printed: Vec<(u64, Bytes)>,
++    finished: Option<(u64, String)>,
++}
++
++enum Event {
++    Frame(Arc<Link>, u8, u64, Vec<u8>),
++    Gone(Arc<Link>),
++}
++
++struct Node {
++    me: u8,
++    born: u64,
++    workers: usize,
++    lives: Mutex<Lives>,
++    bells: Vec<Condvar>,
++    changed: Condvar,
++    events: Mutex<VecDeque<Event>>,
++    rung: Condvar,
++    dir: PathBuf,
++    program: (String, String),
++}
++
++static NODE: OnceLock<Node> = OnceLock::new();
++static HURRYING: AtomicBool = AtomicBool::new(false);
++static SENT: AtomicU64 = AtomicU64::new(0);
++
++thread_local! {
++    static CURRENT: Cell<(usize, u64)> = const { Cell::new((0, 0)) };
++}
++
++fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
++    mutex.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++fn wait<'a, T>(bell: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
++    bell.wait(guard).unwrap_or_else(PoisonError::into_inner)
++}
++
++fn wrong(name: &str) -> bool {
++    static WRONG: OnceLock<String> = OnceLock::new();
++    WRONG.get_or_init(|| std::env::var("KHIPU_WRONG").unwrap_or_default()) == name
++}
++
++fn node() -> &'static Node {
++    NODE.get().expect("the cluster is running")
++}
++
++fn home_of(id: u64) -> u8 {
++    (id >> 48) as u8
++}
++
++impl Lives {
++    fn knows(&self, link: &Arc<Link>) -> bool {
++        self.view.contains(&link.peer)
++            && self
++                .peers
++                .get(&link.peer)
++                .is_some_and(|known| Arc::ptr_eq(known, link))
++    }
++
++    fn fresh(&mut self) -> u64 {
++        self.next += 1;
++        self.next
++    }
++
++    fn home(&self, id: u64) -> u8 {
++        self.homes.get(&id).copied().unwrap_or(home_of(id))
++    }
++
++    fn tell(&self, to: u8, kind: u8, body: &[u8]) {
++        if let Some(link) = self.peers.get(&to) {
++            link.put(self.epoch, kind, body);
++        }
++    }
++
++    fn tell_all(&self, kind: u8, body: &[u8]) {
++        for to in &self.view {
++            self.tell(*to, kind, body);
++        }
++    }
++
++    fn wake(&mut self, worker: usize, task: u64) {
++        self.inbox[worker].push(task);
++        node().bells[worker].notify_one();
++    }
++
++    fn pump(&mut self, id: u64) {
++        loop {
++            let Some(chan) = self.chans.get_mut(&id) else {
++                return;
++            };
++            if chan.awaiting || chan.waiters.is_empty() || (chan.queue.is_empty() && !chan.closed) {
++                return;
++            }
++            if self.marking && matches!(chan.waiters.front(), Some(Waiter::There(_))) {
++                return;
++            }
++            match chan.waiters.pop_front() {
++                Some(Waiter::Here(worker, task)) => {
++                    let more = chan.queue.len() > 1 || chan.closed;
++                    self.wake(worker, task);
++                    if !more {
++                        return;
++                    }
++                }
++                Some(Waiter::There(to)) => {
++                    let mut body = Out::default();
++                    self.clock += 1;
++                    body.u64(id).u64(self.clock);
++                    if let Some(item) = chan.pop() {
++                        body.0.extend_from_slice(&item);
++                        self.touched.insert(id);
++                        self.tell(to, VALUE, &body.0);
++                    } else {
++                        self.tell(to, CLOSED, &body.0);
++                    }
++                }
++                None => return,
++            }
++        }
++    }
++
++    fn push(&mut self, id: u64, item: Bytes) {
++        let chan = self.chans.entry(id).or_default();
++        if chan.closed {
++            self.fail("cannot send on a closed channel".to_string());
++            return;
++        }
++        chan.queue.push_back(item);
++        self.touched.insert(id);
++        if !chan.waiters.is_empty() {
++            self.pump(id);
++        }
++    }
++
++    fn close(&mut self, id: u64) {
++        self.chans.entry(id).or_default().closed = true;
++        self.touched.insert(id);
++        self.pump(id);
++    }
++
++    fn start(&mut self, task: u64, state: Bytes) {
++        self.changed.insert(task, Some(Arc::clone(&state)));
++        self.jobs.push_back((task, state));
++        if let Some(worker) = self.idle.pop() {
++            node().bells[worker].notify_one();
++        }
++    }
++
++    fn fail(&mut self, message: String) {
++        if self.finished.is_none() {
++            self.finished = Some((1, message));
++        }
++        self.hurry();
++    }
++
++    fn hurry(&self) {
++        if self.view.first() == Some(&node().me) {
++            HURRYING.store(true, Ordering::SeqCst);
++            node().rung.notify_all();
++        } else if let Some(leader) = self.view.first() {
++            self.tell(*leader, HURRY, &[]);
++        }
++    }
++
++    fn data(&mut self, peer: u8, kind: u8, body: &[u8]) {
++        let mut from = In(body);
++        let id = from.u64();
++        self.clock = self.clock.max(from.u64()) + 1;
++        match kind {
++            SEND => self.push(id, Arc::from(from.0)),
++            WANT => {
++                let chan = self.chans.entry(id).or_default();
++                chan.takers.insert(peer);
++                chan.waiters.push_back(Waiter::There(peer));
++                self.pump(id);
++            }
++            VALUE => {
++                let chan = self.chans.entry(id).or_default();
++                chan.arrived.push_back(Arc::from(from.0));
++                self.touched.insert(id);
++                self.wake_first(id);
++            }
++            CLOSED => {
++                self.chans.entry(id).or_default().closed = true;
++                while self.wake_first(id) {}
++            }
++            CLOSE => self.close(id),
++            SPAWN => self.start(id, Arc::from(from.0)),
++            _ => {
++                let closed = from.u8() == 1;
++                let there = from.list(In::u8);
++                let items = from.list(|from| Arc::from(from.bytes()));
++                let chan = self.chans.entry(id).or_default();
++                chan.saved = items.len();
++                chan.closed |= closed;
++                for item in items.into_iter().rev() {
++                    chan.queue.push_front(item);
++                }
++                chan.awaiting = false;
++                chan.waiters.extend(there.into_iter().map(Waiter::There));
++                self.pump(id);
++            }
++        }
++    }
++
++    fn wake_first(&mut self, id: u64) -> bool {
++        let first = self
++            .chans
++            .get_mut(&id)
++            .and_then(|chan| chan.waiters.pop_front());
++        if let Some(Waiter::Here(worker, task)) = first {
++            self.wake(worker, task);
++            return true;
++        }
++        false
++    }
++
++    fn moves(&self, me: u8) -> Vec<(u64, u8)> {
++        self.chans
++            .iter()
++            .filter(|(id, chan)| self.home(**id) == me && !chan.awaiting && chan.takers.len() == 1)
++            .filter_map(|(id, chan)| {
++                let to = *chan.takers.iter().next()?;
++                let only = chan
++                    .waiters
++                    .iter()
++                    .all(|waiter| matches!(waiter, Waiter::There(node) if *node == to));
++                (to != me && only).then_some((*id, to))
++            })
++            .collect()
++    }
++
++    fn capture(&mut self, me: u8, moves: &[(u64, u8)]) -> (Delta, Vec<(u8, Vec<u8>)>) {
++        let mut delta = Delta {
++            node: me,
++            tasks: self.changed.drain().collect(),
++            printed: std::mem::take(&mut self.printed),
++            finished: self.finished.clone(),
++            ..Delta::default()
++        };
++        self.touched.extend(
++            moves
++                .iter()
++                .filter_map(|(id, to)| (*to != me).then_some(*id)),
++        );
++        for id in std::mem::take(&mut self.touched) {
++            let owned = self.home(id) == me;
++            let moved = moves.iter().find(|(moved, _)| *moved == id);
++            let Some(chan) = self.chans.get_mut(&id) else {
++                continue;
++            };
++            if !owned && chan.arrived.is_empty() && !chan.arrived_saved {
++                continue;
++            }
++            chan.arrived_saved = !chan.arrived.is_empty();
++            let mut change = ChanChange {
++                id,
++                home: moved.map_or(me, |(_, to)| *to),
++                owned,
++                arrived: chan.arrived.iter().cloned().collect(),
++                ..ChanChange::default()
++            };
++            if owned {
++                change.popped = chan.popped as u64;
++                change.added = chan.queue.range(chan.saved..).cloned().collect();
++                change.closed = chan.closed;
++                chan.popped = 0;
++                chan.saved = chan.queue.len();
++            }
++            delta.chans.push(change);
++        }
++        let mut takes = Vec::new();
++        for (id, to) in moves {
++            let from = self.home(*id);
++            self.homes.insert(*id, *to);
++            if from == me {
++                let chan = self.chans.remove(id).unwrap_or_default();
++                let mut body = Out::default();
++                body.u64(*id).u64(self.clock).u8(u8::from(chan.closed));
++                let there: Vec<u8> = chan
++                    .waiters
++                    .iter()
++                    .filter_map(|waiter| match waiter {
++                        Waiter::There(node) if node != to => Some(*node),
++                        _ => None,
++                    })
++                    .collect();
++                body.list(&there, |out, node| {
++                    out.u8(*node);
++                });
++                body.u64(chan.queue.len() as u64);
++                chan.queue.iter().for_each(|item| {
++                    body.bytes(item);
++                });
++                takes.push((*to, body.0));
++            } else if *to == me {
++                let chan = self.chans.entry(*id).or_default();
++                chan.awaiting = true;
++            }
++        }
++        for chan in self.chans.values_mut() {
++            chan.takers.clear();
++        }
++        (delta, takes)
++    }
++
++    fn rebuild(&mut self, me: u8, mirror: &Mirror) {
++        self.chans.clear();
++        self.homes.clear();
++        self.touched.clear();
++        self.changed.clear();
++        self.jobs.clear();
++        self.inbox.iter_mut().for_each(Vec::clear);
++        self.printed.clear();
++        self.finished.clone_from(&mirror.finished);
++        self.next = u64::from(me) << 48;
++        for (id, chan) in &mirror.chans {
++            self.homes.insert(*id, chan.home);
++            if home_of(*id) == me {
++                self.next = self.next.max(*id);
++            }
++            if chan.home == me {
++                let chan = Chan {
++                    queue: chan.queue.clone(),
++                    saved: chan.queue.len(),
++                    closed: chan.closed,
++                    ..Chan::default()
++                };
++                self.chans.insert(*id, chan);
++            }
++        }
++        for (id, (node, state)) in &mirror.tasks {
++            if home_of(*id) == me {
++                self.next = self.next.max(*id);
++            }
++            if *node == me {
++                self.jobs.push_back((*id, Arc::clone(state)));
++            }
++        }
++        self.next = self.next.max(TOP);
++    }
++}
++
++impl Chan {
++    fn pop(&mut self) -> Option<Bytes> {
++        let item = self.queue.pop_front()?;
++        if self.saved > 0 {
++            self.saved -= 1;
++            self.popped += 1;
++        }
++        Some(item)
++    }
++}
++
++fn hold_on(lives: &mut Lives) -> String {
++    let (worker, task) = CURRENT.get();
++    lives.inbox[worker].push(task);
++    BLOCKED.to_string()
++}
++
++fn receive(id: u64) -> Result<Value, String> {
++    let mut lives = lock(&node().lives);
++    if lives.pausing {
++        return Err(hold_on(&mut lives));
++    }
++    let me = node().me;
++    let (worker, task) = CURRENT.get();
++    let home = lives.home(id);
++    let chan = lives.chans.entry(id).or_default();
++    let item = match chan.arrived.pop_front() {
++        Some(item) => Some(item),
++        None if home == me && !chan.awaiting => {
++            chan.takers.insert(me);
++            chan.pop()
++        }
++        None => None,
++    };
++    if let Some(item) = item {
++        lives.touched.insert(id);
++        drop(lives);
++        return Ok(save::decode(&item).remove(0));
++    }
++    if chan.closed && !chan.awaiting {
++        return Ok(Value::None);
++    }
++    chan.waiters.push_back(Waiter::Here(worker, task));
++    if home != me {
++        let mut body = Out::default();
++        body.u64(id).u64(lives.clock);
++        lives.tell(home, WANT, &body.0);
++    }
++    Err(BLOCKED.to_string())
++}
++
++fn spawn(args: &[Value]) -> Result<Value, String> {
++    let Some(Value::Function(_)) = args.first() else {
++        return task::spawn(args);
++    };
++    let mut state = vec![START];
++    state.extend_from_slice(&save::encode(args));
++    let mut lives = lock(&node().lives);
++    if lives.pausing {
++        return Err(hold_on(&mut lives));
++    }
++    let id = lives.fresh();
++    lives.turn += 1;
++    let to = lives.view[lives.turn % lives.view.len()];
++    if to == node().me {
++        lives.start(id, state.into());
++    } else {
++        let mut body = Out::default();
++        lives.clock += 1;
++        body.u64(id).u64(lives.clock).0.extend_from_slice(&state);
++        lives.tell(to, SPAWN, &body.0);
++    }
++    Ok(Value::None)
++}
++
++fn send(id: u64, value: &Value) -> Result<Value, String> {
++    let item = save::encode(std::slice::from_ref(value));
++    let mut lives = lock(&node().lives);
++    if lives.pausing {
++        return Err(hold_on(&mut lives));
++    }
++    let home = lives.home(id);
++    if home == node().me {
++        if lives.chans.get(&id).is_some_and(|chan| chan.closed) {
++            return Err("cannot send on a closed channel".to_string());
++        }
++        lives.push(id, item.into());
++    } else {
++        let mut body = Out::default();
++        lives.clock += 1;
++        body.u64(id).u64(lives.clock).0.extend_from_slice(&item);
++        lives.tell(home, SEND, &body.0);
++    }
++    Ok(Value::None)
++}
++
++fn close(id: u64) -> Result<Value, String> {
++    let mut lives = lock(&node().lives);
++    if lives.pausing {
++        return Err(hold_on(&mut lives));
++    }
++    let home = lives.home(id);
++    if home == node().me {
++        lives.close(id);
++    } else {
++        let mut body = Out::default();
++        lives.clock += 1;
++        body.u64(id).u64(lives.clock);
++        lives.tell(home, CLOSE, &body.0);
++    }
++    Ok(Value::None)
++}
++
++fn channel() -> Value {
++    let mut lives = lock(&node().lives);
++    let id = lives.fresh();
++    lives.chans.insert(id, Chan::default());
++    lives.touched.insert(id);
++    drop(lives);
++    Value::Channel(task::channel_with(id))
++}
++
++fn print(args: &[Value]) -> Value {
++    let parts: Vec<String> = args.iter().map(Value::to_string).collect();
++    let text = parts.join(" ") + "\n";
++    let mut lives = lock(&node().lives);
++    lives.clock += 1;
++    let clock = lives.clock;
++    lives.printed.push((clock, Arc::from(text.into_bytes())));
++    Value::None
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Kind {
++    Refused,
++    Allowed,
++    Print,
++    Channel,
++    Send,
++    Receive,
++    Close,
++    Spawn,
++}
++
++fn kinds() -> &'static HashMap<usize, Kind, Fast> {
++    static KINDS: OnceLock<HashMap<usize, Kind, Fast>> = OnceLock::new();
++    KINDS.get_or_init(|| {
++        crate::library::natives()
++            .filter_map(|native| {
++                let kind = match native.name {
++                    "print" => Kind::Print,
++                    "channel" => Kind::Channel,
++                    "send" => Kind::Send,
++                    "receive" => Kind::Receive,
++                    "close" => Kind::Close,
++                    "spawn" => Kind::Spawn,
++                    "now#" | "random#" => Kind::Allowed,
++                    name if crate::record::TAKEN.contains(&name)
++                        || crate::record::SHOWN.contains(&name)
++                        || crate::record::OWN.contains(&name) =>
++                    {
++                        Kind::Refused
++                    }
++                    _ => return None,
++                };
++                Some((std::ptr::from_ref::<Native>(native) as usize, kind))
++            })
++            .collect()
++    })
++}
++
++pub fn call(native: &Native, args: &[Value]) -> Result<Value, String> {
++    let key = std::ptr::from_ref(native) as usize;
++    match (kinds().get(&key), args) {
++        (None | Some(Kind::Allowed), _) => (native.function)(args),
++        (Some(Kind::Print), _) => Ok(print(args)),
++        (Some(Kind::Channel), []) => Ok(channel()),
++        (Some(Kind::Send), [Value::Channel(channel), value]) => {
++            send(task::channel_id(channel), value)
++        }
++        (Some(Kind::Receive), [Value::Channel(channel)]) => receive(task::channel_id(channel)),
++        (Some(Kind::Close), [Value::Channel(channel)]) => close(task::channel_id(channel)),
++        (Some(Kind::Spawn), _) => spawn(args),
++        (Some(Kind::Refused), _) => Err(format!(
++            "'{}' touches the outside in a way that several processes cannot take back",
++            native.name
++        )),
++        _ => (native.function)(args),
++    }
++}
++
++fn learn(source: &str, dir: &Path) -> Result<Value, Error> {
++    let program = Parser::parse(source)?;
++    let mut interpreter = Interpreter::in_dir(dir);
++    let (proto, globals) = interpreter.compiled(&program)?;
++    let library = crate::vm::whole_library();
++    save::know(&[Rc::clone(&proto)], &[Rc::clone(&globals), library]);
++    std::mem::forget(interpreter);
++    Ok(Value::closure(Closure {
++        proto,
++        captures: Vec::new(),
++        globals,
++    }))
++}
++
++struct Mine {
++    vm: Vm,
++    changed: bool,
++}
++
++fn run_worker(worker: usize) {
++    let node = node();
++    learn(&node.program.1, &task::program_dir()).unwrap_or_else(|error| {
++        eprintln!("{}", error.report(&node.program.0, &node.program.1));
++        std::process::exit(2);
++    });
++    let mut tasks: HashMap<u64, Mine, Fast> = HashMap::default();
++    let mut ready: VecDeque<u64> = VecDeque::new();
++    let mut epoch = 0;
++    loop {
++        let mut lives = lock(&node.lives);
++        let task = loop {
++            if lives.epoch != epoch {
++                epoch = lives.epoch;
++                tasks.clear();
++                ready.clear();
++            }
++            ready.extend(lives.inbox[worker].drain(..));
++            if lives.pausing {
++                if !lives.broken {
++                    drop(lives);
++                    let saved: Vec<(u64, Bytes)> = tasks
++                        .iter_mut()
++                        .filter(|(_, mine)| mine.changed)
++                        .map(|(id, mine)| {
++                            mine.changed = false;
++                            let mut state = vec![RESUME];
++                            state.extend_from_slice(&mine.vm.save());
++                            (*id, state.into())
++                        })
++                        .collect();
++                    lives = lock(&node.lives);
++                    let saved = saved.into_iter().map(|(id, state)| (id, Some(state)));
++                    lives.changed.extend(saved);
++                }
++                lives.stopped += 1;
++                node.changed.notify_all();
++                while lives.pausing {
++                    lives = wait(&node.changed, lives);
++                }
++                lives.stopped -= 1;
++                node.changed.notify_all();
++                continue;
++            }
++            if let Some(task) = ready.pop_front() {
++                break task;
++            }
++            if let Some((id, state)) = lives.jobs.pop_front() {
++                drop(lives);
++                let vm = wake_up(&state);
++                tasks.insert(id, Mine { vm, changed: true });
++                ready.push_back(id);
++                lives = lock(&node.lives);
++                continue;
++            }
++            lives.idle.push(worker);
++            lives = wait(&node.bells[worker], lives);
++            lives.idle.retain(|idle| *idle != worker);
++        };
++        drop(lives);
++        let Some(mine) = tasks.get_mut(&task) else {
++            continue;
++        };
++        mine.changed = true;
++        CURRENT.set((worker, task));
++        match mine.vm.resume() {
++            Err(error) if error.message == BLOCKED => {}
++            Err(error) if error.message == YIELDED => ready.push_back(task),
++            result => {
++                tasks.remove(&task);
++                let mut lives = lock(&node.lives);
++                if lives.epoch != epoch {
++                    continue;
++                }
++                lives.changed.insert(task, None);
++                match result {
++                    Err(mut error) => {
++                        if task != TOP {
++                            error.message = format!("in a spawned task: {}", error.message);
++                        }
++                        lives.fail(task::render(&error));
++                    }
++                    Ok(_) if task == TOP => {
++                        lives.finished.get_or_insert((0, String::new()));
++                        lives.hurry();
++                    }
++                    Ok(_) => {}
++                }
++            }
++        }
++    }
++}
++
++fn wake_up(state: &[u8]) -> Vm {
++    let dir = task::program_dir();
++    if state[0] == RESUME {
++        return Vm::load(&state[1..], &dir);
++    }
++    let mut values = save::decode(&state[1..]);
++    let function = values.remove(0);
++    let mut vm = Vm::task(&dir);
++    if let Err(error) = vm.prepare(function, values) {
++        lock(&node().lives).fail(task::render(&error));
++    }
++    vm
++}
++
++fn greet(stream: &mut UnixStream) -> Option<Who> {
++    let mut mine = Out::default();
++    mine.u8(node().me).u64(node().born);
++    stream.write_all(&mine.0).ok()?;
++    let mut theirs = [0; 9];
++    stream.read_exact(&mut theirs).ok()?;
++    let mut theirs = In(&theirs);
++    Some((theirs.u8(), theirs.u64()))
++}
++
++fn begin_again() -> ! {
++    use std::os::unix::process::CommandExt;
++    let error = std::process::Command::new(std::env::current_exe().unwrap_or_default())
++        .args(std::env::args_os().skip(1))
++        .exec();
++    eprintln!("cannot start again: {error}");
++    std::process::exit(1);
++}
++
++fn attach(peer: u8, born: u64, stream: UnixStream) -> Arc<Link> {
++    let node = node();
++    let link = Arc::new(Link {
++        peer,
++        born,
++        out: Mutex::default(),
++        ready: Condvar::new(),
++        dead: AtomicBool::new(false),
++    });
++    lock(&node.lives)
++        .links
++        .insert((peer, born), Arc::clone(&link));
++    node.changed.notify_all();
++    let writer = stream.try_clone().expect("a socket can be cloned");
++    let out = Arc::clone(&link);
++    std::thread::spawn(move || run_writer(&out, writer));
++    let back = Arc::clone(&link);
++    std::thread::spawn(move || run_reader(&back, stream));
++    link
++}
++
++fn run_writer(link: &Link, mut stream: UnixStream) {
++    loop {
++        let batch = {
++            let mut out = lock(&link.out);
++            while out.is_empty() {
++                if link.dead.load(Ordering::SeqCst) {
++                    return;
++                }
++                out = wait(&link.ready, out);
++            }
++            std::mem::take(&mut *out)
++        };
++        SENT.fetch_add(batch.len() as u64, Ordering::Relaxed);
++        if stream.write_all(&batch).is_err() {
++            return;
++        }
++    }
++}
++
++fn run_reader(link: &Arc<Link>, stream: UnixStream) {
++    let node = node();
++    let mut stream = std::io::BufReader::with_capacity(1 << 16, stream);
++    let mut body = Vec::new();
++    loop {
++        let mut head = [0; 13];
++        if stream.read_exact(&mut head).is_err() {
++            break;
++        }
++        let len = u32::from_le_bytes(head[..4].try_into().expect("four bytes")) as usize;
++        let kind = head[4];
++        let epoch = u64::from_le_bytes(head[5..].try_into().expect("eight bytes"));
++        body.resize(len, 0);
++        if stream.read_exact(&mut body).is_err() {
++            break;
++        }
++        if kind > MARK {
++            let frame = Event::Frame(Arc::clone(link), kind, epoch, std::mem::take(&mut body));
++            lock(&node.events).push_back(frame);
++            node.rung.notify_all();
++            continue;
++        }
++        let mut lives = lock(&node.lives);
++        while epoch > lives.epoch {
++            lives = wait(&node.changed, lives);
++        }
++        if epoch < lives.epoch || lives.broken || !lives.knows(link) {
++            continue;
++        }
++        if kind != MARK {
++            lives.data(link.peer, kind, &body);
++            continue;
++        }
++        let mut from = In(&body);
++        let at = from.u64();
++        let moves = from.list(|from| (from.u64(), from.u8()));
++        lives.marks.insert(link.peer, moves);
++        node.changed.notify_all();
++        while lives.captured < at && lives.epoch == epoch && !lives.broken {
++            lives = wait(&node.changed, lives);
++        }
++    }
++    lock(&node.events).push_back(Event::Gone(Arc::clone(link)));
++    node.rung.notify_all();
++    {
++        let _lives = lock(&node.lives);
++        link.dead.store(true, Ordering::SeqCst);
++        node.changed.notify_all();
++    }
++    let _out = lock(&link.out);
++    link.ready.notify_all();
++}
++
++#[derive(Default)]
++struct Figures {
++    saves: usize,
++    pauses: Vec<f64>,
++    rollbacks: Vec<f64>,
++    joins: usize,
++}
++
++struct Control {
++    mirror: Mirror,
++    pending: BTreeMap<u64, BTreeMap<u8, Delta>>,
++    have: BTreeMap<u64, HashSet<u8>>,
++    complete: u64,
++    asked: u64,
++    lost: HashMap<u8, u64>,
++    joiners: Vec<Arc<Link>>,
++    due: Instant,
++    every: Duration,
++    out: fs::File,
++    figures: Figures,
++    broke: Instant,
++    keep: bool,
++}
++
++impl Control {
++    fn leads(&self) -> bool {
++        lock(&node().lives).view.first() == Some(&node().me)
++    }
++
++    fn halt(&self, broken: bool) -> MutexGuard<'static, Lives> {
++        let node = node();
++        let mut lives = lock(&node.lives);
++        lives.pausing = true;
++        lives.broken |= broken;
++        STOP.store(1, Ordering::SeqCst);
++        node.changed.notify_all();
++        node.bells.iter().for_each(Condvar::notify_all);
++        while lives.stopped < node.workers {
++            lives = wait(&node.changed, lives);
++        }
++        lives
++    }
++
++    fn go_on(&self, lives: &mut Lives) {
++        lives.pausing = false;
++        STOP.store(0, Ordering::SeqCst);
++        node().changed.notify_all();
++    }
++
++    fn save(&mut self, at: u64) {
++        let node = node();
++        let begun = Instant::now();
++        let mut lives = self.halt(false);
++        lives.marking = true;
++        let mut moves = lives.moves(node.me);
++        let mut mark = Out::default();
++        mark.u64(at).list(&moves, |out, (id, to)| {
++            out.u64(*id).u8(*to);
++        });
++        lives.tell_all(MARK, &mark.0);
++        let peers = lives.view.len() - 1;
++        while lives.marks.len() < peers {
++            let gone = |peer: &u8| {
++                *peer != node.me
++                    && lives
++                        .peers
++                        .get(peer)
++                        .is_none_or(|link| link.dead.load(Ordering::SeqCst))
++            };
++            if lives.view.iter().any(gone) {
++                lives.broken = true;
++                lives.marking = false;
++                lives.marks.clear();
++                self.go_on(&mut lives);
++                return;
++            }
++            lives = wait(&node.changed, lives);
++        }
++        moves.extend(lives.marks.drain().flat_map(|(_, moves)| moves));
++        let (delta, takes) = lives.capture(node.me, &moves);
++        for (to, body) in takes {
++            lives.tell(to, TAKE, &body);
++        }
++        lives.captured = at;
++        lives.marking = false;
++        let ids: Vec<u64> = lives
++            .chans
++            .iter()
++            .filter(|(_, chan)| !chan.waiters.is_empty())
++            .map(|(id, _)| *id)
++            .collect();
++        for id in ids {
++            if lives.home(id) == node.me {
++                lives.pump(id);
++            }
++        }
++        self.go_on(&mut lives);
++        self.figures.saves += 1;
++        self.figures.pauses.push(begun.elapsed().as_secs_f64());
++        drop(lives);
++        let mut body = Out::default();
++        body.u64(at).0.extend_from_slice(&delta.write());
++        lock(&node.lives).tell_all(DELTA, &body.0);
++        self.got(at, delta);
++    }
++
++    fn got(&mut self, at: u64, delta: Delta) {
++        let parts = self.pending.entry(at).or_default();
++        parts.insert(delta.node, delta);
++        let view = lock(&node().lives).view.clone();
++        if parts.len() == view.len() && at == self.complete + 1 {
++            self.complete = at;
++            let mut body = Out::default();
++            body.u64(at);
++            lock(&node().lives).tell_all(HAVE, &body.0);
++            self.held(at, node().me);
++        }
++    }
++
++    fn held(&mut self, at: u64, by: u8) {
++        self.have.entry(at).or_default().insert(by);
++        let view = lock(&node().lives).view.clone();
++        while let Some(have) = self.have.get(&(self.mirror.at + 1)) {
++            if !view.iter().all(|node| have.contains(node)) {
++                break;
++            }
++            let at = self.mirror.at + 1;
++            self.have.remove(&at);
++            let Some(parts) = self.pending.remove(&at) else {
++                break;
++            };
++            self.mirror.apply(at, &parts);
++            self.settled();
++        }
++    }
++
++    fn settled(&mut self) {
++        if !self.leads() {
++            return;
++        }
++        if self.keep {
++            let half = node().dir.join("saved.half");
++            fs::write(&half, self.mirror.write()).expect("the state can be written");
++            fs::rename(&half, node().dir.join("saved")).expect("the state can be written");
++        }
++        if !self.mirror.last.is_empty() {
++            self.out
++                .write_all_at(
++                    &self.mirror.last,
++                    if wrong("print") {
++                        self.out.metadata().map_or(0, |out| out.len())
++                    } else {
++                        self.mirror.written
++                    },
++                )
++                .expect("the output can be written");
++        }
++        if let Some((code, error)) = &self.mirror.finished {
++            let status = node().dir.join("status");
++            let half = node().dir.join("status.half");
++            fs::write(&half, format!("{code}\n{error}")).expect("the status can be written");
++            fs::rename(&half, status).expect("the status can be written");
++            lock(&node().lives).tell_all(EXIT, &[]);
++            self.leave();
++        }
++        self.due = Instant::now() + self.every;
++        if !self.joiners.is_empty() {
++            self.welcome();
++        }
++    }
++
++    fn leave(&self) -> ! {
++        let mut pauses = self.figures.pauses.clone();
++        pauses.sort_by(f64::total_cmp);
++        let at = |part: f64| {
++            let index = pauses.len().saturating_sub(1) as f64 * part;
++            pauses.get(index as usize).copied().unwrap_or(0.0) * 1e6
++        };
++        let back: Vec<String> = self
++            .figures
++            .rollbacks
++            .iter()
++            .map(|time| format!("{:.1}", time * 1e3))
++            .collect();
++        eprintln!(
++            "node {} saves {} pause us median {:.0} 95% {:.0} max {:.0} sent MB {:.1} joins {} back ms [{}]",
++            node().me,
++            self.figures.saves,
++            at(0.5),
++            at(0.95),
++            at(1.0),
++            SENT.load(Ordering::Relaxed) as f64 / 1e6,
++            self.figures.joins,
++            back.join(" ")
++        );
++        std::thread::sleep(Duration::from_millis(20));
++        std::process::exit(0);
++    }
++
++    fn welcome(&mut self) {
++        let lives = lock(&node().lives);
++        let mut view = lives.view.clone();
++        let epoch = lives.epoch + 1;
++        let mut links = lives.peers.clone();
++        let mut full = None;
++        for joiner in std::mem::take(&mut self.joiners) {
++            if view.contains(&joiner.peer) || joiner.dead.load(Ordering::SeqCst) {
++                continue;
++            }
++            view.push(joiner.peer);
++            let full = full.get_or_insert_with(|| self.mirror.write());
++            joiner.put(epoch, FULL, full);
++            links.insert(joiner.peer, joiner);
++        }
++        drop(lives);
++        if full.is_some() {
++            self.announce(epoch, self.mirror.at, &view, &links);
++        }
++    }
++
++    fn announce(&mut self, epoch: u64, at: u64, view: &[u8], links: &HashMap<u8, Arc<Link>>) {
++        let view: Vec<Who> = view
++            .iter()
++            .map(|to| (*to, links.get(to).map_or(node().born, |link| link.born)))
++            .collect();
++        let mut body = Out::default();
++        body.u64(epoch).u64(at).list(&view, |out, (node, born)| {
++            out.u8(*node).u64(*born);
++        });
++        for (to, _) in &view {
++            if let Some(link) = links.get(to) {
++                link.put(epoch, VIEW, &body.0);
++            }
++        }
++        self.turn_to(epoch, at, &view);
++    }
++
++    fn turn_to(&mut self, epoch: u64, at: u64, whole: &[Who]) {
++        let node = node();
++        let view: Vec<u8> = whole.iter().map(|(member, _)| *member).collect();
++        let mut lives = self.halt(true);
++        while self.mirror.at < at {
++            let next = self.mirror.at + 1;
++            let parts = self.pending.remove(&next).expect("a complete save");
++            self.mirror.apply(next, &parts);
++        }
++        self.pending.clear();
++        self.have.clear();
++        self.lost.clear();
++        self.complete = at;
++        self.asked = at;
++        self.mirror.place(&view);
++        let absent = |lives: &Lives, who: &Who| {
++            who.0 != node.me && !lives.links.contains_key(who) && !lives.departed.contains(who)
++        };
++        while whole.iter().any(|who| absent(&lives, who)) {
++            lives = wait(&node.changed, lives);
++        }
++        lives.peers.clear();
++        for who in whole {
++            if let Some(link) = lives.links.get(who).cloned() {
++                lives.peers.insert(who.0, link);
++            } else if who.0 != node.me {
++                let link = Arc::new(Link {
++                    peer: who.0,
++                    born: who.1,
++                    out: Mutex::default(),
++                    ready: Condvar::new(),
++                    dead: AtomicBool::new(true),
++                });
++                lives.peers.insert(who.0, Arc::clone(&link));
++                lock(&node.events).push_back(Event::Gone(link));
++            }
++        }
++        lives.rebuild(node.me, &self.mirror);
++        lives.epoch = epoch;
++        lives.view = view;
++        lives.captured = at;
++        lives.marks.clear();
++        lives.marking = false;
++        lives.broken = false;
++        self.go_on(&mut lives);
++        drop(lives);
++        if self.figures.joins == 0 {
++            let name = format!("{}.in", node.me);
++            fs::write(node.dir.join(name), std::process::id().to_string())
++                .expect("the folder can be written");
++        }
++        self.figures.joins += 1;
++        self.due = Instant::now() + self.every;
++        self.settled();
++    }
++
++    fn gone(&mut self, link: &Arc<Link>) {
++        let node = node();
++        let mut lives = lock(&node.lives);
++        lives.links.remove(&(link.peer, link.born));
++        lives.departed.insert((link.peer, link.born));
++        self.joiners.retain(|joiner| !Arc::ptr_eq(joiner, link));
++        if lives.epoch == 0 {
++            begin_again();
++        }
++        if !lives.knows(link) {
++            return;
++        }
++        lives.broken = true;
++        node.changed.notify_all();
++        self.broke = Instant::now();
++        let survivors: Vec<u8> = lives
++            .view
++            .iter()
++            .copied()
++            .filter(|member| *member != link.peer)
++            .collect();
++        lives.view.clone_from(&survivors);
++        let epoch = lives.epoch;
++        if survivors[0] == node.me {
++            drop(lives);
++            self.lost.insert(node.me, self.complete);
++            self.recover();
++        } else {
++            let mut body = Out::default();
++            body.u64(epoch).u64(self.complete);
++            lives.tell(survivors[0], LOST, &body.0);
++        }
++    }
++
++    fn recover(&mut self) {
++        let (view, epoch, peers) = {
++            let lives = lock(&node().lives);
++            (lives.view.clone(), lives.epoch, lives.peers.clone())
++        };
++        if view[0] != node().me || !view.iter().all(|member| self.lost.contains_key(member)) {
++            return;
++        }
++        let at = view
++            .iter()
++            .map(|member| self.lost[member])
++            .min()
++            .expect("somebody is left");
++        self.announce(epoch + 1, at, &view, &peers);
++        self.figures
++            .rollbacks
++            .push(self.broke.elapsed().as_secs_f64());
++    }
++
++    fn frame(&mut self, link: Arc<Link>, kind: u8, epoch: u64, body: &[u8]) {
++        let (now, broken) = {
++            let lives = lock(&node().lives);
++            if kind < VIEW && !lives.knows(&link) {
++                return;
++            }
++            (lives.epoch, lives.broken)
++        };
++        let peer = link.peer;
++        let mut from = In(body);
++        match kind {
++            PAUSE if epoch == now && !broken => self.save(from.u64()),
++            DELTA if epoch == now && !broken => {
++                let at = from.u64();
++                self.got(at, Delta::read(from.0));
++            }
++            HAVE if epoch == now && !broken => self.held(from.u64(), peer),
++            LOST if epoch == now => {
++                self.lost
++                    .insert(peer, from.0[8..16].try_into().map_or(0, u64::from_le_bytes));
++                self.recover();
++            }
++            FULL => self.mirror = Mirror::read(body),
++            VIEW => {
++                let (epoch, at) = (from.u64(), from.u64());
++                let whole = from.list(|from| (from.u8(), from.u64()));
++                self.turn_to(epoch, at, &whole);
++            }
++            JOIN => self.joiners.push(link),
++            HURRY => HURRYING.store(true, Ordering::SeqCst),
++            EXIT => self.leave(),
++            _ => {}
++        }
++    }
++
++    fn run(mut self) -> ! {
++        let node = node();
++        loop {
++            let leads = {
++                let lives = lock(&node.lives);
++                !lives.broken && lives.view.first() == Some(&node.me)
++            };
++            let idle = self.asked == self.mirror.at;
++            let hurried = HURRYING.load(Ordering::SeqCst);
++            if leads && idle && (hurried || Instant::now() >= self.due) {
++                HURRYING.store(false, Ordering::SeqCst);
++                self.asked += 1;
++                let at = self.asked;
++                let mut body = Out::default();
++                body.u64(at);
++                lock(&node.lives).tell_all(PAUSE, &body.0);
++                self.save(at);
++                continue;
++            }
++            let event = {
++                let mut events = lock(&node.events);
++                if events.is_empty() {
++                    let left = self.due.saturating_duration_since(Instant::now());
++                    let left = if leads && idle {
++                        left
++                    } else {
++                        Duration::from_millis(100)
++                    };
++                    events = node
++                        .rung
++                        .wait_timeout(events, left)
++                        .unwrap_or_else(PoisonError::into_inner)
++                        .0;
++                }
++                events.pop_front()
++            };
++            match event {
++                Some(Event::Frame(link, kind, epoch, body)) => {
++                    self.frame(link, kind, epoch, &body);
++                }
++                Some(Event::Gone(link)) => self.gone(&link),
++                None => {}
++            }
++        }
++    }
++}
++
++pub fn run(path: &str, source: &str, dir: &Path, me: u8, count: u8, first: bool) -> ! {
++    task::set_program(path, source);
++    crate::record::cluster();
++    let workers = std::env::var("KHIPU_WORKERS")
++        .ok()
++        .and_then(|count| count.parse().ok())
++        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, std::num::NonZero::get));
++    let every = std::env::var("KHIPU_EVERY")
++        .ok()
++        .and_then(|every| every.parse().ok())
++        .unwrap_or(50.0);
++    let top = learn(source, &task::program_dir()).unwrap_or_else(|error| {
++        eprintln!("{}", error.report(path, source));
++        std::process::exit(2);
++    });
++    let lives = Lives {
++        epoch: 0,
++        broken: true,
++        pausing: true,
++        marking: false,
++        captured: 0,
++        marks: HashMap::new(),
++        stopped: 0,
++        view: Vec::new(),
++        peers: HashMap::new(),
++        links: HashMap::new(),
++        departed: HashSet::new(),
++        homes: HashMap::default(),
++        chans: HashMap::default(),
++        touched: HashSet::default(),
++        jobs: VecDeque::new(),
++        changed: HashMap::default(),
++        inbox: vec![Vec::new(); workers],
++        idle: Vec::new(),
++        next: 0,
++        turn: 0,
++        clock: 0,
++        printed: Vec::new(),
++        finished: None,
++    };
++    let born = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(1, |time| time.as_nanos() as u64);
++    let _ = NODE.set(Node {
++        me,
++        born,
++        workers,
++        lives: Mutex::new(lives),
++        bells: (0..workers).map(|_| Condvar::new()).collect(),
++        changed: Condvar::new(),
++        events: Mutex::default(),
++        rung: Condvar::new(),
++        dir: dir.to_path_buf(),
++        program: (path.to_string(), source.to_string()),
++    });
++    for worker in 0..workers {
++        std::thread::Builder::new()
++            .stack_size(16 * 1024 * 1024)
++            .spawn(move || run_worker(worker))
++            .expect("could not start a worker thread");
++    }
++    let socket = |node: u8| dir.join(format!("{node}.sock"));
++    let _ = fs::remove_file(socket(me));
++    let listener = UnixListener::bind(socket(me)).expect("the socket can be made");
++    std::thread::spawn(move || {
++        for stream in listener.incoming() {
++            let Ok(mut stream) = stream else { continue };
++            std::thread::spawn(move || {
++                if let Some((peer, born)) = greet(&mut stream) {
++                    attach(peer, born, stream);
++                }
++            });
++        }
++    });
++    let out = fs::OpenOptions::new()
++        .create(true)
++        .truncate(false)
++        .write(true)
++        .open(dir.join("out"))
++        .expect("the output can be opened");
++    let mut control = Control {
++        mirror: Mirror::default(),
++        pending: BTreeMap::new(),
++        have: BTreeMap::new(),
++        complete: 0,
++        asked: 0,
++        lost: HashMap::new(),
++        joiners: Vec::new(),
++        due: Instant::now(),
++        every: Duration::from_secs_f64(every / 1000.0),
++        out,
++        figures: Figures::default(),
++        broke: Instant::now(),
++        keep: std::env::var_os("KHIPU_KEEP").is_some(),
++    };
++    if first {
++        let mut state = vec![START];
++        state.extend_from_slice(&save::encode(&[top]));
++        control.mirror.tasks.insert(TOP, (me, state.into()));
++        if let Ok(saved) = fs::read(dir.join("saved")) {
++            control.mirror = Mirror::read(&saved);
++        }
++        let at = control.mirror.at;
++        control.turn_to(1, at, &[(me, born)]);
++    } else {
++        let mut met = Vec::new();
++        while met.is_empty() {
++            for peer in (0..count).filter(|peer| *peer != me) {
++                if let Ok(mut stream) = UnixStream::connect(socket(peer))
++                    && let Some((_, born)) = greet(&mut stream)
++                {
++                    met.push(attach(peer, born, stream));
++                }
++            }
++            if met.is_empty() {
++                std::thread::sleep(Duration::from_millis(1));
++            }
++        }
++        for link in met {
++            link.put(0, JOIN, &[]);
++        }
++    }
++    control.run()
++}
+diff --git a/src/interpreter/mod.rs b/src/interpreter/mod.rs
+index c75d27e..b8462ff 100644
+--- a/src/interpreter/mod.rs
++++ b/src/interpreter/mod.rs
+@@ -3,11 +3,11 @@ use std::path::Path;
+ use std::rc::Rc;
+ 
+ use crate::checker::{Checker, declared};
+-use crate::compiler::{Globals, compile_script};
++use crate::compiler::{Globals, Proto, compile_script};
+ use crate::error::{Error, Stage};
+ use crate::parser::Block;
+-use crate::value::Fields;
+ pub use crate::value::Value;
++use crate::value::{Fields, GlobalStore};
+ use crate::vm::{Loading, Modules, Vm};
+ 
+ pub const OUT_OF_TIME: &str = "out of time";
+@@ -114,6 +114,19 @@ impl Interpreter {
+         Ok(ends_with_value.then_some(value))
+     }
+ 
++    pub fn compiled(&mut self, program: &Block) -> Result<(Rc<Proto>, GlobalStore), Error> {
++        self.check(program)?;
++        self.globals.follow(&self.vm.globals.borrow().names);
++        let library = std::mem::take(&mut self.checker.library);
++        if !library.is_empty() {
++            self.vm.library.define(&library, &mut self.globals);
++        }
++        let (proto, _) = compile_script(program, &mut self.globals, true)
++            .map_err(|error| error.found_by(Stage::Compile))?;
++        self.vm.sync_globals(&self.globals.names);
++        Ok((Rc::new(proto), Rc::clone(&self.vm.globals)))
++    }
++
+     #[must_use]
+     pub fn exports(&self, program: &Block) -> Fields {
+         let own: HashSet<&str> = program
+diff --git a/src/jit.rs b/src/jit.rs
+index 869a575..ba88e3a 100644
+--- a/src/jit.rs
++++ b/src/jit.rs
+@@ -34,6 +34,9 @@ pub struct Context {
+ pub const TOO_DEEP: u32 = 1;
+ pub const NOT_WHOLE: u32 = 2;
+ pub const OUT_OF_RANGE: u32 = 3;
++pub const STOPPED: u32 = 4;
++
++pub static STOP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+ 
+ pub type Entry = unsafe extern "C" fn(*mut Context, *mut f64, *mut f64) -> f64;
+ 
+@@ -857,6 +860,9 @@ impl Lowering<'_, '_> {
+                 let after = self.b.create_block();
+                 self.b.ins().jump(header, &[]);
+                 self.b.switch_to_block(header);
++                if self.kernel.loop_vars > 0 && self.loops.is_empty() {
++                    self.stop_when_asked();
++                }
+                 self.branch(condition, inner, after);
+                 self.b.switch_to_block(inner);
+                 self.b.seal_block(inner);
+@@ -975,6 +981,24 @@ impl Lowering<'_, '_> {
+         }
+     }
+ 
++    fn stop_when_asked(&mut self) {
++        let flag = self.b.ins().iconst(types::I64, STOP.as_ptr() as i64);
++        let asked = self
++            .b
++            .ins()
++            .load(types::I32, MemFlagsData::trusted(), flag, 0);
++        let stop = self.b.create_block();
++        let go = self.b.create_block();
++        self.b.ins().brif(asked, stop, &[], go, &[]);
++        self.b.switch_to_block(stop);
++        self.b.seal_block(stop);
++        self.fault(STOPPED, 0);
++        let failed = failure_values(&mut self.b, &self.kernel.flat_returns());
++        self.b.ins().jump(self.exit, &block_args(&failed));
++        self.b.switch_to_block(go);
++        self.b.seal_block(go);
++    }
++
+     fn literal(&mut self, text: &str) -> Value {
+         let leaked: &'static String = Box::leak(Box::new(text.to_string()));
+         self.b
+diff --git a/src/lib.rs b/src/lib.rs
+index 99a7137..7cb0f76 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -22,6 +22,8 @@ pub mod allow;
+ pub mod api;
+ pub mod auth;
+ pub mod checker;
++#[cfg(not(target_arch = "wasm32"))]
++pub mod cluster;
+ pub mod codes;
+ pub mod compiler;
+ pub mod cookie;
+diff --git a/src/main.rs b/src/main.rs
+index b205d15..689c6d6 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -40,6 +40,18 @@ fn main() {
+             Some("api") => api(&args[2..]),
+             Some("explain") => explain(&args[2..]),
+             Some("replay") => replay(&args[2..]),
++            Some("cluster") => {
++                let source = read(&args[2]);
++                let number = |at: usize| args[at].parse().unwrap_or(0);
++                khipu::cluster::run(
++                    &args[2],
++                    &source,
++                    Path::new(&args[3]),
++                    number(4),
++                    number(5),
++                    args.len() > 6,
++                )
++            }
+             Some("lsp") => lsp::serve(),
+             Some("mcp") => {
+                 if let Err(error) = khipu::mcp::serve() {
+@@ -234,6 +246,7 @@ fn run_program(path: &str, source: &str) {
+         eprintln!("{}", error.report(path, source));
+         process::exit(1);
+     }
++    khipu::task::moves::report();
+     let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
+     let left = khipu::record::ending(left);
+     for (names, doing) in [
+diff --git a/src/native.rs b/src/native.rs
+index 9a9163d..65ebdd3 100644
+--- a/src/native.rs
++++ b/src/native.rs
+@@ -1042,6 +1042,12 @@ mod backend {
+         if context.error == 0 {
+             return Ok(Some(value));
+         }
++        if context.error == jit::STOPPED {
++            return Err(Fault {
++                line: None,
++                message: crate::task::YIELDED.to_string(),
++            });
++        }
+         if context.wrote == 0 {
+             return Ok(None);
+         }
+diff --git a/src/record.rs b/src/record.rs
+index e0514db..0b5c0b1 100644
+--- a/src/record.rs
++++ b/src/record.rs
+@@ -14,6 +14,7 @@ use crate::value::{Fields, Native, Value};
+ 
+ const RECORDING: u8 = 1;
+ const REPLAYING: u8 = 2;
++const CLUSTER: u8 = 3;
+ const FORMAT: u64 = 1;
+ 
+ pub const TAKEN: [&str; 40] = [
+@@ -295,7 +296,14 @@ fn advance() {
+     }
+ }
+ 
++pub fn cluster() {
++    MODE.store(CLUSTER, Ordering::SeqCst);
++}
++
+ pub fn call(native: &Native, args: &[Value]) -> Result<Value, String> {
++    if MODE.load(Ordering::Relaxed) == CLUSTER {
++        return crate::cluster::call(native, args);
++    }
+     let run = || (native.function)(args);
+     let outside = || matches!(args.first(), Some(Value::Channel(channel)) if channel.outside());
+     if OWN.contains(&native.name) {
+diff --git a/src/task.rs b/src/task.rs
+index 9ad5eda..fa30c13 100644
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -18,6 +18,35 @@ use crate::value::{
+ pub struct Channel {
+     state: Mutex<ChannelState>,
+     port: Option<Arc<dyn Endpoint>>,
++    id: u64,
++}
++
++static MOVING: Mutex<Option<HashMap<u64, Weak<Channel>>>> = Mutex::new(None);
++
++pub fn channel_id(channel: &Arc<Channel>) -> u64 {
++    if channel.id != 0 {
++        return channel.id;
++    }
++    let id = Arc::as_ptr(channel) as u64;
++    let mut moving = lock(&MOVING);
++    moving
++        .get_or_insert_with(HashMap::new)
++        .insert(id, Arc::downgrade(channel));
++    id
++}
++
++pub fn channel_with(id: u64) -> Arc<Channel> {
++    let moving = lock(&MOVING);
++    moving
++        .as_ref()
++        .and_then(|moving| moving.get(&id)?.upgrade())
++        .unwrap_or_else(|| {
++            Arc::new(Channel {
++                state: Mutex::default(),
++                port: None,
++                id,
++            })
++        })
+ }
+ 
+ impl Channel {
+@@ -52,6 +81,7 @@ pub fn endpoint(make: impl FnOnce(Weak<Channel>) -> Arc<dyn Endpoint>) -> Arc<Ch
+     Arc::new_cyclic(|channel| Channel {
+         state: Mutex::default(),
+         port: Some(make(channel.clone())),
++        id: 0,
+     })
+ }
+ 
+@@ -902,6 +932,7 @@ pub fn channel(args: &[Value]) -> Result<Value, String> {
+     Ok(Value::Channel(Arc::new(Channel {
+         state: Mutex::default(),
+         port: None,
++        id: 0,
+     })))
+ }
+ 
+@@ -1251,6 +1282,7 @@ fn run_worker(index: usize) {
+     let mut parked: HashSet<u64> = HashSet::new();
+     let mut ready: VecDeque<u64> = VecDeque::new();
+     let mut failed: HashMap<u64, Error> = HashMap::new();
++    let mut moves = moves::Moves::start();
+     loop {
+         {
+             let mut inbox = lock(&me.inbox);
+@@ -1286,6 +1318,9 @@ fn run_worker(index: usize) {
+         let Some((vm, _, program, request)) = tasks.get_mut(&task) else {
+             continue;
+         };
++        if let Some(moves) = &mut moves {
++            moves.turn(vm);
++        }
+         CURRENT.set(Some((index, task)));
+         RUNNING.with(|running| *running.borrow_mut() = Some(Arc::clone(program)));
+         crate::log::enter(request.clone());
+@@ -1321,6 +1356,9 @@ fn run_worker(index: usize) {
+     }
+ }
+ 
++#[cfg(not(target_arch = "wasm32"))]
++pub mod moves;
++
+ #[cfg(not(target_arch = "wasm32"))]
+ fn report(mut error: Error) {
+     error.message = format!("in a spawned task: {}", error.message);
+diff --git a/src/task/moves.rs b/src/task/moves.rs
+new file mode 100644
+index 0000000..644dcb9
+--- /dev/null
++++ b/src/task/moves.rs
+@@ -0,0 +1,89 @@
++use std::sync::Mutex;
++use std::sync::atomic::Ordering;
++use std::time::{Duration, Instant};
++
++use super::lock;
++use crate::jit::STOP;
++use crate::vm::Vm;
++
++struct Move {
++    bytes: usize,
++    save: Duration,
++    load: Duration,
++}
++
++static DONE: Mutex<Vec<Move>> = Mutex::new(Vec::new());
++
++pub struct Moves {
++    every: Duration,
++    last: Instant,
++    load: bool,
++}
++
++fn setting(name: &str) -> Option<f64> {
++    std::env::var(name).ok()?.parse().ok()
++}
++
++impl Moves {
++    pub fn start() -> Option<Moves> {
++        let every = Duration::from_secs_f64(setting("KHIPU_MOVE")? / 1000.0);
++        static TIMER: std::sync::Once = std::sync::Once::new();
++        TIMER.call_once(|| {
++            std::thread::spawn(move || {
++                loop {
++                    std::thread::sleep(every);
++                    STOP.store(1, Ordering::Relaxed);
++                    std::thread::sleep(Duration::from_micros(100));
++                    STOP.store(0, Ordering::Relaxed);
++                }
++            });
++        });
++        Some(Moves {
++            every,
++            last: Instant::now(),
++            load: setting("KHIPU_LOAD") != Some(0.0),
++        })
++    }
++
++    pub fn turn(&mut self, vm: &mut Vm) {
++        if self.last.elapsed() < self.every {
++            return;
++        }
++        let start = Instant::now();
++        let bytes = vm.save();
++        let save = start.elapsed();
++        let start = Instant::now();
++        if self.load {
++            *vm = Vm::load(&bytes, &super::program_dir());
++        }
++        lock(&DONE).push(Move {
++            bytes: bytes.len(),
++            save,
++            load: start.elapsed(),
++        });
++        self.last = Instant::now();
++    }
++}
++
++pub fn report() {
++    let done = lock(&DONE);
++    if done.is_empty() {
++        return;
++    }
++    let line = |name: &str, mut values: Vec<f64>| {
++        values.sort_by(f64::total_cmp);
++        let at = |part: f64| values[((values.len() - 1) as f64 * part) as usize];
++        eprintln!(
++            "{name:>9}: median {:.2}, 95% {:.2}, largest {:.2}, sum {:.0}",
++            at(0.5),
++            at(0.95),
++            at(1.0),
++            values.iter().sum::<f64>()
++        );
++    };
++    let micros = |time: &Duration| time.as_secs_f64() * 1e6;
++    eprintln!("{} saves", done.len());
++    line("bytes", done.iter().map(|m| m.bytes as f64).collect());
++    line("save us", done.iter().map(|m| micros(&m.save)).collect());
++    line("load us", done.iter().map(|m| micros(&m.load)).collect());
++}
+diff --git a/src/vm.rs b/src/vm.rs
+index 48ca840..2a420a7 100644
+--- a/src/vm.rs
++++ b/src/vm.rs
+@@ -28,6 +28,16 @@ thread_local! {
+     static TASK_LIBRARY: Rc<Library> = Library::new();
+ }
+ 
++pub fn whole_library() -> GlobalStore {
++    TASK_LIBRARY.with(|library| {
++        let mut names = crate::compiler::Globals::default();
++        names.follow(&library.globals.borrow().names);
++        let block = crate::library::Loaded::default().rest();
++        library.define(&block, &mut names);
++        Rc::clone(&library.globals)
++    })
++}
++
+ struct Frame {
+     closure: Rc<Closure>,
+     ip: usize,
+@@ -1563,6 +1573,15 @@ impl Vm {
+                         }
+                         drop(globals);
+                         if let Err(fault) = outcome {
++                            if fault.message == task::YIELDED {
++                                self.frames.push(Frame {
++                                    closure: Rc::clone(&closure),
++                                    ip: ip - 1,
++                                    base,
++                                    return_to,
++                                });
++                                return Err(Error::new(0, fault.message));
++                            }
+                             raise!(fault);
+                         }
+                         ip = exit as usize;
+@@ -1831,5 +1850,7 @@ fn shown(value: &Value) -> String {
+     format!("{cut}...")
+ }
+ 
++pub mod save;
++
+ #[cfg(test)]
+ mod tests;
+diff --git a/src/vm/save.rs b/src/vm/save.rs
+new file mode 100644
+index 0000000..042e198
+--- /dev/null
++++ b/src/vm/save.rs
+@@ -0,0 +1,732 @@
++use std::cell::RefCell;
++use std::collections::{HashMap, HashSet, VecDeque};
++use std::hash::{BuildHasherDefault, Hasher};
++use std::path::Path;
++use std::rc::Rc;
++use std::sync::Arc;
++
++use super::{Frame, Vm};
++use crate::compiler::Proto;
++use crate::value::{
++    Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record,
++    StructDef, Value,
++};
++
++#[derive(Default)]
++pub struct Quick(u64);
++
++impl Hasher for Quick {
++    fn finish(&self) -> u64 {
++        self.0
++    }
++
++    fn write(&mut self, bytes: &[u8]) {
++        for byte in bytes {
++            self.write_u64(u64::from(*byte));
++        }
++    }
++
++    fn write_u32(&mut self, n: u32) {
++        self.write_u64(u64::from(n));
++    }
++
++    fn write_u64(&mut self, n: u64) {
++        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
++        self.0 ^= self.0 >> 32;
++    }
++
++    fn write_usize(&mut self, n: usize) {
++        self.write_u64(n as u64);
++    }
++}
++
++pub type Fast = BuildHasherDefault<Quick>;
++
++#[derive(Default)]
++struct Known {
++    protos: Vec<(Rc<Proto>, Rc<[u32]>)>,
++    proto_ids: HashMap<usize, u32, Fast>,
++    names: Vec<Arc<Vec<String>>>,
++    name_ids: HashMap<usize, u32, Fast>,
++    natives: Vec<&'static Native>,
++    native_ids: HashMap<usize, u32, Fast>,
++    sealed: bool,
++}
++
++thread_local! {
++    static KNOWN: RefCell<Known> = RefCell::default();
++}
++
++fn reached(proto: &Proto, into: &mut Vec<u32>) {
++    into.extend(&proto.globals);
++    for inner in &proto.protos {
++        reached(inner, into);
++    }
++}
++
++impl Known {
++    fn proto(&mut self, proto: &Rc<Proto>) -> u32 {
++        let key = Rc::as_ptr(proto) as usize;
++        if let Some(id) = self.proto_ids.get(&key) {
++            return *id;
++        }
++        assert!(!self.sealed, "unknown code: {}", proto.name);
++        let id = self.protos.len() as u32;
++        let mut globals = Vec::new();
++        reached(proto, &mut globals);
++        globals.sort_unstable();
++        globals.dedup();
++        self.protos.push((Rc::clone(proto), globals.into()));
++        self.proto_ids.insert(key, id);
++        for inner in &proto.protos {
++            self.proto(inner);
++        }
++        id
++    }
++
++    fn names(&mut self, names: &Arc<Vec<String>>) -> u32 {
++        let key = Arc::as_ptr(names) as usize;
++        if let Some(id) = self.name_ids.get(&key) {
++            return *id;
++        }
++        assert!(!self.sealed, "unknown names");
++        let id = self.names.len() as u32;
++        self.names.push(Arc::clone(names));
++        self.name_ids.insert(key, id);
++        id
++    }
++
++    fn natives(&mut self) {
++        if self.natives.is_empty() {
++            self.natives = crate::library::natives().collect();
++            for (at, native) in self.natives.iter().enumerate() {
++                let key = std::ptr::from_ref::<Native>(native) as usize;
++                self.native_ids.insert(key, at as u32);
++            }
++        }
++    }
++}
++
++pub fn know(protos: &[Rc<Proto>], stores: &[GlobalStore]) {
++    KNOWN.with_borrow_mut(|known| {
++        for proto in protos {
++            known.proto(proto);
++        }
++        for store in stores {
++            let store = store.borrow();
++            known.names(&store.names);
++            for value in store.values.iter().flatten() {
++                known.value(value);
++            }
++        }
++        known.sealed = true;
++    });
++}
++
++impl Known {
++    fn value(&mut self, value: &Value) {
++        match value {
++            Value::Function(closure) => {
++                self.proto(&closure.proto);
++            }
++            Value::StructDef(def) => {
++                for (_, method) in &def.methods {
++                    self.value(method);
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++const NUMBER: u8 = 0;
++const FALSE: u8 = 1;
++const TRUE: u8 = 2;
++const NONE: u8 = 3;
++const TEXT: u8 = 4;
++const BYTES: u8 = 5;
++const NATIVE: u8 = 6;
++const CHANNEL: u8 = 7;
++const AGAIN: u8 = 8;
++const LIST: u8 = 9;
++const RECORD: u8 = 10;
++const CELL: u8 = 11;
++const INSTANCE: u8 = 12;
++const FUNCTION: u8 = 13;
++const STORE: u8 = 14;
++const STRUCT: u8 = 15;
++const ENUM_DEF: u8 = 16;
++const ENUM: u8 = 17;
++const END: u8 = 18;
++const GLOBAL: u8 = 19;
++const FILL: u8 = 20;
++const NUMBERS: u8 = 21;
++const BOOLS: u8 = 22;
++const RANGE: u8 = 23;
++
++enum Later {
++    List(Rc<RefCell<List>>),
++    Record(Rc<RefCell<Record>>),
++    Cell(Cell),
++    Fields(Rc<Instance>),
++    Global(GlobalStore, u32),
++}
++
++struct Writer<'a> {
++    known: &'a mut Known,
++    out: Vec<u8>,
++    seen: HashMap<usize, u32, Fast>,
++    later: VecDeque<(u32, Later)>,
++    reached: HashSet<(u32, u32), Fast>,
++}
++
++fn address<T: ?Sized>(rc: &Rc<T>) -> usize {
++    Rc::as_ptr(rc).cast::<u8>() as usize
++}
++
++impl Writer<'_> {
++    fn u32(&mut self, n: u32) {
++        self.out.extend_from_slice(&n.to_le_bytes());
++    }
++
++    fn len(&mut self, n: usize) {
++        self.u32(u32::try_from(n).expect("a saved value has fewer than four billion parts"));
++    }
++
++    fn text(&mut self, text: &str) {
++        self.len(text.len());
++        self.out.extend_from_slice(text.as_bytes());
++    }
++
++    fn fresh(&mut self, key: usize) -> Option<u32> {
++        if let Some(&id) = self.seen.get(&key) {
++            self.out.push(AGAIN);
++            self.u32(id);
++            return None;
++        }
++        let id = self.seen.len() as u32;
++        self.seen.insert(key, id);
++        Some(id)
++    }
++
++    fn cell(&mut self, cell: &Cell) {
++        if let Some(id) = self.fresh(address(cell)) {
++            self.out.push(CELL);
++            self.later.push_back((id, Later::Cell(Rc::clone(cell))));
++        }
++    }
++
++    fn store(&mut self, store: &GlobalStore) -> u32 {
++        if self.fresh(address(store)).is_some() {
++            self.out.push(STORE);
++            let names = self.known.names(&store.borrow().names);
++            self.u32(names);
++        }
++        self.seen[&address(store)]
++    }
++
++    fn closure(&mut self, closure: &Rc<Closure>) {
++        if self.fresh(address(closure)).is_none() {
++            return;
++        }
++        self.out.push(FUNCTION);
++        let proto = self.known.proto(&closure.proto);
++        self.u32(proto);
++        self.len(closure.captures.len());
++        for cell in &closure.captures {
++            self.cell(cell);
++        }
++        let store = self.store(&closure.globals);
++        let slots = Rc::clone(&self.known.protos[proto as usize].1);
++        for &slot in &*slots {
++            if self.reached.insert((store, slot))
++                && closure.globals.borrow().values[slot as usize].is_some()
++            {
++                let later = Later::Global(Rc::clone(&closure.globals), slot);
++                self.later.push_back((store, later));
++            }
++        }
++    }
++
++    fn enum_def(&mut self, def: &Rc<EnumDef>) {
++        if self.fresh(address(def)).is_some() {
++            self.out.push(ENUM_DEF);
++            self.text(&def.name);
++            self.len(def.variants.len());
++            for (name, arity) in &def.variants {
++                self.text(name);
++                self.len(*arity);
++            }
++        }
++    }
++
++    fn struct_def(&mut self, def: &Rc<StructDef>) {
++        if self.fresh(address(def)).is_some() {
++            self.out.push(STRUCT);
++            self.text(&def.name);
++            for names in [&def.fields, &def.optional] {
++                self.len(names.len());
++                names.iter().for_each(|name| self.text(name));
++            }
++            self.len(def.methods.len());
++            for (name, method) in &def.methods {
++                self.text(name);
++                self.value(method);
++            }
++        }
++    }
++
++    fn value(&mut self, value: &Value) {
++        match value {
++            Value::Number(n) => {
++                self.out.push(NUMBER);
++                self.out.extend_from_slice(&n.to_le_bytes());
++            }
++            Value::Bool(b) => self.out.push(if *b { TRUE } else { FALSE }),
++            Value::None => self.out.push(NONE),
++            Value::Str(text) => {
++                self.out.push(TEXT);
++                self.text(text);
++            }
++            Value::Bytes(bytes) => {
++                self.out.push(BYTES);
++                self.len(bytes.len());
++                self.out.extend_from_slice(bytes);
++            }
++            Value::Native(native) => {
++                self.known.natives();
++                self.out.push(NATIVE);
++                let key = std::ptr::from_ref::<Native>(native) as usize;
++                self.u32(self.known.native_ids[&key]);
++            }
++            Value::Channel(channel) => {
++                self.out.push(CHANNEL);
++                let id = crate::task::channel_id(channel);
++                self.out.extend_from_slice(&id.to_le_bytes());
++            }
++            Value::List(items) => {
++                if let Some(id) = self.fresh(address(items)) {
++                    self.out.push(LIST);
++                    self.later.push_back((id, Later::List(Rc::clone(items))));
++                }
++            }
++            Value::Record(record) => {
++                if let Some(id) = self.fresh(address(record)) {
++                    self.out.push(RECORD);
++                    self.later.push_back((id, Later::Record(Rc::clone(record))));
++                }
++            }
++            Value::Cell(cell) => self.cell(cell),
++            Value::Instance(instance) => {
++                if let Some(id) = self.fresh(address(instance)) {
++                    self.out.push(INSTANCE);
++                    self.struct_def(&instance.def);
++                    self.later
++                        .push_back((id, Later::Fields(Rc::clone(instance))));
++                }
++            }
++            Value::Function(closure) => self.closure(closure),
++            Value::StructDef(def) => self.struct_def(def),
++            Value::EnumDef(def) => self.enum_def(def),
++            Value::Enum(value) => {
++                if self.fresh(address(value)).is_some() {
++                    self.out.push(ENUM);
++                    self.enum_def(&value.def);
++                    self.len(value.variant);
++                    self.len(value.values.len());
++                    value.values.iter().for_each(|value| self.value(value));
++                }
++            }
++        }
++    }
++
++    fn values(&mut self, values: &[Value]) {
++        self.len(values.len());
++        values.iter().for_each(|value| self.value(value));
++    }
++
++    fn finish(mut self) -> Vec<u8> {
++        while let Some((id, later)) = self.later.pop_front() {
++            if let Later::Global(store, slot) = later {
++                self.out.push(GLOBAL);
++                self.u32(id);
++                self.u32(slot);
++                if let Some(value) = &store.borrow().values[slot as usize] {
++                    self.value(value);
++                }
++                continue;
++            }
++            self.out.push(FILL);
++            self.u32(id);
++            match later {
++                Later::List(items) => match &*items.borrow() {
++                    List::Values(values) => {
++                        self.out.push(LIST);
++                        self.values(values);
++                    }
++                    List::Numbers(numbers) => {
++                        self.out.push(NUMBERS);
++                        self.len(numbers.len());
++                        self.out.reserve(numbers.len() * 8);
++                        for n in numbers {
++                            self.out.extend_from_slice(&n.to_le_bytes());
++                        }
++                    }
++                    List::Bools(bools) => {
++                        self.out.push(BOOLS);
++                        self.len(bools.len());
++                        self.out.extend(bools.iter().map(|b| u8::from(*b)));
++                    }
++                    List::Range(start, end) => {
++                        self.out.push(RANGE);
++                        self.out.extend_from_slice(&start.to_le_bytes());
++                        self.out.extend_from_slice(&end.to_le_bytes());
++                    }
++                },
++                Later::Record(record) => {
++                    let record = record.borrow();
++                    self.len(record.len());
++                    for (name, value) in record.iter() {
++                        self.text(name);
++                        self.value(value);
++                    }
++                }
++                Later::Cell(cell) => self.value(&cell.borrow()),
++                Later::Fields(instance) => self.values(&instance.fields()),
++                Later::Global(..) => {}
++            }
++        }
++        self.out.push(END);
++        self.out
++    }
++}
++
++fn write(with: impl FnOnce(&mut Writer)) -> Vec<u8> {
++    KNOWN.with_borrow_mut(|known| {
++        let mut writer = Writer {
++            known,
++            out: Vec::new(),
++            seen: HashMap::default(),
++            later: VecDeque::new(),
++            reached: HashSet::default(),
++        };
++        with(&mut writer);
++        writer.finish()
++    })
++}
++
++#[must_use]
++pub fn encode(values: &[Value]) -> Vec<u8> {
++    write(|writer| writer.values(values))
++}
++
++#[must_use]
++pub fn decode(bytes: &[u8]) -> Vec<Value> {
++    let mut reader = Reader::new(bytes, false);
++    let values = reader.values();
++    reader.finish();
++    values
++}
++
++enum Made {
++    Pending,
++    Value(Value),
++    Store(GlobalStore),
++}
++
++struct Reader<'a> {
++    bytes: &'a [u8],
++    made: Vec<Made>,
++    ranges: bool,
++}
++
++impl<'a> Reader<'a> {
++    fn new(bytes: &'a [u8], ranges: bool) -> Self {
++        Reader {
++            bytes,
++            made: Vec::new(),
++            ranges,
++        }
++    }
++
++    fn take(&mut self, count: usize) -> &'a [u8] {
++        let (taken, rest) = self.bytes.split_at(count);
++        self.bytes = rest;
++        taken
++    }
++
++    fn u8(&mut self) -> u8 {
++        self.take(1)[0]
++    }
++
++    fn u32(&mut self) -> u32 {
++        u32::from_le_bytes(self.take(4).try_into().expect("four bytes"))
++    }
++
++    fn eight(&mut self) -> [u8; 8] {
++        self.take(8).try_into().expect("eight bytes")
++    }
++
++    fn len(&mut self) -> usize {
++        self.u32() as usize
++    }
++
++    fn text(&mut self) -> &'a str {
++        let len = self.len();
++        std::str::from_utf8(self.take(len)).expect("saved text is UTF-8")
++    }
++
++    fn names(&mut self) -> Rc<[Rc<str>]> {
++        let len = self.len();
++        (0..len).map(|_| Rc::from(self.text())).collect()
++    }
++
++    fn keep(&mut self, value: Value) -> Value {
++        self.made.push(Made::Value(value.clone()));
++        value
++    }
++
++    fn reserve(&mut self) -> usize {
++        self.made.push(Made::Pending);
++        self.made.len() - 1
++    }
++
++    fn values(&mut self) -> Vec<Value> {
++        let len = self.len();
++        (0..len).map(|_| self.value()).collect()
++    }
++
++    fn store(&mut self) -> GlobalStore {
++        if self.u8() == AGAIN {
++            let id = self.len();
++            let Made::Store(store) = &self.made[id] else {
++                panic!("a saved function without its globals");
++            };
++            return Rc::clone(store);
++        }
++        let id = self.len();
++        let names = KNOWN.with_borrow(|known| Arc::clone(&known.names[id]));
++        let store = Globals {
++            values: vec![None; names.len()],
++            names,
++        }
++        .store();
++        self.made.push(Made::Store(Rc::clone(&store)));
++        store
++    }
++
++    fn value(&mut self) -> Value {
++        match self.u8() {
++            NUMBER => Value::Number(f64::from_le_bytes(self.eight())),
++            FALSE => Value::Bool(false),
++            TRUE => Value::Bool(true),
++            NONE => Value::None,
++            TEXT => Value::str(self.text()),
++            BYTES => {
++                let len = self.len();
++                Value::Bytes(Rc::new(self.take(len).to_vec()))
++            }
++            NATIVE => {
++                let id = self.len();
++                KNOWN.with_borrow_mut(|known| {
++                    known.natives();
++                    Value::Native(known.natives[id])
++                })
++            }
++            CHANNEL => {
++                let id = u64::from_le_bytes(self.eight());
++                Value::Channel(crate::task::channel_with(id))
++            }
++            AGAIN => {
++                let id = self.len();
++                match &self.made[id] {
++                    Made::Value(value) => value.clone(),
++                    _ => panic!("a saved value that is not there yet"),
++                }
++            }
++            LIST => self.keep(Value::list(Vec::new())),
++            RECORD => self.keep(Value::record(Vec::new())),
++            CELL => self.keep(Value::Cell(Value::cell(Value::None))),
++            INSTANCE => {
++                let at = self.reserve();
++                let Value::StructDef(def) = self.value() else {
++                    panic!("a saved struct without its type");
++                };
++                let value = Value::instance(Instance::new(def, Vec::new()));
++                self.made[at] = Made::Value(value.clone());
++                value
++            }
++            FUNCTION => {
++                let at = self.reserve();
++                let id = self.len();
++                let proto = KNOWN.with_borrow(|known| Rc::clone(&known.protos[id].0));
++                let count = self.len();
++                let captures = (0..count)
++                    .map(|_| match self.value() {
++                        Value::Cell(cell) => cell,
++                        _ => panic!("a saved function captured something else than a cell"),
++                    })
++                    .collect();
++                let globals = self.store();
++                let value = Value::closure(Closure {
++                    proto,
++                    captures,
++                    globals,
++                });
++                self.made[at] = Made::Value(value.clone());
++                value
++            }
++            STRUCT => {
++                let at = self.reserve();
++                let name = Rc::from(self.text());
++                let fields = self.names();
++                let optional = self.names();
++                let count = self.len();
++                let methods = (0..count)
++                    .map(|_| (Rc::from(self.text()), self.value()))
++                    .collect();
++                let value = Value::struct_def(StructDef {
++                    name,
++                    fields,
++                    optional,
++                    methods,
++                });
++                self.made[at] = Made::Value(value.clone());
++                value
++            }
++            ENUM_DEF => {
++                let name = Rc::from(self.text());
++                let count = self.len();
++                let variants = (0..count)
++                    .map(|_| (Rc::from(self.text()), self.len()))
++                    .collect();
++                self.keep(Value::EnumDef(Rc::new(EnumDef { name, variants })))
++            }
++            ENUM => {
++                let at = self.reserve();
++                let Value::EnumDef(def) = self.value() else {
++                    panic!("a saved enum value without its type");
++                };
++                let variant = self.len();
++                let values = self.values();
++                let value = Value::enumeration(EnumValue {
++                    def,
++                    variant,
++                    values,
++                });
++                self.made[at] = Made::Value(value.clone());
++                value
++            }
++            other => panic!("a saved value of unknown kind {other}"),
++        }
++    }
++
++    fn finish(&mut self) {
++        loop {
++            match self.u8() {
++                END => return,
++                GLOBAL => {
++                    let (id, slot) = (self.len(), self.len());
++                    let value = self.value();
++                    let Made::Store(store) = &self.made[id] else {
++                        panic!("a saved global without its module");
++                    };
++                    store.borrow_mut().values[slot] = Some(value);
++                }
++                _ => {
++                    let id = self.len();
++                    let Made::Value(value) = &self.made[id] else {
++                        panic!("a saved value that was never named");
++                    };
++                    self.fill(&value.clone());
++                }
++            }
++        }
++    }
++
++    fn fill(&mut self, value: &Value) {
++        match value {
++            Value::List(items) => {
++                let filled = match self.u8() {
++                    LIST => List::Values(self.values()),
++                    NUMBERS => {
++                        let len = self.len();
++                        let bytes = self.take(len * 8).chunks_exact(8);
++                        List::Numbers(
++                            bytes
++                                .map(|n| f64::from_le_bytes(n.try_into().expect("eight bytes")))
++                                .collect(),
++                        )
++                    }
++                    BOOLS => {
++                        let len = self.len();
++                        List::Bools(self.take(len).iter().map(|b| *b != 0).collect())
++                    }
++                    _ => {
++                        let start = i64::from_le_bytes(self.eight());
++                        let end = i64::from_le_bytes(self.eight());
++                        if self.ranges {
++                            List::Range(start, end)
++                        } else {
++                            List::Numbers((start..end).map(|n| n as f64).collect())
++                        }
++                    }
++                };
++                *items.borrow_mut() = filled;
++            }
++            Value::Record(record) => {
++                let count = self.len();
++                let fields = (0..count)
++                    .map(|_| (Rc::from(self.text()), self.value()))
++                    .collect();
++                *record.borrow_mut() = Record::from_fields(fields);
++            }
++            Value::Cell(cell) => {
++                let value = self.value();
++                *cell.borrow_mut() = value;
++            }
++            Value::Instance(instance) => {
++                let fields = self.values();
++                *instance.fields_mut() = fields;
++            }
++            _ => panic!("a saved value that holds nothing"),
++        }
++    }
++}
++
++impl Vm {
++    #[must_use]
++    pub fn save(&self) -> Vec<u8> {
++        write(|writer| {
++            writer.values(&self.stack);
++            writer.len(self.frames.len());
++            for frame in &self.frames {
++                writer.closure(&frame.closure);
++                writer.len(frame.ip);
++                writer.len(frame.base);
++                writer.len(frame.return_to);
++            }
++        })
++    }
++
++    #[must_use]
++    pub fn load(bytes: &[u8], dir: &Path) -> Vm {
++        let mut reader = Reader::new(bytes, true);
++        let mut vm = Vm::task(dir);
++        vm.stack = reader.values();
++        let count = reader.len();
++        for _ in 0..count {
++            let Value::Function(closure) = reader.value() else {
++                panic!("a saved call without its function");
++            };
++            vm.frames.push(Frame {
++                closure,
++                ip: reader.len(),
++                base: reader.len(),
++                return_to: reader.len(),
++            });
++        }
++        reader.finish();
++        vm
++    }
++}
