@@ -1,0 +1,6 @@
+let rows: list = []
+for i in range(1000000) {
+    push(rows, i)
+    push(rows, none)
+}
+print(len(rows))

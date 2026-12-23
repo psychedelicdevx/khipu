@@ -1,0 +1,38 @@
+let rows: list = []
+for i in range(20000) {
+    push(rows, i)
+    push(rows, "row")
+    push(rows, i % 3 == 0)
+    push(rows, none)
+}
+
+fn tally(rows: list) -> record {
+    let counts = { numbers: 0, texts: 0, flags: 0, empty: 0, label: "tally" }
+    for row in range(len(rows) / 4) {
+        let i = row * 4
+        if rows[i] > 10 {
+            counts.numbers = counts.numbers + 1
+        }
+        if rows[i + 1] == "row" {
+            counts.texts = counts.texts + 1
+        }
+        if rows[i + 2] {
+            counts.flags = counts.flags + 1
+        }
+        if rows[i + 3] == none {
+            counts.empty = counts.empty + 1
+        }
+    }
+    return counts
+}
+
+let last: record = {}
+for _ in range(40) {
+    last = tally(rows)
+    let copy: list = []
+    for item in rows {
+        push(copy, item)
+    }
+    rows = copy
+}
+print(last, len(rows))

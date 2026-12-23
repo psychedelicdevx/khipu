@@ -1,0 +1,5 @@
+let rows: list = []
+for i in range(300000) {
+    push(rows, { id: i, name: "same", price: i * 2, count: 1, note: none })
+}
+print(len(rows))

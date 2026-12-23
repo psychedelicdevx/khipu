@@ -1,0 +1,32 @@
+enum Expr {
+    Number(number),
+    Variable(string),
+    Add(any, any),
+    Multiply(any, any),
+}
+
+fn evaluate(expr: any, x: number) -> number {
+    return match expr {
+        Expr.Number(n) => n,
+        Expr.Variable(_) => x,
+        Expr.Add(a, b) => evaluate(a, x) + evaluate(b, x),
+        Expr.Multiply(a, b) => evaluate(a, x) * evaluate(b, x),
+    }
+}
+
+fn grow(depth: number) -> any {
+    if depth == 0 {
+        return Expr.Variable("x")
+    }
+    if depth % 2 == 0 {
+        return Expr.Add(grow(depth - 1), Expr.Number(depth))
+    }
+    return Expr.Multiply(grow(depth - 1), Expr.Add(Expr.Number(0.5), Expr.Variable("x")))
+}
+
+let expr = grow(24)
+let total = 0
+for i in range(100000) {
+    total = total + evaluate(expr, i % 2 / 2)
+}
+print(total)

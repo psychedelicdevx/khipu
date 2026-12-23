@@ -1,0 +1,35 @@
+struct Account {
+    owner: string,
+    balance: number,
+    history: list,
+
+    fn deposit(self, amount: number) {
+        self.balance = self.balance + amount
+        push(self.history, amount)
+    }
+
+    fn withdraw(self, amount: number) -> bool {
+        if amount > self.balance {
+            push(self.history, "refused")
+            return false
+        }
+        self.balance = self.balance - amount
+        return true
+    }
+}
+
+let accounts: list<Account> = []
+for i in range(1000) {
+    push(accounts, Account { owner: "owner ${i}", balance: i, history: ["open"] })
+}
+
+let refused = 0
+for round in range(1500) {
+    for account in accounts {
+        account.deposit(round % 7)
+        if !account.withdraw(9) {
+            refused = refused + 1
+        }
+    }
+}
+print(refused, accounts[10].balance, len(accounts[10].history))
