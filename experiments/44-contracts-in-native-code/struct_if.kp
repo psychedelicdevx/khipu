@@ -1,0 +1,25 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+
+struct Box {
+    width: number,
+    height: number,
+}
+
+fn area(box: Box) -> number {
+    if !(box.width >= 0 && box.height >= 0) {
+        return 0
+    }
+    let result = box.width * box.height
+    if result < 0 {
+        return 0
+    }
+    return result
+}
+
+let total = 0
+for i in range(ROUNDS) {
+    let box = Box { width: i % 10, height: 2 }
+    total = total + area(box)
+}
+print(total)
