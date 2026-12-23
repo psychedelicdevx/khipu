@@ -10,7 +10,7 @@ fn cell(text: string) -> string {
 let size = 0
 for _ in range(140) {
     let rows = people.map(fn(p: record) -> string {
-        return "<tr>${cell(p.name)}${cell(p.role)}${cell(p.note)}</tr>"
+            return "<tr>${cell(p.name)}${cell(p.role)}${cell(p.note)}</tr>"
     })
     size = size + rows.join("\n").len()
 }

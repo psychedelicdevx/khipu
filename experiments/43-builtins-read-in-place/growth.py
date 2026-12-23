@@ -14,7 +14,7 @@ TEXT = 'let t = "{part}".repeat(N / {size})\nlet n = 0\n'
 PLAIN = TEXT.format(part="abcdefgh", size=8)
 WIDE = TEXT.format(part="abcdéfgh", size=8)
 LIST = "let xs: list<any> = []\nfor i in range(N) { xs.push(\"${i}\") }\nlet n = 0\n"
-RECORDS = "let a: record = {}\nlet b: record = {}\nfor i in range(N) { a[\"f${i}\"] = i\n b[\"f${i}\"] = i }\n"
+RECORDS = "let text = \"{\" + range(N).map(fn(i) { return \"\\\"f${i}\\\":${i}\" }).join(\",\") + \"}\"\nlet a = Json.parse(text)\nlet b = Json.parse(text)\n"
 
 CASES = [
     ("walk text[i], ASCII", 10000, PLAIN + 'for i in range(N) { if t[i] == "h" { n = n + 1 } }'),
@@ -26,7 +26,7 @@ CASES = [
     ("list.slice(0, 1), N times", 5000, LIST + "for i in range(N) { n = n + len(xs.slice(0, 1)) }"),
     ("list.contains(first), N times", 5000, LIST + 'for i in range(N) { if xs.contains("0") { n = n + 1 } }'),
     ("list.remove(0) until empty", 40000, LIST + "for i in range(N) { xs.remove(0) }"),
-    ("add N fields to two records", 1000, RECORDS),
+    ("make two records of N fields", 1000, RECORDS),
     ("compare them 20 times", 1000, RECORDS + "let n = 0\nfor i in range(20) { if a == b { n = n + 1 } }"),
     ("text of a list 50 deep", 20000, LIST + "let deep: any = xs\nfor i in range(50) { deep = [deep] }\nn = len(\"${deep}\")"),
     ("text of the same list flat", 20000, LIST + 'n = len("${xs}")'),
