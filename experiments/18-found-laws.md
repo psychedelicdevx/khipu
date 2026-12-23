@@ -43,7 +43,7 @@ The generator of `khipu test`, which makes numbers that are whole or quarters up
 
 ## What was built
 
-A command, `khipu laws file.kp`, in commit 9a5f146 of this branch: 414 lines in `src/property/laws.rs` and small changes to `src/property.rs` and `src/main.rs`. The branch takes it out again. For each function it writes every candidate law as Khipu source, drops the ones that do not type-check, and hands the rest to the code behind `khipu test`. What it prints is therefore exactly what it tried:
+A command, `khipu laws file.kp`, in commit e79fd20, which the history of this repository keeps: 414 lines in `src/property/laws.rs` and small changes to `src/property.rs` and `src/main.rs`. A later commit takes it out again. For each function it writes every candidate law as Khipu source, drops the ones that do not type-check, and hands the rest to the code behind `khipu test`. What it prints is therefore exactly what it tried:
 
 ```js
 fn point_plus_is_commutative(self: Point, other: Point) -> bool
@@ -63,7 +63,7 @@ fn point_plus_is_commutative(self: Point, other: Point) -> bool
 Left out, because the generator cannot make their arguments or `khipu test` refuses to call them: everything that takes a function (`map`, `filter`, `reduce`, `find`, `any`, `all`, `count`, `sort_by`), `bytes`, a record or `any`; the random functions; `Auth`, `Response` and the rest that reaches outside; and `push` and `insert`, which return nothing.
 
 ```
-git checkout 9a5f146 -- src && cargo build --release
+git checkout e79fd20 -- src && cargo build --release
 ./target/release/khipu laws experiments/18-found-laws/library.kp
 python3 experiments/18-found-laws/check.py ./target/release/khipu
 KHIPU_PLAIN_INPUTS=1 python3 experiments/18-found-laws/check.py ./target/release/khipu
@@ -71,7 +71,7 @@ KHIPU_PLAIN_INPUTS=1 python3 experiments/18-found-laws/check.py ./target/release
 
 `check.py` checks that all laws pass on the unbroken library, then runs `khipu test` 63 times, each on one broken function with its laws. The other laws are left out of those runs because no library function calls another. It also checks that random calls can tell each breakage from the original at all. Finding the laws of the 63 functions takes 9 seconds of one core at low priority.
 
-**The runs.** The first, which decides, was made at c718335. It had a fault: `khipu test` also tries the constants written in the function it calls, and for a law those are in the function the law calls, where it did not look. So `html_escape` never saw a `<`. The second run, at 9a5f146, looks there too. The third is the second without the added tenths, large numbers, `ß` and `İ`. The second and third do not change the verdict and are not used for it.
+**The runs.** The first, which decides, was made at 1f994a4. It had a fault: `khipu test` also tries the constants written in the function it calls, and for a law those are in the function the law calls, where it did not look. So `html_escape` never saw a `<`. The second run, at e79fd20, looks there too. The third is the second without the added tenths, large numbers, `ß` and `İ`. The second and third do not change the verdict and are not used for it.
 
 | Run | Laws, library and examples | Really true | Breakages caught | By the six roadmap laws alone |
 |---|---|---|---|---|
