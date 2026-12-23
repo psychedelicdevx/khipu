@@ -755,3 +755,23 @@ fn a_function_called_from_the_bytecode_gives_the_same_answers_as_native_code() {
         assert!(crate::native::compiled(name), "{name} was not compiled");
     }
 }
+
+#[test]
+fn records_and_structs_made_by_native_code_are_like_those_of_the_bytecode() {
+    let program = "fn pair(x: number) {\n    return { x: x, big: x > 2 }\n}\nfn made(x: number) -> P {\n    return P { y: x, x: -x }\n}\nstruct P {\n    x: number,\n    y: number,\n}\nlet pairs = []\nlet points = []\nfor i in range(100) {\n    push(pairs, pair(i))\n    push(points, made(i))\n    print(\"\")\n}\npairs[98].x = 7\npoints[98].y = 5\n\"${pairs[97]} ${pairs[98]} ${pairs[99]} ${points[98]} ${points[99]} ${pairs[1] == pair(1)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("pair") && crate::native::compiled("made"));
+
+    let mut interpreter = Interpreter::new();
+    run_in(
+        &mut interpreter,
+        "fn single(x: number) {\n    return { x: x }\n}\nlet last = none\nfor i in range(100) {\n    last = single(i)\n    print(\"\")\n}",
+    )
+    .unwrap();
+    let mut shape = || match run_in(&mut interpreter, "single(1)").unwrap() {
+        Some(Value::Record(record)) => std::rc::Rc::clone(&record.borrow().shape),
+        other => panic!("expected a record, got {other:?}"),
+    };
+    assert!(std::rc::Rc::ptr_eq(&shape(), &shape()));
+}

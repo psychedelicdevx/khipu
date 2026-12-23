@@ -12,6 +12,8 @@ SHAPES = {
     "read": ("fn f(x: number) -> number {\n    return x + level\n}", "last = f(i)"),
     "write": ("fn f(x: number) {\n    level = x\n}", "f(i)"),
     "list": ("fn f(xs: list<number>) -> number {\n    return xs[1]\n}", "last = f(xs)"),
+    "record_out": ("fn f(x: number) {\n    return { x: x }\n}", "last = f(i)"),
+    "struct_out": ("fn f(x: number) -> P {\n    return P { x: x }\n}", "last = f(i)"),
     "struct": ("fn f(p: P) -> number {\n    return p.x\n}", "last = f(p)"),
 }
 MANY = 300
