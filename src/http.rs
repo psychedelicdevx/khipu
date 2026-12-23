@@ -68,26 +68,40 @@ fn record(pairs: Vec<(String, Value)>) -> Value {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn headers(value: &Value) -> Result<Vec<(String, String)>, String> {
+fn each_header(
+    value: &Value,
+    mut visit: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<(), String> {
     let Value::Record(record) = value else {
-        return Ok(Vec::new());
+        return Ok(());
     };
-    let mut lines = Vec::new();
     for (name, value) in record.borrow().iter() {
-        let Value::List(items) = value else {
-            lines.push((name.to_string(), value.to_string()));
-            continue;
-        };
-        for item in items.borrow().iter() {
-            let Value::Str(text) = &item else {
-                return Err(format!(
-                    "header '{name}' is a list, so each item must be a string, got {}",
-                    item.type_name()
-                ));
-            };
-            lines.push((name.to_string(), text.to_string()));
+        match value {
+            Value::Str(text) => visit(name, text)?,
+            Value::List(items) => {
+                for item in items.borrow().iter() {
+                    let Value::Str(text) = &item else {
+                        return Err(format!(
+                            "header '{name}' is a list, so each item must be a string, got {}",
+                            item.type_name()
+                        ));
+                    };
+                    visit(name, text)?;
+                }
+            }
+            other => visit(name, &other.to_string())?,
         }
     }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn headers(value: &Value) -> Result<Vec<(String, String)>, String> {
+    let mut lines = Vec::new();
+    each_header(value, |name, value| {
+        lines.push((name.to_string(), value.to_string()));
+        Ok(())
+    })?;
     Ok(lines)
 }
 
@@ -169,7 +183,7 @@ fn websocket_protocol(args: &[Value]) -> Result<Value, String> {
 }
 
 fn json_stringify(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::str(&to_json(&args[0])?.to_string()))
+    Ok(Value::text(to_json(&args[0])?.to_string()))
 }
 
 #[cfg(target_arch = "wasm32")]

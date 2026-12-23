@@ -426,17 +426,18 @@ fn answer(
         Ok(response) => response,
         Err(message) => {
             tell(&message, &[]);
-            (
-                500,
-                INTERNAL_ERROR.as_bytes().to_vec(),
-                Value::record(Vec::new()),
-            )
+            (500, Value::str(INTERNAL_ERROR), Value::record(Vec::new()))
         }
+    };
+    let response_body = match &response_body {
+        Value::Str(text) => text.as_bytes(),
+        Value::Bytes(bytes) => bytes,
+        _ => &[],
     };
     if write_response(
         lock(&stream).as_mut(),
         status,
-        &response_body,
+        response_body,
         &response_headers,
         keep_alive,
     )
@@ -502,7 +503,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
     loop {
         let (upgrade, id, ip) = {
             let found = incoming.headers();
-            let ip = Value::str(&client(conn.peer, &found, &hub.trusted).to_string());
+            let ip = Value::text(client(conn.peer, &found, &hub.trusted).to_string());
             let id = crate::log::request_id(
                 found
                     .iter()
@@ -1016,7 +1017,9 @@ fn shutdown_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
 
 #[must_use]
 pub fn is_shutdown() -> bool {
-    shutdown_flag().load(std::sync::atomic::Ordering::SeqCst)
+    SHUTDOWN_ARC
+        .get()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 pub fn begin_shutdown() {

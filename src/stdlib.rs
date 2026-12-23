@@ -87,7 +87,7 @@ fn items(value: &Value, what: &str) -> Result<Vec<Value>, String> {
 }
 
 fn strings(parts: impl Iterator<Item = String>) -> Value {
-    Value::list(parts.map(|part| Value::str(&part)).collect())
+    Value::list(parts.map(Value::text).collect())
 }
 
 fn upper(args: &[Value]) -> Result<Value, String> {

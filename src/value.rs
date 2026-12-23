@@ -504,8 +504,13 @@ impl Value {
 
     #[must_use]
     pub fn str(text: &str) -> Value {
+        Value::text(text.to_string())
+    }
+
+    #[must_use]
+    pub fn text(text: String) -> Value {
         charge(text.len());
-        Value::Str(Rc::new(text.to_string()))
+        Value::Str(Rc::new(text))
     }
 }
 
