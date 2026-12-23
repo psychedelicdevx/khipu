@@ -135,6 +135,22 @@ impl Loaded {
     }
 }
 
+#[must_use]
+pub fn declares(name: &str) -> bool {
+    let mut items = ITEMS.called(name).iter();
+    items.any(|&index| ITEMS.list[index].name == name)
+        || natives().any(|native| native.name == name)
+}
+
+#[must_use]
+pub fn slot(names: &[String], name: &str, for_library: bool) -> Option<usize> {
+    let kept = |known: &String| known.strip_prefix('#') == Some(name);
+    for_library
+        .then(|| names.iter().position(kept))
+        .flatten()
+        .or_else(|| names.iter().position(|known| known == name))
+}
+
 pub fn natives() -> impl Iterator<Item = &'static Native> {
     crate::value::NATIVES
         .iter()
@@ -272,8 +288,10 @@ impl Library {
     }
 
     pub fn define(self: &Rc<Self>, block: &Block, names: &mut compiler::Globals) {
+        names.for_library = true;
         let (mut proto, _) =
             compile_script(block, names, false).unwrap_or_else(|error| broken(error));
+        names.for_library = false;
         mark_builtin(&mut proto);
         let mut vm = Vm::over(Rc::clone(self));
         vm.sync_globals(&names.names);
@@ -284,7 +302,7 @@ impl Library {
 
     fn defined(&self, name: &str) -> Option<Value> {
         let globals = self.globals.borrow();
-        let slot = globals.names.iter().position(|known| known == name)?;
+        let slot = slot(&globals.names, name, true)?;
         globals.values[slot].clone()
     }
 

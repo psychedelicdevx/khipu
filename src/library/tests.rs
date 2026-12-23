@@ -1,6 +1,6 @@
 use super::*;
 use crate::checker::Checker;
-use crate::testing::run;
+use crate::testing::{run, string};
 
 fn whole() -> Block {
     Parser::new(lex_prelude(PRELUDE).unwrap())
@@ -81,7 +81,8 @@ fn a_shadowed_name_stays_shadowed_when_more_of_the_library_is_needed() {
     assert_eq!(line("match_path(7)").unwrap().to_string(), "7");
     line("fn len(x: any) -> number { return 99 }");
     assert_eq!(line("[1].is_empty()").unwrap().to_string(), "false");
-    assert_eq!(line("[1].len()").unwrap().to_string(), "99");
+    assert_eq!(line("[1].len()").unwrap().to_string(), "1");
+    assert_eq!(line("len([1])").unwrap().to_string(), "99");
 }
 
 #[test]
@@ -101,4 +102,46 @@ fn the_names_that_fit_a_hole_come_from_the_whole_library() {
 #[test]
 fn a_task_reaches_methods() {
     assert!(run("fn work(c: channel) { send(c, \"b,a\".split(\",\").sorted().join(\"-\")) }\nlet c = channel()\nspawn(work, c)\nassert_eq(receive(c), \"a-b\")").is_ok());
+}
+
+#[test]
+fn a_program_that_takes_a_name_of_the_library_does_not_change_the_library() {
+    let used = "fn answers() -> string {\n    let xs = [3, 1, 2]\n    let made = [xs.map(fn(x) { return x * 2 }), xs.filter(fn(x) { return x > 1 }), xs.sorted(), xs.reversed(), xs.sum(), xs.len(), xs.contains(2), xs.is_empty(), xs.slice(0, 2)]\n    let text = [\"a-b\".split(\"-\"), \"abc\".index_of(\"c\"), \" a \".trim(), \"ab\".upper(), \"ab\".repeat(2), \"abc\".slice(1, 2), \"héllo\".len()]\n    let numbers = [(2.5).floor(), (-2).abs(), (3).max(4), Math.floor(2.5), Json.stringify(Json.parse(\"[1, 2]\"))]\n    return \"${made} ${text} ${numbers}\"\n}\n";
+    let expected = string(&format!("{used}answers()"));
+    let items = ITEMS.list.iter().map(|item| item.name);
+    let names = natives().map(|native| native.name).chain(items);
+    for name in names.filter(|name| !name.contains('#')) {
+        if ["Math", "Json"].contains(&name) {
+            continue;
+        }
+        for take in [format!("fn {name}() {{\n}}\n"), format!("let {name} = 1\n")] {
+            assert_eq!(
+                string(&format!("{take}{used}answers()")),
+                expected,
+                "{take}"
+            );
+            let mut interpreter = crate::interpreter::Interpreter::new();
+            let mut line = |source: &str| interpreter.run(&Parser::parse(source).unwrap()).unwrap();
+            line(&take);
+            line(used);
+            assert_eq!(line("answers()").unwrap().to_string(), expected, "{take}");
+        }
+    }
+}
+
+#[test]
+fn a_program_has_its_own_function_and_the_library_has_the_other() {
+    let own = "fn len(xs: list<number>) -> number {\n    return 2\n}\nfn total(xs: list<number>) -> number {\n    let t = 0\n    for i in range(len(xs)) {\n        t = t + xs[i]\n    }\n    return t\n}\n";
+    assert_eq!(
+        string(&format!(
+            "{own}let c = channel()\nfn work() {{\n    send(c, \"${{total([1, 2, 3])}} ${{[1, 2, 3].len()}}\")\n}}\nspawn(work)\nfor i in range(3000) {{\n    total([1, 2, 3])\n}}\n\"${{total([1, 2, 3])}} ${{[1, 2, 3].len()}} ${{receive(c)}}\""
+        )),
+        "3 3 3 3"
+    );
+    assert_eq!(
+        string(
+            "let before = len([1, 2])\nfn len(xs: any) -> number {\n    return 9\n}\n\"${before} ${len([1, 2])}\""
+        ),
+        "2 9"
+    );
 }

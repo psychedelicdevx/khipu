@@ -160,6 +160,12 @@ impl Vm {
         }
     }
 
+    pub fn keep_for_library(&mut self, kept: u32, own: u32) {
+        let mut globals = self.globals.borrow_mut();
+        Arc::make_mut(&mut globals.names)[kept as usize].insert(0, '#');
+        globals.values[own as usize] = globals.values[kept as usize].clone();
+    }
+
     pub fn run(&mut self, proto: Rc<Proto>) -> Result<Value, Error> {
         let closure = Rc::new(Closure {
             proto,

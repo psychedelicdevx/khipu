@@ -312,12 +312,15 @@ impl Proto {
 #[derive(Default)]
 pub struct Globals {
     slots: HashMap<String, u32>,
+    kept: HashMap<String, u32>,
+    pub for_library: bool,
     pub names: Vec<String>,
 }
 
 impl Globals {
     pub fn slot(&mut self, name: &str) -> u32 {
-        if let Some(slot) = self.slots.get(name) {
+        let kept = self.kept.get(name).filter(|_| self.for_library);
+        if let Some(slot) = kept.or_else(|| self.slots.get(name)) {
             return *slot;
         }
         let slot = self.names.len() as u32;
@@ -328,8 +331,21 @@ impl Globals {
 
     pub fn follow(&mut self, names: &[String]) {
         for name in names.iter().skip(self.names.len()) {
-            self.slot(name);
+            let slot = self.slot(name);
+            if let Some(name) = name.strip_prefix('#') {
+                self.kept.insert(name.to_string(), slot);
+            }
         }
+    }
+
+    pub fn keep_for_library(&mut self, name: &str) -> Option<(u32, u32)> {
+        if self.kept.contains_key(name) {
+            return None;
+        }
+        let kept = self.slots.remove(name)?;
+        self.kept.insert(name.to_string(), kept);
+        self.names[kept as usize].insert(0, '#');
+        Some((kept, self.slot(name)))
     }
 }
 

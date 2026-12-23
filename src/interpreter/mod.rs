@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::checker::{Checker, declared};
 use crate::compiler::{Globals, compile_script};
 use crate::error::{Error, Stage};
+use crate::library::declares;
 use crate::parser::Block;
 use crate::value::Fields;
 pub use crate::value::Value;
@@ -106,6 +107,14 @@ impl Interpreter {
         let library = std::mem::take(&mut self.checker.library);
         if !library.is_empty() {
             self.vm.library.define(&library, &mut self.globals);
+        }
+        for name in program.iter().flat_map(|(_, stmt)| declared(stmt)) {
+            if declares(name)
+                && let Some((kept, own)) = self.globals.keep_for_library(name)
+            {
+                self.vm.sync_globals(&self.globals.names);
+                self.vm.keep_for_library(kept, own);
+            }
         }
         let (proto, ends_with_value) = compile_script(program, &mut self.globals, promote)
             .map_err(|error| error.found_by(Stage::Compile))?;
