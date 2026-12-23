@@ -715,7 +715,7 @@ fn a_replay_runs_the_tasks_in_the_order_they_ran() {
 fn a_replayed_server_answers_the_requests_it_had() {
     use std::io::{Read, Write};
     let tape = Recorded::new("replay-server");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
@@ -752,7 +752,10 @@ fn a_replayed_server_answers_the_requests_it_had() {
     };
     std::thread::scope(|scope| {
         for path in ["/a", "/b", "/c", "/d"] {
-            scope.spawn(move || assert!(get(path).ends_with("ok")));
+            scope.spawn(move || {
+                let answer = get(path);
+                assert!(answer.ends_with("ok"), "{answer}");
+            });
         }
     });
     assert!(get("/fail").starts_with("HTTP/1.1 500"));
