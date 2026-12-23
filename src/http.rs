@@ -206,7 +206,7 @@ fn websocket_protocol(args: &[Value]) -> Result<Value, String> {
 }
 
 fn json_stringify(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::str(&to_json(&args[0])?.to_string()))
+    Ok(Value::text(to_json(&args[0])?.to_string()))
 }
 
 #[cfg(target_arch = "wasm32")]

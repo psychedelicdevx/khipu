@@ -554,7 +554,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
     loop {
         let (upgrade, id, ip) = {
             let found = incoming.headers();
-            let ip = Value::str(&client(conn.peer, &found, &hub.trusted).to_string());
+            let ip = Value::text(client(conn.peer, &found, &hub.trusted).to_string());
             let id = crate::log::request_id(
                 found
                     .iter()

@@ -1,0 +1,9 @@
+let names = ["a name of twenty one ", "another one of twenty", "short"]
+let count = 0
+for i in range(600000) {
+    let line = "${names[i % 3]} and ${names[i % 2]}"
+    if line == "short and short" {
+        count = count + 1
+    }
+}
+print(count)

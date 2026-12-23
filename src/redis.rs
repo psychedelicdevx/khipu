@@ -320,14 +320,14 @@ pub fn arguments(name: &str, args: &Value, list: &str) -> Result<Vec<Vec<u8>>, S
 
 fn text_or_bytes(bytes: Vec<u8>) -> Value {
     match String::from_utf8(bytes) {
-        Ok(text) => Value::Str(text.as_str().into()),
+        Ok(text) => Value::Str(Rc::new(text)),
         Err(error) => Value::Bytes(Rc::new(error.into_bytes())),
     }
 }
 
 pub fn value(reply: Reply) -> Result<Value, String> {
     Ok(match reply {
-        Reply::Status(text) => Value::Str(text.as_str().into()),
+        Reply::Status(text) => Value::Str(Rc::new(text)),
         Reply::Error(text) => return Err(failed(&text)),
         Reply::Integer(n) => Value::Number(n as f64),
         Reply::Bulk(None) | Reply::Array(None) => Value::None,

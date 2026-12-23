@@ -12,7 +12,6 @@ use crate::interpreter::Interpreter;
 use crate::library::Library;
 use crate::parser::{Op, Parser};
 use crate::task;
-use crate::text::Text;
 use crate::value::{
     Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, StructDef,
     Value, append_text, binary, charge, equal, expected, write_number,
@@ -47,15 +46,16 @@ pub struct Vm {
     pub preemptive: bool,
     pub budgeted: bool,
     pub library: Rc<Library>,
-    spare: Option<Text>,
+    spare: Option<Rc<String>>,
 }
 
 fn reusable(value: &Value) -> bool {
-    matches!(value, Value::Str(text) if !text.is_shared()
+    matches!(value, Value::Str(text) if Rc::strong_count(text) == 1
+        && Rc::weak_count(text) == 0
         && text.capacity() <= SPARE_CAPACITY)
 }
 
-fn append(text: &mut Text, value: &Value) {
+fn append(text: &mut String, value: &Value) {
     let before = text.len();
     match value {
         Value::Str(s) => text.push_str(s),
@@ -134,14 +134,15 @@ impl Vm {
         }
     }
 
-    fn text_with_capacity(&mut self, capacity: usize) -> Text {
+    fn text_with_capacity(&mut self, capacity: usize) -> Rc<String> {
         match self.spare.take() {
             Some(mut spare) if spare.capacity() <= 4 * capacity.max(16) => {
-                spare.clear();
-                spare.reserve(capacity);
+                let text = Rc::get_mut(&mut spare).expect("a spare string has no other owner");
+                text.clear();
+                text.reserve(capacity);
                 spare
             }
-            _ => Text::with_capacity(capacity),
+            _ => Rc::new(String::with_capacity(capacity)),
         }
     }
 
@@ -947,7 +948,7 @@ impl Vm {
                                     .def
                                     .methods
                                     .iter()
-                                    .find(|(method, _)| **method == **name)
+                                    .find(|(method, _)| **method == ***name)
                                     .map(|(_, value)| value.clone());
                                 if let Some(Value::Function(function)) = method {
                                     let expected = function.proto.arity as usize;
@@ -973,7 +974,7 @@ impl Vm {
                             }
                             Value::StructDef(def) => {
                                 if let Some((_, method)) =
-                                    def.methods.iter().find(|(method, _)| **method == **name)
+                                    def.methods.iter().find(|(method, _)| **method == ***name)
                                 {
                                     self.stack[target_at] = method.clone();
                                     call_at!(target_at, argc, Some(target.clone()));
@@ -983,7 +984,7 @@ impl Vm {
                             }
                             Value::EnumDef(def) => {
                                 let Some(variant) =
-                                    def.variants.iter().position(|(v, _)| **v == **name)
+                                    def.variants.iter().position(|(v, _)| **v == ***name)
                                 else {
                                     fail!(format!("{} has no variant '{name}'", def.name));
                                 };
@@ -1266,7 +1267,9 @@ impl Vm {
                     Code::TextStart(first, capacity) => {
                         let mut built = self.text_with_capacity(capacity as usize);
                         if let Value::Str(text) = &proto.constants[first as usize] {
-                            built.push_str(text);
+                            Rc::get_mut(&mut built)
+                                .expect("a new string has no other owner")
+                                .push_str(text);
                         }
                         self.stack.push(Value::Str(built));
                     }
@@ -1275,7 +1278,9 @@ impl Vm {
                             fail!("internal error: no string is being built");
                         };
                         if let Value::Str(text) = &proto.constants[index as usize] {
-                            built.push_str(text);
+                            Rc::get_mut(built)
+                                .expect("a string being built has no other owner")
+                                .push_str(text);
                         }
                     }
                     Code::TextLocal(slot) => {
@@ -1284,22 +1289,28 @@ impl Vm {
                         let [Value::Str(built)] = top else {
                             fail!("internal error: no string is being built");
                         };
-                        append(built, &below[base + slot as usize]);
+                        append(
+                            Rc::get_mut(built).expect("a string being built has no other owner"),
+                            &below[base + slot as usize],
+                        );
                     }
                     Code::TextValue => {
                         let value = self.stack.pop().expect("value to show");
                         let Some(Value::Str(built)) = self.stack.last_mut() else {
                             fail!("internal error: no string is being built");
                         };
-                        append(built, &value);
+                        append(
+                            Rc::get_mut(built).expect("a string being built has no other owner"),
+                            &value,
+                        );
                         self.recycle(value);
                     }
                     Code::IterInit => {
                         let items = match self.stack.pop().expect("iterable") {
                             list @ Value::List(_) => list,
-                            Value::Str(text) => {
-                                Value::list(text.chars().map(Value::char).collect())
-                            }
+                            Value::Str(text) => Value::list(
+                                text.chars().map(|c| Value::str(&c.to_string())).collect(),
+                            ),
                             Value::Record(_) => fail!(
                                 "for needs a list or a string, got record, try 'for key in keys(record)'"
                             ),
@@ -1705,7 +1716,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
             charge(text.len());
             let chars: Vec<char> = text.chars().collect();
             let at = position(index, chars.len())?;
-            Ok(Value::char(chars[at]))
+            Ok(Value::str(&chars[at].to_string()))
         }
         Value::Bytes(bytes) => Ok(Value::Number(f64::from(
             bytes[position(index, bytes.len())?],

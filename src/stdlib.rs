@@ -86,8 +86,8 @@ fn items(value: &Value, what: &str) -> Result<Vec<Value>, String> {
     }
 }
 
-fn strings(parts: impl Iterator<Item = impl AsRef<str>>) -> Value {
-    Value::list(parts.map(|part| Value::str(part.as_ref())).collect())
+fn strings(parts: impl Iterator<Item = String>) -> Value {
+    Value::list(parts.map(Value::text).collect())
 }
 
 fn upper(args: &[Value]) -> Result<Value, String> {
@@ -106,14 +106,13 @@ fn split(args: &[Value]) -> Result<Value, String> {
     let whole = text(&args[0], "split")?;
     let separator = text(&args[1], "split")?;
     if separator.is_empty() {
-        return Ok(Value::list(whole.chars().map(Value::char).collect()));
+        return Ok(strings(whole.chars().map(String::from)));
     }
-    Ok(strings(whole.split(separator.as_str())))
+    Ok(strings(whole.split(separator.as_str()).map(String::from)))
 }
 
 fn chars(args: &[Value]) -> Result<Value, String> {
-    let whole = text(&args[0], "chars")?;
-    Ok(Value::list(whole.chars().map(Value::char).collect()))
+    Ok(strings(text(&args[0], "chars")?.chars().map(String::from)))
 }
 
 fn contains(args: &[Value]) -> Result<Value, String> {
@@ -432,7 +431,7 @@ fn last(args: &[Value]) -> Result<Value, String> {
 }
 
 fn lines(args: &[Value]) -> Result<Value, String> {
-    Ok(strings(text(&args[0], "lines")?.lines()))
+    Ok(strings(text(&args[0], "lines")?.lines().map(String::from)))
 }
 
 fn failed(action: &str, path: &str, error: std::io::Error) -> String {
@@ -555,7 +554,7 @@ fn list_dir(args: &[Value]) -> Result<Value, String> {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    Ok(strings(names.iter()))
+    Ok(strings(names.into_iter()))
 }
 
 fn input(args: &[Value]) -> Result<Value, String> {
@@ -571,7 +570,7 @@ fn input(args: &[Value]) -> Result<Value, String> {
 }
 
 fn args(_: &[Value]) -> Result<Value, String> {
-    Ok(strings(ARGS.get().into_iter().flatten()))
+    Ok(strings(ARGS.get().cloned().unwrap_or_default().into_iter()))
 }
 
 fn env(args: &[Value]) -> Result<Value, String> {
@@ -620,7 +619,7 @@ fn contract(args: &[Value]) -> Result<Value, String> {
 fn show(args: &[Value]) -> Result<Value, String> {
     let shown = format!("{:?}", args[0]);
     charge(shown.len());
-    Ok(Value::Str(shown.as_str().into()))
+    Ok(Value::Str(shown.into()))
 }
 
 #[cfg(test)]

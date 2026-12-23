@@ -7,7 +7,6 @@ use crate::compiler::Proto;
 use crate::gc::{self, Tracked};
 use crate::parser::Op;
 use crate::task::{self, Channel};
-use crate::text::Text;
 
 thread_local! {
     static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -23,12 +22,12 @@ pub fn charged() -> u64 {
     WORK.get()
 }
 
-pub fn append_text(text: &mut Text, more: &str) {
-    if text.is_shared() {
+pub fn append_text(text: &mut Rc<String>, more: &str) {
+    if Rc::strong_count(text) > 1 {
         charge(text.len());
     }
     charge(more.len());
-    text.push_str(more);
+    Rc::make_mut(text).push_str(more);
 }
 
 pub type NativeFn = fn(&[Value]) -> Result<Value, String>;
@@ -257,7 +256,7 @@ pub enum Value {
     Number(f64),
     Bool(bool),
     None,
-    Str(Text),
+    Str(Rc<String>),
     Bytes(Rc<Vec<u8>>),
     List(Rc<RefCell<List>>),
     Record(Rc<RefCell<Record>>),
@@ -504,14 +503,14 @@ impl Value {
     }
 
     #[must_use]
-    pub fn char(c: char) -> Value {
-        Value::str(c.encode_utf8(&mut [0; 4]))
+    pub fn str(text: &str) -> Value {
+        Value::text(text.to_string())
     }
 
     #[must_use]
-    pub fn str(text: &str) -> Value {
+    pub fn text(text: String) -> Value {
         charge(text.len());
-        Value::Str(Text::from(text))
+        Value::Str(Rc::new(text))
     }
 }
 
