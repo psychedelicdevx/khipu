@@ -117,6 +117,8 @@ The branch was moved to a newer `main`, which had begun to count the work of bui
 
 This run was noisier than those of the attempts, and `main` slower in it than before. The product of the kept attempts, each measured in a quiet turn, is 1.45× on `/hello` and 1.44× on `/json`, which agrees.
 
+After this run the branch was moved once more, onto e300caa, which changed what a task is given when it starts and with it what a worker is given. The numbers above are from before that move.
+
 The same profile script on the final binary counts 3.3 Unix system calls for a `/hello` where the base made 5.0, 1.00 context switches where it made 1.14, and no mach calls where it made 0.26. Its samples no longer say where the time goes, since a worker now sleeps inside `recvfrom`.
 
 The answers were compared byte for byte: ten kinds of request, among them a pipelined pair, HTTP/1.0, a missing route and a malformed one, and one connection kept open with requests sent in two pieces and pauses of up to 0.2 s. With the made-up ids masked, the 2,138 bytes are the same from `main`, from every attempt and from the final binary.
