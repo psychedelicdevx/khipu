@@ -349,6 +349,23 @@ fn native_loops_call_escaping_closures_like_the_interpreter() {
 }
 
 #[test]
+fn a_loop_is_compiled_once_a_worker_whatever_else_its_tasks_hold() {
+    let program = "let out = channel()\nfn count_up_beside(f: any) {\n    let total = 0\n    let i = 0\n    while i < 100 {\n        total = total + i\n        i = i + 1\n    }\n    send(out, total + f([1]))\n}\nfn length(xs: any) -> any {\n    return len(xs)\n}\nfn first(xs: any) -> any {\n    return xs[0]\n}\nfor _ in range(200) {\n    spawn(count_up_beside, length)\n    spawn(count_up_beside, first)\n}\nlet sum = 0\nfor _ in range(400) {\n    sum = sum + receive(out)\n}\nsum";
+    assert_eq!(number(program), 400.0 * 4951.0);
+    let compiled = super::COMPILED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|name| name.starts_with("count_up_beside"))
+        .count();
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    assert!(
+        (1..=workers).contains(&compiled),
+        "compiled {compiled} times on {workers} workers"
+    );
+}
+
+#[test]
 fn native_loops_run_inside_spawned_tasks_like_the_interpreter() {
     let crunch = "let N = 20000\nlet results = channel()\nfn crunch_in_a_task(seed: number) {\n    let total = 0\n    let i = 0\n    while i < N {\n        total = (total + i * seed) % 1000003\n        i = i + 1\n    }\n    send(results, total)\n}\n";
     let mut expected = 0.0_f64;
@@ -743,4 +760,13 @@ fn a_range_past_exact_whole_numbers_ends_after_as_many_turns() {
     assert_eq!(bytecode, "8 8 -4");
     assert_eq!(native, bytecode);
     assert!(crate::native::compiled("far_range"));
+}
+
+#[test]
+fn a_function_received_twice_calls_what_each_copy_came_with() {
+    let program = "fn double(n: number) -> number {\n    return n * 2\n}\nfn triple(n: number) -> number {\n    return n * 3\n}\nlet pick = double\nfn apply_pick(n: number) -> number {\n    return pick(n)\n}\nlet copies = channel()\nsend(copies, apply_pick)\npick = triple\nsend(copies, apply_pick)\nlet a = receive(copies)\nlet b = receive(copies)\nlet last = 0\nfor _ in range(200) {\n    last = a(10)\n}\n\"${last} ${b(10)} ${a(10)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "20 30 20");
+    assert_eq!(native, bytecode);
+    assert!(crate::native::compiled("apply_pick"));
 }

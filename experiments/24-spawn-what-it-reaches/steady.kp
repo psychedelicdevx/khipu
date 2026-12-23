@@ -1,0 +1,16 @@
+let done = channel()
+
+fn helper(n: number) -> number {
+    return n + 1
+}
+
+fn work(n: number) {
+    send(done, helper(n))
+}
+
+let sum = 0
+for n in range(200000) {
+    spawn(work, n)
+    sum = sum + receive(done)
+}
+print(sum)

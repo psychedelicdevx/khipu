@@ -139,9 +139,10 @@ pub enum Slot {
 enum Node {
     Pending,
     List(Vec<Slot>),
+    Range(i64, i64),
     Record(Vec<(String, Slot)>),
     Cell(Slot),
-    Globals(Vec<String>, Vec<Option<Slot>>),
+    Globals(Arc<Vec<String>>, Vec<(u32, Slot)>),
     Function(Arc<PortableProto>, Vec<usize>, usize),
     StructDef(String, Vec<String>, Vec<String>, Vec<(String, Slot)>),
     Instance(usize, Vec<Slot>),
@@ -185,6 +186,7 @@ pub struct PortableProto {
     protos: Vec<Arc<PortableProto>>,
     shapes: Vec<Vec<String>>,
     captures: Vec<Capture>,
+    globals: Vec<u32>,
     structs: Vec<PortableStruct>,
     enums: Vec<PortableEnum>,
     patterns: Vec<PortablePattern>,
@@ -251,6 +253,11 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
     if let Some(found) = PACKED.with(|cache| cache.borrow().get(&key).map(|(_, p)| Arc::clone(p))) {
         return found;
     }
+    let protos: Vec<_> = proto.protos.iter().map(pack_proto).collect();
+    let mut globals = proto.globals.clone();
+    globals.extend(protos.iter().flat_map(|inner| &inner.globals));
+    globals.sort_unstable();
+    globals.dedup();
     let packed = Arc::new(PortableProto {
         name: proto.name.to_string(),
         arity: proto.arity,
@@ -258,9 +265,10 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
         lines: proto.lines.clone(),
         locals: proto.locals.clone(),
         constants: proto.constants.iter().map(primitive).collect(),
-        protos: proto.protos.iter().map(pack_proto).collect(),
+        protos,
         shapes: proto.shapes.iter().map(|shape| strings(shape)).collect(),
         captures: proto.captures.clone(),
+        globals,
         builtin: proto.builtin,
         source: proto.source.as_deref().cloned(),
         top_level: proto.top_level,
@@ -342,6 +350,7 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
         protos: packed.protos.iter().map(unpack_proto).collect(),
         shapes: packed.shapes.iter().map(|shape| names(shape)).collect(),
         captures: packed.captures.clone(),
+        globals: packed.globals.clone(),
         builtin: packed.builtin,
         source: packed.source.clone().map(Rc::new),
         top_level: packed.top_level,
@@ -396,6 +405,11 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
     };
     proto.finish();
     let proto = Rc::new(proto);
+    PACKED.with(|cache| {
+        cache
+            .borrow_mut()
+            .insert(address(&proto), (Rc::clone(&proto), Arc::clone(packed)))
+    });
     UNPACKED.with(|cache| {
         cache
             .borrow_mut()
@@ -408,12 +422,17 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
 struct Packer {
     seen: HashMap<usize, usize>,
     nodes: Vec<Node>,
+    functions: Vec<(GlobalStore, usize, Arc<PortableProto>)>,
+    reached: HashSet<(usize, u32)>,
 }
 
 #[must_use]
 pub fn pack(values: &[Value]) -> Graph {
     let mut packer = Packer::default();
     let roots = values.iter().map(|value| packer.slot(value)).collect();
+    while let Some((store, node, proto)) = packer.functions.pop() {
+        packer.globals(&store.borrow(), node, &proto);
+    }
     Graph {
         nodes: packer.nodes,
         roots,
@@ -433,6 +452,20 @@ impl Packer {
         index
     }
 
+    fn globals(&mut self, globals: &Globals, node: usize, proto: &PortableProto) {
+        for slot in &proto.globals {
+            if !self.reached.insert((node, *slot)) {
+                continue;
+            }
+            if let Some(value) = &globals.values[*slot as usize] {
+                let value = self.slot(value);
+                if let Node::Globals(_, values) = &mut self.nodes[node] {
+                    values.push((*slot, value));
+                }
+            }
+        }
+    }
+
     fn cell(&mut self, cell: &Cell) -> usize {
         self.node(address(cell), |packer| {
             Node::Cell(packer.slot(&cell.borrow()))
@@ -449,8 +482,9 @@ impl Packer {
             Value::Native(native) => return Slot::Native(native),
             Value::Channel(channel) => return Slot::Channel(Arc::clone(channel)),
             Value::Cell(cell) => self.cell(cell),
-            Value::List(items) => self.node(address(items), |packer| {
-                Node::List(items.borrow().iter().map(|v| packer.slot(&v)).collect())
+            Value::List(items) => self.node(address(items), |packer| match &*items.borrow() {
+                List::Range(start, end) => Node::Range(*start, *end),
+                items => Node::List(items.iter().map(|v| packer.slot(&v)).collect()),
             }),
             Value::Record(fields) => self.node(address(fields), |packer| {
                 Node::Record(
@@ -463,16 +497,13 @@ impl Packer {
             }),
             Value::Function(closure) => self.node(address(closure), |packer| {
                 let captures = closure.captures.iter().map(|c| packer.cell(c)).collect();
-                let globals = packer.node(address(&closure.globals), |packer| {
-                    let globals = closure.globals.borrow();
-                    let values = globals
-                        .values
-                        .iter()
-                        .map(|value| value.as_ref().map(|v| packer.slot(v)))
-                        .collect();
-                    Node::Globals(globals.names.clone(), values)
+                let globals = packer.node(address(&closure.globals), |_| {
+                    Node::Globals(Arc::clone(&closure.globals.borrow().names), Vec::new())
                 });
-                Node::Function(pack_proto(&closure.proto), captures, globals)
+                let proto = pack_proto(&closure.proto);
+                let function = (Rc::clone(&closure.globals), globals, Arc::clone(&proto));
+                packer.functions.push(function);
+                Node::Function(proto, captures, globals)
             }),
             Value::StructDef(def) => self.node(address(def), |packer| {
                 let methods = def
@@ -526,12 +557,16 @@ pub fn unpack(graph: Graph) -> Vec<Value> {
         .iter()
         .map(|node| match node {
             Node::List(_) => Some(Made::Value(Value::list(Vec::new()))),
+            Node::Range(start, end) => {
+                let numbers = (*start..*end).map(|n| n as f64).collect();
+                Some(Made::Value(Value::from_list(List::Numbers(numbers))))
+            }
             Node::Record(_) => Some(Made::Value(Value::record(Vec::new()))),
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
             Node::Globals(names, _) => Some(Made::Globals(
                 Globals {
-                    values: Vec::new(),
-                    names: names.clone(),
+                    values: vec![None; names.len()],
+                    names: Arc::clone(names),
                 }
                 .store(),
             )),
@@ -652,11 +687,10 @@ impl Unpacker {
                 *cell.borrow_mut() = value;
             }
             (Node::Globals(_, values), Some(Made::Globals(store))) => {
-                let values = values
-                    .iter()
-                    .map(|value| value.as_ref().map(|v| self.value(v)))
-                    .collect();
-                store.borrow_mut().values = values;
+                for (slot, value) in values {
+                    let value = self.value(value);
+                    store.borrow_mut().values[*slot as usize] = Some(value);
+                }
             }
             (Node::Instance(_, fields), Some(Made::Value(Value::Instance(instance)))) => {
                 let fields = fields.iter().map(|v| self.value(v)).collect();

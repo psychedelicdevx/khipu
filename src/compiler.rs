@@ -255,6 +255,7 @@ pub struct Proto {
     pub protos: Vec<Rc<Proto>>,
     pub shapes: Vec<Rc<[Rc<str>]>>,
     pub captures: Vec<Capture>,
+    pub globals: Vec<u32>,
     pub structs: Vec<StructInfo>,
     pub enums: Vec<Rc<EnumDef>>,
     pub patterns: Vec<PatternTest>,
@@ -279,6 +280,7 @@ impl Proto {
             protos: Vec::new(),
             shapes: Vec::new(),
             captures: Vec::new(),
+            globals: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
             patterns: Vec::new(),
@@ -656,9 +658,15 @@ impl Compiler<'_> {
         slot
     }
 
+    fn global(&mut self, name: &str) -> u32 {
+        let slot = self.globals.slot(name);
+        self.current().proto.globals.push(slot);
+        slot
+    }
+
     fn define(&mut self, name: &str) {
         if self.defines_global(name) {
-            let slot = self.globals.slot(name);
+            let slot = self.global(name);
             self.emit(Code::DefineGlobal(slot));
         } else {
             let boxed = self.current().captured.contains(name);
@@ -681,7 +689,7 @@ impl Compiler<'_> {
         if let Some(index) = self.resolve_capture(top, name)? {
             return Ok(Var::Captured(index));
         }
-        Ok(Var::Global(self.globals.slot(name)))
+        Ok(Var::Global(self.global(name)))
     }
 
     fn resolve_capture(&mut self, fn_index: usize, name: &str) -> Result<Option<u32>, Error> {
@@ -757,7 +765,7 @@ impl Compiler<'_> {
                 {
                     proto.top_level = true;
                 }
-                let slot = self.globals.slot(name);
+                let slot = self.global(name);
                 self.emit(Code::DefineGlobal(slot));
             }
             Stmt::Let(name, _, expr @ Expr::Function { .. }) if !self.defines_global(name) => {
@@ -999,6 +1007,9 @@ impl Compiler<'_> {
         if vars.len() > 16 {
             return None;
         }
+        for name in crate::kernel::Builtins::NAMES {
+            self.global(name);
+        }
         let line = self.line as usize;
         let state = self.current();
         let source = LoopSource {
@@ -1036,7 +1047,7 @@ impl Compiler<'_> {
                 self.emit(Code::SetLocal(slot));
             }
             None => {
-                let slot = self.globals.slot(name);
+                let slot = self.global(name);
                 self.emit(Code::DefineGlobal(slot));
             }
         }

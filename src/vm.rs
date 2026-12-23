@@ -4,6 +4,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::compiler::{Capture, Code, PatternTest, Proto};
 use crate::error::Error;
@@ -171,7 +172,7 @@ impl Vm {
         let mut globals = self.globals.borrow_mut();
         if names.len() > globals.names.len() {
             let known = globals.names.len();
-            globals.names.extend_from_slice(&names[known..]);
+            Arc::make_mut(&mut globals.names).extend_from_slice(&names[known..]);
             globals.values.resize(names.len(), None);
         }
     }

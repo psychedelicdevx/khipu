@@ -154,3 +154,190 @@ fn a_blocking_function_in_a_field_can_wait() {
         7.0
     );
 }
+
+fn globals_of(program: &str) -> Vec<Vec<String>> {
+    let value = crate::testing::run(program).unwrap().unwrap();
+    let graph = super::pack(&[value]);
+    let mut taken: Vec<Vec<String>> = graph
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            super::Node::Globals(names, values) => {
+                let mut taken: Vec<String> = values
+                    .iter()
+                    .map(|(slot, _)| names[*slot as usize].clone())
+                    .collect();
+                taken.sort();
+                Some(taken)
+            }
+            _ => None,
+        })
+        .collect();
+    taken.sort();
+    taken
+}
+
+#[test]
+fn a_copied_function_takes_only_the_globals_it_reaches() {
+    let unused = "let big = [1, 2, 3]\nfn other() {\n    print(big)\n}\n";
+    let alone = "fn one() -> number {\n    return 1\n}\none";
+    assert_eq!(
+        globals_of(&format!("{unused}{alone}")),
+        [Vec::<String>::new()]
+    );
+    let chain = "let base = 5\nfn add(n: number) -> number {\n    return n + base\n}\nfn twice(n: number) -> number {\n    return add(add(n))\n}\ntwice";
+    assert_eq!(globals_of(&format!("{unused}{chain}")), [["add", "base"]]);
+    let around = "fn even(n: number) -> bool {\n    return n == 0 || odd(n - 1)\n}\nfn odd(n: number) -> bool {\n    return n != 0 && even(n - 1)\n}\neven";
+    assert_eq!(globals_of(&format!("{unused}{around}")), [["even", "odd"]]);
+    let inner = "let step = 2\nfn make() {\n    return fn() {\n        return fn(n: number) -> number { return n + step }\n    }\n}\nmake";
+    assert_eq!(globals_of(&format!("{unused}{inner}")), [["step"]]);
+    let instance = "let rate = 2\nstruct Item {\n    price: number,\n\n    fn total(self) -> number {\n        return self.price * rate\n    }\n}\nItem { price: 1 }";
+    assert_eq!(globals_of(&format!("{unused}{instance}")), [["rate"]]);
+    assert_eq!(globals_of(&format!("{unused}[1, 2]")).len(), 0);
+}
+
+#[test]
+fn a_task_finds_every_global_its_functions_use() {
+    let task = |setup: &str, call: &str| {
+        string(&format!(
+            "let out = channel()\n{setup}\n{call}\n\"${{receive(out)}}\""
+        ))
+    };
+    let run = "fn run(f: any, n: any) {\n    send(out, f(n))\n}";
+    let add = "let base = 5\nfn add(n: any) -> any {\n    return n + base\n}";
+    assert_eq!(task(&format!("{run}\n{add}"), "spawn(run, add, 1)"), "6");
+    assert_eq!(
+        task(
+            &format!("{run}\n{add}\nlet tools = [{{ go: add }}]"),
+            "spawn(run, fn(n: any) -> any { return tools[0].go(n) }, 1)"
+        ),
+        "6"
+    );
+    assert_eq!(
+        task(
+            &format!(
+                "{run}\n{add}\nfn wrap(f: any) -> any {{\n    return fn(n: any) -> any {{ return f(n) * 2 }}\n}}"
+            ),
+            "spawn(run, wrap(add), 1)"
+        ),
+        "12"
+    );
+    assert_eq!(
+        task(
+            &format!(
+                "{add}\nstruct Item {{\n    n: number,\n\n    fn sum(self) -> any {{\n        return add(self.n)\n    }}\n}}\nfn work(item: any) {{\n    send(out, item.sum())\n}}"
+            ),
+            "spawn(work, Item { n: 2 })"
+        ),
+        "7"
+    );
+    assert_eq!(
+        task(
+            "enum Size {\n    Of(any),\n}\nlet size = Size.Of([1, 2])\nfn work() {\n    match size {\n        Size.Of(items) => send(out, items.map(fn(n: any) -> any { return n + len(items) })),\n    }\n}",
+            "spawn(work)"
+        ),
+        "[3, 4]"
+    );
+    assert_eq!(
+        task(
+            "let most = 3\nfn small(n: number) -> number\n    requires n < most\n    ensures result < most\n{\n    return n\n}\nfn work() {\n    send(out, small(2))\n}",
+            "spawn(work)"
+        ),
+        "2"
+    );
+    assert_eq!(
+        task(
+            &format!(
+                "{add}\nfn inner(n: number) {{\n    send(out, add(n))\n}}\nfn outer(n: number) {{\n    base = 10\n    spawn(inner, n)\n}}"
+            ),
+            "spawn(outer, 1)"
+        ),
+        "11"
+    );
+    assert_eq!(
+        task(
+            &format!("{add}\nlet given = channel()\nfn give() {{\n    send(given, add)\n}}"),
+            "spawn(give)\nsend(out, receive(given)(3))"
+        ),
+        "8"
+    );
+}
+
+#[test]
+fn a_task_keeps_what_two_globals_share_as_it_was_at_the_spawn() {
+    let program = "let out = channel()\nlet a: list = [1]\nlet b = { items: a }\npush(a, a)\nlet count = 1\nfn change() {\n    push(a, 2)\n    count = count + 1\n}\nfn work() {\n    change()\n    send(out, \"${len(b.items)} ${len(a[1])} ${count}\")\n}\nspawn(work)\npush(a, 3)\npush(a, 4)\ncount = 10\nlet got = receive(out)\n\"${got} ${len(b.items)} ${count}\"";
+    assert_eq!(string(program), "3 3 2 4 10");
+}
+
+#[test]
+fn a_task_uses_the_globals_of_each_module_its_functions_come_from() {
+    let files = [
+        (
+            "counter.kp",
+            "let hits = 0\nlet unused = [1]\nfn step() -> number {\n    return 1\n}\nfn bump() -> number {\n    hits = hits + step()\n    return hits\n}\nfn peek() -> number {\n    return hits\n}\n",
+        ),
+        (
+            "main.kp",
+            "import counter from \"counter.kp\"\nimport { bump } from \"counter.kp\"\nlet hits = 40\nlet out = channel()\nfn work(f: any) {\n    counter.bump()\n    f()\n    send(out, \"${counter.peek()} ${hits}\")\n}\nbump()\nspawn(work, bump)\n\"${receive(out)} ${counter.peek()}\"",
+        ),
+    ];
+    match crate::testing::run_files("task-modules", &files).unwrap() {
+        Some(Value::Str(text)) => assert_eq!(text.as_str(), "3 40 1"),
+        other => panic!("expected a string, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_copied_function_names_a_global_that_was_not_there_yet() {
+    let program = "let out = channel()\nfn late() -> any {\n    return missing + 1\n}\nsend(out, late)\nlet missing = 1\nlet copy = receive(out)\ncopy()";
+    let error = error(program);
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (3, "'missing' is not defined")
+    );
+}
+
+#[test]
+fn a_kernel_in_a_copied_function_finds_the_struct_it_returns() {
+    let program = "struct Point {\n    x: number,\n    y: number,\n}\nfn make(hits: list<number>, x: number) -> Point {\n    hits[0] = hits[0] + 1\n    return Point { x: x, y: 2 }\n}\nfn pass(hits: list<number>, x: number) -> Point {\n    return make(hits, x)\n}\n[pass, [0]]";
+    let Some(Value::List(made)) = crate::testing::run(program).unwrap() else {
+        panic!("expected a list");
+    };
+    let values = super::unpack(super::pack(&made.borrow().to_vec()));
+    let mut vm = crate::vm::Vm::task(std::path::Path::new("."));
+    vm.preemptive = false;
+    let caller = "fn call(pass: any, hits: any) -> any {\n    let last = none\n    for n in range(500) {\n        last = pass(hits, n)\n    }\n    return [last.x, last.y, hits[0]]\n}\ncall";
+    let caller = crate::testing::run(caller).unwrap().unwrap();
+    let got = vm.call(caller, values).unwrap();
+    assert_eq!(got.to_string(), "[499, 2, 500]");
+}
+
+#[test]
+fn code_that_goes_from_task_to_task_is_not_copied_again() {
+    let function = crate::testing::run("fn f() {\n}\nf").unwrap().unwrap();
+    let code = |graph: &super::Graph| {
+        graph
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                super::Node::Function(proto, ..) => Some(std::sync::Arc::as_ptr(proto) as usize),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let first = super::pack(&[function]);
+    let sent = code(&first);
+    let again = std::thread::spawn(move || code(&super::pack(&super::unpack(first))));
+    assert_eq!(again.join().unwrap(), sent);
+}
+
+#[test]
+fn a_range_waits_for_its_task_as_two_numbers() {
+    let graph = super::pack(&[Value::range(2, 3_000_000)]);
+    assert!(matches!(
+        graph.nodes[..],
+        [super::Node::Range(2, 3_000_000)]
+    ));
+    let program = "let out = channel()\nfn work(xs: list, none_left: list) {\n    push(xs, \"end\")\n    push(none_left, true)\n    send(out, \"${xs} ${none_left}\")\n}\nlet xs = range(3)\nspawn(work, xs, range(4, 4))\n\"${receive(out)} ${len(xs)}\"";
+    assert_eq!(string(program), "[0, 1, 2, \"end\"] [true] 3");
+}

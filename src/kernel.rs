@@ -47,6 +47,7 @@ pub struct Builtins {
 }
 
 impl Builtins {
+    pub const NAMES: [&str; 3] = ["range", "len", "push"];
     pub const ALL: Builtins = Builtins {
         range: true,
         len: true,

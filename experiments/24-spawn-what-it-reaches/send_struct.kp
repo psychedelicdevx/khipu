@@ -1,0 +1,17 @@
+let rate = 2
+
+struct Item {
+    price: number,
+
+    fn total(self) -> number {
+        return self.price * rate
+    }
+}
+
+let line = channel()
+let sum = 0
+for n in range(20000) {
+    send(line, Item { price: n })
+    sum = sum + receive(line).total()
+}
+print(sum)

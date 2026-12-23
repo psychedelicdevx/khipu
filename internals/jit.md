@@ -130,7 +130,7 @@ A loop is not counted. `native_loop` in `src/compiler.rs` emits a `Code::Loop` b
 
 A kernel is compiled against what the names in it meant at that moment. When `SetGlobal` or `DefineGlobal` replaces a global that holds a function or a built-in, the VM calls `invalidate`, which adds one to the thread's `GENERATION`. A `Tier` of an older generation is not used: `entry` starts counting again, and `loop_entry` compiles again. A `Rejected` carries its generation too, so a function refused because of what it called gets another chance.
 
-The generation belongs to a thread, while each task has its own copy of the globals, so for loops there is a second check. `bound` compares the function and built-in in each slot the kernel resolved against the `Binding`s it was compiled with, every time the loop is entered. The audit, under "Kernels inside tasks", records the case that needed it: the main thread rebinding a function between two spawns.
+The generation belongs to a thread, while each task has its own copy of the globals, so there is a second check. `bound` compares the function and built-in in each slot the kernel resolved against the `Binding`s it was compiled with, every time a kernel is entered from the bytecode, by a call or by a loop. The audit, under "Kernels inside tasks", records the case that needed it: the main thread rebinding a function between two spawns.
 
 ## Building the Cranelift IR
 

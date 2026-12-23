@@ -1,0 +1,25 @@
+let out = channel()
+
+fn add(xs: list<number>) {
+    let total = 0
+    let round = 0
+    while round < 200 {
+        let i = 0
+        while i < len(xs) {
+            total = total + xs[i]
+            i = i + 1
+        }
+        round = round + 1
+    }
+    send(out, total)
+}
+
+let xs = range(10000)
+for _ in range(16) {
+    spawn(add, xs)
+}
+let sum = 0
+for _ in range(16) {
+    sum = sum + receive(out)
+}
+print(sum)
