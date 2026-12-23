@@ -1279,7 +1279,7 @@ mod tests {
     #[test]
     fn a_peer_that_answers_the_ping_stays_open() {
         let hub = Hub::new(Limits::default()).unwrap();
-        let (sender, _jobs) = std::sync::mpsc::sync_channel(1);
+        let jobs = super::super::server::Jobs::new(1);
         let (mut open, mut client) = socket(&[], MAX_BODY);
         open.reader.timeout = Duration::from_millis(100);
         let fd = open.socket.fd;
@@ -1293,7 +1293,7 @@ mod tests {
         while crate::task::pending(&channel) == 0 {
             assert!(crate::poll::readable(fd, Duration::from_secs(5)));
             let entry = super::lock(&hub.entries).drain().next().unwrap().1;
-            hub.readable(entry, &sender);
+            hub.readable(entry, &jobs);
         }
         hub.sweep();
         let Some(Entry::Socket(open)) = super::lock(&hub.entries).drain().next().map(|e| e.1)

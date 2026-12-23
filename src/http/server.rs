@@ -1,11 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{record, text};
@@ -481,6 +480,58 @@ pub(super) struct Job {
     keep_alive: bool,
 }
 
+#[derive(Default)]
+struct Queue {
+    waiting: VecDeque<Job>,
+    closed: bool,
+}
+
+pub(super) struct Jobs {
+    queue: Mutex<Queue>,
+    most: usize,
+    ready: Condvar,
+    room: Condvar,
+}
+
+impl Jobs {
+    pub(super) fn new(most: usize) -> Jobs {
+        Jobs {
+            queue: Mutex::default(),
+            most,
+            ready: Condvar::new(),
+            room: Condvar::new(),
+        }
+    }
+
+    fn put(&self, job: Job) {
+        let mut queue = self
+            .room
+            .wait_while(lock(&self.queue), |queue| queue.waiting.len() >= self.most)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        queue.waiting.push_back(job);
+        drop(queue);
+        self.ready.notify_one();
+    }
+
+    fn take(&self) -> Option<Job> {
+        let mut queue = self
+            .ready
+            .wait_while(lock(&self.queue), |queue| {
+                queue.waiting.is_empty() && !queue.closed
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let job = queue.waiting.pop_front();
+        drop(queue);
+        self.room.notify_one();
+        job
+    }
+
+    fn close(&self) {
+        lock(&self.queue).closed = true;
+        self.ready.notify_all();
+    }
+}
+
 fn upgrade(incoming: &Raw, leftover: impl FnOnce() -> Vec<u8>) -> Option<Upgrade> {
     let found = incoming.headers();
     upgrade_key(incoming.text(&incoming.head.method), &found).map(|key| Upgrade {
@@ -639,19 +690,11 @@ impl Ready {
     }
 }
 
-fn http_worker(
-    task: u64,
-    seat: &Seat,
-    packed: crate::task::Graph,
-    jobs: Arc<Mutex<Receiver<Job>>>,
-    hub: Arc<Hub>,
-) {
+fn http_worker(task: u64, seat: &Seat, packed: crate::task::Graph, jobs: Arc<Jobs>, hub: Arc<Hub>) {
     seat.take();
     crate::record::serve_as(task);
     let mut ready = Ready::new(packed);
-    loop {
-        let job = lock(&jobs).recv();
-        let Ok(job) = job else { break };
+    while let Some(job) = jobs.take() {
         hub.queued.fetch_sub(1, Ordering::SeqCst);
         handle(
             job,
@@ -735,7 +778,7 @@ impl Hub {
         }
     }
 
-    pub(super) fn readable(&self, entry: Entry, jobs: &SyncSender<Job>) {
+    pub(super) fn readable(&self, entry: Entry, jobs: &Jobs) {
         let now = Instant::now();
         match entry {
             Entry::Http(mut conn) => {
@@ -754,7 +797,7 @@ impl Hub {
                         };
                         conn.started = None;
                         self.queued.fetch_add(1, Ordering::SeqCst);
-                        let _ = jobs.send(Job {
+                        jobs.put(Job {
                             conn,
                             incoming,
                             keep_alive,
@@ -877,7 +920,7 @@ impl Hub {
     fn run(
         &self,
         listener: &TcpListener,
-        jobs: &SyncSender<Job>,
+        jobs: &Jobs,
         tls: Option<&Arc<rustls::ServerConfig>>,
         flag: &AtomicBool,
     ) {
@@ -1066,25 +1109,24 @@ fn start_pool(
         .map_or(4, std::num::NonZero::get)
         .saturating_mul(WORKERS_PER_CORE)
         .clamp(MIN_WORKERS, MAX_WORKERS);
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<Job>(workers.saturating_mul(2));
-    let receiver = Arc::new(Mutex::new(receiver));
+    let jobs = Arc::new(Jobs::new(workers.saturating_mul(2)));
     let tasks: Vec<u64> = (0..workers).map(|_| crate::task::next_id()).collect();
     crate::record::ordered("serve", |_| {
         (Ok(Value::None), serde_json::json!({ "workers": tasks }))
     })?;
     for task in tasks {
         let packed = Ready::pack(&handler);
-        let receiver = Arc::clone(&receiver);
+        let jobs = Arc::clone(&jobs);
         let hub = Arc::clone(&hub);
         let seat = Seat::reserve();
         std::thread::Builder::new()
             .name("khipu-http".to_string())
             .stack_size(WORKER_STACK)
-            .spawn(move || http_worker(task, &seat, packed, receiver, hub))
+            .spawn(move || http_worker(task, &seat, packed, jobs, hub))
             .expect("could not start a request worker");
     }
-    crate::task::while_others_run(|| hub.run(&listener, &sender, tls.as_ref(), &flag));
-    drop(sender);
+    crate::task::while_others_run(|| hub.run(&listener, &jobs, tls.as_ref(), &flag));
+    jobs.close();
     drain(DRAIN_TIMEOUT);
     crate::record::did("served");
     Ok(Value::None)
@@ -1176,5 +1218,57 @@ fn replay_worker(task: u64, seat: &Seat, packed: crate::task::Graph, hub: &Hub) 
         );
         crate::record::did("answered");
         crate::log::enter(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(served: usize) -> Job {
+        let raw = b"GET / HTTP/1.1\r\n\r\n".to_vec();
+        let Parsed::Request(head, keep_alive, _) = parse_request(&raw, &Limits::default()) else {
+            panic!("not parsed");
+        };
+        Job {
+            conn: Conn {
+                _ticket: Ticket::new(&Arc::default()),
+                peer: IpAddr::from([127, 0, 0, 1]),
+                stream: Arc::new(Mutex::new(Box::new(Nowhere))),
+                fd: -1,
+                buf: Vec::new(),
+                served,
+                since: Instant::now(),
+                started: None,
+            },
+            incoming: Raw { buf: raw, head },
+            keep_alive,
+        }
+    }
+
+    #[test]
+    fn jobs_are_taken_in_order_held_back_when_full_and_all_done_before_the_end() {
+        let jobs = Arc::new(Jobs::new(2));
+        let putting = Arc::clone(&jobs);
+        let (told, put) = std::sync::mpsc::channel();
+        let putter = std::thread::spawn(move || {
+            for served in 0..5 {
+                putting.put(job(served));
+                told.send(served).unwrap();
+            }
+            putting.close();
+        });
+        let wait = Duration::from_secs(5);
+        assert_eq!(put.recv_timeout(wait), Ok(0));
+        assert_eq!(put.recv_timeout(wait), Ok(1));
+        assert!(put.recv_timeout(Duration::from_millis(50)).is_err());
+        let mut taken = vec![jobs.take().unwrap().conn.served];
+        assert_eq!(put.recv_timeout(wait), Ok(2));
+        while let Some(job) = jobs.take() {
+            taken.push(job.conn.served);
+        }
+        assert_eq!(taken, [0, 1, 2, 3, 4]);
+        assert!(jobs.take().is_none());
+        putter.join().unwrap();
     }
 }
