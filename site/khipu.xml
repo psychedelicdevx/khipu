@@ -42,7 +42,7 @@
         <DetectChar char="&quot;" attribute="String" context="String"/>
         <RegExpr String="\b(print|len|push|range|keys|assert|assert_eq|spawn|channel|send|receive|close|bytes|input)\b(?=\s*\()" attribute="Builtin" context="#stay"/>
         <RegExpr String="\btest\b(?=\s*&quot;)" attribute="Control" context="#stay" firstNonSpace="true"/>
-        <RegExpr String="\b(requires|ensures|example)\b(?!\s*[=.(\[])" attribute="Control" context="#stay" firstNonSpace="true"/>
+        <RegExpr String="\b(requires|ensures|costs|example)\b(?!\s*[=.(\[])" attribute="Control" context="#stay" firstNonSpace="true"/>
         <RegExpr String="\bselect\b(?=\s*\{)" attribute="Control" context="#stay"/>
         <RegExpr String="\buses\b(?=\s+(none|[A-Z]))" attribute="Control" context="#stay"/>
         <keyword String="control" attribute="Control" context="#stay"/>

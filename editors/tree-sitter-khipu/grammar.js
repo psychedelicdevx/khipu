@@ -75,7 +75,7 @@ module.exports = grammar({
     contract: ($) =>
       choice(
         seq(
-          field('keyword', alias(choice('requires', 'ensures', 'example'), $.identifier)),
+          field('keyword', alias(choice('requires', 'ensures', 'costs', 'example'), $.identifier)),
           field('condition', $._expression),
         ),
         seq(

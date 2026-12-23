@@ -184,6 +184,56 @@ print(half(1))
             (number)))))))
 
 ================================================================================
+What a function costs
+================================================================================
+
+fn pairs(xs: list<number>, n: number) -> number
+    costs len(xs) * log(n)
+{
+    return n
+}
+let costs = 1
+costs = costs + 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (contract
+      (identifier)
+      (binary_expression
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)))
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)))))
+    (block
+      (return_statement
+        (identifier))))
+  (let_statement
+    (identifier)
+    (number))
+  (assignment
+    (identifier)
+    (binary_expression
+      (identifier)
+      (number))))
+
+================================================================================
 What a function uses
 ================================================================================
 
