@@ -103,7 +103,7 @@ KNOWN = {
 }
 
 if __name__ == "__main__":
-    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
     what = sys.argv[4]
     results = {}
     if what == "known":

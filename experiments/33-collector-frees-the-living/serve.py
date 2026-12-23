@@ -106,6 +106,8 @@ def moved(path):
     return to
 
 
+os.makedirs(OUT, mode=0o700, exist_ok=True)
+os.chmod(OUT, 0o700)
 results = {}
 title("servers, all threads, each at its own largest")
 for name, path, load in (
@@ -121,8 +123,17 @@ threading.Thread(target=redis.serve_forever, daemon=True).start()
 data = os.path.join(OUT, "postgres")
 shutil.rmtree(data, ignore_errors=True)
 word = secrets.token_hex(12)
-open(os.path.join(OUT, "word"), "w").write(word)
-subprocess.run(["initdb", "-D", data, "-A", "scram-sha-256", "--pwfile", os.path.join(OUT, "word"), "-U", "khipu", "--locale=C", "-E", "UTF8"], check=True, stdout=subprocess.DEVNULL)
+secret = os.path.join(OUT, "word")
+if os.path.lexists(secret):
+    os.remove(secret)
+try:
+    with os.fdopen(os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        file.write(word)
+    subprocess.run(["initdb", "-D", data, "-A", "scram-sha-256", "--pwfile", secret, "-U", "khipu", "--locale=C", "-E", "UTF8"],
+                   check=True, stdout=subprocess.DEVNULL)
+finally:
+    if os.path.lexists(secret):
+        os.remove(secret)
 flags = f"-p 15433 -h 127.0.0.1 -k {OUT}"
 subprocess.run(["env", "LC_ALL=C", "pg_ctl", "-D", data, "-w", "-o", flags, "-l", os.path.join(OUT, "postgres.log"), "start"], check=True,
                stdout=subprocess.DEVNULL)
