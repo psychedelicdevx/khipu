@@ -1120,3 +1120,44 @@ fn the_tools_are_served_to_old_and_new_clients() {
     limited.server.wait().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn test_measures_what_functions_say_they_cost() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-costs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("costs.kp"),
+        "fn total(xs: list<number>) -> number\n    costs len(xs)\n{\n    return xs.sum()\n}\n\nfn place(xs: list<number>) -> number?\n    costs 1\n{\n    return xs.index_of(0)\n}\n\nfn say(n: number)\n    costs 1\n{\n    print(n)\n}\n",
+    )
+    .unwrap();
+    let first = khipu(&["test", "costs.kp"], &dir);
+    assert_eq!(
+        first,
+        (
+            1,
+            "costs.kp\n  ✓ total: costs len(xs), up to a size of 4096\n  ✗ place: costs 1\n  - say: costs not measured, it uses print\n\n1 passed, 1 failed\n".to_string(),
+            "error[K505]: place costs 1, but 8 times len(xs) took 8 times the work, like len(xs)\n --> costs.kp:8\n  |\n8 |     costs 1\n  |     ^^^^^^^\n\n".to_string()
+        )
+    );
+    assert_eq!(khipu(&["test", "costs.kp"], &dir), first);
+    let (code, out, err) = khipu(&["test", "--json", "costs.kp"], &dir);
+    assert_eq!((code, err.as_str()), (1, ""));
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines[0],
+        serde_json::json!({ "file": "costs.kp", "function": "total", "costs": "len(xs)", "passed": true, "largest": 4096 })
+    );
+    assert_eq!(lines[1]["error"]["code"], "K505");
+    assert_eq!(
+        lines[2],
+        serde_json::json!({ "file": "costs.kp", "function": "say", "costs": "1", "passed": null, "skipped": "it uses print" })
+    );
+    assert_eq!(
+        khipu(&["costs.kp"], &dir),
+        (0, String::new(), String::new())
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

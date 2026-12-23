@@ -37,7 +37,7 @@ const SNIPPETS: [&str; 8] = [
     "struct Point {\n    x: number,\n    y: number,\n\n    fn len(self) -> number {\n        return self.x * self.x + self.y * self.y\n    }\n}\nlet p = Point { x: 3, y: 4 }\nprint(p.len(), p == Point { x: 3, y: 4 }, \"${p}\")\n",
     "enum Shape {\n    Circle(number),\n    Rect(number, number),\n    Empty,\n}\nfn area(s: Shape) -> number {\n    return match s {\n        Shape.Circle(r) => 3 * r * r,\n        Shape.Rect(w, h) => w * h,\n        Shape.Empty => 0,\n    }\n}\nprint(area(Shape.Rect(2, 5)), area(Shape.Empty))\n",
     "fn counter() {\n    let count = 0\n    return fn() {\n        count = count + 1\n        return count\n    }\n}\nlet next = counter()\nnext()\nprint(next())\n",
-    "fn divide(a: number, b: number) -> number\n    requires b != 0\n    ensures result * b == a\n    example divide(10, 2) == 5\n{\n    return a / b\n}\nprint(divide(9, 3))\n",
+    "fn divide(a: number, b: number) -> number\n    requires b != 0\n    ensures result * b == a\n    costs 1\n    example divide(10, 2) == 5\n{\n    return a / b\n}\nprint(divide(9, 3))\n",
     "let xs: list = [1, true, \"s\", none, [2], { a: 1 }]\npush(xs, xs)\nprint(len(xs), xs[0] ?? 0, keys({ a: 1 }))\nlet r = { me: none }\nr.me = r\nprint(r == r)\n",
     "let words = \"  the quick brown fox  \".trim().split(\" \")\nlet long = words.filter(fn(w: string) -> bool { return w.len() > 3 })\nprint(long.map(fn(w: string) -> string { return w.upper() }).join(\", \"))\nprint([5, 3, 9].sorted(), [1, 2, 3].sum(), (2).pow(10), Math.sqrt(16))\n",
     "let user: record? = none\nprint(user?.name ?? \"nobody\")\nlet n = \"12\".to_number() ?? 0\nmatch n {\n    12 => print(\"twelve\"),\n    _ => print(\"other\"),\n}\ntest \"adds\" {\n    assert_eq(1 + 1, 2)\n}\n",

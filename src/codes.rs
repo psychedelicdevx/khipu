@@ -20,6 +20,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ("K503", RUNTIME, &["assertion failed*", "expected *, got *"]),
     ("K501", RUNTIME, &["~ requires *"]),
     ("K502", RUNTIME, &["~ ensures *, but it returned *"]),
+    ("K505", RUNTIME, &["~ costs *, but *"]),
     ("K504", ANY, &["reached a '?', *", "~ has no body yet"]),
     (
         "K101",
@@ -182,6 +183,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &["* holds * value*, write *", "* holds * value*, got *"],
     ),
+    ("K314", ANY, &["costs can only *", "costs needs *"]),
     (
         "K401",
         ANY,

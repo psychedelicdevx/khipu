@@ -779,3 +779,61 @@ fn every_library_function_that_reaches_outside_says_so() {
         }
     }
 }
+
+#[test]
+fn costs_are_made_of_the_sizes_of_parameters() {
+    let with = |params: &str, costs: &str| {
+        error(&format!("fn f({params})\n    costs {costs}\n{{\n}}")).message
+    };
+    assert_eq!(
+        with("xs: list<number>", "xs"),
+        "costs needs a number, got list<number>"
+    );
+    assert_eq!(
+        with("n: number", "len(n)"),
+        "costs needs a list or a string in len, got number"
+    );
+    let shape =
+        "costs can only add and multiply numbers above 0, parameters, len(...) and log(...), got ";
+    for costs in [
+        "n - 1",
+        "n / 2",
+        "0",
+        "other",
+        "n * sqrt(n)",
+        "log(n, 2)",
+        "n * n.max(2)",
+    ] {
+        assert_eq!(with("n: number", costs), format!("{shape}{costs}"));
+    }
+    assert_eq!(
+        with("n: number", "n\n    costs n"),
+        "'costs' is listed twice"
+    );
+    assert_eq!(
+        error("fn outer() {\n    let f = fn(n: number)\n        costs n\n    {\n    }\n}").message,
+        "costs can only be written on top-level functions and methods"
+    );
+    assert_eq!(
+        error("struct P {\n    items: list<number>,\n    fn f(self)\n        costs len(self.things)\n    {\n    }\n}").message,
+        "P has no field 'things'"
+    );
+    assert_eq!(
+        number(
+            "let costs = 2\nfn half(n: number) -> number\n    requires n > 0\ncosts = costs * 3\ncosts"
+        ),
+        6.0
+    );
+    assert_eq!(
+        number(
+            "fn costs(n: number) -> number\n    costs n\n{\n    return n\n}\nfn half(n: number)\n    costs 1\ncosts(4)"
+        ),
+        4.0
+    );
+    assert_eq!(
+        number(
+            "fn f(costs: number, log: number) -> number\n    costs costs * log(log)\n{\n    return costs + log\n}\nf(1, 2)"
+        ),
+        3.0
+    );
+}

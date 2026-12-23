@@ -8,7 +8,7 @@ use std::thread;
 use khipu::error::{self, Error};
 use khipu::interpreter::{Interpreter, Value};
 use khipu::parser::{Expr, Parser, Stmt};
-use khipu::property::Outcome;
+use khipu::property::{Cost, Measured, Outcome};
 use khipu::{format, lexer, lsp, parser, property};
 use serde_json::json;
 
@@ -469,6 +469,41 @@ fn contract_tried(path: &str, name: &str, outcome: &Outcome, source: &str) {
     }
 }
 
+fn cost_measured(path: &str, cost: &Cost, source: &str) {
+    let Cost {
+        name,
+        text,
+        measured,
+    } = cost;
+    if error::json() {
+        let mut line = json!({ "file": path, "function": name, "costs": text });
+        match measured {
+            Measured::Kept(size) => {
+                line["passed"] = json!(true);
+                line["largest"] = json!(size);
+            }
+            Measured::Broke(error) => {
+                line["passed"] = json!(false);
+                line["error"] = error.to_json(path, source);
+            }
+            Measured::Skipped(reason) => {
+                line["passed"] = json!(null);
+                line["skipped"] = json!(reason);
+            }
+        }
+        println!("{line}");
+        return;
+    }
+    match measured {
+        Measured::Kept(size) => println!("  ✓ {name}: costs {text}, up to a size of {size}"),
+        Measured::Broke(error) => {
+            println!("  ✗ {name}: costs {text}");
+            eprintln!("{}\n", error.render(path, source));
+        }
+        Measured::Skipped(reason) => println!("  - {name}: costs not measured, {reason}"),
+    }
+}
+
 fn test_files(paths: &[String]) {
     if paths.is_empty() {
         eprintln!("{}", error::plain("usage: khipu test <file.kp>..."));
@@ -492,7 +527,7 @@ fn test_files(paths: &[String]) {
             }
         };
         let unwritten = parser::unwritten_functions(&program);
-        let whole = (source != khipu::stdlib::PRELUDE).then(|| program.clone());
+        let whole = program.clone();
         let (tests, setup): (Vec<_>, Vec<_>) = program
             .into_iter()
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
@@ -529,6 +564,7 @@ fn test_files(paths: &[String]) {
                     param_types: Vec::new(),
                     returns: None,
                     uses: None,
+                    costs: None,
                     body: Arc::new(body),
                 }),
                 Vec::new(),
@@ -559,16 +595,26 @@ fn test_files(paths: &[String]) {
                 }
             }
         }
-        for (name, outcome) in whole
-            .iter()
-            .flat_map(|program| property::check_contracts(program, &mut interpreter))
-        {
+        let contracts = if source == khipu::stdlib::PRELUDE {
+            Vec::new()
+        } else {
+            property::check_contracts(&whole, &mut interpreter)
+        };
+        for (name, outcome) in contracts {
             match outcome {
                 Outcome::Held(_) => passed += 1,
                 Outcome::Broke { .. } => failed += 1,
                 Outcome::Needs(_) | Outcome::Skipped(_) => {}
             }
             contract_tried(path, &name, &outcome, &source);
+        }
+        for cost in property::check_costs(&whole, &mut interpreter) {
+            match cost.measured {
+                Measured::Kept(_) => passed += 1,
+                Measured::Broke(_) => failed += 1,
+                Measured::Skipped(_) => {}
+            }
+            cost_measured(path, &cost, &source);
         }
     }
     if json {
