@@ -744,3 +744,51 @@ fn a_range_past_exact_whole_numbers_ends_after_as_many_turns() {
     assert_eq!(native, bytecode);
     assert!(crate::native::compiled("far_range"));
 }
+
+fn native_and_interpreted(name: &str, before: &str, body: &str, after: &str) -> [String; 2] {
+    let answer = |owner: &str, keep: &str| {
+        let program = format!(
+            "{before}\nfn {owner}(xs, ys, n) {{\n    let total = 0\n    {}\n    return total\n}}\nlet seen = {owner}(xs, ys, 6)\n{after}",
+            body.replace("KEEP", keep)
+        );
+        match crate::testing::run(&program) {
+            Ok(Some(Value::Str(text))) => text.to_string(),
+            Ok(other) => panic!("expected a string, got {other:?}"),
+            Err(error) => format!("{}: {}", error.line, error.message),
+        }
+    };
+    let quick = format!("{name}_quick");
+    let slow = format!("{name}_slow");
+    let answers = [
+        answer(&quick, "total = total + 0"),
+        answer(&slow, "let kept = \"${total}\".split(\"\")"),
+    ];
+    assert!(super::compiled(&quick), "{name} did not compile");
+    assert!(
+        !super::compiled(&slow),
+        "{name} was meant to stay on the bytecode"
+    );
+    answers
+}
+
+#[test]
+fn a_remainder_of_fractions_keeps_every_other_value_of_the_loop() {
+    let lines = |from: usize, to: usize, make: &dyn Fn(usize) -> String| {
+        (from..to).map(make).collect::<Vec<_>>().join("\n")
+    };
+    let body = format!(
+        "{}\n    for i in range(50) {{\n        KEEP\n{}\n        for j in range(n) {{\n            KEEP\n{}\n            total = total + (i * xs[j]) % 7 + (i * 0.3) % 7\n        }}\n{}\n    }}\n{}",
+        lines(0, 8, &|k| format!("    let v{k} = {k}")),
+        lines(8, 22, &|k| format!("        let v{k} = {k} - i")),
+        lines(0, 22, &|k| format!(
+            "            v{k} = v{k} + (i - j * {k}.25) % ({k} + 1.5)"
+        )),
+        lines(8, 22, &|k| format!(
+            "        total = total * 3 % 1000003 + v{k}"
+        )),
+        lines(0, 8, &|k| format!("    total = total * 3 % 1000003 + v{k}")),
+    );
+    let before = "let xs = [3, 1, 4, 1, 5, 9]\nlet ys = [2, 7, 1, 8, 2, 8]";
+    let [quick, slow] = native_and_interpreted("live_values", before, &body, "\"${seen} ${xs}\"");
+    assert_eq!(quick, slow);
+}

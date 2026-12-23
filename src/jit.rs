@@ -2,6 +2,7 @@ use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, Value, types,
 };
+use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -10,6 +11,8 @@ use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use crate::kernel::{Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt};
 
 pub const MAX_DEPTH: u32 = 10_000;
+
+const REMAINDER: i32 = std::mem::offset_of!(Context, remainder) as i32;
 
 #[repr(C)]
 #[derive(Default)]
@@ -21,6 +24,7 @@ pub struct Context {
     pub index: f64,
     pub length: f64,
     pub globals: usize,
+    pub remainder: f64,
 }
 
 pub const TOO_DEEP: u32 = 1;
@@ -244,6 +248,9 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
         .declare_function("khipu_remainder", Linkage::Import, &remainder_signature)
         .map_err(|e| e.to_string())?;
 
+    let mut functions = FunctionBuilderContext::new();
+    let remainder_id = define_remainder(&mut module, &mut functions, remainder_id)?;
+
     let mut ids = Vec::with_capacity(kernels.len());
     for (index, kernel) in kernels.iter().enumerate() {
         let sig = signature(&module, kernel);
@@ -265,7 +272,6 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
         entries.push(id);
     }
 
-    let mut functions = FunctionBuilderContext::new();
     for (index, kernel) in kernels.iter().enumerate() {
         define_kernel(
             &mut module,
@@ -304,6 +310,40 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
         .collect();
     Box::leak(Box::new(module));
     Ok(compiled)
+}
+
+fn define_remainder(
+    module: &mut JITModule,
+    functions: &mut FunctionBuilderContext,
+    target: FuncId,
+) -> Result<FuncId, String> {
+    let mut context = module.make_context();
+    let signature = &mut context.func.signature;
+    signature.call_conv = CallConv::PreserveAll;
+    signature
+        .params
+        .extend([types::I64, types::F64, types::F64].map(AbiParam::new));
+    let id = module
+        .declare_function("remainder", Linkage::Local, signature)
+        .map_err(|e| e.to_string())?;
+    let callee = module.declare_func_in_func(target, &mut context.func);
+    let mut b = FunctionBuilder::new(&mut context.func, functions);
+    let block = b.create_block();
+    b.append_block_params_for_function_params(block);
+    b.switch_to_block(block);
+    b.seal_block(block);
+    let params = b.block_params(block).to_vec();
+    let call = b.ins().call(callee, &params[1..]);
+    let exact = b.inst_results(call)[0];
+    b.ins()
+        .store(MemFlagsData::trusted(), exact, params[0], REMAINDER);
+    b.ins().return_(&[]);
+    b.finalize(module.target_config());
+    module
+        .define_function(id, &mut context)
+        .map_err(|e| e.to_string())?;
+    module.clear_context(&mut context);
+    Ok(id)
 }
 
 fn define_entry(
@@ -1046,8 +1086,13 @@ impl Lowering<'_, '_> {
         self.b.ins().jump(merge, &[signed.into()]);
         self.b.switch_to_block(slow);
         self.b.seal_block(slow);
-        let call = self.b.ins().call(self.remainder, &[left, right]);
-        let exact = self.b.inst_results(call)[0];
+        self.b
+            .ins()
+            .call(self.remainder, &[self.state, left, right]);
+        let exact = self
+            .b
+            .ins()
+            .load(types::F64, MemFlagsData::trusted(), self.state, REMAINDER);
         self.b.ins().jump(merge, &[exact.into()]);
         self.b.switch_to_block(merge);
         self.b.seal_block(merge);
@@ -1443,6 +1488,46 @@ mod tests {
         let division = "fn div(a, b) {\n    return a / b + -a\n}";
         agree(division, "div", &[1.0, 0.0]);
         agree(division, "div", &[9.0, 4.0]);
+    }
+
+    #[test]
+    fn a_remainder_keeps_every_bit() {
+        let big = 9_007_199_254_740_992.0;
+        let mut values = vec![0.0, 1.0, 6.0, 7.0, 7.5, 49.0, 1e9 + 7.0, 1e300, 5e-324];
+        values.extend([
+            big - 1.0,
+            big,
+            big + 2.0,
+            big * 512.0,
+            big * 1024.0,
+            big * 2048.0,
+        ]);
+        values.extend([f64::INFINITY, f64::NAN, f64::MAX, f64::MIN_POSITIVE]);
+        values.extend(values.clone().iter().map(|value| -value));
+        for divisor in [
+            1.0,
+            2.0,
+            3.0,
+            7.0,
+            10.0,
+            64.0,
+            1e9 + 7.0,
+            big - 1.0,
+            big,
+            2.5,
+            0.0,
+        ] {
+            let program = format!("fn rem(n) {{\n    return n % {divisor}\n}}");
+            for value in &values {
+                let (got, context) = native(&program, "rem", &[*value]);
+                let want = value % divisor;
+                assert_eq!(context.error, 0);
+                assert!(
+                    got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()),
+                    "{value} % {divisor}: native {got}, expected {want}"
+                );
+            }
+        }
     }
 
     #[test]
