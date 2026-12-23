@@ -1,0 +1,15 @@
+let N = 20000000
+
+
+
+fn work(n: number) -> number {
+    let seed = 1
+    let i = 0
+    while i < n {
+        seed = (seed * 48271) % 2147483647
+        i = i + 1
+    }
+    return seed
+}
+
+print(work(N))

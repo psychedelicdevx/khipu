@@ -1,0 +1,17 @@
+let N = 100000000
+
+
+
+
+
+fn work(n: number) -> number {
+    let total = 0
+    let i = 0
+    while i < n {
+        total = total + (i * 1.1 + 0.3) * (i * 2.7 + 0.9)
+        i = i + 1
+    }
+    return total
+}
+
+print(work(N))

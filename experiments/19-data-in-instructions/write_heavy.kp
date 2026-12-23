@@ -1,0 +1,15 @@
+let N = 1000000
+let level = 0
+
+fn above(x: number) -> number {
+    return x + level
+}
+
+let total = 0
+let label = ""
+for i in range(N) {
+    level = i % 3
+    label = "x"
+    total = total + above(i)
+}
+print(total, label)
