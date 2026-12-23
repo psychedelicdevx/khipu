@@ -97,7 +97,7 @@ They are the 24 functions of `held-out-library.kp`: the seven list functions wit
 
 ## What was built
 
-`30-crash-writes-the-fix/` is a Rust program that uses the `khipu` crate as a library: `src/edits.rs` makes the edits on the syntax tree, `src/show.rs` prints a tree as source, `src/inputs.rs` makes inputs, and `src/main.rs` searches and judges. An edited function is printed, parsed, checked and defined again in one interpreter, and its tests run there with a budget. So what was tried is exactly the text that is shown. One edit takes about 30 microseconds, most of them thrown away by the type checker, and a function gets 5,000 to 240,000.
+`30-crash-writes-the-fix/` is a Rust program that uses the `khipu` crate as a library: `src/edits.rs` makes the edits on the syntax tree, `src/show.rs` prints a tree as source, `src/inputs.rs` makes inputs, and `src/main.rs` searches and judges. An edited function is printed, parsed, checked and defined again in one interpreter, and its tests run there with a budget. So what was tried is exactly the text that is shown. One edit takes about 30 microseconds, and a function gets 5,000 to 240,000.
 
 ```
 cd experiments/30-crash-writes-the-fix && cargo build --release
@@ -112,7 +112,7 @@ $R judge held-out-written.kp held-out-broken.kp held-out-library.kp held.jsonl >
 python3 table.py all-judged.jsonl clauses-judged.jsonl held-judged.jsonl
 ```
 
-Every search ran once. The edits, the ranking and the program were not changed after the first one, except that the judge now also counts how many of its random inputs give a value.
+Every search ran once. The edits, the ranking and the program were not changed after the first one, except that the judge now also counts how many of its random inputs give a value. The sentence above that says how the 24 functions were chosen was corrected afterwards; the functions are the same.
 
 ## Results
 
