@@ -227,9 +227,10 @@ fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
 fn run_program(path: &str, source: &str) {
     khipu::task::set_program(path, source);
     let dir = Path::new(path).parent().unwrap_or(Path::new("."));
-    if let Err(error) =
-        parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
-    {
+    khipu::trace::start();
+    let outcome = parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program));
+    khipu::trace::finish();
+    if let Err(error) = outcome {
         khipu::record::ending(Vec::new());
         eprintln!("{}", error.report(path, source));
         process::exit(1);

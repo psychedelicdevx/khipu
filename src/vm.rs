@@ -444,6 +444,7 @@ impl Vm {
                         ));
                     }
                     if !self.preemptive
+                        && crate::trace::MODE.load(std::sync::atomic::Ordering::Relaxed) == 0
                         && let Some(native) = crate::native::entry(&function)
                     {
                         let args_at: usize = $base;
@@ -623,6 +624,9 @@ impl Vm {
 
             loop {
                 let op_code = code[ip];
+                if crate::trace::MODE.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                    crate::trace::step(&closure, ip, base, &self.stack);
+                }
                 ip += 1;
                 match op_code {
                     Code::Constant(index) => {
@@ -1526,7 +1530,10 @@ impl Vm {
                         continue 'frames;
                     }
                     Code::Loop(index, exit) => {
-                        if self.budgeted || proto.loops.get(index as usize).is_none() {
+                        if self.budgeted
+                            || crate::trace::MODE.load(std::sync::atomic::Ordering::Relaxed) != 0
+                            || proto.loops.get(index as usize).is_none()
+                        {
                             continue;
                         }
                         let source = &proto.loops[index as usize];
