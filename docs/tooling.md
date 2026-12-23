@@ -62,6 +62,32 @@ What cannot be known is said and left: `value.x` where the type of `value` is no
 
 The project is the nearest folder above with a `khipu.json`, or the current folder; folders whose name starts with a dot, `target` and `node_modules` are passed over. The language server uses the same code for its rename.
 
+## Serving the commands to other programs
+
+`khipu mcp` serves the commands as tools over the [Model Context Protocol](https://modelcontextprotocol.io), one JSON message a line on standard input and output, as `khipu lsp` serves editors. A client starts it itself; most are set up with a command and its arguments:
+
+```json
+{ "mcpServers": { "khipu": { "command": "khipu", "args": ["mcp"] } } }
+```
+
+| Tool | Arguments |
+|---|---|
+| `check` | `files` |
+| `test` | `files`, `allow`, `seconds` |
+| `run` | `file` (the project's main file when left out), `args`, `input`, `allow`, `seconds` |
+| `api` | `name`, `file` |
+| `rename` | `name`, `to`, `dry_run` |
+| `move` | `names`, `to`, `dry_run` |
+| `extract` | `file`, `first`, `last`, `name`, `dry_run` |
+
+Every tool also takes `folder`, the folder to work in; without it, that is where the server was started. A tool gives back what the command prints, with errors [as JSON](../reference/09-errors.md#as-json) for `check`, `test` and `run` and a diff for the edits. An error found in a program is a result like any other; `isError` is set when the tool could not do its work: an edit that was refused, an argument that does not fit, or a program that had to be stopped.
+
+Each call runs in a process of its own. A program is stopped after 30 seconds, or after `seconds`, at most 600, and when the client cancels the call or goes away; what it had printed is given back. No more than 200,000 bytes of each output are kept.
+
+`run` and `test` run code with everything your user can reach. To limit that, start the server with a list, `khipu --allow file=data mcp`: it then holds for every call, and no call can change it. Without one, a call can limit itself with `allow` ([What a program may reach](../reference/09-errors.md#what-a-program-may-reach)). The edits write `.kp` files wherever they are asked to, with or without a list.
+
+The server speaks revision 2026-07-28 of the protocol, and 2025-11-25, 2025-06-18 and 2024-11-05 with clients that open with `initialize`.
+
 ## Seeing a failure again
 
 `khipu --record run.tape main.kp` runs a program and records what it was given: files, answers from the network and databases, the clock, random numbers, requests to a server, and the order its tasks ran in. `khipu replay run.tape` runs it again exactly, without touching any of them, on this computer or another. A failure that is hard to catch can be recorded in a loop until it happens:

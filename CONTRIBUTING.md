@@ -92,6 +92,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/property.rs` | The random calls of `khipu test`: which functions are safe to call, making up arguments of a type, and shrinking a failure to the smallest call that still fails |
 | `src/names.rs` | What every name in a project means: the scopes of a file, its imports, and who owns a field, from the positions the parser and checker note down |
 | `src/edit.rs` | `khipu rename`, `move` and `extract`, their diffs, and the check that no name changed its meaning |
+| `src/mcp.rs` | `khipu mcp`: the tools, their arguments, and the process each call runs in |
 | `src/allow.rs` | What `--allow` gives a program; every place that opens a file, a connection or a port asks it first |
 | `src/record.rs` | `khipu --record` and `khipu replay`: which built-ins are recorded, the file, and the order a replay keeps |
 | `src/codes.rs` | The code of every error message, the edits suggested in JSON, and `khipu explain`, which prints from `reference/10-error-codes.md` |

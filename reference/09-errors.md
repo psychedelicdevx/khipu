@@ -284,6 +284,7 @@ Other commands:
 | `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name; 2 for more words |
 | `khipu replay <recording>` | the status the recorded program ended with; 0 when the recording ends before the program did; 1 when the file is not a recording; 2 for any other words ([Recording a run](#recording-a-run)) |
 | `khipu rename`, `move`, `extract` | 0; 1 when nothing is changed, with the reason; 2 for any other words ([Changing a program by its names](../docs/tooling.md#changing-a-program-by-its-names)) |
+| `khipu mcp` | 0 when its input ends ([Serving the commands to other programs](../docs/tooling.md#serving-the-commands-to-other-programs)) |
 | `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist; 2 for more words |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
 | `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
