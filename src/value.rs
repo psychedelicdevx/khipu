@@ -610,6 +610,10 @@ impl Drop for Nesting {
     }
 }
 
+fn comma(at: usize) -> &'static str {
+    if at == 0 { "" } else { ", " }
+}
+
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let nested = matches!(
@@ -631,20 +635,18 @@ impl fmt::Display for Value {
             Value::Str(s) => write!(f, "{s}"),
             Value::Bytes(bytes) => write!(f, "<{} bytes>", bytes.len()),
             Value::List(items) => {
-                let items: Vec<String> = items
-                    .borrow()
-                    .iter()
-                    .map(|item| format!("{item:?}"))
-                    .collect();
-                write!(f, "[{}]", items.join(", "))
+                write!(f, "[")?;
+                for (at, item) in items.borrow().iter().enumerate() {
+                    write!(f, "{}{item:?}", comma(at))?;
+                }
+                write!(f, "]")
             }
             Value::Record(fields) => {
-                let fields: Vec<String> = fields
-                    .borrow()
-                    .iter()
-                    .map(|(name, value)| format!("{name}: {value:?}"))
-                    .collect();
-                write!(f, "{{{}}}", fields.join(", "))
+                write!(f, "{{")?;
+                for (at, (name, value)) in fields.borrow().iter().enumerate() {
+                    write!(f, "{}{name}: {value:?}", comma(at))?;
+                }
+                write!(f, "}}")
             }
             Value::Function(closure) => write!(f, "<fn {}>", closure.proto.label()),
             Value::Native(native) => write!(f, "<fn {}>", native.name),
@@ -653,23 +655,22 @@ impl fmt::Display for Value {
             Value::EnumDef(def) => write!(f, "<enum {}>", def.name),
             Value::Channel(_) => write!(f, "<channel>"),
             Value::Instance(instance) => {
-                let values = instance.fields();
-                let fields: Vec<String> = instance
-                    .def
-                    .fields
-                    .iter()
-                    .zip(values.iter())
-                    .map(|(name, value)| format!("{name}: {value:?}"))
-                    .collect();
-                write!(f, "{} {{ {} }}", instance.def.name, fields.join(", "))
+                write!(f, "{} {{ ", instance.def.name)?;
+                let names = instance.def.fields.iter();
+                for (at, (name, value)) in names.zip(instance.fields().iter()).enumerate() {
+                    write!(f, "{}{name}: {value:?}", comma(at))?;
+                }
+                write!(f, " }}")
             }
             Value::Enum(value) => {
                 let (variant, _) = &value.def.variants[value.variant];
                 write!(f, "{}.{variant}", value.def.name)?;
                 if !value.values.is_empty() {
-                    let values: Vec<String> =
-                        value.values.iter().map(|v| format!("{v:?}")).collect();
-                    write!(f, "({})", values.join(", "))?;
+                    write!(f, "(")?;
+                    for (at, value) in value.values.iter().enumerate() {
+                        write!(f, "{}{value:?}", comma(at))?;
+                    }
+                    write!(f, ")")?;
                 }
                 Ok(())
             }
