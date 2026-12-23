@@ -412,7 +412,7 @@ Several tasks at the same loop can run it in one kernel, `weave` in `src/kernel.
 
 The result is an ordinary `Kernel`, so `src/jit.rs` knows nothing about it. It takes the variables of all copies, which must fit in the 16 slots of the buffer, and writes them back like those of any loop.
 
-It stops before a turn in which any copy would not run, so every copy has always done whole turns, in its own order and with its own values. No result is computed in another way than alone. A copy that is not finished goes on from its variables. That works because a `while` has no other state: its body declares its own names again in every turn. A `for` has a counter that is not one of the program's variables, so it is not woven.
+It stops before a turn in which any copy would not run, so every copy has always done whole turns, in its own order and with its own values. No result is computed in another way than alone. A copy that is not finished goes on from its variables. That works because a `while` has no other state: its body declares its own names again in every turn. A `for` has a counter that is not one of the program's variables, so it is not woven. Neither is a `while` inside a loop that is compiled as a whole.
 
 What qualifies is narrow, so that a woven kernel has no way to fail: the variables are numbers and bools, and the body holds only assignments, `let` and `if`. There are no lists, calls, inner loops, `break`, `continue` or `return`. Nothing in such a loop can raise an error, so the question whose error it is does not come up.
 
