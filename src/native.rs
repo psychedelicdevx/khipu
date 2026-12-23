@@ -245,8 +245,7 @@ fn install(
             .globals
             .iter()
             .any(|(slot, _)| matches!(slot, Slot::Captured(..)));
-        if let Some(proto) = protos.get(&kernel.name)
-            && !natives.is_empty()
+        if let Some(proto) = kernel.called.as_ref().and_then(|name| protos.get(name))
             && !captured
         {
             proto.tier.set(Tier::Native(native));
@@ -270,21 +269,9 @@ fn attempt(closure: &Closure, generation: u32) -> Option<Native> {
         protos: RefCell::new(HashMap::new()),
     };
     let builtins = builtins(&lookup.globals);
-    let root_source = Rc::clone(root);
-    let root_proto = Rc::clone(&closure.proto);
-    lookup
-        .protos
-        .borrow_mut()
-        .insert(root.name.clone(), root_proto);
-    let mut kernels = kernel::group(
-        &root.name,
-        &|name| {
-            if name == root.name {
-                Some(Rc::clone(&root_source))
-            } else {
-                lookup.find(name)
-            }
-        },
+    let mut kernels = kernel::group_of(
+        root,
+        &|name| lookup.find(name),
         &closure.proto.kernel_struct_layouts,
         builtins,
         &|name| lookup.kind(name),

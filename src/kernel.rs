@@ -212,6 +212,7 @@ pub struct StructDef {
 #[derive(Debug, Clone)]
 pub struct Kernel {
     pub name: String,
+    pub called: Option<String>,
     pub signature: Signature,
     pub locals: Vec<Kind>,
     pub body: Vec<Stmt>,
@@ -334,12 +335,12 @@ fn walk_block(
     called: &mut Vec<String>,
     bound: &mut Vec<String>,
 ) {
-    for (_, stmt) in block {
     let outer = bound.len();
+    for (_, stmt) in block {
         walk_stmt(stmt, used, called, bound);
     }
-}
     bound.truncate(outer);
+}
 
 fn walk_stmt(
     stmt: &AstStmt,
@@ -350,8 +351,8 @@ fn walk_stmt(
     match stmt {
         AstStmt::Let(name, _, value) => {
             walk_expr(value, (used, called, bound));
-        }
             bound.push(name.clone());
+        }
         AstStmt::Expr(value) => walk_expr(value, (used, called, bound)),
         AstStmt::Assign(name, value) => {
             if !bound.contains(name) {
@@ -381,10 +382,10 @@ fn walk_stmt(
         }
         AstStmt::For(name, iterable, body) => {
             walk_expr(iterable, (used, called, bound));
-            walk_block(body, used, called, bound);
             bound.push(name.clone());
-        }
+            walk_block(body, used, called, bound);
             bound.pop();
+        }
         AstStmt::Return(Some(value)) => walk_expr(value, (used, called, bound)),
         AstStmt::Return(None)
         | AstStmt::Break
@@ -399,8 +400,8 @@ fn walk_stmt(
 fn walk_expr(expr: &Ast, names: Names) {
     let (used, called, bound) = names;
     match expr {
-        Ast::Variable(name) => remember(used, name),
         Ast::Variable(name) if bound.contains(name) => {}
+        Ast::Variable(name) => remember(used, name),
         Ast::Call(callee, args) => {
             match &**callee {
                 Ast::Variable(name) => remember(called, name),
@@ -703,6 +704,7 @@ pub fn lower(
     }
     Ok(Kernel {
         name: source.name.clone(),
+        called: None,
         signature: signature.clone(),
         locals: lowering.locals,
         body,
@@ -786,6 +788,7 @@ pub fn lower_loop(
     body.push(Stmt::Return(Expr::Num(0.0)));
     Ok(Kernel {
         name: source.key(),
+        called: None,
         signature,
         locals: lowering.locals,
         body,
@@ -1635,7 +1638,10 @@ fn resolve_group(
             }
             let signature = signatures[name].1.clone();
             match lower(source, &signature, &callees, outer, false) {
-                Ok(kernel) => kernels.push(kernel),
+                Ok(kernel) => kernels.push(Kernel {
+                    called: Some(name.clone()),
+                    ..kernel
+                }),
                 Err(Rejected::Needs(callee)) => {
                     missing = Some(callee);
                     break;
@@ -1680,11 +1686,21 @@ pub fn group(
     globals: &GlobalKinds,
 ) -> Lowered<Vec<Kernel>> {
     let source = find(root).ok_or(Rejected::Needs(root.to_string()))?;
+    group_of(&source, find, structs, builtins, globals)
+}
+
+pub fn group_of(
+    source: &Rc<Source>,
+    find: &dyn Fn(&str) -> Option<Rc<Source>>,
+    structs: &[(String, Vec<(String, Kind)>)],
+    builtins: Builtins,
+    globals: &GlobalKinds,
+) -> Lowered<Vec<Kernel>> {
     let outer = Outer::new(builtins, globals, structs);
-    let signature = assumed_signature(&source, &outer)?;
+    let signature = assumed_signature(source, &outer)?;
     resolve_group(
-        &|callees| lower(&source, &signature, callees, &outer, true),
-        Some((&source, signature.clone())),
+        &|callees| lower(source, &signature, callees, &outer, true),
+        Some((source, signature.clone())),
         find,
         &outer,
     )

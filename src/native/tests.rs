@@ -719,3 +719,19 @@ fn a_native_loop_keeps_a_variable_apart_from_one_that_shadows_it() {
     assert_eq!(native, bytecode);
     assert!(crate::native::compiled("shadowing_loop"));
 }
+
+#[test]
+fn functions_that_swapped_names_keep_their_own_kernels() {
+    let program = "fn a(x: number) -> number {\n    return x + 1\n}\nfn b(x: number) -> number {\n    return x * 100\n}\nlet t = a\na = b\nb = t\nlet s = 0\nfor i in range(3) {\n    s = s + a(i) + b(i)\n}\n\"${s} ${a(5)} ${b(5)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "306 500 6");
+    assert_eq!(native, bytecode);
+}
+
+#[test]
+fn a_function_kept_under_an_old_name_calls_the_new_one() {
+    let program = "fn fib(n: number) -> number {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\nlet old = fib\nfn other(n: number) -> number {\n    return 100\n}\nfib = other\nlet last = 0\nfor i in range(100) {\n    last = old(5)\n}\n\"${last} ${old(5)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "200 200");
+    assert_eq!(native, bytecode);
+}
