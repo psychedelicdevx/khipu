@@ -89,6 +89,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 |---|---|
 | `src/lexer.rs` | Turns source text into tokens |
 | `src/error.rs` | Errors that show the line and point at the problem, the calls that led to a run-time error, the stage that found it, and the same error as one line of JSON for `--json` |
+| `src/cost.rs`, `src/property/costs.rs` | What a `costs` clause can say and when work outgrows it; running a function at growing sizes for `khipu test` |
 | `src/property.rs` | The random calls of `khipu test`: which functions are safe to call, making up arguments of a type, and shrinking a failure to the smallest call that still fails |
 | `src/names.rs` | What every name in a project means: the scopes of a file, its imports, and who owns a field, from the positions the parser and checker note down |
 | `src/edit.rs` | `khipu rename`, `move` and `extract`, their diffs, and the check that no name changed its meaning |

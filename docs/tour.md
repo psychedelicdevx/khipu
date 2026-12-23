@@ -26,6 +26,18 @@ error[K501]: divide requires b != 0 (a = 3, b = 0)
    |       ^^^^^^^^^^^^^^^^^^^^
 ```
 
+`costs` says how the work grows, and `khipu test` runs the function at growing sizes to check it:
+
+```js
+fn shared(a: list<number>, b: list<number>) -> number
+    costs len(a) * len(b)
+{
+    return a.count(fn(x: number) -> bool { return b.contains(x) })
+}
+```
+
+With `costs len(a) + len(b)` that test would fail. The work is counted, not timed, so the answer does not depend on the machine.
+
 Contracts make intent part of the code, so whoever changes a function finds out at once when the change breaks what callers rely on.
 
 ## Standard library

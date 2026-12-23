@@ -130,6 +130,7 @@ Several forms have no node of their own. The parser turns them into the ones tha
 - `requires c` becomes `if c { } else { contract#(message) }` at the start of the body. The message is a template with the text of the clause and each parameter's value.
 - `ensures c` replaces each `return e` with a block, again `if true { ... }`, that binds `result`, tests every clause and returns `result`. `with_ensures` and `expr_with_ensures` find the `return`s, including those in the arms of a `match` that is part of an expression. They do not go into a nested function, whose `return` is its own.
 - `example e` becomes a `Stmt::Test` placed after the statement it belongs to, with `assert_eq` when the clause is a comparison with `==` and `assert` otherwise. The parser collects them in `examples` until it is back outside every function.
+- `costs a` is the clause that is not rewritten, because it does not run. `Amount::read` turns the expression into an `Amount`, or refuses it, and the function keeps it in its `costs` field for the checker and `khipu test`.
 - A top-level function or method that has clauses and no `{` gets the body `unwritten` makes: a `let result#` of the declared type bound to a failing call, and a `return` of it.
 - A `?` as a whole statement in a function becomes `return ?`.
 

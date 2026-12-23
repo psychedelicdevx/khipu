@@ -150,6 +150,55 @@ error[K502]: largest ensures numbers.contains(result), but it returned 0
 
 A function that writes files, uses the network, prints or changes a global is never called this way. It is listed with the reason, as in `- save: no random calls, it uses File`.
 
+## What a function costs
+
+A function can be right and still be too slow. `costs` says how its work grows with its arguments, and `khipu test` holds it to that:
+
+```js
+fn unique(names: list<string>) -> list<string>
+    costs len(names)
+{
+    let seen: list<string> = []
+    for name in names {
+        if !seen.contains(name) {
+            seen.push(name)
+        }
+    }
+    return seen
+}
+
+print(unique(["ana", "ben", "ana"]))
+```
+
+With three names nobody notices, but `contains` looks through the whole list on every turn. The test calls `unique` with 16 names, then 32, up to 4096, and counts the work:
+
+```text
+  ✗ unique: costs len(names)
+error[K505]: unique costs len(names), but 8 times len(names) took 63 times the work, like len(names) * len(names)
+```
+
+Sorting first, so that equal names stand side by side, brings it down to `costs len(names) * log(len(names))`:
+
+```js
+fn unique(names: list<string>) -> list<string>
+    costs len(names) * log(len(names))
+{
+    let seen: list<string> = []
+    let last = ""
+    for name in names.sorted() {
+        if seen.len() == 0 || name != last {
+            seen.push(name)
+        }
+        last = name
+    }
+    return seen
+}
+
+print(unique(["ana", "ben", "ana"]))
+```
+
+A cost is made of numbers, number parameters, `len(...)` and `log(...)`, added and multiplied. `costs 1` says that the size of the arguments makes no difference. Because the test counts work instead of timing it, the answer is the same on a busy laptop and in a build.
+
 ## Contracts first
 
 A function with contract lines can leave out its body until you are ready to write it:

@@ -8,7 +8,7 @@ Every `js` block is a complete program. A block followed by an `output` block pr
 2. [Types](02-types.md): the values, the static types, annotations, inference, optional types, generics, what the checker accepts
 3. [Expressions](03-expressions.md): operators and precedence, calls, fields, indexing, literals, `match`
 4. [Statements](04-statements.md): `let`, assignment, `if`, `while`, `for`, `break`, `continue`, `return`, scope
-5. [Functions and contracts](05-functions-and-contracts.md): declarations, closures, methods, `requires`, `ensures`, `example`, `test`
+5. [Functions and contracts](05-functions-and-contracts.md): declarations, closures, methods, `requires`, `ensures`, `costs`, `example`, `test`
 6. [Structs and enums](06-structs-and-enums.md): declarations, literals, methods, variants, patterns
 7. [Modules and packages](07-modules-and-packages.md): `import`, files, `khipu.json`, `khipu.lock`
 8. [Tasks and channels](08-tasks-and-channels.md): `spawn`, `send`, `receive`, `select`, `close`, deadlock
