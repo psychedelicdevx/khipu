@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language>
+<language name="Khipu" section="Sources" version="1" kateversion="5.0" extensions="*.kp">
+  <highlighting>
+    <list name="control">
+      <item>if</item>
+      <item>else</item>
+      <item>while</item>
+      <item>for</item>
+      <item>in</item>
+      <item>break</item>
+      <item>continue</item>
+      <item>return</item>
+      <item>match</item>
+      <item>import</item>
+      <item>from</item>
+    </list>
+    <list name="declarations">
+      <item>let</item>
+      <item>fn</item>
+      <item>struct</item>
+      <item>enum</item>
+    </list>
+    <list name="constants">
+      <item>true</item>
+      <item>false</item>
+      <item>none</item>
+    </list>
+    <list name="types">
+      <item>number</item>
+      <item>bool</item>
+      <item>string</item>
+      <item>any</item>
+      <item>list</item>
+      <item>record</item>
+      <item>channel</item>
+      <item>bytes</item>
+    </list>
+    <contexts>
+      <context name="Code" attribute="Normal" lineEndContext="#stay">
+        <Detect2Chars char="/" char1="/" attribute="Comment" context="Comment"/>
+        <DetectChar char="&quot;" attribute="String" context="String"/>
+        <RegExpr String="\b(print|len|push|range|keys|assert|assert_eq|spawn|channel|send|receive|close|bytes|input)\b(?=\s*\()" attribute="Builtin" context="#stay"/>
+        <RegExpr String="\btest\b(?=\s*&quot;)" attribute="Control" context="#stay" firstNonSpace="true"/>
+        <RegExpr String="\b(requires|ensures|example)\b(?!\s*[=.(\[])" attribute="Control" context="#stay" firstNonSpace="true"/>
+        <RegExpr String="\bselect\b(?=\s*\{)" attribute="Control" context="#stay"/>
+        <RegExpr String="\buses\b(?=\s+(none|[A-Z]))" attribute="Control" context="#stay"/>
+        <keyword String="control" attribute="Control" context="#stay"/>
+        <keyword String="declarations" attribute="Keyword" context="#stay"/>
+        <keyword String="constants" attribute="Constant" context="#stay"/>
+        <keyword String="types" attribute="Type" context="#stay"/>
+        <RegExpr String="\b[a-z_][A-Za-z0-9_]*(?=\s*\()" attribute="Function" context="#stay"/>
+        <RegExpr String="\b[A-Z][A-Za-z0-9_]*" attribute="Type" context="#stay"/>
+        <RegExpr String="\b[A-Za-z_][A-Za-z0-9_]*" attribute="Normal" context="#stay"/>
+        <RegExpr String="\b[0-9]+(\.[0-9]+)?" attribute="Number" context="#stay"/>
+        <AnyChar String="=!&lt;&gt;&amp;|?+-*/%" attribute="Operator" context="#stay"/>
+      </context>
+      <context name="Comment" attribute="Comment" lineEndContext="#pop"/>
+      <context name="String" attribute="String" lineEndContext="#pop">
+        <RegExpr String="\\[nt&quot;\\$]" attribute="Escape" context="#stay"/>
+        <Detect2Chars char="$" char1="{" attribute="Escape" context="Interpolation"/>
+        <DetectChar char="&quot;" attribute="String" context="#pop"/>
+      </context>
+      <context name="Interpolation" attribute="Normal" lineEndContext="#pop">
+        <DetectChar char="}" attribute="Escape" context="#pop"/>
+        <DetectChar char="{" attribute="Normal" context="Braces"/>
+        <IncludeRules context="Code"/>
+      </context>
+      <context name="Braces" attribute="Normal" lineEndContext="#pop">
+        <DetectChar char="}" attribute="Normal" context="#pop"/>
+        <DetectChar char="{" attribute="Normal" context="Braces"/>
+        <IncludeRules context="Code"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal" defStyleNum="dsNormal"/>
+      <itemData name="Comment" defStyleNum="dsComment"/>
+      <itemData name="String" defStyleNum="dsString"/>
+      <itemData name="Escape" defStyleNum="dsSpecialChar"/>
+      <itemData name="Control" defStyleNum="dsControlFlow"/>
+      <itemData name="Keyword" defStyleNum="dsKeyword"/>
+      <itemData name="Constant" defStyleNum="dsConstant"/>
+      <itemData name="Type" defStyleNum="dsDataType"/>
+      <itemData name="Builtin" defStyleNum="dsBuiltIn"/>
+      <itemData name="Function" defStyleNum="dsFunction"/>
+      <itemData name="Number" defStyleNum="dsDecVal"/>
+      <itemData name="Operator" defStyleNum="dsOperator"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <keywords casesensitive="1"/>
+  </general>
+</language>

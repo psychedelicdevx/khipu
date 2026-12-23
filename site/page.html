@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>$title</title>
+<link rel="icon" href="${root}khipu.svg" type="image/svg+xml">
+<link rel="stylesheet" href="${root}style.css">
+</head>
+<body>
+<a class="skip" href="#_main">Skip to the text</a>
+<div class="side">
+<a class="name" href="${root}index.html"><img src="${root}khipu.svg" alt="" width="28" height="28">Khipu</a>
+<details class="menu">
+<summary>All pages</summary>
+<nav aria-label="All pages">
+$sidebar
+</nav>
+</details>
+</div>
+<div class="page">
+<main id="_main" tabindex="-1">
+$body
+</main>
+<nav class="steps" aria-label="Previous and next page">
+$previous
+$next
+</nav>
+</div>
+</body>
+</html>
