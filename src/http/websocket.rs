@@ -348,15 +348,16 @@ impl crate::task::Endpoint for Socket {
                 ));
             }
         };
+        let closed = || "cannot send on a closed websocket".to_string();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(closed());
+        }
         let sent = if self.deflate && message.len() >= COMPRESS_FROM {
             self.write(opcode | 0x40, &deflate(message), true)
         } else {
             self.write(opcode, message, true)
         };
-        if self.closed.load(Ordering::SeqCst) || sent.is_err() {
-            return Err("cannot send on a closed websocket".to_string());
-        }
-        Ok(())
+        sent.map_err(|_| closed())
     }
 
     fn close(&self, code: u16, reason: &str) {
@@ -1172,6 +1173,21 @@ mod tests {
             open.socket.send(&Value::Number(1.0)).unwrap_err(),
             "a websocket can only send a string or bytes, got number"
         );
+    }
+
+    #[test]
+    fn a_message_that_arrived_is_sent_even_if_the_socket_closed_meanwhile() {
+        const SIZE: usize = 16 << 20;
+        let (open, mut client) = socket(&[], MAX_BODY);
+        let socket = Arc::clone(&open.socket);
+        let sending = std::thread::spawn(move || socket.send(&Value::str(&"x".repeat(SIZE))));
+        let mut start = [0u8; 1];
+        client.read_exact(&mut start).unwrap();
+        open.socket.shut(None, false);
+        let mut rest = Vec::new();
+        client.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest.len(), 9 + SIZE);
+        assert_eq!(sending.join().unwrap(), Ok(()));
     }
 
     #[test]
