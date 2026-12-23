@@ -1,7 +1,10 @@
-use std::cell::Cell;
+use std::cell::{Cell, Ref};
+use std::fmt::Write;
 use std::rc::Rc;
 
-use crate::value::{Native, Value, charge, equal, expect_number as number, expect_text as text};
+use crate::value::{
+    List, Native, Value, charge, equal, expect_number as number, expect_text as text,
+};
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
@@ -75,10 +78,10 @@ fn whole(value: &Value, what: &str) -> Result<i64, String> {
     Ok(n as i64)
 }
 
-fn items(value: &Value, what: &str) -> Result<Vec<Value>, String> {
+fn items<'a>(value: &'a Value, what: &str) -> Result<Ref<'a, List>, String> {
     match value {
         Value::List(items) => {
-            let items = items.borrow().to_vec();
+            let items = items.borrow();
             charge(items.len());
             Ok(items)
         }
@@ -90,12 +93,17 @@ fn strings(parts: impl Iterator<Item = String>) -> Value {
     Value::list(parts.map(Value::text).collect())
 }
 
+fn exact(mut text: String) -> Value {
+    text.shrink_to_fit();
+    Value::text(text)
+}
+
 fn upper(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::str(&text(&args[0], "upper")?.to_uppercase()))
+    Ok(Value::text(text(&args[0], "upper")?.to_uppercase()))
 }
 
 fn lower(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::str(&text(&args[0], "lower")?.to_lowercase()))
+    Ok(Value::text(text(&args[0], "lower")?.to_lowercase()))
 }
 
 fn trim(args: &[Value]) -> Result<Value, String> {
@@ -108,38 +116,42 @@ fn split(args: &[Value]) -> Result<Value, String> {
     if separator.is_empty() {
         return Ok(strings(whole.chars().map(String::from)));
     }
-    Ok(strings(whole.split(separator.as_str()).map(String::from)))
+    Ok(strings(whole.split(separator).map(String::from)))
 }
 
 fn chars(args: &[Value]) -> Result<Value, String> {
     Ok(strings(text(&args[0], "chars")?.chars().map(String::from)))
 }
 
+fn find(list: &Value, wanted: &Value, what: &str) -> Result<Option<usize>, String> {
+    let items = items(list, what)?;
+    Ok(match (&*items, wanted) {
+        (List::Numbers(numbers), Value::Number(wanted)) => {
+            numbers.iter().position(|number| number == wanted)
+        }
+        _ => items
+            .iter()
+            .position(|item| equal(&item, wanted) == Some(true)),
+    })
+}
+
 fn contains(args: &[Value]) -> Result<Value, String> {
     match &args[0] {
-        Value::Str(whole) => Ok(Value::Bool(
-            whole.contains(text(&args[1], "contains")?.as_str()),
-        )),
-        list => Ok(Value::Bool(
-            items(list, "contains")?
-                .iter()
-                .any(|item| equal(item, &args[1]) == Some(true)),
-        )),
+        Value::Str(whole) => Ok(Value::Bool(whole.contains(text(&args[1], "contains")?))),
+        list => Ok(Value::Bool(find(list, &args[1], "contains")?.is_some())),
     }
 }
 
 fn starts_with(args: &[Value]) -> Result<Value, String> {
     let whole = text(&args[0], "starts_with")?;
     Ok(Value::Bool(
-        whole.starts_with(text(&args[1], "starts_with")?.as_str()),
+        whole.starts_with(text(&args[1], "starts_with")?),
     ))
 }
 
 fn ends_with(args: &[Value]) -> Result<Value, String> {
     let whole = text(&args[0], "ends_with")?;
-    Ok(Value::Bool(
-        whole.ends_with(text(&args[1], "ends_with")?.as_str()),
-    ))
+    Ok(Value::Bool(whole.ends_with(text(&args[1], "ends_with")?)))
 }
 
 fn replace(args: &[Value]) -> Result<Value, String> {
@@ -147,22 +159,18 @@ fn replace(args: &[Value]) -> Result<Value, String> {
     let from = text(&args[1], "replace")?;
     let to = text(&args[2], "replace")?;
     if from.is_empty() {
-        return Ok(Value::str(&whole));
+        return Ok(Value::str(whole));
     }
-    Ok(Value::str(&whole.replace(from.as_str(), &to)))
+    Ok(exact(whole.replace(from, to)))
 }
 
 fn index_of(args: &[Value]) -> Result<Value, String> {
     let found = match &args[0] {
         Value::Str(whole) => {
             let part = text(&args[1], "index_of")?;
-            whole
-                .find(part.as_str())
-                .map(|byte| whole[..byte].chars().count())
+            whole.find(part).map(|byte| whole[..byte].chars().count())
         }
-        list => items(list, "index_of")?
-            .iter()
-            .position(|item| equal(item, &args[1]) == Some(true)),
+        list => find(list, &args[1], "index_of")?,
     };
     Ok(found.map_or(Value::None, |at| Value::Number(at as f64)))
 }
@@ -177,6 +185,14 @@ fn bounds(len: usize, start: &Value, end: &Value) -> Result<(usize, usize), Stri
     Ok((start, end.max(start)))
 }
 
+fn byte_at(text: &str, chars: usize) -> usize {
+    let mut rest = text.chars();
+    if chars > 0 {
+        rest.nth(chars - 1);
+    }
+    text.len() - rest.as_str().len()
+}
+
 fn slice(args: &[Value]) -> Result<Value, String> {
     match &args[0] {
         Value::Bytes(bytes) => {
@@ -185,14 +201,24 @@ fn slice(args: &[Value]) -> Result<Value, String> {
             Ok(Value::Bytes(Rc::new(bytes[start..end].to_vec())))
         }
         Value::Str(whole) => {
-            let chars: Vec<char> = whole.chars().collect();
-            let (start, end) = bounds(chars.len(), &args[1], &args[2])?;
-            Ok(Value::str(&chars[start..end].iter().collect::<String>()))
+            let from_end = |at: &Value| matches!(at, Value::Number(n) if *n < 0.0);
+            let len = if args[1..].iter().any(from_end) {
+                whole.chars().count()
+            } else {
+                whole.len()
+            };
+            let (start, end) = bounds(len, &args[1], &args[2])?;
+            let rest = &whole[byte_at(whole, start)..];
+            Ok(Value::str(&rest[..byte_at(rest, end - start)]))
         }
         list => {
             let items = items(list, "slice")?;
             let (start, end) = bounds(items.len(), &args[1], &args[2])?;
-            Ok(Value::list(items[start..end].to_vec()))
+            charge(end - start);
+            Ok(Value::from_list(match &*items {
+                List::Numbers(items) => List::Numbers(items[start..end].to_vec()),
+                items => List::from_values(items.values()[start..end].to_vec()),
+            }))
         }
     }
 }
@@ -206,7 +232,7 @@ fn repeat(args: &[Value]) -> Result<Value, String> {
     if (piece.len() as u128) * (count as u128) > 1 << 30 {
         return Err("repeat would make a string longer than 1 GB".to_string());
     }
-    Ok(Value::str(&piece.repeat(count as usize)))
+    Ok(Value::text(piece.repeat(count as usize)))
 }
 
 fn to_number(args: &[Value]) -> Result<Value, String> {
@@ -217,7 +243,7 @@ fn to_number(args: &[Value]) -> Result<Value, String> {
 }
 
 fn to_string(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::str(&args[0].to_string()))
+    Ok(Value::text(args[0].to_string()))
 }
 
 fn pop(args: &[Value]) -> Result<Value, String> {
@@ -263,19 +289,34 @@ fn remove(args: &[Value]) -> Result<Value, String> {
 
 fn join(args: &[Value]) -> Result<Value, String> {
     let separator = text(&args[1], "join")?;
-    let parts: Vec<String> = items(&args[0], "join")?
-        .iter()
-        .map(Value::to_string)
-        .collect();
-    Ok(Value::str(&parts.join(separator.as_str())))
+    let mut joined = String::new();
+    for (at, item) in items(&args[0], "join")?.iter().enumerate() {
+        if at > 0 {
+            joined.push_str(separator);
+        }
+        match &item {
+            Value::Str(text) => joined.push_str(text),
+            other => {
+                let _ = write!(joined, "{other}");
+            }
+        }
+    }
+    Ok(exact(joined))
 }
 
 fn reversed(args: &[Value]) -> Result<Value, String> {
-    let mut items = items(&args[0], "reversed")?;
-    items.reverse();
-    Ok(Value::list(items))
+    let items = items(&args[0], "reversed")?;
+    charge(items.len());
+    Ok(Value::from_list(match items.numbers() {
+        Some(mut numbers) => {
+            numbers.reverse();
+            List::Numbers(numbers)
+        }
+        None => List::from_values(items.values().iter().rev().cloned().collect()),
+    }))
 }
 
+#[inline]
 fn order(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering, String> {
     work.set(work.get() + 1);
     match (a, b) {
@@ -310,7 +351,7 @@ fn sort_values(values: &mut [Value]) -> Result<(), String> {
 }
 
 fn sorted(args: &[Value]) -> Result<Value, String> {
-    let mut items = items(&args[0], "sorted")?;
+    let mut items = items(&args[0], "sorted")?.to_vec();
     sort_values(&mut items)?;
     Ok(Value::list(items))
 }
@@ -318,6 +359,7 @@ fn sorted(args: &[Value]) -> Result<Value, String> {
 fn sort_by_keys(args: &[Value]) -> Result<Value, String> {
     let items = items(&args[0], "sort_by")?;
     let keys = self::items(&args[1], "sort_by")?;
+    let keys = keys.values();
     let work = Cell::new(0);
     sortable(&keys, &work)?;
     let mut order_of: Vec<usize> = (0..items.len()).collect();
@@ -325,20 +367,28 @@ fn sort_by_keys(args: &[Value]) -> Result<Value, String> {
         .sort_by(|&a, &b| order(&keys[a], &keys[b], &work).unwrap_or(std::cmp::Ordering::Equal));
     charge(work.get());
     Ok(Value::list(
-        order_of.into_iter().map(|at| items[at].clone()).collect(),
+        order_of
+            .into_iter()
+            .map(|at| items.get(at).unwrap_or(Value::None))
+            .collect(),
     ))
 }
 
 fn concat(args: &[Value]) -> Result<Value, String> {
-    let mut joined = items(&args[0], "concat")?;
-    joined.extend(items(&args[1], "concat")?);
-    Ok(Value::list(joined))
+    let (first, second) = (items(&args[0], "concat")?, items(&args[1], "concat")?);
+    charge(first.len() + second.len());
+    Ok(Value::from_list(match (&*first, &*second) {
+        (List::Numbers(first), List::Numbers(second)) => {
+            List::Numbers([first.as_slice(), second].concat())
+        }
+        (first, second) => List::from_values([first.values(), second.values()].concat()),
+    }))
 }
 
 fn math(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[0], "math")?;
-    let x = number(&args[1], &name)?;
-    let result = match name.as_str() {
+    let x = number(&args[1], name)?;
+    let result = match name {
         "sqrt" if x < 0.0 => return Err(format!("sqrt needs a number of 0 or more, got {x}")),
         "sqrt" => x.sqrt(),
         "floor" => x.floor(),
@@ -358,9 +408,9 @@ fn math(args: &[Value]) -> Result<Value, String> {
 
 fn math2(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[0], "math")?;
-    let x = number(&args[1], &name)?;
-    let y = number(&args[2], &name)?;
-    let result = match name.as_str() {
+    let x = number(&args[1], name)?;
+    let y = number(&args[2], name)?;
+    let result = match name {
         "pow" => x.powf(y),
         "atan2" => x.atan2(y),
         other => return Err(format!("unknown math function '{other}'")),
@@ -390,26 +440,34 @@ fn random(_: &[Value]) -> Result<Value, String> {
     Ok(Value::Number((next >> 11) as f64 / (1u64 << 53) as f64))
 }
 
-fn numbers(value: &Value, what: &str) -> Result<Vec<f64>, String> {
-    items(value, what)?
-        .iter()
-        .map(|item| number(item, what))
-        .collect()
+fn reduce(
+    value: &Value,
+    what: &str,
+    join: impl Fn(f64, f64) -> f64,
+) -> Result<Option<f64>, String> {
+    let items = items(value, what)?;
+    if let List::Numbers(numbers) = &*items {
+        return Ok(numbers.iter().copied().reduce(join));
+    }
+    let mut total = None;
+    for item in items.iter() {
+        let n = number(&item, what)?;
+        total = Some(total.map_or(n, |total| join(total, n)));
+    }
+    Ok(total)
 }
 
 fn sum(args: &[Value]) -> Result<Value, String> {
-    let total: f64 = numbers(&args[0], "sum")?.iter().sum();
-    Ok(Value::Number(0.0 + total))
+    let total = reduce(&args[0], "sum", |a, b| a + b)?;
+    Ok(Value::Number(0.0 + total.unwrap_or(0.0)))
 }
 
 fn min(args: &[Value]) -> Result<Value, String> {
-    let found = numbers(&args[0], "min")?.into_iter().reduce(f64::min);
-    Ok(found.map_or(Value::None, Value::Number))
+    Ok(reduce(&args[0], "min", f64::min)?.map_or(Value::None, Value::Number))
 }
 
 fn max(args: &[Value]) -> Result<Value, String> {
-    let found = numbers(&args[0], "max")?.into_iter().reduce(f64::max);
-    Ok(found.map_or(Value::None, Value::Number))
+    Ok(reduce(&args[0], "max", f64::max)?.map_or(Value::None, Value::Number))
 }
 
 fn first(args: &[Value]) -> Result<Value, String> {
@@ -446,18 +504,18 @@ fn failed(action: &str, path: &str, error: std::io::Error) -> String {
 
 fn read_file(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.read")?;
-    crate::allow::file(&path)?;
-    std::fs::read_to_string(path.as_str())
-        .map(|contents| Value::str(&contents))
-        .map_err(|error| failed("read", &path, error))
+    crate::allow::file(path)?;
+    std::fs::read_to_string(path)
+        .map(Value::text)
+        .map_err(|error| failed("read", path, error))
 }
 
 fn read_bytes(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.read_bytes")?;
-    crate::allow::file(&path)?;
-    std::fs::read(path.as_str())
+    crate::allow::file(path)?;
+    std::fs::read(path)
         .map(|contents| Value::Bytes(Rc::new(contents)))
-        .map_err(|error| failed("read", &path, error))
+        .map_err(|error| failed("read", path, error))
 }
 
 fn bytes_text(args: &[Value]) -> Result<Value, String> {
@@ -474,25 +532,25 @@ fn string_bytes(args: &[Value]) -> Result<Value, String> {
 
 fn write_file(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.write")?;
-    crate::allow::file(&path)?;
+    crate::allow::file(path)?;
     let contents = text(&args[1], "File.write")?;
-    std::fs::write(path.as_str(), contents.as_bytes())
+    std::fs::write(path, contents.as_bytes())
         .map(|()| Value::None)
-        .map_err(|error| failed("write", &path, error))
+        .map_err(|error| failed("write", path, error))
 }
 
 fn write_bytes(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.write_bytes")?;
-    crate::allow::file(&path)?;
+    crate::allow::file(path)?;
     let Value::Bytes(contents) = &args[1] else {
         return Err(format!(
             "File.write_bytes needs bytes, got {}",
             args[1].type_name()
         ));
     };
-    std::fs::write(path.as_str(), contents.as_slice())
+    std::fs::write(path, contents.as_slice())
         .map(|()| Value::None)
-        .map_err(|error| failed("write", &path, error))
+        .map_err(|error| failed("write", path, error))
 }
 
 fn bytes_from(args: &[Value]) -> Result<Value, String> {
@@ -502,53 +560,56 @@ fn bytes_from(args: &[Value]) -> Result<Value, String> {
             args[0].type_name()
         ));
     };
-    charge(items.borrow().len());
-    items
-        .borrow()
-        .iter()
-        .enumerate()
-        .map(|(at, item)| match item {
-            Value::Number(n) if n.fract() == 0.0 && (0.0..=255.0).contains(&n) => Ok(n as u8),
-            other => Err(format!(
-                "bytes needs whole numbers from 0 to 255, got {other:?} at index {at}"
-            )),
-        })
-        .collect::<Result<Vec<u8>, String>>()
-        .map(|data| Value::Bytes(Rc::new(data)))
+    let items = items.borrow();
+    charge(items.len());
+    let mut data = Vec::with_capacity(items.len());
+    for (at, item) in items.iter().enumerate() {
+        match item {
+            Value::Number(n) if n.fract() == 0.0 && (0.0..=255.0).contains(&n) => {
+                data.push(n as u8);
+            }
+            other => {
+                return Err(format!(
+                    "bytes needs whole numbers from 0 to 255, got {other:?} at index {at}"
+                ));
+            }
+        }
+    }
+    Ok(Value::Bytes(Rc::new(data)))
 }
 
 fn append_file(args: &[Value]) -> Result<Value, String> {
-    use std::io::Write;
+    use std::io::Write as _;
     let path = text(&args[0], "File.append")?;
-    crate::allow::file(&path)?;
+    crate::allow::file(path)?;
     let contents = text(&args[1], "File.append")?;
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path.as_str())
+        .open(path)
         .and_then(|mut file| file.write_all(contents.as_bytes()))
         .map(|()| Value::None)
-        .map_err(|error| failed("append to", &path, error))
+        .map_err(|error| failed("append to", path, error))
 }
 
 fn file_exists(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.exists")?;
-    crate::allow::file(&path)?;
-    Ok(Value::Bool(std::path::Path::new(path.as_str()).exists()))
+    crate::allow::file(path)?;
+    Ok(Value::Bool(std::path::Path::new(path).exists()))
 }
 
 fn delete_file(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.delete")?;
-    crate::allow::file(&path)?;
-    std::fs::remove_file(path.as_str())
+    crate::allow::file(path)?;
+    std::fs::remove_file(path)
         .map(|()| Value::None)
-        .map_err(|error| failed("delete", &path, error))
+        .map_err(|error| failed("delete", path, error))
 }
 
 fn list_dir(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.list")?;
-    crate::allow::file(&path)?;
-    let entries = std::fs::read_dir(path.as_str()).map_err(|error| failed("list", &path, error))?;
+    crate::allow::file(path)?;
+    let entries = std::fs::read_dir(path).map_err(|error| failed("list", path, error))?;
     let mut names: Vec<String> = entries
         .filter_map(std::result::Result::ok)
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -558,7 +619,7 @@ fn list_dir(args: &[Value]) -> Result<Value, String> {
 }
 
 fn input(args: &[Value]) -> Result<Value, String> {
-    use std::io::Write;
+    use std::io::Write as _;
     let prompt = text(&args[0], "input")?;
     print!("{prompt}");
     let _ = std::io::stdout().flush();
@@ -575,8 +636,8 @@ fn args(_: &[Value]) -> Result<Value, String> {
 
 fn env(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[0], "Process.env")?;
-    crate::allow::env(&name)?;
-    Ok(std::env::var(name.as_str()).map_or(Value::None, |value| Value::str(&value)))
+    crate::allow::env(name)?;
+    Ok(std::env::var(name).map_or(Value::None, Value::text))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -601,7 +662,7 @@ fn exit(_: &[Value]) -> Result<Value, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn exit(args: &[Value]) -> Result<Value, String> {
-    use std::io::Write;
+    use std::io::Write as _;
     let code = whole(&args[0], "Process.exit")?;
     let _ = std::io::stdout().flush();
     if !crate::record::replaying() {
@@ -613,7 +674,7 @@ fn exit(args: &[Value]) -> Result<Value, String> {
 }
 
 fn contract(args: &[Value]) -> Result<Value, String> {
-    Err(text(&args[0], "contract")?.clone())
+    Err(text(&args[0], "contract")?.to_string())
 }
 
 fn show(args: &[Value]) -> Result<Value, String> {

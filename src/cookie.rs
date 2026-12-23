@@ -136,7 +136,7 @@ fn attribute(value: &Value, what: &str) -> Result<String, String> {
             shown(c)
         ));
     }
-    Ok(text)
+    Ok(text.to_string())
 }
 
 pub fn line(name: &str, value: &str, options: &Value) -> Result<String, String> {
@@ -177,7 +177,7 @@ pub fn line(name: &str, value: &str, options: &Value) -> Result<String, String> 
             "secure" => secure = flag(setting, "secure")?,
             "http_only" => http_only = flag(setting, "http_only")?,
             "same_site" => {
-                same_site = match text(setting, "same_site")?.as_str() {
+                same_site = match text(setting, "same_site")? {
                     "strict" => "Strict",
                     "lax" => "Lax",
                     "none" => "None",
@@ -245,7 +245,7 @@ pub fn appended(headers: &Value, line: String) -> Result<Value, String> {
 fn set_native(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[1], "Cookie.set")?;
     let value = text(&args[2], "Cookie.set")?;
-    appended(&args[0], line(&name, &value, &args[3])?)
+    appended(&args[0], line(name, value, &args[3])?)
 }
 
 pub fn expired(options: &Value) -> Result<Value, String> {
@@ -267,7 +267,7 @@ pub fn expired(options: &Value) -> Result<Value, String> {
 
 fn delete_native(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[1], "Cookie.delete")?;
-    appended(&args[0], line(&name, "", &expired(&args[2])?)?)
+    appended(&args[0], line(name, "", &expired(&args[2])?)?)
 }
 
 #[cfg(test)]

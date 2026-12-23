@@ -238,7 +238,7 @@ fn pool_id(value: &Value) -> Result<usize, String> {
 fn connect(args: &[Value]) -> Result<Value, String> {
     let kind = crate::value::expect_text(&args[0], "connect")?;
     let target = crate::value::expect_text(&args[1], "connect")?;
-    let (id, owned) = pool::connect(&kind, &target)?;
+    let (id, owned) = pool::connect(kind, target)?;
     let owner = if owned {
         Value::Channel(crate::task::endpoint(|_| {
             std::sync::Arc::new(pool::Owner(id))
@@ -263,10 +263,10 @@ pub(crate) fn run(args: &[Value]) -> Result<Value, String> {
         }
     };
     let outcome = match &args[1] {
-        Value::Number(lease) => pool::leased(*lease as u64, |held| held.run(&sql, &params))?,
+        Value::Number(lease) => pool::leased(*lease as u64, |held| held.run(sql, &params))?,
         _ => {
             let mut connection = pool::take(id)?;
-            let outcome = connection.run(&sql, &params);
+            let outcome = connection.run(sql, &params);
             pool::give(id, connection);
             outcome
         }
@@ -313,7 +313,7 @@ pub(crate) fn shape(outcome: Outcome, mode: &Value) -> Result<Value, String> {
 pub(crate) fn redis_run(args: &[Value]) -> Result<Value, String> {
     let id = pool_id(&args[0])?;
     let name = crate::value::expect_text(&args[1], "command")?;
-    let command = redis::arguments(&name, &args[2], "args")?;
+    let command = redis::arguments(name, &args[2], "args")?;
     let mut connection = pool::take(id)?;
     let reply = connection.command(&command);
     pool::give(id, connection);

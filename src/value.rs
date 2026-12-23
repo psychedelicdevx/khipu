@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
@@ -172,6 +173,14 @@ impl List {
     #[must_use]
     pub fn to_vec(&self) -> Vec<Value> {
         self.iter().collect()
+    }
+
+    #[must_use]
+    pub fn values(&self) -> Cow<'_, [Value]> {
+        match self {
+            List::Values(items) => Cow::Borrowed(items),
+            other => Cow::Owned(other.to_vec()),
+        }
     }
 
     pub fn visit(&self, visit: &mut impl FnMut(&Value)) {
@@ -518,10 +527,10 @@ pub(crate) fn expected(what: &str, want: &str, found: &str) -> String {
     format!("{what} needs {want}, got {found}")
 }
 
-pub(crate) fn expect_text(value: &Value, what: &str) -> Result<String, String> {
+pub(crate) fn expect_text<'a>(value: &'a Value, what: &str) -> Result<&'a str, String> {
     let text = expect_str(value, what)?;
     charge(text.len());
-    Ok(text.to_string())
+    Ok(text)
 }
 
 pub(crate) fn expect_str<'a>(value: &'a Value, what: &str) -> Result<&'a str, String> {
