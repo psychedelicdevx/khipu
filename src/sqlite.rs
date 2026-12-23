@@ -118,11 +118,9 @@ fn param(value: &Value) -> Result<Sql, &'static str> {
         Value::Bool(b) => Sql::Integer(i64::from(*b)),
         Value::Str(text) => Sql::Text(text.to_string()),
         Value::Bytes(bytes) => Sql::Blob(bytes.to_vec()),
-        Value::List(_) | Value::Record(_) | Value::Instance(_) => Sql::Text(
-            crate::http::to_json(value)
-                .map_err(|_| value.type_name())?
-                .to_string(),
-        ),
+        Value::List(_) | Value::Record(_) | Value::Instance(_) => {
+            Sql::Text(crate::http::json::write(value).map_err(|_| value.type_name())?)
+        }
         other => return Err(other.type_name()),
     })
 }

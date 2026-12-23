@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use serde_json::Value as Json;
 
-use crate::value::{Fields, Native, Value, charge, expect_str};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::value::expect_text as text;
+use crate::value::{Fields, Native, Value, charge, expect_str};
 
 pub static NATIVES: [Native; 14] = [
     Native {
@@ -232,7 +232,7 @@ pub use server::{
     serve_tls, websocket_connect, websocket_protocols, websocket_request,
 };
 
-mod json;
+pub(crate) mod json;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod testing;
