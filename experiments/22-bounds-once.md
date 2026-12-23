@@ -22,3 +22,8 @@ Written before the first measurement.
 - `matrix` runs at the suite's sustained size, 150. The others run over 2,000 items, with as many rounds as make the old binary take between 0.3 and 1 second, so that the 5 ms of start-up do not matter. The ratio is of whole processes, medians of at least 7 interleaved runs.
 - Two slices, measured apart: dropping the check, and then also taking the address from the loop's own integer counter instead of converting the `f64` back.
 - `xs[i + 1]`, `xs[i - 1]` and `while i < len(xs)` are looked at only if the simple case passes.
+
+Written after the two slices above passed and before the next two were measured:
+
+- `xs[i + c]` and `xs[i - c]`, with `c` a whole number written out, are kept if `smooth`, `ys[i] = (xs[i - 1] + xs[i] + xs[i + 1]) / 3`, is at least 1.3 times faster than with the first two slices alone.
+- `while i < n` with `i = i + step` as its last statement is kept if `scale_add` written with `while`, or `sieve` at the suite's sustained size of 3,000,000, is at least 1.3 times faster, and neither is slower.
