@@ -1,0 +1,9 @@
+let word = "word ".repeat(30)
+let lines = 0
+for i in range(400000) {
+    let line = "${word}, ${i}, ${word}"
+    if line.ends_with("7") {
+        lines = lines + 1
+    }
+}
+print(lines)

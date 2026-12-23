@@ -1,0 +1,10 @@
+let numbers = range(0, 40)
+let kept: list<list<number>> = []
+for i in range(60000) {
+    kept.push(numbers.filter(fn(n: number) -> bool { return n > i % 40 }))
+}
+let count = 0
+for one in kept {
+    count = count + one.len()
+}
+print(count)
