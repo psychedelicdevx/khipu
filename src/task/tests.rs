@@ -124,3 +124,33 @@ fn a_task_waiting_on_a_channel_is_named_when_the_program_ends() {
         vec![std::sync::Arc::from("waiter")]
     );
 }
+
+#[test]
+fn a_call_that_ends_a_time_slice_runs_once() {
+    let calls = |setup: &str, call: &str| {
+        string(&format!(
+            "{setup}\nfn work(out: channel) {{\n    let i = 0\n    while i < 20000 {{\n        {call}\n        {call}\n        let got = {call}\n        if got != i {{\n            send(out, \"${{i}} gave ${{got}}\")\n            return\n        }}\n        i = i + 1\n    }}\n    send(out, \"${{i}}\")\n}}\nlet out = channel()\nspawn(work, out)\nreceive(out)"
+        ))
+    };
+    let same = "fn same(n: number) -> number {\n    return n\n}";
+    let method = "struct Same {\n    f: fn(number) -> number,\n\n    fn of(self, n: number) -> number {\n        return n\n    }\n}";
+    assert_eq!(calls(same, "same(i)"), "20000");
+    assert_eq!(calls(same, "same(i + 0)"), "20000");
+    assert_eq!(calls("", "Math.floor(i)"), "20000");
+    assert_eq!(
+        calls("", "{ f: fn(n: number) -> number { return n } }.f(i)"),
+        "20000"
+    );
+    assert_eq!(calls(method, "Same { f: Math.floor }.of(i)"), "20000");
+    assert_eq!(calls(method, "Same { f: Math.floor }.f(i)"), "20000");
+}
+
+#[test]
+fn a_blocking_function_in_a_field_can_wait() {
+    assert_eq!(
+        number(
+            "fn work(inbox: channel, out: channel) {\n    let tools = { get: receive }\n    send(out, 0)\n    send(out, tools.get(inbox))\n}\nlet inbox = channel()\nlet out = channel()\nspawn(work, inbox, out)\nreceive(out)\nlet i = 0\nlet text = \"\"\nwhile i < 200000 {\n    text = \"${i}\"\n    i = i + 1\n}\nsend(inbox, 7)\nreceive(out)"
+        ),
+        7.0
+    );
+}

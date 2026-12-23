@@ -486,9 +486,15 @@ impl Vm {
                         if self.preemptive {
                             self.frames.push(Frame {
                                 closure: Rc::clone(&closure),
-                                ip: ip - 1,
+                                ip,
                                 base,
                                 return_to,
+                            });
+                            self.frames.push(Frame {
+                                closure: function,
+                                ip: 0,
+                                base: $base,
+                                return_to: $return_to,
                             });
                             return Err(Error::new(0, task::YIELDED));
                         }
@@ -507,7 +513,7 @@ impl Vm {
             }
 
             macro_rules! call_at {
-                ($callee_at:expr, $argc:expr) => {{
+                ($callee_at:expr, $argc:expr, $target:expr) => {{
                     let callee_at: usize = $callee_at;
                     let argc: usize = $argc;
                     match &self.stack[callee_at] {
@@ -523,6 +529,9 @@ impl Vm {
                                     self.stack.push(value);
                                 }
                                 Err(message) if message == task::BLOCKED => {
+                                    if let Some(target) = $target {
+                                        self.stack[callee_at] = target;
+                                    }
                                     self.frames.push(Frame {
                                         closure: Rc::clone(&closure),
                                         ip: ip - 1,
@@ -933,7 +942,7 @@ impl Vm {
                     }
                     Code::Call(argc) => {
                         let argc = argc as usize;
-                        call_at!(self.stack.len() - argc - 1, argc);
+                        call_at!(self.stack.len() - argc - 1, argc, None::<Value>);
                     }
                     Code::Invoke(name, argc) => {
                         let Value::Str(name) = &proto.constants[name as usize] else {
@@ -967,7 +976,7 @@ impl Vm {
                                     .and_then(|at| instance.field(at));
                                 if let Some(value) = field {
                                     self.stack[target_at] = value;
-                                    call_at!(target_at, argc);
+                                    call_at!(target_at, argc, Some(target.clone()));
                                 } else {
                                     fail!(format!("{} has no method '{name}'", instance.def.name))
                                 }
@@ -977,7 +986,7 @@ impl Vm {
                                     def.methods.iter().find(|(method, _)| **method == ***name)
                                 {
                                     self.stack[target_at] = method.clone();
-                                    call_at!(target_at, argc);
+                                    call_at!(target_at, argc, Some(target.clone()));
                                 } else {
                                     fail!(format!("{} has no method '{name}'", def.name))
                                 }
@@ -1007,7 +1016,7 @@ impl Vm {
                                 match get_field(record, name, &proto.caches[ip - 1]) {
                                     Ok(value) => {
                                         self.stack[target_at] = value;
-                                        call_at!(target_at, argc);
+                                        call_at!(target_at, argc, Some(target.clone()));
                                     }
                                     Err(message) => fail!(message),
                                 }
