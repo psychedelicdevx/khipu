@@ -1,0 +1,577 @@
+diff --git a/src/http.rs b/src/http.rs
+index 8b649ea..7bb8a1a 100644
+--- a/src/http.rs
++++ b/src/http.rs
+@@ -206,7 +206,7 @@ fn websocket_protocol(args: &[Value]) -> Result<Value, String> {
+ }
+ 
+ fn json_stringify(args: &[Value]) -> Result<Value, String> {
+-    Ok(Value::text(to_json(&args[0])?.to_string()))
++    Ok(Value::str(&to_json(&args[0])?.to_string()))
+ }
+ 
+ #[cfg(target_arch = "wasm32")]
+diff --git a/src/http/server.rs b/src/http/server.rs
+index d49c375..8a39845 100644
+--- a/src/http/server.rs
++++ b/src/http/server.rs
+@@ -554,7 +554,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
+     loop {
+         let (upgrade, id, ip) = {
+             let found = incoming.headers();
+-            let ip = Value::text(client(conn.peer, &found, &hub.trusted).to_string());
++            let ip = Value::str(&client(conn.peer, &found, &hub.trusted).to_string());
+             let id = crate::log::request_id(
+                 found
+                     .iter()
+diff --git a/src/lib.rs b/src/lib.rs
+index 99a7137..477059a 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -65,6 +65,7 @@ pub mod stdlib;
+ pub mod task;
+ #[cfg(test)]
+ mod testing;
++pub mod text;
+ pub mod value;
+ pub mod vm;
+ pub mod wasmgen;
+diff --git a/src/redis.rs b/src/redis.rs
+index 03f8e41..1e4fa7a 100644
+--- a/src/redis.rs
++++ b/src/redis.rs
+@@ -320,14 +320,14 @@ pub fn arguments(name: &str, args: &Value, list: &str) -> Result<Vec<Vec<u8>>, S
+ 
+ fn text_or_bytes(bytes: Vec<u8>) -> Value {
+     match String::from_utf8(bytes) {
+-        Ok(text) => Value::Str(Rc::new(text)),
++        Ok(text) => Value::Str(text.as_str().into()),
+         Err(error) => Value::Bytes(Rc::new(error.into_bytes())),
+     }
+ }
+ 
+ pub fn value(reply: Reply) -> Result<Value, String> {
+     Ok(match reply {
+-        Reply::Status(text) => Value::Str(Rc::new(text)),
++        Reply::Status(text) => Value::Str(text.as_str().into()),
+         Reply::Error(text) => return Err(failed(&text)),
+         Reply::Integer(n) => Value::Number(n as f64),
+         Reply::Bulk(None) | Reply::Array(None) => Value::None,
+diff --git a/src/stdlib.rs b/src/stdlib.rs
+index 502bda9..deb9649 100644
+--- a/src/stdlib.rs
++++ b/src/stdlib.rs
+@@ -86,8 +86,8 @@ fn items(value: &Value, what: &str) -> Result<Vec<Value>, String> {
+     }
+ }
+ 
+-fn strings(parts: impl Iterator<Item = String>) -> Value {
+-    Value::list(parts.map(Value::text).collect())
++fn strings(parts: impl Iterator<Item = impl AsRef<str>>) -> Value {
++    Value::list(parts.map(|part| Value::str(part.as_ref())).collect())
+ }
+ 
+ fn upper(args: &[Value]) -> Result<Value, String> {
+@@ -106,13 +106,14 @@ fn split(args: &[Value]) -> Result<Value, String> {
+     let whole = text(&args[0], "split")?;
+     let separator = text(&args[1], "split")?;
+     if separator.is_empty() {
+-        return Ok(strings(whole.chars().map(String::from)));
++        return Ok(Value::list(whole.chars().map(Value::char).collect()));
+     }
+-    Ok(strings(whole.split(separator.as_str()).map(String::from)))
++    Ok(strings(whole.split(separator.as_str())))
+ }
+ 
+ fn chars(args: &[Value]) -> Result<Value, String> {
+-    Ok(strings(text(&args[0], "chars")?.chars().map(String::from)))
++    let whole = text(&args[0], "chars")?;
++    Ok(Value::list(whole.chars().map(Value::char).collect()))
+ }
+ 
+ fn contains(args: &[Value]) -> Result<Value, String> {
+@@ -431,7 +432,7 @@ fn last(args: &[Value]) -> Result<Value, String> {
+ }
+ 
+ fn lines(args: &[Value]) -> Result<Value, String> {
+-    Ok(strings(text(&args[0], "lines")?.lines().map(String::from)))
++    Ok(strings(text(&args[0], "lines")?.lines()))
+ }
+ 
+ fn failed(action: &str, path: &str, error: std::io::Error) -> String {
+@@ -554,7 +555,7 @@ fn list_dir(args: &[Value]) -> Result<Value, String> {
+         .map(|entry| entry.file_name().to_string_lossy().into_owned())
+         .collect();
+     names.sort();
+-    Ok(strings(names.into_iter()))
++    Ok(strings(names.iter()))
+ }
+ 
+ fn input(args: &[Value]) -> Result<Value, String> {
+@@ -570,7 +571,7 @@ fn input(args: &[Value]) -> Result<Value, String> {
+ }
+ 
+ fn args(_: &[Value]) -> Result<Value, String> {
+-    Ok(strings(ARGS.get().cloned().unwrap_or_default().into_iter()))
++    Ok(strings(ARGS.get().into_iter().flatten()))
+ }
+ 
+ fn env(args: &[Value]) -> Result<Value, String> {
+@@ -619,7 +620,7 @@ fn contract(args: &[Value]) -> Result<Value, String> {
+ fn show(args: &[Value]) -> Result<Value, String> {
+     let shown = format!("{:?}", args[0]);
+     charge(shown.len());
+-    Ok(Value::Str(shown.into()))
++    Ok(Value::Str(shown.as_str().into()))
+ }
+ 
+ #[cfg(test)]
+diff --git a/src/text.rs b/src/text.rs
+new file mode 100644
+index 0000000..6c10bf2
+--- /dev/null
++++ b/src/text.rs
+@@ -0,0 +1,243 @@
++use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
++use std::cell::Cell;
++use std::fmt;
++use std::ptr::NonNull;
++
++#[repr(C)]
++struct Head {
++    owners: Cell<u32>,
++    steps: Cell<u32>,
++    len: Cell<usize>,
++}
++
++const HEAD: usize = size_of::<Head>();
++const STEP: usize = 16;
++
++pub struct Text(NonNull<Head>);
++
++fn steps(bytes: usize) -> u32 {
++    u32::try_from(bytes.div_ceil(STEP)).expect("a string is at most 64 GB")
++}
++
++fn layout(steps: u32) -> Layout {
++    Layout::from_size_align(HEAD + steps as usize * STEP, align_of::<Head>())
++        .expect("a string fits in memory")
++}
++
++impl Text {
++    #[must_use]
++    pub fn with_capacity(bytes: usize) -> Text {
++        let steps = steps(bytes);
++        let layout = layout(steps);
++        // SAFETY: the layout holds at least a `Head`, so its size is not zero.
++        let block = unsafe { alloc(layout) }.cast::<Head>();
++        let block = NonNull::new(block).unwrap_or_else(|| handle_alloc_error(layout));
++        // SAFETY: the block is new, large enough for a `Head` and aligned for one.
++        unsafe {
++            block.write(Head {
++                owners: Cell::new(1),
++                steps: Cell::new(steps),
++                len: Cell::new(0),
++            });
++        }
++        Text(block)
++    }
++
++    fn head(&self) -> &Head {
++        // SAFETY: the block starts with the `Head` that `with_capacity` wrote, and is
++        // freed only when the last owner is dropped. Its fields are `Cell`s, and a
++        // `Text` stays on one thread, since `NonNull` is not `Send`.
++        unsafe { self.0.as_ref() }
++    }
++
++    #[must_use]
++    pub fn as_str(&self) -> &str {
++        // SAFETY: the first `len` bytes after the head were copied there from whole
++        // `str`s by `push_str`. Only `push_str` and `clear` change them, through
++        // `&mut self` and when there is no other owner, so none is borrowed then.
++        unsafe {
++            let bytes = self.0.as_ptr().cast::<u8>().add(HEAD);
++            std::str::from_utf8_unchecked(std::slice::from_raw_parts(bytes, self.head().len.get()))
++        }
++    }
++
++    #[must_use]
++    pub fn capacity(&self) -> usize {
++        self.head().steps.get() as usize * STEP
++    }
++
++    #[must_use]
++    pub fn is_shared(&self) -> bool {
++        self.head().owners.get() > 1
++    }
++
++    pub fn clear(&mut self) {
++        if self.is_shared() {
++            *self = Text::with_capacity(0);
++        }
++        self.head().len.set(0);
++    }
++
++    pub fn reserve(&mut self, more: usize) {
++        let want = self.len() + more;
++        if self.is_shared() {
++            let mut own = Text::with_capacity(want);
++            own.push_str(self);
++            *self = own;
++        } else if want > self.capacity() {
++            self.grow(want.max(self.capacity() * 2));
++        }
++    }
++
++    #[cold]
++    fn grow(&mut self, bytes: usize) {
++        let steps = steps(bytes);
++        let new = layout(steps);
++        // SAFETY: the block was allocated with the layout of its own `steps`, and
++        // `reserve` calls this only for its one owner, so no other pointer is left
++        // behind when it moves.
++        let block = unsafe {
++            realloc(
++                self.0.as_ptr().cast(),
++                layout(self.head().steps.get()),
++                new.size(),
++            )
++        };
++        self.0 = NonNull::new(block.cast()).unwrap_or_else(|| handle_alloc_error(new));
++        self.head().steps.set(steps);
++    }
++
++    pub fn push_str(&mut self, more: &str) {
++        self.reserve(more.len());
++        let len = self.len();
++        // SAFETY: after `reserve` this is the only owner and `more` fits behind the
++        // text. `more` is not in this block, which `&mut self` borrows alone.
++        unsafe {
++            let end = self.0.as_ptr().cast::<u8>().add(HEAD + len);
++            end.copy_from_nonoverlapping(more.as_ptr(), more.len());
++        }
++        self.head().len.set(len + more.len());
++    }
++}
++
++impl Clone for Text {
++    fn clone(&self) -> Text {
++        let owners = &self.head().owners;
++        if owners.get() == u32::MAX {
++            std::process::abort();
++        }
++        owners.set(owners.get() + 1);
++        Text(self.0)
++    }
++}
++
++impl Drop for Text {
++    fn drop(&mut self) {
++        let owners = self.head().owners.get() - 1;
++        self.head().owners.set(owners);
++        if owners == 0 {
++            // SAFETY: this was the last owner, and the block was allocated with the
++            // layout of its own `steps`.
++            unsafe { dealloc(self.0.as_ptr().cast(), layout(self.head().steps.get())) };
++        }
++    }
++}
++
++impl std::ops::Deref for Text {
++    type Target = str;
++
++    fn deref(&self) -> &str {
++        self.as_str()
++    }
++}
++
++impl From<&str> for Text {
++    fn from(text: &str) -> Text {
++        let mut made = Text::with_capacity(text.len());
++        made.push_str(text);
++        made
++    }
++}
++
++impl PartialEq for Text {
++    fn eq(&self, other: &Text) -> bool {
++        self.as_str() == other.as_str()
++    }
++}
++
++impl fmt::Display for Text {
++    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
++        f.write_str(self)
++    }
++}
++
++impl fmt::Debug for Text {
++    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
++        fmt::Debug::fmt(self.as_str(), f)
++    }
++}
++
++impl fmt::Write for Text {
++    fn write_str(&mut self, more: &str) -> fmt::Result {
++        self.push_str(more);
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_shared_text_is_copied_before_it_changes() {
++        let mut a = Text::from("añb");
++        let b = a.clone();
++        assert!(a.is_shared() && b.is_shared());
++        a.push_str("🦙");
++        assert_eq!((a.as_str(), b.as_str()), ("añb🦙", "añb"));
++        assert!(!a.is_shared() && !b.is_shared());
++
++        let c = a.clone();
++        a.clear();
++        assert_eq!((a.as_str(), c.as_str()), ("", "añb🦙"));
++    }
++
++    #[test]
++    fn an_empty_text_has_no_room_and_can_grow() {
++        let mut text = Text::from("");
++        assert_eq!((text.as_str(), text.capacity()), ("", 0));
++        text.push_str("");
++        assert_eq!(text.capacity(), 0);
++        for _ in 0..100 {
++            text.push_str("é");
++        }
++        assert_eq!(text.as_str(), "é".repeat(100));
++    }
++
++    #[test]
++    fn appending_grows_the_room_by_doubling() {
++        let mut text = Text::from("x");
++        let mut moves = 0;
++        for _ in 0..1_000_000 {
++            let room = text.capacity();
++            text.push_str("ab");
++            moves += usize::from(text.capacity() != room);
++        }
++        assert_eq!(text.len(), 2_000_001);
++        assert!(moves < 20, "{moves} moves for a million appends");
++    }
++
++    #[test]
++    fn a_text_of_any_length_reads_back() {
++        for size in (0..200).chain([4095, 4096, 4097, 100_000]) {
++            let source: String = ('a'..='z').cycle().take(size).collect();
++            let text = Text::from(source.as_str());
++            assert_eq!(text.as_str(), source);
++            assert!(text.capacity() < size + STEP);
++            let mut longer = text.clone();
++            longer.push_str(&source);
++            assert_eq!(longer.as_str(), source.repeat(2));
++            assert_eq!(text.as_str(), source);
++        }
++    }
++}
+diff --git a/src/value.rs b/src/value.rs
+index 734a58b..38efd04 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -7,6 +7,7 @@ use crate::compiler::Proto;
+ use crate::gc::{self, Tracked};
+ use crate::parser::Op;
+ use crate::task::{self, Channel};
++use crate::text::Text;
+ 
+ thread_local! {
+     static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+@@ -22,12 +23,12 @@ pub fn charged() -> u64 {
+     WORK.get()
+ }
+ 
+-pub fn append_text(text: &mut Rc<String>, more: &str) {
+-    if Rc::strong_count(text) > 1 {
++pub fn append_text(text: &mut Text, more: &str) {
++    if text.is_shared() {
+         charge(text.len());
+     }
+     charge(more.len());
+-    Rc::make_mut(text).push_str(more);
++    text.push_str(more);
+ }
+ 
+ pub type NativeFn = fn(&[Value]) -> Result<Value, String>;
+@@ -256,7 +257,7 @@ pub enum Value {
+     Number(f64),
+     Bool(bool),
+     None,
+-    Str(Rc<String>),
++    Str(Text),
+     Bytes(Rc<Vec<u8>>),
+     List(Rc<RefCell<List>>),
+     Record(Rc<RefCell<Record>>),
+@@ -503,14 +504,14 @@ impl Value {
+     }
+ 
+     #[must_use]
+-    pub fn str(text: &str) -> Value {
+-        Value::text(text.to_string())
++    pub fn char(c: char) -> Value {
++        Value::str(c.encode_utf8(&mut [0; 4]))
+     }
+ 
+     #[must_use]
+-    pub fn text(text: String) -> Value {
++    pub fn str(text: &str) -> Value {
+         charge(text.len());
+-        Value::Str(Rc::new(text))
++        Value::Str(Text::from(text))
+     }
+ }
+ 
+diff --git a/src/vm.rs b/src/vm.rs
+index 48ca840..9a555dd 100644
+--- a/src/vm.rs
++++ b/src/vm.rs
+@@ -12,6 +12,7 @@ use crate::interpreter::Interpreter;
+ use crate::library::Library;
+ use crate::parser::{Op, Parser};
+ use crate::task;
++use crate::text::Text;
+ use crate::value::{
+     Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, StructDef,
+     Value, append_text, binary, charge, equal, expected, write_number,
+@@ -46,16 +47,15 @@ pub struct Vm {
+     pub preemptive: bool,
+     pub budgeted: bool,
+     pub library: Rc<Library>,
+-    spare: Option<Rc<String>>,
++    spare: Option<Text>,
+ }
+ 
+ fn reusable(value: &Value) -> bool {
+-    matches!(value, Value::Str(text) if Rc::strong_count(text) == 1
+-        && Rc::weak_count(text) == 0
++    matches!(value, Value::Str(text) if !text.is_shared()
+         && text.capacity() <= SPARE_CAPACITY)
+ }
+ 
+-fn append(text: &mut String, value: &Value) {
++fn append(text: &mut Text, value: &Value) {
+     let before = text.len();
+     match value {
+         Value::Str(s) => text.push_str(s),
+@@ -134,15 +134,14 @@ impl Vm {
+         }
+     }
+ 
+-    fn text_with_capacity(&mut self, capacity: usize) -> Rc<String> {
++    fn text_with_capacity(&mut self, capacity: usize) -> Text {
+         match self.spare.take() {
+             Some(mut spare) if spare.capacity() <= 4 * capacity.max(16) => {
+-                let text = Rc::get_mut(&mut spare).expect("a spare string has no other owner");
+-                text.clear();
+-                text.reserve(capacity);
++                spare.clear();
++                spare.reserve(capacity);
+                 spare
+             }
+-            _ => Rc::new(String::with_capacity(capacity)),
++            _ => Text::with_capacity(capacity),
+         }
+     }
+ 
+@@ -948,7 +947,7 @@ impl Vm {
+                                     .def
+                                     .methods
+                                     .iter()
+-                                    .find(|(method, _)| **method == ***name)
++                                    .find(|(method, _)| **method == **name)
+                                     .map(|(_, value)| value.clone());
+                                 if let Some(Value::Function(function)) = method {
+                                     let expected = function.proto.arity as usize;
+@@ -974,7 +973,7 @@ impl Vm {
+                             }
+                             Value::StructDef(def) => {
+                                 if let Some((_, method)) =
+-                                    def.methods.iter().find(|(method, _)| **method == ***name)
++                                    def.methods.iter().find(|(method, _)| **method == **name)
+                                 {
+                                     self.stack[target_at] = method.clone();
+                                     call_at!(target_at, argc, Some(target.clone()));
+@@ -984,7 +983,7 @@ impl Vm {
+                             }
+                             Value::EnumDef(def) => {
+                                 let Some(variant) =
+-                                    def.variants.iter().position(|(v, _)| **v == ***name)
++                                    def.variants.iter().position(|(v, _)| **v == **name)
+                                 else {
+                                     fail!(format!("{} has no variant '{name}'", def.name));
+                                 };
+@@ -1267,9 +1266,7 @@ impl Vm {
+                     Code::TextStart(first, capacity) => {
+                         let mut built = self.text_with_capacity(capacity as usize);
+                         if let Value::Str(text) = &proto.constants[first as usize] {
+-                            Rc::get_mut(&mut built)
+-                                .expect("a new string has no other owner")
+-                                .push_str(text);
++                            built.push_str(text);
+                         }
+                         self.stack.push(Value::Str(built));
+                     }
+@@ -1278,9 +1275,7 @@ impl Vm {
+                             fail!("internal error: no string is being built");
+                         };
+                         if let Value::Str(text) = &proto.constants[index as usize] {
+-                            Rc::get_mut(built)
+-                                .expect("a string being built has no other owner")
+-                                .push_str(text);
++                            built.push_str(text);
+                         }
+                     }
+                     Code::TextLocal(slot) => {
+@@ -1289,28 +1284,22 @@ impl Vm {
+                         let [Value::Str(built)] = top else {
+                             fail!("internal error: no string is being built");
+                         };
+-                        append(
+-                            Rc::get_mut(built).expect("a string being built has no other owner"),
+-                            &below[base + slot as usize],
+-                        );
++                        append(built, &below[base + slot as usize]);
+                     }
+                     Code::TextValue => {
+                         let value = self.stack.pop().expect("value to show");
+                         let Some(Value::Str(built)) = self.stack.last_mut() else {
+                             fail!("internal error: no string is being built");
+                         };
+-                        append(
+-                            Rc::get_mut(built).expect("a string being built has no other owner"),
+-                            &value,
+-                        );
++                        append(built, &value);
+                         self.recycle(value);
+                     }
+                     Code::IterInit => {
+                         let items = match self.stack.pop().expect("iterable") {
+                             list @ Value::List(_) => list,
+-                            Value::Str(text) => Value::list(
+-                                text.chars().map(|c| Value::str(&c.to_string())).collect(),
+-                            ),
++                            Value::Str(text) => {
++                                Value::list(text.chars().map(Value::char).collect())
++                            }
+                             Value::Record(_) => fail!(
+                                 "for needs a list or a string, got record, try 'for key in keys(record)'"
+                             ),
+@@ -1716,7 +1705,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
+             charge(text.len());
+             let chars: Vec<char> = text.chars().collect();
+             let at = position(index, chars.len())?;
+-            Ok(Value::str(&chars[at].to_string()))
++            Ok(Value::char(chars[at]))
+         }
+         Value::Bytes(bytes) => Ok(Value::Number(f64::from(
+             bytes[position(index, bytes.len())?],

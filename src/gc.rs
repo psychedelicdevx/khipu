@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use crate::value::{Closure, EnumValue, Globals, Instance, List, Record, StructDef, Value};
@@ -259,56 +258,95 @@ fn upgrade(tracked: &Tracked) -> Option<Live> {
     })
 }
 
+const FREE: u32 = u32::MAX;
+
+struct Places<'a> {
+    live: &'a [Live],
+    table: Vec<u32>,
+    shift: u32,
+}
+
+impl<'a> Places<'a> {
+    fn new(live: &'a [Live]) -> Self {
+        let size = (live.len() * 2).next_power_of_two().max(2);
+        let mut places = Places {
+            live,
+            table: vec![FREE; size],
+            shift: usize::BITS - size.trailing_zeros(),
+        };
+        for (at, object) in live.iter().enumerate() {
+            let slot = places.slot(object.address());
+            places.table[slot] = u32::try_from(at).expect("too many objects");
+        }
+        places
+    }
+
+    fn slot(&self, address: usize) -> usize {
+        let mut slot = address.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.shift;
+        while self.table[slot] != FREE && self.live[self.table[slot] as usize].address() != address
+        {
+            slot = (slot + 1) & (self.table.len() - 1);
+        }
+        slot
+    }
+
+    fn of(&self, address: usize) -> Option<usize> {
+        let at = self.table[self.slot(address)];
+        (at != FREE).then_some(at as usize)
+    }
+}
+
 pub fn collect() {
     let objects = HEAP.with(|heap| std::mem::take(&mut heap.borrow_mut().objects));
-
-    let live: Vec<Live> = objects.iter().filter_map(upgrade).collect();
-    drop(objects);
-
-    let index: HashMap<usize, usize> = live
-        .iter()
-        .enumerate()
-        .map(|(at, object)| (object.address(), at))
+    let live: Vec<Live> = objects
+        .into_iter()
+        .filter_map(|object| upgrade(&object))
         .collect();
+    let places = Places::new(&live);
 
-    let mut internal = vec![0usize; live.len()];
+    let mut internal = vec![0u32; live.len()];
     for object in &live {
         object.children(&mut |child| {
-            if let Some(at) = index.get(&child) {
-                internal[*at] += 1;
+            if let Some(at) = places.of(child) {
+                internal[at] = internal[at].saturating_add(1);
             }
         });
     }
 
     let mut marked = vec![false; live.len()];
-    let mut pending: Vec<usize> = (0..live.len())
-        .filter(|&at| live[at].strong_count() - 1 > internal[at])
-        .collect();
+    let mut pending = Vec::new();
     let mut work = 0;
-    while let Some(at) = pending.pop() {
-        if std::mem::replace(&mut marked[at], true) {
-            continue;
+    for root in 0..live.len() {
+        if live[root].strong_count() - 1 > internal[root] as usize {
+            pending.push(root as u32);
         }
-        work += live[at].weight();
-        live[at].children(&mut |child| {
-            work += 1;
-            if let Some(&next) = index.get(&child)
-                && !marked[next]
-            {
-                pending.push(next);
+        while let Some(at) = pending.pop() {
+            let at = at as usize;
+            if std::mem::replace(&mut marked[at], true) {
+                continue;
             }
-        });
-    }
-
-    let mut survivors = Vec::new();
-    for (at, object) in live.iter().enumerate() {
-        if marked[at] {
-            survivors.push(object.weak());
-        } else {
-            object.clear();
+            work += live[at].weight();
+            live[at].children(&mut |child| {
+                work += 1;
+                if let Some(next) = places.of(child)
+                    && !marked[next]
+                {
+                    pending.push(next as u32);
+                }
+            });
         }
     }
-    drop(live);
+    drop((places, internal, pending));
+
+    for (object, _) in live.iter().zip(&marked).filter(|(_, marked)| !**marked) {
+        object.clear();
+    }
+    let mut marks = marked.into_iter();
+    let mut survivors: Vec<Tracked> = live
+        .into_iter()
+        .filter(|_| marks.next().unwrap_or(true))
+        .map(|object| object.weak())
+        .collect();
 
     HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();

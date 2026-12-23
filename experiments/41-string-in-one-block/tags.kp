@@ -1,0 +1,13 @@
+let posts: list<record> = []
+for i in range(60000) {
+    let tags: list<string> = []
+    for t in range(i % 9) {
+        tags.push(["red", "green", "blue"][t % 3])
+    }
+    posts.push({ id: i, tags: tags })
+}
+let count = 0
+for post in posts {
+    count = count + post.tags.len()
+}
+print(count, posts[8])

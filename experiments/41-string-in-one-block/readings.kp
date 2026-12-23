@@ -1,0 +1,33 @@
+struct Reading {
+    city: string,
+    station: string,
+    warmest: number,
+    coldest: number,
+}
+
+let cities = ["Lima", "Cusco", "Arequipa", "Puno", "Trujillo", "San Martín"]
+let rows: list<string> = []
+for i in range(80000) {
+    rows.push("${cities[i % 6]},station-${i},${i % 30},${i % 11}")
+}
+let text = rows.join("\n")
+rows = []
+
+let readings: list<Reading> = []
+for line in text.lines() {
+    let parts = line.split(",")
+    readings.push(Reading {
+            city: parts[0],
+            station: parts[1],
+            warmest: parts[2].to_number() ?? 0,
+            coldest: parts[3].to_number() ?? 0,
+    })
+}
+
+let widest = readings[0]
+for reading in readings {
+    if reading.warmest - reading.coldest > widest.warmest - widest.coldest {
+        widest = reading
+    }
+}
+print(readings.len(), widest)

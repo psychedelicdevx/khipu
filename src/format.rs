@@ -5,7 +5,7 @@ const INDENT: &str = "    ";
 
 pub fn format(source: &str) -> Result<String, Error> {
     let mut lines: Vec<String> = Vec::new();
-    let mut depth: usize = 0;
+    let mut opened_at: Vec<usize> = Vec::new();
 
     for (number, raw) in source.lines().enumerate() {
         let chars: Vec<char> = raw.chars().collect();
@@ -33,8 +33,11 @@ pub fn format(source: &str) -> Result<String, Error> {
                         | Token::LeftBracket
                 )
             );
-        let indent = INDENT.repeat(depth.saturating_sub(closing) + usize::from(clause));
-        let mut line = indent + &join(&tokens, &spans, &chars);
+        let level = match opened_at.len().checked_sub(closing.max(1)) {
+            Some(at) => opened_at[at] + usize::from(closing == 0),
+            None => 0,
+        } + usize::from(clause);
+        let mut line = INDENT.repeat(level) + &join(&tokens, &spans, &chars);
         if !comment.is_empty() {
             if !tokens.is_empty() {
                 line.push(' ');
@@ -45,9 +48,9 @@ pub fn format(source: &str) -> Result<String, Error> {
 
         for token in &tokens {
             if opens(token) {
-                depth += 1;
+                opened_at.push(level);
             } else if closes(token) {
-                depth = depth.saturating_sub(1);
+                opened_at.pop();
             }
         }
     }
@@ -262,6 +265,15 @@ mod tests {
             format("fn f(a:string ?,b:list<T> ?)->T ?\nrequires  ?\n{\nlet x=?\nlet y=a>?&&f(?,[ ? ],{a:?})??  ?\nreturn  ?\n}\n").unwrap(),
             "fn f(a: string?, b: list<T>?) -> T?\n    requires ?\n{\n    let x = ?\n    let y = a > ? && f(?, [?], { a: ? }) ?? ?\n    return ?\n}\n"
         );
+    }
+
+    #[test]
+    fn brackets_opened_on_one_line_indent_once() {
+        same(
+            "let made = map(xs, fn(x) {\n    return x\n}, 1)\norders.push(Order {\n    lines: [\n        1,\n    ],\n})\ng([{\n    a: 1,\n}, {\n    a: 2,\n}])\nh(\n    k(\n        1,\n    ),\n)\n",
+        );
+        same("fn f()\n    example sum([\n        1,\n    ]) == 1\n{\n}\n");
+        assert_eq!(format("}\n)\nlet a = 1\n").unwrap(), "}\n)\nlet a = 1\n");
     }
 
     #[test]

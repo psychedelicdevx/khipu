@@ -1,0 +1,124 @@
+let cr = bytes([13]).to_string() ?? ""
+
+fn pair(name: string, value: string) -> Pair {
+    return Pair { name: name, value: value }
+}
+
+test "json, reference: an object with a list and null" {
+    let order = Value.Object([Member { name: "id", value: Value.Number(7) }, Member { name: "items", value: Value.Items([Value.Text("tea"), Value.Text("cake")]) }, Member { name: "note", value: Value.Null }])
+    assert_eq(read_json("{\"id\": 7, \"items\": [\"tea\", \"cake\"], \"note\": null}"), order)
+}
+
+test "json, http tests: a list in an object" {
+    assert_eq(read_json("{\"n\": [1, 2, 3]}"), Value.Object([Member { name: "n", value: Value.Items([Value.Number(1), Value.Number(2), Value.Number(3)]) }]))
+}
+
+test "json, book: a list" {
+    assert_eq(read_json("[1, 2, 3]"), Value.Items([Value.Number(1), Value.Number(2), Value.Number(3)]))
+}
+
+test "json, prelude: one field" {
+    assert_eq(read_json("{\"a\": 1}"), Value.Object([Member { name: "a", value: Value.Number(1) }]))
+}
+
+test "json, reference: a trailing comma is refused" {
+    assert_eq(read_json("{\"id\": 7,}"), none)
+}
+
+test "json, http tests: an open object is refused" {
+    assert_eq(read_json("{oops"), none)
+}
+
+test "json, reference: empty text is refused" {
+    assert_eq(read_json(""), none)
+}
+
+test "json, reference: something after the value is refused" {
+    assert_eq(read_json("1 2"), none)
+}
+
+test "json, prelude: the text stringify makes" {
+    assert_eq(read_json("[1,2]"), Value.Items([Value.Number(1), Value.Number(2)]))
+}
+
+test "base64, encoding.rs: what encodes_base64 lists" {
+    assert_eq(read_base64(""), "".to_bytes())
+    assert_eq(read_base64("Zg=="), "f".to_bytes())
+    assert_eq(read_base64("Zm8="), "fo".to_bytes())
+    assert_eq(read_base64("Zm9v"), "foo".to_bytes())
+    assert_eq(read_base64("Zm9vYmFyIQ=="), "foobar!".to_bytes())
+}
+
+test "base64, encoding.rs: a foreign character is refused" {
+    assert_eq(read_base64("Zm9v!"), none)
+}
+
+test "query, encoding.rs: a plus is a space" {
+    assert_eq(read_query("q=hello+world"), [pair("q", "hello world")])
+}
+
+test "query, encoding.rs: escapes" {
+    assert_eq(read_query("q=a%20b%3Dc%C3%A9"), [pair("q", "a b=cé")])
+}
+
+test "query, encoding.rs: broken escapes stay as they are" {
+    assert_eq(read_query("q=%zz%4%"), [pair("q", "%zz%4%")])
+}
+
+test "query, http tests: the whole query" {
+    let all = [pair("a", "1"), pair("b", "hello world"), pair("c", "A"), pair("d", ""), pair("e", "x=y"), pair("bad", "%zz"), pair("space", "a b c")]
+    assert_eq(read_query("a=1&b=hello+world&c=%41&d&e=x%3Dy&bad=%zz&space=a+b%20c"), all)
+}
+
+test "cookies, cookie/tests.rs: spaces, quotes, repeats and pairs without a name" {
+    assert_eq(read_cookies(" a = 1 ;b=\"quoted\";; a=2;flag; =x ;c=; d=e=f"), [pair("a", "1"), pair("b", "quoted"), pair("c", ""), pair("d", "e=f")])
+}
+
+test "cookies, cookie/tests.rs: nothing" {
+    assert_eq(read_cookies(""), [])
+}
+
+test "cookies, cookie/tests.rs: escapes are left alone" {
+    assert_eq(read_cookies("x=%20y"), [pair("x", "%20y")])
+}
+
+test "cookies, prelude: two" {
+    assert_eq(read_cookies("theme=dark; id=7"), [pair("theme", "dark"), pair("id", "7")])
+}
+
+test "date, cookie/tests.rs: the four dates" {
+    assert_eq(read_date("Sun, 06 Nov 1994 08:49:37 GMT"), 784111777)
+    assert_eq(read_date("Thu, 01 Jan 1970 00:00:00 GMT"), 0)
+    assert_eq(read_date("Tue, 29 Feb 2000 00:00:00 GMT"), 951782400)
+    assert_eq(read_date("Thu, 31 Dec 2099 23:59:59 GMT"), 4102444799)
+}
+
+test "headers, request.rs: two headers" {
+    assert_eq(read_headers("Host: h${cr}\nContent-Length: 3${cr}\n${cr}\n"), [pair("Host", "h"), pair("Content-Length", "3")])
+}
+
+test "headers, request.rs: spaces around a value are dropped" {
+    assert_eq(read_headers("X-Name:   value  ${cr}\n${cr}\n"), [pair("X-Name", "value")])
+}
+
+test "headers, request.rs: lines may end without a carriage return" {
+    assert_eq(read_headers("Host: h\nContent-Length: 3\n\n"), [pair("Host", "h"), pair("Content-Length", "3")])
+}
+
+test "headers, request.rs: truncated ones are refused" {
+    assert_eq(read_headers("Host: h${cr}\n${cr}"), none)
+    assert_eq(read_headers("Host: h${cr}\n"), none)
+}
+
+test "headers, request.rs: malformed ones are refused" {
+    assert_eq(read_headers("NoColonHere${cr}\n${cr}\n"), none)
+    assert_eq(read_headers(": value${cr}\n${cr}\n"), none)
+    assert_eq(read_headers("Host h${cr}\n${cr}\n"), none)
+}
+
+test "headers, request.rs: spaces around a name are refused" {
+    assert_eq(read_headers("X-Name : value${cr}\n${cr}\n"), none)
+    assert_eq(read_headers("X-Name\t: value${cr}\n${cr}\n"), none)
+    assert_eq(read_headers(" X-Name: value${cr}\n${cr}\n"), none)
+    assert_eq(read_headers("\tX-Name: value${cr}\n${cr}\n"), none)
+}

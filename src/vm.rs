@@ -1204,6 +1204,10 @@ impl Vm {
                         else {
                             fail!("only a struct can be built with { ... }");
                         };
+                        if **names == *def.fields {
+                            self.stack.push(Value::instance(Instance::new(def, given)));
+                            continue;
+                        }
                         if let Some(extra) = names.iter().find(|name| !def.fields.contains(name)) {
                             fail!(format!("{} has no field '{extra}'", def.name));
                         }

@@ -1,0 +1,369 @@
+enum Grant {
+    Net(string?)
+    Serve(number?)
+    File(string?)
+    Env(string?)
+}
+
+struct PasswordHash {
+    memory: number
+    passes: number
+    lanes: number
+    salt: bytes
+    hash: bytes
+}
+
+enum SameSite {
+    Strict
+    Lax
+    Anywhere
+}
+
+struct Cookie {
+    name: string
+    value: string
+    path: string
+    domain: string?
+    max_age: number?
+    expires: number?
+    secure: bool
+    http_only: bool
+    same_site: SameSite
+}
+
+struct Edit {
+    start: number
+    end: number
+    text: string
+}
+
+struct Change {
+    path: string
+    is_new: bool
+    before: string
+    edits: list<Edit>
+}
+
+struct Header {
+    name: string
+    value: string
+}
+
+struct Reply {
+    status: number
+    headers: list<Header>
+    body: string
+    keep_alive: bool
+}
+
+struct Claim {
+    name: string
+    value: Data
+}
+
+enum Data {
+    Null
+    Bool(bool)
+    Number(number)
+    Text(string)
+    Items(list<Data>)
+    Object(list<Claim>)
+}
+
+struct Token {
+    algorithm: string
+    key_id: string?
+    claims: list<Claim>
+    signature: bytes
+}
+
+let line_end = bytes([13, 10]).to_string() ?? ""
+let name_marks = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+let standard = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+let url_safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+let weekdays = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+fn named(kind: string, value: string?) -> string {
+    if value == none {
+        return kind
+    }
+    return kind + "=" + (value ?? "")
+}
+
+fn write_allow(grants: list<Grant>) -> string {
+    if grants.is_empty() {
+        return "none"
+    }
+    return grants.map(fn(grant: Grant) -> string {
+        return match grant {
+            Grant.Net(host) => named("net", host)
+            Grant.Serve(port) => match port {
+                none => "serve"
+                port => "serve=${port}"
+            }
+            Grant.File(path) => named("file", path)
+            Grant.Env(name) => named("env", name)
+        }
+    }).join(",")
+}
+
+fn unpadded(data: bytes, letters: string) -> string {
+    let out = ""
+    let at = 0
+    while at + 2 < data.len() {
+        let n = data[at] * 65536 + data[at + 1] * 256 + data[at + 2]
+        out = out + letters[(n / 262144).floor()] + letters[(n / 4096).floor() % 64]
+        out = out + letters[(n / 64).floor() % 64] + letters[n % 64]
+        at = at + 3
+    }
+    if data.len() - at == 1 {
+        out = out + letters[(data[at] / 4).floor()] + letters[data[at] % 4 * 16]
+    } else if data.len() - at == 2 {
+        let n = data[at] * 256 + data[at + 1]
+        out = out + letters[(n / 1024).floor()] + letters[(n / 16).floor() % 64] + letters[n % 16 * 4]
+    }
+    return out
+}
+
+fn write_password_hash(h: PasswordHash) -> string {
+    let costs = "m=${h.memory},t=${h.passes},p=${h.lanes}"
+    return "\$argon2id\$v=19\$${costs}\$${unpadded(h.salt, standard)}\$${unpadded(h.hash, standard)}"
+}
+
+fn two(n: number) -> string {
+    if n < 10 {
+        return "0${n}"
+    }
+    return n.to_string()
+}
+
+fn http_date(seconds: number) -> string {
+    let days = (seconds / 86400).floor()
+    let clock = seconds % 86400
+    let shifted = days + 719468
+    let era = (shifted / 146097).floor()
+    let day_of_era = shifted - era * 146097
+    let year_of_era = ((day_of_era - (day_of_era / 1460).floor() + (day_of_era / 36524).floor() - (day_of_era / 146096).floor()) / 365).floor()
+    let day_of_year = day_of_era - (365 * year_of_era + (year_of_era / 4).floor() - (year_of_era / 100).floor())
+    let march = ((5 * day_of_year + 2) / 153).floor()
+    let day = day_of_year - ((153 * march + 2) / 5).floor() + 1
+    let month = march + 3
+    let year = year_of_era + era * 400
+    if march > 9 {
+        month = march - 9
+        year = year + 1
+    }
+    let time = "${two((clock / 3600).floor())}:${two((clock % 3600 / 60).floor())}:${two(clock % 60)}"
+    return "${weekdays[days % 7]}, ${two(day)} ${months[month - 1]} ${year} ${time} GMT"
+}
+
+fn is_name(text: string) -> bool {
+    return text != "" && text.chars().all(fn(c: string) -> bool { return name_marks.contains(c) })
+}
+
+fn is_cookie_value(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool {
+        let code = c.to_bytes()[0]
+        return code > 32 && code < 127 && !";,\"\\".contains(c)
+    })
+}
+
+fn is_attribute(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool {
+        let code = c.to_bytes()[0]
+        return code >= 32 && code != 127 && c != ";"
+    })
+}
+
+fn is_whole(n: number) -> bool {
+    return n >= 0 && n == n.floor() && n < 9000000000000000
+}
+
+fn write_set_cookie(cookie: Cookie) -> string
+    requires is_name(cookie.name) && is_cookie_value(cookie.value)
+    requires is_attribute(cookie.path) && is_attribute(cookie.domain ?? "")
+    requires is_whole(cookie.max_age ?? 0) && is_whole(cookie.expires ?? 0)
+    requires cookie.secure || cookie.same_site != SameSite.Anywhere
+{
+    let out = "${cookie.name}=${cookie.value}; Path=${cookie.path}"
+    if cookie.domain != none {
+        out = out + "; Domain=${cookie.domain}"
+    }
+    if cookie.max_age != none {
+        out = out + "; Max-Age=${cookie.max_age}"
+    }
+    if cookie.expires != none {
+        out = out + "; Expires=" + http_date(cookie.expires ?? 0)
+    }
+    if cookie.secure {
+        out = out + "; Secure"
+    }
+    if cookie.http_only {
+        out = out + "; HttpOnly"
+    }
+    return out + "; SameSite=" + match cookie.same_site {
+        SameSite.Strict => "Strict"
+        SameSite.Lax => "Lax"
+        SameSite.Anywhere => "None"
+    }
+}
+
+fn split_lines(text: string) -> list<string> {
+    let lines: list<string> = []
+    let rest = text
+    while rest != "" {
+        let end = (rest.index_of("\n") ?? (rest.len() - 1)) + 1
+        push(lines, rest.slice(0, end))
+        rest = rest.slice(end, rest.len())
+    }
+    return lines
+}
+
+fn diff_line(mark: string, text: string) -> string {
+    if text.ends_with("\n") {
+        return mark + text
+    }
+    return mark + text + "\n\\ No newline at end of file\n"
+}
+
+fn place(start: number, count: number) -> string {
+    if count == 0 {
+        return "${start - 1},0"
+    }
+    return "${start},${count}"
+}
+
+fn write_diff(change: Change) -> string {
+    let origin = "a/${change.path}"
+    if change.is_new {
+        origin = "/dev/null"
+    }
+    let out = "--- ${origin}\n+++ b/${change.path}\n"
+    let old = split_lines(change.before)
+    let moved = 0
+    let begins = 0
+    for edit in change.edits {
+        let first = split_lines(change.before.slice(0, edit.start)).len()
+        let last = split_lines(change.before.slice(0, edit.end)).len()
+        let above = (first - 3).max(0)
+        let below = (last + 3).min(old.len())
+        let new = split_lines(edit.text)
+        let body = ""
+        for i in range(above, first) {
+            body = body + diff_line(" ", old[i])
+        }
+        for i in range(first, last) {
+            body = body + diff_line("-", old[i])
+        }
+        for line in new {
+            body = body + diff_line("+", line)
+        }
+        for i in range(last, below) {
+            body = body + diff_line(" ", old[i])
+        }
+        let grown = new.len() - (last - first)
+        out = out + "@@ -${place(above + 1, below - above)} +${place(above + 1 + moved, below - above + grown)} @@\n" + body
+        moved = moved + grown
+    }
+    return out
+}
+
+fn reason(status: number) -> string {
+    return match status {
+        101 => "Switching Protocols"
+        200 => "OK"
+        201 => "Created"
+        204 => "No Content"
+        301 => "Moved Permanently"
+        302 => "Found"
+        304 => "Not Modified"
+        400 => "Bad Request"
+        401 => "Unauthorized"
+        403 => "Forbidden"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        426 => "Upgrade Required"
+        500 => "Internal Server Error"
+        _ => ""
+    }
+}
+
+fn is_header(h: Header) -> bool {
+    return is_name(h.name) && !h.value.contains(line_end[0]) && !h.value.contains("\n")
+}
+
+fn write_reply(reply: Reply) -> string
+    requires reply.status >= 100 && reply.status <= 599 && reply.status == reply.status.floor()
+    requires reply.headers.all(is_header)
+{
+    let out = "HTTP/1.1 ${reply.status} ${reason(reply.status)}" + line_end
+    let typed = false
+    for header in reply.headers {
+        let name = header.name.lower()
+        if name != "content-length" && name != "connection" && name != "transfer-encoding" {
+            if name == "content-type" {
+                typed = true
+            }
+            out = out + "${header.name}: ${header.value}" + line_end
+        }
+    }
+    if !typed {
+        out = out + "content-type: text/plain; charset=utf-8" + line_end
+    }
+    out = out + "content-length: ${reply.body.to_bytes().len()}" + line_end
+    if reply.keep_alive {
+        out = out + "connection: keep-alive"
+    } else {
+        out = out + "connection: close"
+    }
+    return out + line_end + line_end + reply.body
+}
+
+fn quoted(text: string) -> string {
+    let out = "\""
+    for c in text {
+        if c == "\"" || c == "\\" {
+            out = out + "\\" + c
+        } else if c == "\n" {
+            out = out + "\\n"
+        } else if c == "\t" {
+            out = out + "\\t"
+        } else if c.to_bytes()[0] < 32 {
+            let code = c.to_bytes()[0]
+            out = out + "\\u00" + "01"[(code / 16).floor()] + "0123456789abcdef"[code % 16]
+        } else {
+            out = out + c
+        }
+    }
+    return out + "\""
+}
+
+fn object(claims: list<Claim>) -> string {
+    return "{" + claims.map(fn(c: Claim) -> string { return quoted(c.name) + ":" + data_text(c.value) }).join(",") + "}"
+}
+
+fn data_text(value: Data) -> string {
+    return match value {
+        Data.Null => "null"
+        Data.Bool(b) => b.to_string()
+        Data.Number(n) => n.to_string()
+        Data.Text(text) => quoted(text)
+        Data.Items(items) => "[" + items.map(data_text).join(",") + "]"
+        Data.Object(claims) => object(claims)
+    }
+}
+
+fn write_token(token: Token) -> string
+    requires token.algorithm == "HS256" || token.algorithm == "ES256"
+    requires token.claims.any(fn(c: Claim) -> bool { return c.name == "exp" })
+{
+    let header = [Claim { name: "alg", value: Data.Text(token.algorithm) }]
+    if token.key_id != none {
+        push(header, Claim { name: "kid", value: Data.Text(token.key_id ?? "") })
+    }
+    push(header, Claim { name: "typ", value: Data.Text("JWT") })
+    let head = unpadded(object(header).to_bytes(), url_safe)
+    let body = unpadded(object(token.claims).to_bytes(), url_safe)
+    return "${head}.${body}.${unpadded(token.signature, url_safe)}"
+}
