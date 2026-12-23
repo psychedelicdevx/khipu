@@ -624,16 +624,50 @@ pub fn call(
     globals: &GlobalStore,
     depth: u32,
 ) -> Result<Option<Value>, Fault> {
+    if native.plain {
+        let mut raw = [0.0; 16];
+        if !plain_arguments(native, args, &mut raw) {
+            return Ok(None);
+        }
+        return enter(native, &mut raw, args, globals, depth);
+    }
     let rows = inner_lists(native, args);
     let mut held = Held::default();
     let Some(mut raw) = arguments(native, args, &rows, &mut held) else {
         return Ok(None);
     };
-    let Some(value) = run_with_globals(native, &mut raw, None, globals, &[], depth)? else {
+    enter(native, &mut raw, args, globals, depth)
+}
+
+#[inline]
+fn enter(
+    native: &Native,
+    raw: &mut [f64; 16],
+    args: &[Value],
+    globals: &GlobalStore,
+    depth: u32,
+) -> Result<Option<Value>, Fault> {
+    let Some(value) = run_with_globals(native, raw, None, globals, &[], depth)? else {
         return Ok(None);
     };
     raw[0] = value;
-    Ok(result(native, &raw, args, globals))
+    Ok(result(native, raw, args, globals))
+}
+
+#[inline]
+fn plain_arguments(native: &Native, args: &[Value], raw: &mut [f64; 16]) -> bool {
+    if args.len() != native.arity as usize {
+        return false;
+    }
+    for (at, arg) in args.iter().enumerate() {
+        let wants_bool = native.bool_params & (1 << at) != 0;
+        raw[at] = match (arg, wants_bool) {
+            (Value::Number(n), false) => *n,
+            (Value::Bool(b), true) => f64::from(*b),
+            _ => return false,
+        };
+    }
+    true
 }
 
 #[inline]
@@ -643,20 +677,12 @@ pub fn arguments<'a>(
     rows: &'a [Rc<RefCell<List>>],
     held: &mut Held<'a>,
 ) -> Option<[f64; 16]> {
-    if args.len() != native.arity as usize {
-        return None;
-    }
     let mut raw = [0.0; 16];
     if native.plain {
-        for (at, arg) in args.iter().enumerate() {
-            let wants_bool = native.bool_params & (1 << at) != 0;
-            raw[at] = match (arg, wants_bool) {
-                (Value::Number(n), false) => *n,
-                (Value::Bool(b), true) => f64::from(*b),
-                _ => return None,
-            };
-        }
-        return Some(raw);
+        return plain_arguments(native, args, &mut raw).then_some(raw);
+    }
+    if args.len() != native.arity as usize {
+        return None;
     }
     let mut at = 0;
     let mut cursor = 0;
