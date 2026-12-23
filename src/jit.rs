@@ -457,6 +457,7 @@ struct Lowering<'a, 'b> {
     exit: Block,
     propagate: Block,
     loops: Vec<(Block, Block)>,
+    turn: Option<(u32, Variable)>,
     callees: Vec<FuncRef>,
     remainder: FuncRef,
     push: [FuncRef; 2],
@@ -563,6 +564,7 @@ fn define_kernel(
         exit,
         propagate,
         loops: Vec::new(),
+        turn: None,
         callees,
         remainder,
         push: [push_number, push_bool],
@@ -701,7 +703,7 @@ impl Lowering<'_, '_> {
                     .def_var(self.locals[*base as usize + *offset as usize], value);
             }
             Stmt::SetIndexList(base, elem, index, value, line) => {
-                let index = self.scalar(index);
+                let index = self.index(index, *line);
                 let value = self.scalar(value);
                 let address = self.list_address(*base, *elem, index, *line);
                 self.b
@@ -710,7 +712,7 @@ impl Lowering<'_, '_> {
                 self.wrote();
             }
             Stmt::SetItemField(list, index, offset, value, line) => {
-                let index = self.scalar(index);
+                let index = self.index(index, *line);
                 let (address, kind) = self.item_address(*list, index, *offset, *line);
                 let value = self.scalar(value);
                 let raw = match kind {
@@ -921,6 +923,7 @@ impl Lowering<'_, '_> {
                 self.b.def_var(self.locals[*var as usize], current);
                 self.loops.push((latch, after));
                 self.terminated = false;
+                self.turn = Some((*var, at));
                 self.block(body);
                 if !self.terminated {
                     self.b.ins().jump(latch, &[]);
@@ -1002,13 +1005,13 @@ impl Lowering<'_, '_> {
             .store(MemFlagsData::trusted(), one, self.state, 12);
     }
 
-    fn list_address(&mut self, base: u32, elem: Elem, index: Value, line: u32) -> Value {
+    fn list_address(&mut self, base: u32, elem: Elem, index: Value, line: Option<u32>) -> Value {
         let data = self.b.use_var(self.locals[base as usize + 1]);
         let len = self.b.use_var(self.locals[base as usize + 2]);
         self.checked_address(data, len, elem, index, line)
     }
 
-    fn row(&mut self, base: u32, index: Value, line: u32) -> [Value; 2] {
+    fn row(&mut self, base: u32, index: Value, line: Option<u32>) -> [Value; 2] {
         let address = self.list_address(base, Elem::List, index, line);
         let data = self
             .b
@@ -1038,7 +1041,7 @@ impl Lowering<'_, '_> {
             let len = self.b.use_var(self.locals[list as usize + 2]);
             self.in_range(len, index, line);
         }
-        let whole = self.b.ins().fcvt_to_sint_sat(types::I64, index);
+        let whole = self.whole(index);
         let row = self.b.ins().imul_imm_s(whole, width * 8);
         let row = self.b.ins().iadd(data, row);
         let address = self.b.ins().iadd_imm_s(row, i64::from(offset) * 8);
@@ -1051,12 +1054,30 @@ impl Lowering<'_, '_> {
         len: Value,
         elem: Elem,
         index: Value,
-        line: u32,
+        line: Option<u32>,
     ) -> Value {
-        self.in_range(len, index, line);
-        let whole = self.b.ins().fcvt_to_sint_sat(types::I64, index);
+        if let Some(line) = line {
+            self.in_range(len, index, line);
+        }
+        let whole = self.whole(index);
         let bytes = self.b.ins().imul_imm_s(whole, size(elem).1);
         self.b.ins().iadd(data, bytes)
+    }
+
+    fn index(&mut self, index: &Expr, line: Option<u32>) -> Value {
+        match (index, self.turn) {
+            (Expr::Local(slot), Some((var, at))) if line.is_none() && *slot == var => {
+                self.b.use_var(at)
+            }
+            _ => self.scalar(index),
+        }
+    }
+
+    fn whole(&mut self, index: Value) -> Value {
+        if self.b.func.dfg.value_type(index) == types::I64 {
+            return index;
+        }
+        self.b.ins().fcvt_to_sint_sat(types::I64, index)
     }
 
     fn in_range(&mut self, len: Value, index: Value, line: u32) {
@@ -1171,7 +1192,7 @@ impl Lowering<'_, '_> {
             Expr::ListLen(base) => self.b.use_var(self.locals[*base as usize + 2]),
             Expr::TextLen(slot) => self.b.use_var(self.locals[*slot as usize + 1]),
             Expr::ItemField(list, index, offset, line) => {
-                let index = self.scalar(index);
+                let index = self.index(index, *line);
                 let (address, kind) = self.item_address(*list, index, *offset, *line);
                 let raw = self
                     .b
@@ -1186,22 +1207,22 @@ impl Lowering<'_, '_> {
                 }
             }
             Expr::IndexList(base, Elem::List, index, line) => {
-                let index = self.scalar(index);
+                let index = self.index(index, *line);
                 let [data, len] = self.row(*base, index, *line);
                 let handle = self.b.ins().iconst(types::I64, 0);
                 return vec![handle, data, len];
             }
-            Expr::IndexRow(base, row, column, line) => {
-                let row = self.scalar(row);
-                let [data, len] = self.row(*base, row, *line);
+            Expr::IndexRow(base, row, column, row_line, line) => {
+                let row = self.index(row, *row_line);
+                let [data, len] = self.row(*base, row, *row_line);
                 let column = self.scalar(column);
-                let address = self.checked_address(data, len, Elem::Num, column, *line);
+                let address = self.checked_address(data, len, Elem::Num, column, Some(*line));
                 self.b
                     .ins()
                     .load(types::F64, MemFlagsData::trusted(), address, 0)
             }
             Expr::IndexList(base, elem, index, line) => {
-                let index = self.scalar(index);
+                let index = self.index(index, *line);
                 let address = self.list_address(*base, *elem, index, *line);
                 self.b
                     .ins()
@@ -1803,6 +1824,54 @@ mod tests {
                 loop_kernels(&program, &[rows, total, n]).is_err(),
                 "{body} must be refused"
             );
+        }
+    }
+
+    fn unchecked(body: &str) -> usize {
+        let program = format!(
+            "struct P {{\n    x: number,\n}}\nfor i in range(start, end) {{\n    {body}\n}}"
+        );
+        let kinds = [
+            ("start", Kind::Num),
+            ("end", Kind::Num),
+            ("total", Kind::Num),
+            ("xs", Kind::List(Elem::Num)),
+            ("ys", Kind::List(Elem::Num)),
+            ("rows", Kind::List(Elem::List)),
+            ("ps", Kind::List(Elem::Struct(0))),
+        ];
+        let kernels = loop_kernels(&program, &kinds).unwrap();
+        format!("{:?}", kernels[0].body).matches("None").count()
+    }
+
+    #[test]
+    fn a_range_checks_its_lists_once_unless_the_loop_could_leave_them() {
+        for (body, expected) in [
+            ("total = total + xs[i]", 1),
+            ("xs[i] = ys[i] + xs[i]", 3),
+            ("ps[i].x = ps[i].x + 1", 2),
+            ("total = total + rows[i][0]", 1),
+            ("total = total + xs[i] + xs[i * 2]", 1),
+            ("push(ys, xs[i])", 1),
+            ("push(xs, xs[i])", 0),
+            ("total = total + xs[i]\n    i = i + 1", 0),
+            ("let i = i + 1\n    total = total + xs[i]", 0),
+            ("let row = rows[0]\n    total = total + row[i]", 0),
+            (
+                "for j in range(2) {\n        total = total + xs[i]\n    }",
+                0,
+            ),
+            (
+                "for j in range(2) {\n        total = total + xs[j]\n    }",
+                1,
+            ),
+            (
+                "while total < 9 {\n        total = total + xs[i] + 1\n    }",
+                0,
+            ),
+            ("total = total + xs[start]", 0),
+        ] {
+            assert_eq!(unchecked(body), expected, "{body}");
         }
     }
 

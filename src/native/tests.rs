@@ -924,3 +924,62 @@ fn a_loop_leaves_a_struct_in_a_variable_it_writes_or_cannot_flatten_to_the_bytec
     assert!(!crate::native::compiled("named_struct"));
     assert!(crate::native::compiled("swapped_struct"));
 }
+
+fn left_behind(setup: &str, program: &str, shown: &str) -> (Option<(usize, String)>, String) {
+    let mut interpreter = Interpreter::new();
+    run_in(&mut interpreter, setup).unwrap();
+    let failure = run_in(&mut interpreter, program)
+        .err()
+        .map(|error| (error.line, error.message));
+    match run_in(&mut interpreter, shown).unwrap() {
+        Some(Value::Str(text)) => (failure, text.to_string()),
+        other => panic!("expected a string, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_loop_that_checks_its_bounds_once_stops_where_the_bytecode_does() {
+    let setup = "struct P {\n    x: number,\n}\nlet xs = [1, 2, 3, 4]\nlet ys = [5, 6, 7]\nlet on = [true, false, true, true]\nlet rows = [[1, 2], [3], [4, 5]]\nlet ps = [P { x: 1 }, P { x: 2 }, P { x: 3 }]\nlet turns = 0\nlet t = 0";
+    let shown = "\"${xs} ${ys} ${on} ${rows} ${ps} ${turns} ${t}\"";
+    let ranges = [
+        "4",
+        "5",
+        "-2, 0",
+        "2, 4",
+        "2, 9",
+        "3, 1",
+        "-0, 3",
+        "0.5, 3",
+        "1, 2.5",
+        "0 / 0",
+        "0, 1 / 0",
+        "0, 10000000000000000000000",
+        "len(xs)",
+        "len(ys)",
+    ];
+    let bodies = [
+        "t = t + xs[i]",
+        "ys[i] = ys[i] + xs[i]",
+        "xs[i] = xs[i] + 1\n    t = t + ys[i]",
+        "t = t + rows[i][0]\n    ys[0] = t",
+        "ps[i].x = ps[i].x + xs[i]",
+        "on[i] = !on[i]\n    t = t + ys[2 - i]",
+        "if i < len(ys) {\n        t = t + ys[i]\n    }",
+        "if turns > 2 {\n        break\n    }\n    t = t + xs[i]",
+        "push(ys, xs[i])\n    t = t + ys[i]",
+        "t = t + xs[i]\n    i = i + 2\n    t = t + xs[i]",
+        "xs[0] = 9\n    for j in range(i) {\n        t = t + xs[j] * ys[i]\n    }",
+    ];
+    for range in ranges {
+        for body in bodies {
+            let program = |guard: &str| {
+                format!(
+                    "for i in range({range}) {{{guard}\n    turns = turns + 1\n    if turns > 9 {{\n        break\n    }}\n    {body}\n}}"
+                )
+            };
+            let native = left_behind(setup, &program(""), shown);
+            let bytecode = left_behind(setup, &program(" if false { print(\"\") }"), shown);
+            assert_eq!(native, bytecode, "{range}: {body}");
+        }
+    }
+}
