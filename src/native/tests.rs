@@ -986,3 +986,44 @@ fn a_loop_that_checks_its_bounds_once_stops_where_the_bytecode_does() {
         }
     }
 }
+
+#[test]
+fn a_while_loop_that_checks_its_bounds_once_stops_where_the_bytecode_does() {
+    let setup = "let xs = [1, 2, 3, 4]\nlet ys = [5, 6, 7]\nlet turns = 0\nlet t = 0\nlet i = 0";
+    let shown = "\"${xs} ${ys} ${turns} ${t} ${i}\"";
+    let starts = ["0", "2", "-1", "0.5", "0 / 0"];
+    let conditions = [
+        "i < len(xs)",
+        "i <= len(ys)",
+        "i < 2.0000000000000004",
+        "i <= 3.5",
+        "i < 9 && t < 40",
+        "i < 10000000000000000000000",
+    ];
+    let steps = ["1", "2", "0", "0.5", "-1", "1 / 0", "turns"];
+    let bodies = [
+        "ys[i] = ys[i] + xs[i]",
+        "xs[i] = t\n    t = t + xs[i + 2]",
+        "xs[i] = t\n    t = t + xs[i - 1]",
+        "if turns == 2 {\n        continue\n    }\n    t = t + ys[i]",
+    ];
+    for start in starts {
+        for condition in conditions {
+            let at = (start.len() + condition.len()) % steps.len();
+            for (step, body) in bodies
+                .iter()
+                .enumerate()
+                .flat_map(|(nth, body)| [("1", body), (steps[(at + nth) % steps.len()], body)])
+            {
+                let program = |guard: &str| {
+                    format!(
+                        "i = {start}\nwhile {condition} {{{guard}\n    turns = turns + 1\n    if turns > 9 {{\n        break\n    }}\n    {body}\n    i = i + {step}\n}}"
+                    )
+                };
+                let native = left_behind(setup, &program(""), shown);
+                let bytecode = left_behind(setup, &program(" if false { print(\"\") }"), shown);
+                assert_eq!(native, bytecode, "{start}, {condition}, {step}: {body}");
+            }
+        }
+    }
+}

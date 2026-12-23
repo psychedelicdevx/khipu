@@ -862,6 +862,7 @@ impl Lowering<'_, '_> {
                 self.b.seal_block(inner);
                 self.loops.push((header, after));
                 self.terminated = false;
+                self.turn = None;
                 self.block(body);
                 if !self.terminated {
                     self.b.ins().jump(header, &[]);
@@ -1237,6 +1238,11 @@ impl Lowering<'_, '_> {
             Expr::Not(inner) => {
                 let inner = self.scalar(inner);
                 self.b.ins().bxor_imm_u(inner, 1)
+            }
+            Expr::IsWhole(inner) => {
+                let inner = self.scalar(inner);
+                let whole = self.b.ins().trunc(inner);
+                self.b.ins().fcmp(FloatCC::Equal, inner, whole)
             }
             Expr::Arith(op, left, right) => {
                 let left = self.scalar(left);
@@ -1875,6 +1881,43 @@ mod tests {
         ] {
             let program = format!("for i in range(start, end) {{\n    {body}\n}}");
             assert_eq!(unchecked(&program), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_while_loop_that_counts_up_checks_its_lists_once() {
+        let summing = "total = total + xs[start]";
+        for (condition, body, expected) in [
+            ("start < len(xs)", "start = start + 1", 1),
+            ("start <= end", "start = start + 3", 1),
+            ("start < 9 && total < 5", "start = start + end", 1),
+            ("total < 5 && start < end", "start = start + 1", 1),
+            ("start < end || total < 5", "start = start + 1", 0),
+            ("start > end", "start = start + 1", 0),
+            ("start != end", "start = start + 1", 0),
+            ("start < end", "start = start - 1", 0),
+            ("start < end", "start = start * 2", 0),
+            ("start < end", "start = start + start", 0),
+            ("start < end", "start = end + 1", 0),
+            ("start < end", "start = start + 1\n    total = total + 1", 0),
+            ("start < end", "start = start + 1\n    start = start + 1", 0),
+            ("start < end", "end = end + 1\n    start = start + 1", 0),
+            ("start < end", "let step = 1\n    start = start + step", 0),
+            ("start < len(ys)", "push(ys, 1)\n    start = start + 1", 0),
+            ("start < end", "push(xs, 1)\n    start = start + 1", 0),
+            (
+                "start < end",
+                "if total > 5 {\n        start = start + 1\n    }",
+                0,
+            ),
+            (
+                "start < end",
+                "for j in range(2) {\n        total = 1\n    }\n    start = start + 1",
+                0,
+            ),
+        ] {
+            let program = format!("while {condition} {{\n    {summing}\n    {body}\n}}");
+            assert_eq!(unchecked(&program), expected, "{condition}: {body}");
         }
     }
 

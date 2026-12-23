@@ -152,6 +152,7 @@ pub enum Expr {
     IndexRow(u32, Box<Expr>, Box<Expr>, Option<u32>, u32),
     Neg(Box<Expr>),
     Not(Box<Expr>),
+    IsWhole(Box<Expr>),
     Arith(Arith, Box<Expr>, Box<Expr>),
     Compare(Cmp, Kind, Box<Expr>, Box<Expr>),
     And(Box<Expr>, Box<Expr>),
@@ -849,6 +850,13 @@ fn both(left: Expr, right: Expr) -> Expr {
     Expr::And(Box::new(left), Box::new(right))
 }
 
+fn whole(value: &Expr) -> Expr {
+    both(
+        compare(Cmp::Ge, value.clone(), Expr::Num(0.0)),
+        Expr::IsWhole(Box::new(value.clone())),
+    )
+}
+
 fn within(first: u32, cmp: Cmp, limit: &Expr, accesses: &[Access]) -> Expr {
     accesses
         .iter()
@@ -868,6 +876,44 @@ fn within(first: u32, cmp: Cmp, limit: &Expr, accesses: &[Access]) -> Expr {
         })
         .reduce(both)
         .expect("only called with an access")
+}
+
+fn upper_bound(condition: &Expr, var: u32) -> Option<(Cmp, &Expr)> {
+    match condition {
+        Expr::Compare(cmp @ (Cmp::Lt | Cmp::Le), Kind::Num, left, right) if matches!(**left, Expr::Local(slot) if slot == var) => {
+            Some((*cmp, right))
+        }
+        Expr::And(left, right) => upper_bound(left, var).or_else(|| upper_bound(right, var)),
+        _ => None,
+    }
+}
+
+fn counted(condition: &Expr, body: &[Stmt], turn: &Turn) -> Option<Expr> {
+    let var = turn.var;
+    let (cmp, limit) = upper_bound(condition, var)?;
+    let Some(Stmt::Set(last, Expr::Arith(Arith::Add, from, step))) = body.last() else {
+        return None;
+    };
+    let steady = |value: &Expr| match value {
+        Expr::Num(_) => true,
+        Expr::Local(slot) | Expr::ListLen(slot) => {
+            *slot < turn.outside && !turn.changed.contains(slot)
+        }
+        _ => false,
+    };
+    let counts = *last == var
+        && matches!(**from, Expr::Local(slot) if slot == var)
+        && turn.changed.iter().filter(|slot| **slot == var).count() == 1
+        && steady(limit)
+        && steady(step);
+    if !counts || turn.accesses.is_empty() {
+        return None;
+    }
+    let cmp = if cmp == Cmp::Lt { Cmp::Le } else { Cmp::Lt };
+    Some(both(
+        both(whole(&Expr::Local(var)), whole(step)),
+        within(var, cmp, limit, &turn.accesses),
+    ))
 }
 
 fn always_returns(block: &[Stmt]) -> bool {
@@ -1220,11 +1266,23 @@ impl Lowering<'_> {
             }
             AstStmt::While(condition, body) => {
                 let condition = self.condition(condition)?;
-                self.nested();
-                self.loops += 1;
-                let body = self.block(body);
-                self.loops -= 1;
-                Stmt::While(condition, body?)
+                let last = match body.last() {
+                    Some((_, AstStmt::Assign(name, _))) => self.resolve(name),
+                    _ => None,
+                };
+                let var = last.unwrap_or(u32::MAX);
+                let (checked, turn) = self.turns(var, body, None)?;
+                match counted(&condition, &checked, &turn) {
+                    Some(inside) => {
+                        let (proven, _) = self.turns(var, body, Some(turn.accesses))?;
+                        Stmt::If(
+                            inside,
+                            vec![Stmt::While(condition.clone(), proven)],
+                            vec![Stmt::While(condition, checked)],
+                        )
+                    }
+                    None => Stmt::While(condition, checked),
+                }
             }
             AstStmt::Break => Stmt::Break,
             AstStmt::Continue => Stmt::Continue,

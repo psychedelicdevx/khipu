@@ -710,6 +710,7 @@ impl Emitter<'_> {
             | Expr::GetField(..)
             | Expr::ListLen(..)
             | Expr::TextLen(..)
+            | Expr::IsWhole(..)
             | Expr::IndexList(..)
             | Expr::IndexRow(..)
             | Expr::ItemField(..)
