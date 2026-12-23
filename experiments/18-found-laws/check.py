@@ -39,9 +39,12 @@ library = functions(open(os.path.join(HERE, "library.kp")).read())
 broken = functions(open(os.path.join(HERE, "broken.kp")).read())
 assert library.keys() == broken.keys()
 
-out, err = run("\n\n".join(library.values()), "laws")
-if err:
-    sys.exit(err)
+if len(sys.argv) > 2:
+    out = open(sys.argv[2]).read()
+else:
+    out, err = run("\n\n".join(library.values()), "laws")
+    if err:
+        sys.exit(err)
 laws = {name: law for name, law in functions(re.sub(r"(?m)^//.*$", "", out)).items()}
 owner = {law: max((f for f in library if law.startswith(f + "_")), key=len) for law in laws}
 
@@ -60,7 +63,7 @@ print("laws that fail on the unbroken library:", sorted(failures("\n\n".join([*l
 caught, by_roadmap = [], []
 for name in library:
     mine = {law for law in laws if owner[law] == name}
-    fails = failures("\n\n".join([*{**library, name: broken[name]}.values(), *laws.values()])) & mine
+    fails = failures("\n\n".join([broken[name], *(laws[law] for law in laws if law in mine)]))
     caught += [name] if fails else []
     by_roadmap += [name] if any(word in law[len(name):] for law in fails for word in ROADMAP) else []
     print(f"{name}: {len(mine)} laws, " + (f"caught by {', '.join(sorted(law[len(name) + 1:] for law in fails))}" if fails else "not caught"))
