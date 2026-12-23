@@ -1,0 +1,14 @@
+let people: list<record> = []
+for i in range(3000) {
+    push(people, { name: "person ${i % 100}", age: i % 80, city: ["Lima", "Cusco", "Puno"][i % 3] })
+}
+
+let total = 0
+for round in range(400) {
+    let limit = round % 50
+    let older = people.filter(fn(p: record) -> bool { return p.age > limit })
+    let scored = older.map(fn(p: record) -> record { return { name: p.name, city: p.city, score: p.age * 2 } })
+    let coastal = scored.filter(fn(p: record) -> bool { return p.city != "Puno" })
+    total = total + coastal.reduce(0, fn(sum: number, p: record) -> number { return sum + p.score })
+}
+print(total)

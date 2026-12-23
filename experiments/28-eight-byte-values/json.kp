@@ -1,0 +1,12 @@
+let people: list<record> = []
+for i in range(2000) {
+    push(people, { id: i, name: "person ${i}", active: i % 2 == 0, tags: ["a", "b", i], parent: none })
+}
+
+let size = 0
+for _ in range(120) {
+    let text = Json.stringify(people)
+    let back = Json.parse(text)
+    size = size + text.len() + len(back)
+}
+print(size)

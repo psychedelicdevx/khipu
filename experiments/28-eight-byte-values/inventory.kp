@@ -1,0 +1,26 @@
+let names = ["bolt", "nut", "washer", "screw", "nail"]
+let stock: list<record> = []
+for i in range(5000) {
+    push(stock, { id: i, name: names[i % 5], price: i % 90 + 0.5, count: 100, note: none })
+}
+
+fn sell(item: record, name: string) -> number {
+    if item.name != name {
+        return 0
+    }
+    if item.count < 1 {
+        item.count = 100
+        item.note = "restocked"
+    }
+    item.count = item.count - 1
+    return item.price
+}
+
+let total = 0
+for round in range(1000) {
+    let wanted = names[round % 5]
+    for item in stock {
+        total = total + sell(item, wanted)
+    }
+}
+print(total, stock[7])

@@ -1,0 +1,11 @@
+struct Point {
+    x: number,
+    y: number,
+    name: string,
+}
+
+let points: list<Point> = []
+for i in range(300000) {
+    push(points, Point { x: i, y: i + 1, name: "p" })
+}
+print(len(points))
