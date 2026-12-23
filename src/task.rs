@@ -59,8 +59,8 @@ pub fn deliver(channel: &Channel, message: Slot) {
     let _ = push(
         channel,
         Graph {
+            nodes: Vec::new(),
             roots: vec![message],
-            ..Graph::default()
         },
     );
 }
@@ -70,8 +70,7 @@ pub fn deliver_record(channel: &Channel, fields: Vec<(String, Slot)>) {
     let _ = push(
         channel,
         Graph {
-            shapes: vec![names],
-            nodes: vec![Node::Record(0, values)],
+            nodes: vec![Node::Record(1, values), Node::Shape(names)],
             roots: vec![Slot::Node(0)],
         },
     );
@@ -143,6 +142,7 @@ enum Node {
     List(Vec<Slot>),
     Range(i64, i64),
     Text(String),
+    Shape(Vec<String>),
     Record(usize, Vec<Slot>),
     Cell(Slot),
     Globals(Arc<Vec<String>>, Vec<(u32, Slot)>),
@@ -153,9 +153,7 @@ enum Node {
     Enum(usize, usize, Vec<Slot>),
 }
 
-#[derive(Default)]
 pub struct Graph {
-    shapes: Vec<Vec<String>>,
     nodes: Vec<Node>,
     roots: Vec<Slot>,
 }
@@ -428,7 +426,7 @@ const RECENT_SHAPES: usize = 8;
 #[derive(Default)]
 struct Packer {
     seen: HashMap<usize, usize>,
-    shapes: Vec<Shape>,
+    shapes: Vec<(Shape, usize)>,
     nodes: Vec<Node>,
     functions: Vec<(GlobalStore, usize, Arc<PortableProto>)>,
     reached: HashSet<(usize, u32)>,
@@ -448,7 +446,6 @@ pub fn pack(values: &[Value]) -> Graph {
         packer.globals(&store.borrow(), node, &proto);
     }
     Graph {
-        shapes: packer.shapes.iter().map(|shape| strings(shape)).collect(),
         nodes: packer.nodes,
         roots,
     }
@@ -482,15 +479,19 @@ impl Packer {
     }
 
     fn shape(&mut self, shape: &Shape) -> usize {
-        let first = self.shapes.len().saturating_sub(RECENT_SHAPES);
-        let known = self.shapes[first..]
+        let known = self
+            .shapes
             .iter()
-            .rposition(|known| Rc::ptr_eq(known, shape) || known == shape);
-        if let Some(at) = known {
-            return first + at;
+            .rev()
+            .take(RECENT_SHAPES)
+            .find(|(known, _)| Rc::ptr_eq(known, shape) || known == shape);
+        if let Some((_, index)) = known {
+            return *index;
         }
-        self.shapes.push(Rc::clone(shape));
-        self.shapes.len() - 1
+        let index = self.nodes.len();
+        self.nodes.push(Node::Shape(strings(shape)));
+        self.shapes.push((Rc::clone(shape), index));
+        index
     }
 
     fn cell(&mut self, cell: &Cell) -> usize {
@@ -571,6 +572,7 @@ impl Packer {
 #[derive(Clone)]
 enum Made {
     Value(Value),
+    Shape(Shape),
     Globals(GlobalStore),
 }
 
@@ -581,7 +583,6 @@ struct Unpacker<'a> {
 
 #[must_use]
 pub fn unpack(graph: &Graph) -> Vec<Value> {
-    let shapes: Vec<Shape> = graph.shapes.iter().map(|shape| names(shape)).collect();
     let made = graph
         .nodes
         .iter()
@@ -592,10 +593,8 @@ pub fn unpack(graph: &Graph) -> Vec<Value> {
                 Some(Made::Value(Value::from_list(List::Numbers(numbers))))
             }
             Node::Text(text) => Some(Made::Value(Value::str(text))),
-            Node::Record(shape, _) => Some(Made::Value(Value::shaped(Record {
-                shape: Rc::clone(&shapes[*shape]),
-                values: Vec::new(),
-            }))),
+            Node::Shape(shape) => Some(Made::Shape(names(shape))),
+            Node::Record(..) => Some(Made::Value(Value::record(Vec::new()))),
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
             Node::Globals(names, _) => Some(Made::Globals(
                 Globals {
@@ -714,8 +713,12 @@ impl Unpacker<'_> {
             (Node::List(items), Some(Made::Value(Value::List(list)))) => {
                 *list.borrow_mut() = List::from_values(self.values(items));
             }
-            (Node::Record(_, values), Some(Made::Value(Value::Record(record)))) => {
-                record.borrow_mut().values = self.values(values);
+            (Node::Record(shape, values), Some(Made::Value(Value::Record(record)))) => {
+                let values = self.values(values);
+                if let Some(Made::Shape(shape)) = &self.made[*shape] {
+                    let shape = Rc::clone(shape);
+                    *record.borrow_mut() = Record { shape, values };
+                }
             }
             (Node::Cell(slot), Some(Made::Value(Value::Cell(cell)))) => {
                 *cell.borrow_mut() = self.value(slot);
@@ -844,8 +847,8 @@ fn take_or_wait(
             return Some((
                 index,
                 Ok(Graph {
+                    nodes: Vec::new(),
                     roots: vec![Slot::None],
-                    ..Graph::default()
                 }),
             ));
         }
