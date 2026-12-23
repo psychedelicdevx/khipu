@@ -322,6 +322,28 @@ fn many_parallel_connections_are_all_answered() {
 }
 
 #[test]
+fn a_handler_waits_for_a_value_another_handler_holds() {
+    let port = free_port();
+    start_server(
+        port,
+        "let shared = channel()\nsend(shared, 0)\nfn handle(request: Request) -> Response {\n    let count = receive(shared) + 1\n    let i = 0\n    while i < 200000 {\n        i = i + 1\n    }\n    send(shared, count)\n    return Response.text(\"${count}\")\n}",
+    );
+    let tasks: Vec<_> = (0..64)
+        .map(|_| std::thread::spawn(move || raw_get(port, "/")))
+        .collect();
+    let mut counts: Vec<usize> = tasks
+        .into_iter()
+        .map(|task| {
+            let response = task.join().unwrap();
+            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+            response.rsplit("\r\n").next().unwrap().parse().unwrap()
+        })
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(counts, (counts[0]..counts[0] + 64).collect::<Vec<_>>());
+}
+
+#[test]
 fn a_slow_handler_does_not_delay_the_others() {
     let port = free_port();
     start_server(

@@ -159,7 +159,7 @@ It wakes when its own wait is disarmed, and then loops to walk the channels agai
 
 ### Detecting a deadlock
 
-`live` starts at 1, for the top level, when `program()` makes the `World`. When the top level is in a counted wait, it is counted in `blocked` too, so `blocked >= live` means the top level and every task spawned and not finished are all waiting on channels only the program could send to. No send can ever happen. The loop above then ends with `armed` still true, and `wait_for` disarms the wait, takes the top level back off `blocked`, and returns
+`live` starts at 1, for the top level, when `program()` makes the `World`, and a server adds 1 for each of its workers. When the top level is in a counted wait, it is counted in `blocked` too, so `blocked >= live` means the top level and every task spawned and not finished are all waiting on channels only the program could send to. No send can ever happen. The loop above then ends with `armed` still true, and `wait_for` disarms the wait, takes the top level back off `blocked`, and returns
 
 ```text
 deadlock: every task is waiting on a channel that will never get a value
@@ -194,6 +194,12 @@ Only the top level detects a deadlock. A task in a counted wait returns `BLOCKED
 The counts belong to a `Program`, not to the process. `RUNNING` is a thread-local, and `program()` makes a fresh `World` the first time a thread that is not running a task asks for one. A task gets its `Program` from the thread that spawned it, and a waiter records its `Program` so a send from any thread credits the right one.
 
 They were once one `World` for the process, and that was issue #31. The test binary runs many programs at once on many threads, each with its own top level. Each of them added itself to `blocked` when it waited, while `live` counted only one top level. Two tests waiting at the same moment pushed `blocked` past what any one program had, and a program whose answer was a microsecond away was told it had deadlocked. The fix in 7bbe861 gave each program its own counts, so two programs in one process cannot see each other; the account of the measurements is under "The false deadlock" in [the audit](../docs/audit.md). For `khipu` running one file, there is one program and nothing changed.
+
+### A server's workers
+
+`Http.serve` starts threads of its own for its handlers, `khipu-http`, and they are not workers of the pool: a handler that waits on a channel holds its thread, down the same path as the top level. Each one has a `Seat`, reserved on the thread that called `Http.serve` before the new thread starts. It adds 1 to that program's `live`, `take` puts the program into the new thread's `RUNNING`, and dropping it takes the 1 off again. The thread that called `Http.serve` can send nothing while it serves, so `while_others_run` counts it in `blocked` for that time.
+
+A worker that is idle or busy with a request is therefore live and not blocked, and `blocked >= live` needs every worker and every task to be waiting. Before this, each of these threads had made a `World` of its own with `live` at 1, and a handler that waited at all, for a value another handler was about to send back, was told it had deadlocked.
 
 ## When a task fails
 

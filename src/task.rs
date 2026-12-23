@@ -709,6 +709,36 @@ fn program() -> Program {
     })
 }
 
+pub struct Seat(Program);
+
+impl Seat {
+    #[must_use]
+    pub fn reserve() -> Seat {
+        let program = program();
+        lock(&program.world).live += 1;
+        Seat(program)
+    }
+
+    pub fn take(&self) {
+        RUNNING.set(Some(Arc::clone(&self.0)));
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        lock(&self.0.world).live -= 1;
+        self.0.wake.notify_all();
+    }
+}
+
+pub fn while_others_run<T>(wait: impl FnOnce() -> T) -> T {
+    let program = program();
+    lock(&program.world).blocked += 1;
+    let result = wait();
+    lock(&program.world).blocked -= 1;
+    result
+}
+
 #[must_use]
 pub fn running() -> Option<(usize, u64)> {
     CURRENT.get()

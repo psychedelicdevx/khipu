@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{record, text};
+use crate::task::Seat;
 use crate::value::{StructDef, Value};
 use crate::vm::Vm;
 
@@ -626,10 +627,12 @@ impl Ready {
 
 fn http_worker(
     task: u64,
+    seat: &Seat,
     packed: crate::task::Graph,
     jobs: Arc<Mutex<Receiver<Job>>>,
     hub: Arc<Hub>,
 ) {
+    seat.take();
     crate::record::serve_as(task);
     let mut ready = Ready::new(packed);
     loop {
@@ -1053,13 +1056,14 @@ fn start_pool(
         let packed = crate::task::pack(std::slice::from_ref(&handler));
         let receiver = Arc::clone(&receiver);
         let hub = Arc::clone(&hub);
+        let seat = Seat::reserve();
         std::thread::Builder::new()
             .name("khipu-http".to_string())
             .stack_size(WORKER_STACK)
-            .spawn(move || http_worker(task, packed, receiver, hub))
+            .spawn(move || http_worker(task, &seat, packed, receiver, hub))
             .expect("could not start a request worker");
     }
-    hub.run(&listener, &sender, tls.as_ref(), &flag);
+    crate::task::while_others_run(|| hub.run(&listener, &sender, tls.as_ref(), &flag));
     drop(sender);
     drain(DRAIN_TIMEOUT);
     crate::record::did("served");
@@ -1074,10 +1078,11 @@ fn replay_pool(handler: &Value, limits: Limits, port: u16, scheme: &str) -> Resu
         for task in tasks.filter_map(serde_json::Value::as_u64) {
             let packed = crate::task::pack(std::slice::from_ref(handler));
             let hub = Arc::clone(&hub);
+            let seat = Seat::reserve();
             std::thread::Builder::new()
                 .name("khipu-http".to_string())
                 .stack_size(WORKER_STACK)
-                .spawn(move || replay_worker(task, packed, &hub))
+                .spawn(move || replay_worker(task, &seat, packed, &hub))
                 .expect("could not start a request worker");
         }
     })
@@ -1111,7 +1116,8 @@ impl Stream for Nowhere {
     fn wait(&mut self, _: Option<Duration>) {}
 }
 
-fn replay_worker(task: u64, packed: crate::task::Graph, hub: &Hub) {
+fn replay_worker(task: u64, seat: &Seat, packed: crate::task::Graph, hub: &Hub) {
+    seat.take();
     crate::record::serve_as(task);
     let mut ready = Ready::new(packed);
     loop {
