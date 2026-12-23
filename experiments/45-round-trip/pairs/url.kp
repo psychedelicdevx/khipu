@@ -1,0 +1,156 @@
+struct Pair {
+    name: string
+    value: string
+}
+
+struct Url {
+    scheme: string
+    host: string
+    port: number?
+    path: list<string>
+    query: list<Pair>
+    fragment: string?
+}
+
+let digits = "0123456789abcdef"
+let unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+
+fn hex_byte(byte: number) -> string {
+    return digits[(byte / 16).floor()] + digits[byte % 16]
+}
+
+fn percent(text: string) -> string {
+    let out = ""
+    for c in text {
+        if unreserved.contains(c) {
+            out = out + c
+        } else {
+            let data = c.to_bytes()
+            for i in range(data.len()) {
+                out = out + "%" + hex_byte(data[i]).upper()
+            }
+        }
+    }
+    return out
+}
+
+fn write_query(pairs: list<Pair>) -> string {
+    return pairs.map(fn(p: Pair) -> string { return percent(p.name) + "=" + percent(p.value) }).join("&")
+}
+
+fn is_plain(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool { return unreserved.contains(c) })
+}
+
+fn write_url(url: Url) -> string
+    requires is_plain(url.scheme) && is_plain(url.host)
+{
+    let out = "${url.scheme}://${url.host}"
+    if url.port != none {
+        out = out + ":${url.port}"
+    }
+    for part in url.path {
+        out = out + "/" + percent(part)
+    }
+    if url.query.len() > 0 {
+        out = out + "?" + write_query(url.query)
+    }
+    if url.fragment != none {
+        out = out + "#" + percent(url.fragment ?? "")
+    }
+    return out
+}
+
+fn read_percent(text: string) -> string? {
+    let chars = text.chars()
+    let out: list<number> = []
+    let at = 0
+    while at < chars.len() {
+        if chars[at] == "%" {
+            if at + 2 >= chars.len() {
+                return none
+            }
+            let high = "0123456789ABCDEF".index_of(chars[at + 1])
+            let low = "0123456789ABCDEF".index_of(chars[at + 2])
+            if high == none || low == none {
+                return none
+            }
+            push(out, (high ?? 0) * 16 + (low ?? 0))
+            at = at + 3
+        } else if unreserved.contains(chars[at]) {
+            push(out, chars[at].to_bytes()[0])
+            at = at + 1
+        } else {
+            return none
+        }
+    }
+    return bytes(out).to_string()
+}
+
+fn read_query(text: string) -> list<Pair>? {
+    let pairs: list<Pair> = []
+    if text == "" {
+        return pairs
+    }
+    for part in text.split("&") {
+        let sides = part.split("=")
+        if sides.len() != 2 {
+            return none
+        }
+        let name = read_percent(sides[0])
+        let value = read_percent(sides[1])
+        if name == none || value == none {
+            return none
+        }
+        push(pairs, Pair { name: name ?? "", value: value ?? "" })
+    }
+    return pairs
+}
+
+fn read_url(text: string) -> Url? {
+    let at = text.index_of("://")
+    if at == none {
+        return none
+    }
+    let scheme = text.slice(0, at ?? 0)
+    let rest = text.slice((at ?? 0) + 3, text.len())
+    let fragment: string? = none
+    let hash = rest.index_of("#")
+    if hash != none {
+        fragment = read_percent(rest.slice((hash ?? 0) + 1, rest.len()))
+        rest = rest.slice(0, hash ?? 0)
+        if fragment == none {
+            return none
+        }
+    }
+    let query: list<Pair> = []
+    let mark = rest.index_of("?")
+    if mark != none {
+        let found = read_query(rest.slice((mark ?? 0) + 1, rest.len()))
+        rest = rest.slice(0, mark ?? 0)
+        if found == none {
+            return none
+        }
+        query = found ?? []
+    }
+    let parts = rest.split("/")
+    let path: list<string> = []
+    for i in range(1, parts.len()) {
+        let part = read_percent(parts[i])
+        if part == none {
+            return none
+        }
+        push(path, part ?? "")
+    }
+    let host = parts[0]
+    let port: number? = none
+    let colon = host.index_of(":")
+    if colon != none {
+        port = host.slice((colon ?? 0) + 1, host.len()).to_number()
+        host = host.slice(0, colon ?? 0)
+        if port == none {
+            return none
+        }
+    }
+    return Url { scheme: scheme, host: host, port: port, path: path, query: query, fragment: fragment }
+}

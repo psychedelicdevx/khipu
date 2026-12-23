@@ -1,0 +1,65 @@
+let weekdays = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+fn two(n: number) -> string {
+    if n < 10 {
+        return "0${n}"
+    }
+    return "${n}"
+}
+
+fn write_date(seconds: number) -> string
+    requires seconds >= 0 && seconds < 253402300800 && seconds == seconds.floor()
+{
+    let seconds = seconds + 0
+    let days = (seconds / 86400).floor()
+    let clock = seconds % 86400
+    let shifted = days + 719468
+    let era = (shifted / 146097).floor()
+    let day_of_era = shifted - era * 146097
+    let year_of_era = ((day_of_era - (day_of_era / 1460).floor() + (day_of_era / 36524).floor() - (day_of_era / 146096).floor()) / 365).floor()
+    let day_of_year = day_of_era - (365 * year_of_era + (year_of_era / 4).floor() - (year_of_era / 100).floor())
+    let march = ((5 * day_of_year + 2) / 153).floor()
+    let day = day_of_year - ((153 * march + 2) / 5).floor() + 1
+    let month = march + 3
+    let year = year_of_era + era * 400
+    if march > 9 {
+        month = march - 9
+        year = year + 1
+    }
+    let time = two((clock / 3600).floor()) + ":" + two((clock % 3600 / 60).floor()) + ":" + two(clock % 60)
+    return "${weekdays[days % 7]}, ${two(day)} ${months[month - 1]} ${year} ${time} GMT"
+}
+
+fn read_date(text: string) -> number? {
+    let parts = text.split(" ")
+    if parts.len() != 6 || parts[5] != "GMT" || parts[1].len() != 2 {
+        return none
+    }
+    let clock = parts[4].split(":")
+    let month = months.index_of(parts[2])
+    if clock.len() != 3 || month == none {
+        return none
+    }
+    let day = parts[1].to_number() ?? 0
+    let year = parts[3].to_number() ?? 0
+    let hour = clock[0].to_number() ?? 24
+    let minute = clock[1].to_number() ?? 60
+    let second = clock[2].to_number() ?? 60
+    if hour > 23 || minute > 59 || second > 59 || day < 1 {
+        return none
+    }
+    let march = ((month ?? 0) + 10) % 12
+    if march > 9 {
+        year = year - 1
+    }
+    let era = (year / 400).floor()
+    let year_of_era = year - era * 400
+    let day_of_year = ((153 * march + 2) / 5).floor() + day - 1
+    let day_of_era = year_of_era * 365 + (year_of_era / 4).floor() - (year_of_era / 100).floor() + day_of_year
+    let days = era * 146097 + day_of_era - 719468
+    if days < 0 || weekdays[days % 7] + "," != parts[0] {
+        return none
+    }
+    return days * 86400 + hour * 3600 + minute * 60 + second
+}

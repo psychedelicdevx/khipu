@@ -1,0 +1,41 @@
+struct Pair {
+    name: string
+    value: string
+}
+
+let name_marks = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+let line_end = bytes([13, 10]).to_string() ?? ""
+
+fn is_name(text: string) -> bool {
+    return text != "" && text.chars().all(fn(c: string) -> bool { return name_marks.contains(c) })
+}
+
+fn write_headers(headers: list<Pair>) -> string
+    requires headers.all(fn(h: Pair) -> bool { return is_name(h.name) && !h.value.contains("\n") && !h.value.contains(line_end[0]) })
+{
+    let out = ""
+    for header in headers {
+        out = out + header.name + ": " + header.value + line_end
+    }
+    return out + line_end
+}
+
+fn read_headers(text: string) -> list<Pair>? {
+    let lines = text.split(line_end)
+    if lines.len() < 2 || lines[lines.len() - 1] != "" || lines[lines.len() - 2] != "" {
+        return none
+    }
+    let headers: list<Pair> = []
+    for i in range(lines.len() - 2) {
+        let at = lines[i].index_of(": ")
+        if at == none {
+            return none
+        }
+        let name = lines[i].slice(0, at ?? 0)
+        if !is_name(name) {
+            return none
+        }
+        push(headers, Pair { name: name, value: lines[i].slice((at ?? 0) + 2, lines[i].len()) })
+    }
+    return headers
+}

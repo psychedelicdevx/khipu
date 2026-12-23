@@ -1,0 +1,43 @@
+struct Pair {
+    name: string
+    value: string
+}
+
+let name_marks = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+
+fn is_name(text: string) -> bool {
+    return text != "" && text.chars().all(fn(c: string) -> bool { return name_marks.contains(c) })
+}
+
+fn is_cookie_value(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool {
+        let code = c.to_bytes()[0]
+        return code > 32 && code < 127 && !";,\"\\".contains(c)
+    })
+}
+
+fn write_cookies(cookies: list<Pair>) -> string
+    requires cookies.all(fn(c: Pair) -> bool { return is_name(c.name) && is_cookie_value(c.value) })
+{
+    return cookies.map(fn(c: Pair) -> string { return "${c.name}=${c.value}" }).join("; ")
+}
+
+fn read_cookies(text: string) -> list<Pair>? {
+    let cookies: list<Pair> = []
+    if text == "" {
+        return cookies
+    }
+    for part in text.split("; ") {
+        let at = part.index_of("=")
+        if at == none {
+            return none
+        }
+        let name = part.slice(0, at ?? 0)
+        let value = part.slice((at ?? 0) + 1, part.len())
+        if !is_name(name) || !is_cookie_value(value) {
+            return none
+        }
+        push(cookies, Pair { name: name, value: value })
+    }
+    return cookies
+}
