@@ -518,7 +518,7 @@ Lists and strings are tried in mixed order, in order, in reverse and with every 
 
 A function that kept its cost is listed as `✓ total: costs len(xs), up to a size of 4096`. One that cannot be called with random arguments [cannot be measured](#random-calls) either, and neither can one whose calls fail or are refused by `requires` before four sizes are done; both are listed with the reason, as in `- save: costs not measured, it uses File`.
 
-What the count does not see: how long a turn takes, memory and its caches, waiting, and a class that shows only on inputs larger than these or of another kind, such as the one bad order of a sort. A sort at the end of a function that already does hundreds of turns for each item is not seen either. A function that keeps its cost can still be slow.
+What the count does not see: how long a turn takes, memory and its caches, waiting, and a class that shows only on inputs larger than these or of another kind, such as the one bad order of a sort. A sort at the end of a function that already does twenty turns or more for each item is not seen either. A function that keeps its cost can still be slow.
 
 ## `assert` and `assert_eq`
 
