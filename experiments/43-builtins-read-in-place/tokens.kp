@@ -23,7 +23,7 @@ fn tokens(text: string) -> list<string> {
 }
 
 let count = 0
-for _ in range(10) {
+for _ in range(50) {
     count = count + tokens(source).len()
 }
 print(count)

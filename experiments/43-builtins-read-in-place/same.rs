@@ -1,4 +1,3 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use khipu::interpreter::Interpreter;
@@ -82,7 +81,7 @@ impl Dice {
     }
 
     fn argument(&mut self, kind: char, before: &[Value]) -> Value {
-        if self.below(14) == 0 {
+        if kind != 'k' && self.below(14) == 0 {
             return self.value(0);
         }
         match kind {
@@ -111,7 +110,7 @@ impl Dice {
                     let key = |_| if words { Value::text(self.text()) } else { Value::Number(self.number()) };
                     Value::list((0..size).map(key).collect())
                 }
-                _ => self.list(0),
+                _ => Value::Number(0.0),
             },
             'b' => Value::Bytes(Rc::new(self.text().into_bytes())),
             'm' => Value::str(self.pick(&["sqrt", "floor", "round", "log", "exp", "pow", "atan2", "é"])),
@@ -160,14 +159,13 @@ const PROGRAMS: &[&str] = &[
 
 fn quoted(text: &str) -> String {
     let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$");
-    format!("\"{}\"", escaped.replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t"))
+    format!("\"{}\"", escaped.replace('\n', "\\n").replace('\t', "\\t"))
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (calls, programs): (usize, usize) = (args[1].parse().unwrap(), args[2].parse().unwrap());
     let mut dice = Dice(args[3].parse().unwrap());
-    std::panic::set_hook(Box::new(|_| {}));
     std::fs::create_dir_all("same.tmp").unwrap();
     for at in 0..calls {
         let (name, kinds) = CALLS[at % CALLS.len()];
@@ -179,12 +177,11 @@ fn main() {
         }
         println!("{name} {args:?}");
         let before = charged();
-        let result = catch_unwind(AssertUnwindSafe(|| (native.function)(&args)));
+        let result = (native.function)(&args);
         let work = charged() - before;
         match result {
-            Ok(Ok(value)) => println!("  {} {value:?} {work}", form(&value)),
-            Ok(Err(message)) => println!("  error {message:?} {work}"),
-            Err(_) => println!("  panic {work}"),
+            Ok(value) => println!("  {} {value:?} {work}", form(&value)),
+            Err(message) => println!("  error {message:?} {work}"),
         }
         println!("  {:?}", args.iter().map(form).collect::<Vec<_>>());
         println!("  {args:?}");

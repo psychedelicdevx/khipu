@@ -7,7 +7,7 @@ let text = rows.join("\n")
 
 let total = 0
 let report = ""
-for _ in range(4) {
+for _ in range(14) {
     let sums = { Prishtina: 0, Lima: 0, Cusco: 0, Oslo: 0, Kyoto: 0 }
     let units: list<number> = []
     for line in text.lines() {

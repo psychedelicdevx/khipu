@@ -1,9 +1,10 @@
-"""measure.py audit <runs> <binary,binary> <chars:items>...
-measure.py programs <runs> <binary,binary> <program.kp>...
-measure.py suite <runs> <binary,binary>
+"""measure.py audit <runs> <binary,binary,...> <chars:items>...
+measure.py programs <runs> <binary,binary,...> <program.kp>...
+measure.py suite <runs> <binary,binary,...>
 
-Two builds take turns, the first is what the other is compared with. One round before the
-first is not counted. In every table a ratio over 1 says the second build is faster."""
+The builds take turns, and the first is what the others are compared with. Give a copy of
+the first as well, to see how far two equal builds lie apart. One round before the first is
+not counted. A ratio over 1 says a build is faster than the first."""
 
 import json
 import os
@@ -17,17 +18,22 @@ def spread(values):
     return f"{statistics.median(values):.2f} ({min(values):.2f}-{max(values):.2f})"
 
 
-def line(name, before, after):
-    ratio = statistics.median(before) / statistics.median(after)
-    slower = "  SLOWER" if statistics.median(after) > max(before) else ""
-    print(f"{name:34} {spread(before):>34} {spread(after):>34} {ratio:6.2f}{slower}", flush=True)
-    return ratio
+def line(name, first, *others):
+    text = f"{name:22} {spread(first):>30}"
+    ratios = []
+    for other in others:
+        ratios.append(statistics.median(first) / statistics.median(other))
+        slower = "!" if statistics.median(other) > max(first) else " "
+        text += f" {spread(other):>30} {ratios[-1]:6.2f}{slower}"
+    print(text, flush=True)
+    return ratios
 
 
 def rounds(runs, builds, once):
     rows = {build: [] for build in builds}
     for at in range(runs + 1):
-        for build in builds if at % 2 else reversed(builds):
+        turn = at % len(builds)
+        for build in builds[turn:] + builds[:turn]:
             row = once(build)
             if at:
                 rows[build].append(row)
@@ -40,19 +46,20 @@ def audit(runs, builds, sizes):
         with open("audit.out") as file:
             return [row.rstrip("\n").split("\t") for row in file]
 
-    before, after = rounds(runs, builds, once)
+    sides = rounds(runs, builds, once)
     ratios = {}
-    for at, (name, size, least, made, bytes_, _) in enumerate(before[0]):
-        now = after[0][at]
-        counts = f"{least:>6} {made:>6} {now[3]:>6} {bytes_:>9} {now[4]:>9} "
-        nanos = [[float(run[at][5]) for run in side] for side in (before, after)]
-        ratio = line(counts + f"{size:>6} {name:26}", *nanos)
-        ratios[name, size] = (ratio, int(made) > int(least))
+    for at, (name, size, least, *_) in enumerate(sides[0][0]):
+        made = [int(side[0][at][3]) for side in sides]
+        size_of = [side[0][at][4] for side in sides]
+        nanos = [[float(run[at][5]) for run in side] for side in sides]
+        print(f"{size:>6} {name:26} least {least:>6} made {made} bytes {size_of}")
+        ratios[name, size] = (line("", *nanos), made[0] > int(least))
     copying = {name for (name, _), (_, copies) in ratios.items() if copies}
     print(len(copying), "copy without need:", ", ".join(sorted(copying)))
     for size in dict.fromkeys(size for _, size in ratios):
         found = [ratio for (name, at), (ratio, _) in ratios.items() if at == size and name in copying]
-        print(f"median of the ratios at {size}: {statistics.median(found):.3f}")
+        middle = [round(statistics.median(side), 3) for side in zip(*found)]
+        print(f"median of the ratios at {size}: {middle}")
 
 
 def programs(runs, builds, commands):
