@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::compiler::{Capture, Code, PatternTest, Proto};
 use crate::error::Error;
 use crate::interpreter::Interpreter;
+use crate::kernel::{LoopSource, Place};
 use crate::library::Library;
 use crate::parser::{Op, Parser};
 use crate::task;
@@ -45,6 +46,8 @@ pub struct Vm {
     budget: u32,
     pub preemptive: bool,
     pub budgeted: bool,
+    pub meets: bool,
+    at_loop: Option<(Rc<LoopSource>, usize)>,
     pub library: Rc<Library>,
     spare: Option<Rc<String>>,
 }
@@ -82,6 +85,8 @@ impl Vm {
             budget: SLICE,
             preemptive: false,
             budgeted: false,
+            meets: false,
+            at_loop: None,
             library,
             spare: None,
         }
@@ -98,6 +103,8 @@ impl Vm {
             budget: SLICE,
             preemptive: false,
             budgeted: false,
+            meets: false,
+            at_loop: None,
             library,
             spare: None,
         }
@@ -183,6 +190,7 @@ impl Vm {
         if let Err(error) = &result
             && error.message != task::YIELDED
             && error.message != task::BLOCKED
+            && error.message != task::MEETS
         {
             self.frames.clear();
             self.stack.truncate(bottom);
@@ -232,6 +240,74 @@ impl Vm {
         Ok(())
     }
 
+    fn loop_values(
+        &self,
+        closure: &Closure,
+        base: usize,
+        source: &LoopSource,
+    ) -> Option<Vec<Value>> {
+        let globals = closure.globals.borrow();
+        source
+            .vars
+            .iter()
+            .map(|(_, place)| match place {
+                Place::Local(slot) => Some(self.stack[base + *slot as usize].clone()),
+                Place::Global(slot) => globals.values[*slot as usize].clone(),
+            })
+            .collect()
+    }
+
+    fn store_loop(
+        &mut self,
+        closure: &Closure,
+        base: usize,
+        source: &LoopSource,
+        values: impl IntoIterator<Item = Value>,
+    ) {
+        let mut globals = closure.globals.borrow_mut();
+        for ((_, place), value) in source.vars.iter().zip(values) {
+            match place {
+                Place::Local(slot) => self.stack[base + *slot as usize] = value,
+                Place::Global(slot) => globals.values[*slot as usize] = Some(value),
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn at_loop(&self) -> Option<(&Rc<LoopSource>, usize)> {
+        self.at_loop
+            .as_ref()
+            .map(|(source, copies)| (source, *copies))
+    }
+
+    pub fn weave(vms: &mut [&mut Vm]) -> Option<u32> {
+        let (source, _) = vms.first()?.at_loop.clone()?;
+        let mut values = Vec::with_capacity(16);
+        for vm in &*vms {
+            let frame = vm.frames.last()?;
+            values.extend(vm.loop_values(&frame.closure, frame.base, &source)?);
+        }
+        let going = crate::native::run_woven(&source, &mut values, vms.len())?;
+        let mut values = values.into_iter();
+        for (at, vm) in vms.iter_mut().enumerate() {
+            let frame = vm.frames.last()?;
+            let (closure, base) = (Rc::clone(&frame.closure), frame.base);
+            vm.store_loop(
+                &closure,
+                base,
+                &source,
+                values.by_ref().take(source.vars.len()),
+            );
+            if going & (1 << at) == 0 {
+                let frame = vm.frames.last_mut()?;
+                if let Code::Loop(_, exit) = closure.proto.code[frame.ip] {
+                    frame.ip = exit as usize;
+                }
+            }
+        }
+        Some(going)
+    }
+
     pub fn resume_abandon(&mut self) {
         self.frames.clear();
         self.stack.clear();
@@ -241,6 +317,7 @@ impl Vm {
         let result = self.execute();
         if let Err(error) = &result
             && error.message != task::BLOCKED
+            && error.message != task::MEETS
             && error.message != task::YIELDED
         {
             self.frames.clear();
@@ -1530,25 +1607,20 @@ impl Vm {
                             continue;
                         }
                         let source = &proto.loops[index as usize];
-                        let mut values = Vec::with_capacity(source.vars.len());
-                        let globals = closure.globals.borrow();
-                        for (_, place) in &source.vars {
-                            let value = match place {
-                                crate::kernel::Place::Local(slot) => {
-                                    self.stack[base + *slot as usize].clone()
-                                }
-                                crate::kernel::Place::Global(slot) => {
-                                    match &globals.values[*slot as usize] {
-                                        Some(value) => value.clone(),
-                                        None => break,
-                                    }
-                                }
-                            };
-                            values.push(value);
-                        }
-                        drop(globals);
-                        if values.len() != source.vars.len() {
+                        let Some(mut values) = self.loop_values(&closure, base, source) else {
                             continue;
+                        };
+                        if self.meets
+                            && let Some(copies) = crate::native::weaves(source, &values)
+                        {
+                            self.at_loop = Some((Rc::clone(source), copies));
+                            self.frames.push(Frame {
+                                closure: Rc::clone(&closure),
+                                ip: ip - 1,
+                                base,
+                                return_to,
+                            });
+                            return Err(Error::new(0, task::MEETS));
                         }
                         let Some(native) = crate::native::loop_entry(&closure, source, &values)
                         else {
@@ -1560,18 +1632,7 @@ impl Vm {
                         if matches!(outcome, Ok(None)) {
                             continue;
                         }
-                        let mut globals = closure.globals.borrow_mut();
-                        for ((_, place), value) in source.vars.iter().zip(values) {
-                            match place {
-                                crate::kernel::Place::Local(slot) => {
-                                    self.stack[base + *slot as usize] = value;
-                                }
-                                crate::kernel::Place::Global(slot) => {
-                                    globals.values[*slot as usize] = Some(value);
-                                }
-                            }
-                        }
-                        drop(globals);
+                        self.store_loop(&closure, base, source, values);
                         if let Err(fault) = outcome {
                             raise!(fault);
                         }

@@ -59,6 +59,17 @@ impl Default for Tier {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum Woven {
+    #[default]
+    Unknown,
+    Never,
+    Upto(usize, f64, [Option<Native>; 3]),
+}
+
+const ENTRY: f64 = 200.0;
+const CREDIT: f64 = 20.0 * ENTRY;
+
 const MAX_COMPILES: u32 = 2_000;
 
 thread_local! {
@@ -69,6 +80,17 @@ static COMPILES: AtomicU32 = AtomicU32::new(0);
 
 #[cfg(test)]
 static COMPILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn wove(owner: &str, copies: usize) -> bool {
+    COMPILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|name| {
+            name.starts_with(&format!("{owner}\u{0}")) && name.ends_with(&format!("\u{0}x{copies}"))
+        })
+}
 
 #[cfg(test)]
 pub fn compiled(owner: &str) -> bool {
@@ -674,6 +696,75 @@ pub fn run_loop(
         }
     }
     outcome.map(|_| Some(()))
+}
+
+#[must_use]
+pub fn weaves(source: &LoopSource, values: &[Value]) -> Option<usize> {
+    if let Woven::Unknown = source.woven.get() {
+        let copies = plain_kinds(values).and_then(|kinds| kernel::worth_weaving(source, &kinds));
+        source.woven.set(match copies {
+            Some(copies) => Woven::Upto(copies, CREDIT, [None; 3]),
+            None => Woven::Never,
+        });
+    }
+    match source.woven.get() {
+        Woven::Upto(copies, ..) => Some(copies),
+        Woven::Never | Woven::Unknown => None,
+    }
+}
+
+fn plain_kinds(values: &[Value]) -> Option<Vec<Kind>> {
+    values
+        .iter()
+        .map(|value| match value {
+            Value::Number(_) => Some(Kind::Num),
+            Value::Bool(_) => Some(Kind::Bool),
+            _ => None,
+        })
+        .collect()
+}
+
+fn woven(source: &LoopSource, values: &[Value], copies: usize) -> Option<Native> {
+    let Woven::Upto(most, credit, mut natives) = source.woven.get() else {
+        return None;
+    };
+    let at = copies.trailing_zeros() as usize;
+    if natives[at].is_none() {
+        let kinds = plain_kinds(&values[..values.len() / copies])?;
+        let kernel = kernel::weave(source, &kinds, copies).ok()?;
+        natives[at] = install(&[kernel], &HashMap::new(), 0, Vec::new())?.pop();
+        source.woven.set(Woven::Upto(most, credit, natives));
+    }
+    natives[at]
+}
+
+pub fn run_woven(source: &LoopSource, values: &mut [Value], copies: usize) -> Option<u32> {
+    let mut raw = [0.0; 16];
+    let mut out = [0.0; 16];
+    let ran = woven(source, values, copies).and_then(|native| {
+        plain_arguments(&native, values, &mut raw)?;
+        run(&native, &mut raw, Some(&mut out), None, 0).ok()?
+    });
+    let Some(state) = ran else {
+        source.woven.set(Woven::Never);
+        return None;
+    };
+    for (value, raw) in values.iter_mut().zip(raw) {
+        *value = match value {
+            Value::Bool(_) => Value::Bool(raw != 0.0),
+            _ => Value::Number(raw),
+        };
+    }
+    let (left, going) = ((state / 16.0).floor(), state % 16.0);
+    if let Woven::Upto(most, credit, natives) = source.woven.get() {
+        let credit = (credit + f64::from(kernel::ROUND) - left - ENTRY).min(CREDIT);
+        source.woven.set(if credit < 0.0 {
+            Woven::Never
+        } else {
+            Woven::Upto(most, credit, natives)
+        });
+    }
+    Some(going as u32)
 }
 
 pub fn call(
