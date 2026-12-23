@@ -253,20 +253,68 @@ const FLOAT: u64 = 12;
 const POINTER: u64 = 0x0000_ffff_ffff_fff8;
 
 trait Bits: 'static {
-    const NONE: u64;
-    const FALSE: u64;
-    const TRUE: u64;
-    fn number(n: f64) -> u64;
-    fn as_number(bits: u64) -> Option<f64>;
-    fn is_pointer(bits: u64) -> bool;
-    fn kind(bits: u64) -> u64;
-    fn is(bits: u64, kind: u64) -> bool;
-    fn pointer(kind: u64, address: u64) -> u64;
+    type Raw: Copy + PartialEq;
+    const NONE: Self::Raw;
+    const FALSE: Self::Raw;
+    const TRUE: Self::Raw;
+    fn number(n: f64) -> Self::Raw;
+    fn as_number(bits: Self::Raw) -> Option<f64>;
+    fn is_pointer(bits: Self::Raw) -> bool;
+    fn kind(bits: Self::Raw) -> u64;
+    fn is(bits: Self::Raw, kind: u64) -> bool;
+    fn pointer(kind: u64, address: u64) -> Self::Raw;
+    fn address(bits: Self::Raw) -> u64;
+}
+
+struct Wide;
+
+const NUMBER: u64 = 13;
+const BOOL: u64 = 14;
+const NONE: u64 = 15;
+
+impl Bits for Wide {
+    type Raw = (u64, u64);
+    const NONE: (u64, u64) = (NONE, 0);
+    const FALSE: (u64, u64) = (BOOL, 0);
+    const TRUE: (u64, u64) = (BOOL, 1);
+    #[inline(always)]
+    fn number(n: f64) -> (u64, u64) {
+        (NUMBER, n.to_bits())
+    }
+    #[inline(always)]
+    fn as_number(bits: (u64, u64)) -> Option<f64> {
+        (bits.0 == NUMBER).then(|| f64::from_bits(bits.1))
+    }
+    #[inline(always)]
+    fn is_pointer(bits: (u64, u64)) -> bool {
+        bits.0 < NUMBER
+    }
+    #[inline(always)]
+    fn kind(bits: (u64, u64)) -> u64 {
+        bits.0
+    }
+    #[inline(always)]
+    fn is(bits: (u64, u64), kind: u64) -> bool {
+        bits.0 == kind
+    }
+    #[inline(always)]
+    fn pointer(kind: u64, address: u64) -> (u64, u64) {
+        (kind, address)
+    }
+    #[inline(always)]
+    fn address(bits: (u64, u64)) -> u64 {
+        bits.1
+    }
 }
 
 struct NanBox;
 
 impl Bits for NanBox {
+    type Raw = u64;
+    #[inline(always)]
+    fn address(bits: u64) -> u64 {
+        bits & POINTER
+    }
     const NONE: u64 = 0xfff9 << 48;
     const FALSE: u64 = 0xfff9 << 48 | 2;
     const TRUE: u64 = 0xfff9 << 48 | 3;
@@ -299,6 +347,11 @@ impl Bits for NanBox {
 struct Tagged;
 
 impl Bits for Tagged {
+    type Raw = u64;
+    #[inline(always)]
+    fn address(bits: u64) -> u64 {
+        bits & POINTER
+    }
     const NONE: u64 = 1;
     const FALSE: u64 = 5;
     const TRUE: u64 = 9;
@@ -345,7 +398,7 @@ impl Bits for Tagged {
     }
 }
 
-struct Small<B: Bits, R: Room>(u64, PhantomData<(B, R)>);
+struct Small<B: Bits, R: Room>(B::Raw, PhantomData<(B, R)>);
 
 macro_rules! each_kind {
     ($kind:expr, $call:ident, $room:ty, $word:ty) => {
@@ -371,7 +424,7 @@ impl<B: Bits, R: Room> Clone for Small<B, R> {
     #[inline]
     fn clone(&self) -> Self {
         if B::is_pointer(self.0) {
-            let address = self.0 & POINTER;
+            let address = B::address(self.0);
             // SAFETY: the kind names the type the address was made from by `into_raw`.
             macro_rules! add {
                 ($shared:ident, $inner:ty) => {
@@ -388,7 +441,7 @@ impl<B: Bits, R: Room> Drop for Small<B, R> {
     #[inline]
     fn drop(&mut self) {
         if B::is_pointer(self.0) {
-            let address = self.0 & POINTER;
+            let address = B::address(self.0);
             // SAFETY: as in `clone`, and this word owns one count.
             macro_rules! take {
                 ($shared:ident, $inner:ty) => {
@@ -409,7 +462,7 @@ impl<B: Bits, R: Room> Small<B, R> {
     #[inline(always)]
     fn view<T>(&self, kind: u64) -> Option<&T> {
         // SAFETY: callers pair each kind with the type `own` was given for it.
-        B::is(self.0, kind).then(|| unsafe { &*((self.0 & POINTER) as *const T) })
+        B::is(self.0, kind).then(|| unsafe { &*(B::address(self.0) as *const T) })
     }
 }
 
@@ -1085,7 +1138,11 @@ fn special<B: Bits>() {
         assert!(!word.is_none() && word.as_bool().is_none() && word.as_text().is_none());
     }
     for nan in [f64::NAN, -f64::NAN, std::hint::black_box(0.0) / 0.0] {
-        assert!(Small::<B, Checked>::number(nan).as_number().is_some_and(f64::is_nan));
+        assert!(
+            Small::<B, Checked>::number(nan)
+                .as_number()
+                .is_some_and(f64::is_nan)
+        );
     }
     let text = Small::<B, Checked>::text("text");
     assert_eq!(text.clone().as_text().map(String::as_str), Some("text"));
@@ -1103,8 +1160,10 @@ fn main() {
     assert_eq!(size_of::<Plain<Checked, 1>>(), 16);
     assert_eq!(size_of::<Plain<Checked, 3>>(), 32);
     assert_eq!(size_of::<Small<NanBox, Checked>>(), 8);
+    assert_eq!(size_of::<Small<Wide, Checked>>(), 16);
     special::<NanBox>();
     special::<Tagged>();
+    special::<Wide>();
     let name = args[2].as_str();
     match args[1].as_str() {
         "enum" => time::<Plain<Checked, 1>>(name),
@@ -1112,6 +1171,7 @@ fn main() {
         "unchecked" => time::<Plain<Unchecked, 1>>(name),
         "nanbox" => time::<Small<NanBox, Checked>>(name),
         "tagged" => time::<Small<Tagged, Checked>>(name),
+        "wide" => time::<Small<Wide, Checked>>(name),
         other => panic!("no layout {other}"),
     }
 }
