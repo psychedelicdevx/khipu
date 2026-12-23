@@ -9,9 +9,9 @@ for id in range(100000) {
     let amount = id * 7919 % 9000 + 100
     let customer = "customer-${id * 31 % 5000}"
     orders.push(Order {
-        id: id,
-        customer: customer,
-        invoice: "Invoice ${id} for ${customer}: ${amount} to pay within thirty days",
+            id: id,
+            customer: customer,
+            invoice: "Invoice ${id} for ${customer}: ${amount} to pay within thirty days",
     })
 }
 

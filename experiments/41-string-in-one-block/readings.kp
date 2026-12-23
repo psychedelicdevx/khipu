@@ -17,10 +17,10 @@ let readings: list<Reading> = []
 for line in text.lines() {
     let parts = line.split(",")
     readings.push(Reading {
-        city: parts[0],
-        station: parts[1],
-        warmest: parts[2].to_number() ?? 0,
-        coldest: parts[3].to_number() ?? 0,
+            city: parts[0],
+            station: parts[1],
+            warmest: parts[2].to_number() ?? 0,
+            coldest: parts[3].to_number() ?? 0,
     })
 }
 
