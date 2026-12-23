@@ -7,8 +7,17 @@ use crate::parser::{
 };
 use crate::value::write_number;
 
-const CALLS: usize = 100;
-const ATTEMPTS: usize = 1000;
+struct Effort {
+    calls: usize,
+    attempts: usize,
+    searching: bool,
+}
+
+const CHECK: Effort = Effort {
+    calls: 100,
+    attempts: 1000,
+    searching: false,
+};
 const SLICES: usize = 20;
 const TOO_LONG: usize = 10;
 const SHRINKS: usize = 1000;
@@ -45,7 +54,12 @@ pub fn check_contracts(program: &Block, interpreter: &mut Interpreter) -> Vec<(S
         .targets
         .iter()
         .filter(|target| has_contract(target.body) && !unwritten.contains(&target.name))
-        .map(|target| (target.name.clone(), world.try_calls(target, interpreter)))
+        .map(|target| {
+            (
+                target.name.clone(),
+                world.try_calls(target, &CHECK, interpreter),
+            )
+        })
         .collect()
 }
 
@@ -156,7 +170,12 @@ impl<'a> World<'a> {
         });
     }
 
-    fn try_calls(&self, target: &Target, interpreter: &mut Interpreter) -> Outcome {
+    fn try_calls(
+        &self,
+        target: &Target,
+        effort: &Effort,
+        interpreter: &mut Interpreter,
+    ) -> Outcome {
         let mut types = Vec::new();
         for (param, ty) in target.params.iter().zip(&target.types) {
             let Some(ty) = ty else {
@@ -174,6 +193,7 @@ impl<'a> World<'a> {
             numbers: Vec::new(),
             strings: Vec::new(),
             size: 0,
+            searching: effort.searching && std::env::var_os("KHIPU_PLAIN_INPUTS").is_none(),
         };
         making.learn_constants(target.body);
         for (param, ty) in target.params.iter().zip(&types) {
@@ -182,9 +202,9 @@ impl<'a> World<'a> {
             }
         }
 
-        let wanted = if types.is_empty() { 1 } else { CALLS };
+        let wanted = if types.is_empty() { 1 } else { effort.calls };
         let (mut held, mut slow) = (0, 0);
-        for attempt in 0..ATTEMPTS {
+        for attempt in 0..effort.attempts {
             if held == wanted || slow == TOO_LONG {
                 break;
             }
@@ -205,7 +225,11 @@ impl<'a> World<'a> {
                     if let Some(needed) = error.needs() {
                         return Outcome::Needs(needed);
                     }
-                    let (args, error) = self.shrink(target, &types, args, error, interpreter);
+                    let (args, error) = if effort.searching {
+                        (args, error)
+                    } else {
+                        self.shrink(target, &types, args, error, interpreter)
+                    };
                     return Outcome::Broke {
                         call: target.shown(&args),
                         error,
@@ -453,6 +477,7 @@ struct Making<'a> {
     numbers: Vec<f64>,
     strings: Vec<String>,
     size: usize,
+    searching: bool,
 }
 
 impl Making<'_> {
@@ -542,6 +567,13 @@ impl Making<'_> {
     fn number(&mut self) -> Expr {
         let spread = self.size.min(100);
         let around = |rng: &mut Rng, most: usize| rng.below(2 * most + 1) as f64 - most as f64;
+        if self.searching && self.rng.below(4) == 0 {
+            return number(if self.rng.below(2) == 0 {
+                around(&mut self.rng, 1000) / 10.0
+            } else {
+                around(&mut self.rng, 1000) + 1e15
+            });
+        }
         number(match self.rng.below(10) {
             0 | 1 if !self.numbers.is_empty() => {
                 let known = self.numbers[self.rng.below(self.numbers.len())];
@@ -560,7 +592,13 @@ impl Making<'_> {
             return self.strings[self.rng.below(self.strings.len())].clone();
         }
         (0..self.rng.below(self.size.min(12)))
-            .map(|_| LETTERS[self.rng.below(LETTERS.len())])
+            .map(|_| {
+                if self.searching && self.rng.below(8) == 0 {
+                    ['ß', 'İ'][self.rng.below(2)]
+                } else {
+                    LETTERS[self.rng.below(LETTERS.len())]
+                }
+            })
             .collect()
     }
 }
@@ -834,6 +872,9 @@ fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
         | Expr::Variable(_) => {}
     }
 }
+
+mod laws;
+pub use laws::{Law, find_laws};
 
 #[cfg(test)]
 mod tests;

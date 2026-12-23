@@ -37,6 +37,7 @@ fn main() {
             Some("fmt") => format_files(&args[2..]),
             Some("test") => test_files(&args[2..]),
             Some("check") => check_files(&args[2..]),
+            Some("laws") => laws(&args[2..]),
             Some("api") => api(&args[2..]),
             Some("explain") => explain(&args[2..]),
             Some("replay") => replay(&args[2..]),
@@ -583,6 +584,42 @@ fn test_files(paths: &[String]) {
     }
     if failed > 0 {
         process::exit(1);
+    }
+}
+
+fn laws(paths: &[String]) {
+    let [path] = paths else {
+        eprintln!("{}", error::plain("usage: khipu laws <file.kp>"));
+        process::exit(2);
+    };
+    let source = read(path);
+    let dir = Path::new(path).parent().unwrap_or(Path::new("."));
+    let mut interpreter = Interpreter::in_dir(dir);
+    let program = Parser::parse(&source).and_then(|program| {
+        let setup = program
+            .iter()
+            .filter(|(_, stmt)| !matches!(stmt, Stmt::Test(..)))
+            .cloned()
+            .collect();
+        interpreter.run(&setup).map(|_| program)
+    });
+    let program = program.unwrap_or_else(|error| {
+        eprintln!("{}", error.report(path, &source));
+        process::exit(1);
+    });
+    for (name, found) in property::find_laws(&program, &mut interpreter) {
+        match found {
+            Err(reason) => println!("// {name}: no laws, {reason}\n"),
+            Ok(laws) if laws.is_empty() => println!("// {name}: no laws held\n"),
+            Ok(laws) => {
+                for law in laws {
+                    println!(
+                        "// {}: held for {} random inputs\n{}\n",
+                        law.name, law.calls, law.text
+                    );
+                }
+            }
+        }
     }
 }
 
