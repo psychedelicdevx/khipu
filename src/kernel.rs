@@ -360,7 +360,7 @@ fn walk_stmt(
             walk_expr(b, (used, called, bound));
             walk_expr(c, (used, called, bound));
         }
-        AstStmt::SetField(a, _, b) => {
+        AstStmt::SetField(a, _, b, _) => {
             walk_expr(a, (used, called, bound));
             walk_expr(b, (used, called, bound));
         }
@@ -419,8 +419,8 @@ fn walk_expr(expr: &Ast, names: Names) {
             walk_expr(a, (used, called, bound));
             walk_expr(b, (used, called, bound));
         }
-        Ast::Field(inner, _)
-        | Ast::OptionalField(inner, _)
+        Ast::Field(inner, ..)
+        | Ast::OptionalField(inner, ..)
         | Ast::Negate(inner)
         | Ast::Not(inner)
         | Ast::Line(_, inner) => walk_expr(inner, (used, called, bound)),
@@ -1289,7 +1289,7 @@ impl Lowering<'_> {
                 )?;
                 Stmt::SetIndexList(base, elem, Box::new(index), value, self.line)
             }
-            AstStmt::SetField(target, field_name, value) => {
+            AstStmt::SetField(target, field_name, value, _) => {
                 if let Some((list, index, offset, line)) = self.item(target, field_name)? {
                     let Kind::List(Elem::Struct(layout)) = self.locals[list as usize] else {
                         unreachable!("an item belongs to a list of structs")
@@ -1554,7 +1554,7 @@ impl Lowering<'_> {
                     elem.kind(),
                 )
             }
-            Ast::Field(inner, name) => {
+            Ast::Field(inner, name, _) => {
                 if let Some((list, index, offset, line)) = self.item(inner, name)? {
                     let Kind::List(Elem::Struct(layout)) = self.locals[list as usize] else {
                         unreachable!("an item belongs to a list of structs")

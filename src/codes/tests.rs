@@ -106,6 +106,8 @@ fn every_message_in_the_source_has_a_code() {
                 "property.rs",
                 "allow.rs",
                 "record.rs",
+                "names.rs",
+                "edit.rs",
                 "package.rs",
                 "lsp.rs",
             ]

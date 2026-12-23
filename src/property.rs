@@ -289,7 +289,7 @@ impl<'a> World<'a> {
                 found
             }
             (Type::Named(name), Expr::Call(variant, payload)) => {
-                let (Some(decl), Expr::Field(_, chosen)) =
+                let (Some(decl), Expr::Field(_, chosen, _)) =
                     (self.enums.get(name.as_str()), &**variant)
                 else {
                     return Vec::new();
@@ -346,7 +346,7 @@ impl<'a> World<'a> {
                 {
                     found.get_or_insert_with(|| format!("it uses {name}"));
                 }
-                Node::Expr(Expr::Field(_, name) | Expr::OptionalField(_, name)) => {
+                Node::Expr(Expr::Field(_, name, _) | Expr::OptionalField(_, name, _)) => {
                     if let Some(methods) = self.methods.get(name.as_str()) {
                         reached.extend(methods.iter().copied());
                     } else if name.starts_with("random") {
@@ -391,7 +391,7 @@ impl Target<'_> {
                     (Expr::Variable(owner.to_string()), args)
                 };
                 Expr::Call(
-                    Box::new(Expr::Field(Box::new(target), method)),
+                    Box::new(Expr::Field(Box::new(target), method, 0)),
                     args.to_vec(),
                 )
             }
@@ -577,6 +577,7 @@ fn variant_of(name: &str, variant: &str) -> Expr {
     Expr::Field(
         Box::new(Expr::Variable(name.to_string())),
         variant.to_string(),
+        0,
     )
 }
 
@@ -676,7 +677,7 @@ fn source(value: &Expr) -> String {
             format!("{name} {{ {} }}", fields.join(", "))
         }
         Expr::Variable(name) => name.clone(),
-        Expr::Field(target, name) => format!("{}.{name}", source(target)),
+        Expr::Field(target, name, _) => format!("{}.{name}", source(target)),
         Expr::Call(callee, args) => format!("{}({})", source(callee), list(args)),
         _ => "none".to_string(),
     }
@@ -753,7 +754,7 @@ fn visit_stmt<'a>(stmt: &'a Stmt, see: &mut dyn FnMut(Node<'a>) -> bool) {
                 visit_expr(b, see);
                 visit_expr(c, see);
             }
-            Stmt::SetField(a, _, b) => {
+            Stmt::SetField(a, _, b, _) => {
                 visit_expr(a, see);
                 visit_expr(b, see);
             }
@@ -803,8 +804,8 @@ fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
                 visit_expr(value, see);
             }
         }
-        Expr::Field(inner, _)
-        | Expr::OptionalField(inner, _)
+        Expr::Field(inner, ..)
+        | Expr::OptionalField(inner, ..)
         | Expr::Negate(inner)
         | Expr::Not(inner)
         | Expr::Line(_, inner) => visit_expr(inner, see),

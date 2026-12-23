@@ -813,7 +813,7 @@ impl Compiler<'_> {
                 self.operands([target, index, value])?;
                 self.emit(Code::SetIndex);
             }
-            Stmt::SetField(target, name, value) => {
+            Stmt::SetField(target, name, value, _) => {
                 self.operands([target, value])?;
                 let name = self.name_constant(name);
                 self.emit(Code::SetField(name));
@@ -1108,6 +1108,7 @@ impl Compiler<'_> {
                     enum_name,
                     variant,
                     bindings,
+                    ..
                 } => {
                     let patterns = &mut self.current().proto.patterns;
                     patterns.push(PatternTest::Variant {
@@ -1276,12 +1277,12 @@ impl Compiler<'_> {
                 self.operands([&**target, &**index])?;
                 self.emit(Code::Index);
             }
-            Expr::Field(target, name) => {
+            Expr::Field(target, name, _) => {
                 self.expression(target)?;
                 let name = self.name_constant(name);
                 self.emit(Code::GetField(name));
             }
-            Expr::OptionalField(target, name) => {
+            Expr::OptionalField(target, name, _) => {
                 self.expression(target)?;
                 let skip = self.emit(Code::JumpIfNoneKeep(0));
                 let name = self.name_constant(name);
@@ -1388,7 +1389,7 @@ impl Compiler<'_> {
                 self.emit(Code::MakeStruct(index));
             }
             Expr::Call(callee, args) if matches!(**callee, Expr::Field(..)) => {
-                let Expr::Field(target, method) = &**callee else {
+                let Expr::Field(target, method, _) = &**callee else {
                     unreachable!("checked by the guard")
                 };
                 self.operands(std::iter::once(&**target).chain(args))?;
@@ -1486,7 +1487,7 @@ fn walk_stmt(stmt: &Stmt, inside: bool, names: &mut HashSet<String>) {
             walk_expr(b, inside, names);
             walk_expr(c, inside, names);
         }
-        Stmt::SetField(a, _, b) => {
+        Stmt::SetField(a, _, b, _) => {
             walk_expr(a, inside, names);
             walk_expr(b, inside, names);
         }
@@ -1538,8 +1539,8 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
             walk_expr(a, inside, names);
             walk_expr(b, inside, names);
         }
-        Expr::Field(inner, _)
-        | Expr::OptionalField(inner, _)
+        Expr::Field(inner, ..)
+        | Expr::OptionalField(inner, ..)
         | Expr::Negate(inner)
         | Expr::Not(inner)
         | Expr::Line(_, inner) => walk_expr(inner, inside, names),

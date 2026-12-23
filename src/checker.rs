@@ -118,6 +118,7 @@ pub struct Checker {
     uses: HashMap<String, Vec<String>>,
     strict: bool,
     pub names: Vec<(usize, String, Type)>,
+    pub owners: HashMap<usize, Type>,
     pub more: Vec<Error>,
     pub holes: Vec<Hole>,
 }
@@ -196,6 +197,7 @@ impl Checker {
             uses: HashMap::new(),
             strict: false,
             names: Vec::new(),
+            owners: HashMap::new(),
             more: Vec::new(),
             holes: Vec::new(),
         }
@@ -209,6 +211,7 @@ impl Checker {
         };
         self.strict = says_what_it_uses(program);
         self.names.clear();
+        self.owners.clear();
         self.more.clear();
         self.holes.clear();
         if let Err(error) = self.block(program) {
@@ -231,6 +234,12 @@ impl Checker {
         }
         self.later.clear();
         result
+    }
+
+    fn owned(&mut self, at: usize, owner: &Type) {
+        if at > 0 {
+            self.owners.insert(at, owner.clone());
+        }
     }
 
     fn note(&mut self, error: Error) {
@@ -722,8 +731,9 @@ impl Checker {
                     self.expect(&value, item, || format!("cannot put {value} into {target}"))?;
                 }
             }
-            Stmt::SetField(target, field, value) => {
+            Stmt::SetField(target, field, value, at) => {
                 let target = self.expression(target)?;
+                self.owned(*at, &target);
                 self.wanted = match &target {
                     Type::Struct(name) => self.field_type(name, field),
                     _ => None,
@@ -1076,26 +1086,31 @@ impl Checker {
                     other => return self.fail(format!("cannot index into {other}")),
                 }
             }
-            Expr::Field(target, name) => {
+            Expr::Field(target, name, at) => {
                 let target = self.expression(target)?;
+                self.owned(*at, &target);
                 let found = self.field(&target, name)?;
                 if let Type::StructDef(owner) = &target {
                     self.mark(&format!("{owner}.{name}"));
                 }
                 self.erase(&found)
             }
-            Expr::OptionalField(target, name) => match self.expression(target)? {
-                Type::None | Type::Any | Type::Param(_) => Type::Any,
-                Type::Optional(inner) => match self.field(&inner, name)? {
-                    Type::Optional(inner) => Type::Optional(inner),
-                    Type::Any => Type::Any,
-                    other => Type::Optional(Box::new(other)),
-                },
-                other => match self.field(&other, name)? {
-                    Type::Any => Type::Any,
-                    found => self.erase(&found),
-                },
-            },
+            Expr::OptionalField(target, name, at) => {
+                let target = self.expression(target)?;
+                self.owned(*at, strip(&target));
+                match target {
+                    Type::None | Type::Any | Type::Param(_) => Type::Any,
+                    Type::Optional(inner) => match self.field(&inner, name)? {
+                        Type::Optional(inner) => Type::Optional(inner),
+                        Type::Any => Type::Any,
+                        other => Type::Optional(Box::new(other)),
+                    },
+                    other => match self.field(&other, name)? {
+                        Type::Any => Type::Any,
+                        found => self.erase(&found),
+                    },
+                }
+            }
             Expr::Line(line, inner) => {
                 let outer = std::mem::replace(&mut self.line, *line);
                 self.wanted = wanted;
@@ -1255,8 +1270,9 @@ impl Checker {
     }
 
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Type, Error> {
-        if let Expr::Field(target, method) = callee {
+        if let Expr::Field(target, method, at) = callee {
             let target_type = self.expression(target)?;
+            self.owned(*at, &target_type);
             let label = label(callee);
             match &target_type {
                 Type::Struct(owner) => {
@@ -1524,7 +1540,9 @@ impl Checker {
                     enum_name,
                     variant,
                     bindings,
+                    at,
                 } => {
+                    self.owned(*at, &subject);
                     let owner = match (&subject, enum_name) {
                         (Type::Enum(subject_enum), Some(named)) if subject_enum != named => {
                             return self.fail(format!(
@@ -1828,7 +1846,7 @@ fn label(callee: &Expr) -> String {
     match callee {
         Expr::Line(_, inner) => label(inner),
         Expr::Variable(name) => name.clone(),
-        Expr::Field(target, method) => match &**target {
+        Expr::Field(target, method, _) => match &**target {
             Expr::Variable(name) => format!("{name}.{method}"),
             _ => method.clone(),
         },

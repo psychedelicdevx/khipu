@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::compiler::Check;
 use crate::error::Error;
-use crate::lexer::{StringPart, Token, lex, scan};
+use crate::lexer::{StringPart, Token, scan};
 
 pub type Block = Vec<(usize, Stmt)>;
 
@@ -83,6 +83,7 @@ pub enum Pattern {
         enum_name: Option<String>,
         variant: String,
         bindings: Vec<String>,
+        at: usize,
     },
 }
 
@@ -104,7 +105,7 @@ pub enum Stmt {
     Let(String, Option<Type>, Expr),
     Assign(String, Expr),
     SetIndex(Expr, Expr, Expr),
-    SetField(Expr, String, Expr),
+    SetField(Expr, String, Expr, usize),
     If(Expr, Block, Option<Block>),
     While(Expr, Block),
     For(String, Expr, Block),
@@ -127,8 +128,8 @@ pub enum Expr {
     List(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Record(Vec<(String, Expr)>),
-    Field(Box<Expr>, String),
-    OptionalField(Box<Expr>, String),
+    Field(Box<Expr>, String, usize),
+    OptionalField(Box<Expr>, String, usize),
     None,
     Hole(usize, Option<(usize, usize)>),
     Variable(String),
@@ -168,8 +169,58 @@ pub enum Op {
     Coalesce,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Scope {
+    Block,
+    Loop,
+    Function,
+    Outside,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Role {
+    Enter(Scope),
+    Leave,
+    Let,
+    Struct,
+    Enum,
+    Type,
+    Import(String),
+    Module(String),
+    Result,
+    Use,
+    Assign,
+    OwnMember(usize),
+    Member(Option<usize>),
+    Return,
+    Jump,
+}
+
+#[derive(Debug, Clone)]
+pub struct Mention {
+    pub at: usize,
+    pub name: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Statement {
+    pub start: usize,
+    pub end: usize,
+    pub block: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Index {
+    pub mentions: Vec<Mention>,
+    pub statements: Vec<Statement>,
+}
+
 pub struct Parser {
     tokens: Vec<(Token, usize)>,
+    text: Arc<[char]>,
+    spans: Vec<(usize, usize)>,
+    index: Index,
     columns: Vec<(usize, usize)>,
     pos: usize,
     line: usize,
@@ -188,6 +239,9 @@ impl Parser {
     pub fn new(tokens: Vec<(Token, usize)>) -> Self {
         Parser {
             tokens,
+            text: Arc::new([]),
+            spans: Vec::new(),
+            index: Index::default(),
             columns: Vec::new(),
             pos: 0,
             line: 1,
@@ -206,6 +260,18 @@ impl Parser {
     }
 
     pub fn parse(source: &str) -> Result<Block, Error> {
+        Self::prepare(source)?.0.parse_program()
+    }
+
+    pub fn indexed(source: &str) -> Result<(Block, Index), Error> {
+        let (mut parser, spans) = Self::prepare(source)?;
+        parser.text = source.chars().collect();
+        parser.spans = spans;
+        let program = parser.parse_program()?;
+        Ok((program, parser.index))
+    }
+
+    fn prepare(source: &str) -> Result<(Self, Vec<(usize, usize)>), Error> {
         let (tokens, spans) = scan(source)?;
         let mut starts = vec![0];
         starts.extend(
@@ -224,7 +290,30 @@ impl Parser {
             .collect();
         let mut parser = Parser::new(tokens);
         parser.columns = columns;
-        parser.parse_program()
+        Ok((parser, spans))
+    }
+
+    fn mention(&mut self, role: Role) -> usize {
+        let at = self.pos.saturating_sub(1);
+        let Some(&(start, _)) = self.spans.get(at) else {
+            return 0;
+        };
+        let name = match &self.tokens[at].0 {
+            Token::Ident(name) => name.clone(),
+            _ => String::new(),
+        };
+        self.index.mentions.push(Mention {
+            at: start,
+            name,
+            role,
+        });
+        start
+    }
+
+    fn owner(&self, expr: &Expr) -> Option<usize> {
+        matches!(expr, Expr::Variable(_))
+            .then(|| self.index.mentions.last().map(|mention| mention.at))
+            .flatten()
     }
 
     fn statements(&mut self, closing: Option<Token>) -> Result<Block, Error> {
@@ -250,6 +339,7 @@ impl Parser {
 
     fn statements_inner(&mut self, closing: Option<Token>) -> Result<Block, Error> {
         let mut statements = Vec::new();
+        let opened = self.pos;
 
         loop {
             self.skip_newlines();
@@ -267,8 +357,18 @@ impl Parser {
             }
 
             let line = self.tokens[self.pos].1;
+            let start = self.pos;
             let stmt = self.statement()?;
             statements.push((line, stmt));
+            if let (Some(&(start, _)), Some(&(_, end))) =
+                (self.spans.get(start), self.spans.get(self.pos - 1))
+            {
+                self.index.statements.push(Statement {
+                    start,
+                    end,
+                    block: opened,
+                });
+            }
             if self.function_depth == 0 {
                 statements.append(&mut self.examples);
             }
@@ -288,6 +388,8 @@ impl Parser {
             Some(Token::Let) => {
                 self.pos += 1;
                 let name = self.identifier()?;
+                let noted = self.index.mentions.len();
+                self.mention(Role::Let);
                 let annotation = if self.peek() == Some(&Token::Colon) {
                     self.pos += 1;
                     Some(self.parse_type()?)
@@ -296,11 +398,16 @@ impl Parser {
                 };
                 self.expect(Token::Equals)?;
                 let value = named(self.expression()?, &name);
+                let calls_itself = annotation.is_none() && matches!(value, Expr::Function { .. });
+                if noted < self.index.mentions.len() && !calls_itself {
+                    self.index.mentions[noted..].rotate_left(1);
+                }
                 Ok(Stmt::Let(name, annotation, value))
             }
             Some(Token::Fn) if matches!(self.peek_next(), Some(Token::Ident(_))) => {
                 self.pos += 1;
                 let name = self.identifier()?;
+                self.mention(Role::Let);
                 let function = self.function(name.clone())?;
                 Ok(Stmt::Let(name, None, function))
             }
@@ -316,7 +423,10 @@ impl Parser {
                         self.error("tests can only be written at the top level".to_string())
                     );
                 }
-                Ok(Stmt::Test(title, self.block()?))
+                Ok(Stmt::Test(
+                    title,
+                    self.inside(Scope::Function, Self::block)?,
+                ))
             }
             Some(Token::Ident(word))
                 if word == "select" && matches!(self.peek_next(), Some(Token::LeftBrace)) =>
@@ -326,6 +436,7 @@ impl Parser {
             }
             Some(Token::Return) => {
                 self.pos += 1;
+                self.mention(Role::Return);
                 if self.function_depth == 0 {
                     return Err(
                         self.error("'return' can only be used inside a function".to_string())
@@ -351,25 +462,33 @@ impl Parser {
             Some(Token::While) => {
                 self.pos += 1;
                 let condition = self.restricted_expression()?;
-                let body = self.loop_body()?;
+                let body = self.inside(Scope::Loop, Self::loop_body)?;
                 Ok(Stmt::While(condition, body))
             }
             Some(Token::For) => {
                 self.pos += 1;
                 let name = self.identifier()?;
+                let named = self.pos;
                 self.expect(Token::In)?;
                 let iterable = self.restricted_expression()?;
-                let body = self.loop_body()?;
+                let body = self.inside(Scope::Loop, |parser| {
+                    let body = std::mem::replace(&mut parser.pos, named);
+                    parser.mention(Role::Let);
+                    parser.pos = body;
+                    parser.loop_body()
+                })?;
                 Ok(Stmt::For(name, iterable, body))
             }
             Some(Token::Import) => {
                 self.pos += 1;
+                let noted = self.index.mentions.len();
                 let binding = if self.peek() == Some(&Token::LeftBrace) {
                     self.pos += 1;
                     let mut names = Vec::new();
                     loop {
                         self.skip_newlines();
                         names.push(self.identifier()?);
+                        self.mention(Role::Import(String::new()));
                         self.skip_newlines();
                         match self.advance() {
                             Some(Token::Comma) => {}
@@ -386,11 +505,20 @@ impl Parser {
                     }
                     Import::Names(names)
                 } else {
-                    Import::Module(self.identifier()?)
+                    let name = self.identifier()?;
+                    self.mention(Role::Module(String::new()));
+                    Import::Module(name)
                 };
                 self.expect(Token::From)?;
                 match self.advance() {
-                    Some(Token::Str(path)) => Ok(Stmt::Import(path, binding)),
+                    Some(Token::Str(path)) => {
+                        for mention in &mut self.index.mentions[noted..] {
+                            if let Role::Import(from) | Role::Module(from) = &mut mention.role {
+                                from.clone_from(&path);
+                            }
+                        }
+                        Ok(Stmt::Import(path, binding))
+                    }
                     Some(token) => Err(self.error(format!(
                         "expected a file path like \"math.kp\", got {token}"
                     ))),
@@ -402,6 +530,7 @@ impl Parser {
                     Some(Token::Break) => Stmt::Break,
                     _ => Stmt::Continue,
                 };
+                self.mention(Role::Jump);
                 if self.loop_depth == 0 {
                     let word = if matches!(stmt, Stmt::Break) {
                         "break"
@@ -413,6 +542,7 @@ impl Parser {
                 Ok(stmt)
             }
             _ => {
+                let noted = self.index.mentions.len();
                 let target = self.expression()?;
                 if self.peek() != Some(&Token::Equals) {
                     if self.function_depth > 0 && matches!(target, Expr::Hole(..)) {
@@ -423,9 +553,14 @@ impl Parser {
                 self.pos += 1;
                 let value = self.expression()?;
                 match target {
-                    Expr::Variable(name) => Ok(Stmt::Assign(name, value)),
+                    Expr::Variable(name) => {
+                        if let Some(mention) = self.index.mentions.get_mut(noted) {
+                            mention.role = Role::Assign;
+                        }
+                        Ok(Stmt::Assign(name, value))
+                    }
                     Expr::Index(list, index) => Ok(Stmt::SetIndex(*list, *index, value)),
-                    Expr::Field(record, name) => Ok(Stmt::SetField(*record, name, value)),
+                    Expr::Field(record, name, at) => Ok(Stmt::SetField(*record, name, value, at)),
                     _ => Err(self.error(
                         "only a name, a list item or a field can be assigned to".to_string(),
                     )),
@@ -449,7 +584,7 @@ impl Parser {
                 (Some(Token::Ident(name)), Some(Token::Equals)) => {
                     let name = name.clone();
                     self.pos += 2;
-                    Some(name)
+                    Some((name, self.pos - 1))
                 }
                 _ => None,
             };
@@ -466,16 +601,22 @@ impl Parser {
             channels.push(self.free_expression()?);
             self.expect(Token::RightParen)?;
             self.expect(Token::FatArrow)?;
-            let body = if self.peek() == Some(&Token::LeftBrace) {
-                self.block()?
-            } else {
-                let at = self
+            let body = self.inside(Scope::Block, |parser| {
+                if let Some((_, named)) = &binding {
+                    let body = std::mem::replace(&mut parser.pos, *named);
+                    parser.mention(Role::Let);
+                    parser.pos = body;
+                }
+                if parser.peek() == Some(&Token::LeftBrace) {
+                    return parser.block();
+                }
+                let at = parser
                     .tokens
-                    .get(self.pos)
-                    .map_or(self.line, |(_, line)| *line);
-                vec![(at, self.statement()?)]
-            };
-            arms.push((binding, body));
+                    .get(parser.pos)
+                    .map_or(parser.line, |(_, line)| *line);
+                Ok(vec![(at, parser.statement()?)])
+            })?;
+            arms.push((binding.map(|(name, _)| name), body));
             self.skip_newlines();
             if self.peek() == Some(&Token::Comma) {
                 self.pos += 1;
@@ -512,6 +653,17 @@ impl Parser {
         Ok(Stmt::If(Expr::Bool(true), block, None))
     }
 
+    fn inside<T>(
+        &mut self,
+        scope: Scope,
+        read: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.mention(Role::Enter(scope));
+        let found = read(self);
+        self.mention(Role::Leave);
+        found
+    }
+
     fn loop_body(&mut self) -> Result<Block, Error> {
         self.loop_depth += 1;
         let body = self.block();
@@ -521,7 +673,7 @@ impl Parser {
 
     fn if_statement(&mut self) -> Result<Stmt, Error> {
         let condition = self.restricted_expression()?;
-        let then_block = self.block()?;
+        let then_block = self.inside(Scope::Block, Self::block)?;
 
         let else_block = if self.peek() == Some(&Token::Else) {
             self.pos += 1;
@@ -530,7 +682,7 @@ impl Parser {
                 self.pos += 1;
                 Some(vec![(line, self.if_statement()?)])
             } else {
-                Some(self.block()?)
+                Some(self.inside(Scope::Block, Self::block)?)
             }
         } else {
             None
@@ -691,13 +843,17 @@ impl Parser {
                 }
                 Some(Token::Dot) => {
                     self.pos += 1;
+                    let owner = self.owner(&expr);
                     let name = self.identifier()?;
-                    expr = Expr::Field(Box::new(expr), name);
+                    let at = self.mention(Role::Member(owner));
+                    expr = Expr::Field(Box::new(expr), name, at);
                 }
                 Some(Token::QuestionDot) => {
                     self.pos += 1;
+                    let owner = self.owner(&expr);
                     let name = self.identifier()?;
-                    expr = Expr::OptionalField(Box::new(expr), name);
+                    let at = self.mention(Role::Member(owner));
+                    expr = Expr::OptionalField(Box::new(expr), name, at);
                 }
                 _ => return Ok(expr),
             }
@@ -744,12 +900,17 @@ impl Parser {
     }
 
     fn function(&mut self, name: String) -> Result<Expr, Error> {
+        self.inside(Scope::Function, |parser| parser.function_inner(name))
+    }
+
+    fn function_inner(&mut self, name: String) -> Result<Expr, Error> {
         let declared_at = self.line;
         let mut type_params = Vec::new();
         if self.peek() == Some(&Token::Less) {
             self.pos += 1;
             loop {
                 type_params.push(self.identifier()?);
+                self.mention(Role::Type);
                 match self.advance() {
                     Some(Token::Comma) => {}
                     Some(Token::Greater) => break,
@@ -766,6 +927,7 @@ impl Parser {
         if self.peek() != Some(&Token::RightParen) {
             loop {
                 let param = self.identifier()?;
+                self.mention(Role::Let);
                 if params.contains(&param) {
                     return Err(self.error(format!("parameter '{param}' is listed twice")));
                 }
@@ -813,7 +975,18 @@ impl Parser {
                 continue;
             }
             let start = self.pos;
-            let condition = self.restricted_expression()?;
+            let condition = match word.as_str() {
+                "example" => self.inside(Scope::Outside, Self::restricted_expression)?,
+                "ensures" => self.inside(Scope::Block, |parser| {
+                    if parser.mention(Role::Result) > 0
+                        && let Some(mention) = parser.index.mentions.last_mut()
+                    {
+                        mention.name = "result".to_string();
+                    }
+                    parser.restricted_expression()
+                })?,
+                _ => self.restricted_expression()?,
+            };
             let words: Vec<Token> = self.tokens[start..self.pos]
                 .iter()
                 .map(|(token, _)| token.clone())
@@ -938,6 +1111,7 @@ impl Parser {
 
     fn struct_decl(&mut self) -> Result<Stmt, Error> {
         let name = self.identifier()?;
+        let owner = self.mention(Role::Struct);
         if !name.starts_with(char::is_uppercase) {
             return Err(self.error(format!(
                 "struct names start with a capital letter, so '{name}' cannot be one"
@@ -956,6 +1130,7 @@ impl Parser {
                 Some(Token::Fn) => {
                     self.pos += 1;
                     let method = self.identifier()?;
+                    self.mention(Role::OwnMember(owner));
                     if methods.iter().any(|(existing, _)| *existing == method) {
                         return Err(self.error(format!("method '{method}' is defined twice")));
                     }
@@ -964,6 +1139,7 @@ impl Parser {
                 }
                 Some(Token::Ident(_)) => {
                     let field = self.identifier()?;
+                    self.mention(Role::OwnMember(owner));
                     if fields.iter().any(|(existing, _)| *existing == field) {
                         return Err(self.error(format!("field '{field}' is listed twice")));
                     }
@@ -990,6 +1166,7 @@ impl Parser {
 
     fn enum_decl(&mut self) -> Result<Stmt, Error> {
         let name = self.identifier()?;
+        let owner = self.mention(Role::Enum);
         self.expect(Token::LeftBrace)?;
         let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
         loop {
@@ -999,6 +1176,7 @@ impl Parser {
                 break;
             }
             let variant = self.identifier()?;
+            self.mention(Role::OwnMember(owner));
             if variants.iter().any(|(existing, _)| *existing == variant) {
                 return Err(self.error(format!("variant '{variant}' is listed twice")));
             }
@@ -1040,13 +1218,16 @@ impl Parser {
                 Some((_, line)) => *line,
                 None => return Err(self.error("match is never closed".to_string())),
             };
-            let pattern = self.pattern()?;
-            self.expect(Token::FatArrow)?;
-            let body = if self.peek() == Some(&Token::LeftBrace) {
-                ArmBody::Block(self.block()?)
-            } else {
-                ArmBody::Expr(self.free_expression()?)
-            };
+            let (pattern, body) = self.inside(Scope::Block, |parser| {
+                let pattern = parser.pattern()?;
+                parser.expect(Token::FatArrow)?;
+                let body = if parser.peek() == Some(&Token::LeftBrace) {
+                    ArmBody::Block(parser.block()?)
+                } else {
+                    ArmBody::Expr(parser.free_expression()?)
+                };
+                Ok((pattern, body))
+            })?;
             arms.push(Arm {
                 pattern,
                 body,
@@ -1074,22 +1255,28 @@ impl Parser {
             Some(Token::NoneKeyword) => Ok(Pattern::Literal(Expr::None)),
             Some(Token::Ident(name)) => {
                 if self.peek() == Some(&Token::Dot) {
+                    let owner = self.mention(Role::Use);
                     self.pos += 1;
                     let variant = self.identifier()?;
+                    let at = self.mention(Role::Member(Some(owner)));
                     let bindings = self.pattern_bindings()?;
                     Ok(Pattern::Variant {
                         enum_name: Some(name),
                         variant,
                         bindings,
+                        at,
                     })
                 } else if name.starts_with(char::is_uppercase) {
+                    let at = self.mention(Role::Member(None));
                     let bindings = self.pattern_bindings()?;
                     Ok(Pattern::Variant {
                         enum_name: None,
                         variant: name,
                         bindings,
+                        at,
                     })
                 } else {
+                    self.mention(Role::Let);
                     Ok(Pattern::Bind(name))
                 }
             }
@@ -1106,6 +1293,7 @@ impl Parser {
         self.pos += 1;
         loop {
             bindings.push(self.identifier()?);
+            self.mention(Role::Let);
             match self.advance() {
                 Some(Token::Comma) => {}
                 Some(Token::RightParen) => return Ok(bindings),
@@ -1137,7 +1325,10 @@ impl Parser {
                 "record" => Type::Record,
                 "bytes" => Type::Bytes,
                 "channel" => Type::Channel,
-                _ => Type::Named(name),
+                _ => {
+                    self.mention(Role::Use);
+                    Type::Named(name)
+                }
             },
             Some(Token::NoneKeyword) => Type::None,
             Some(Token::Fn) => {
@@ -1191,10 +1382,14 @@ impl Parser {
                     && name.starts_with(char::is_uppercase)
                     && self.peek() == Some(&Token::LeftBrace) =>
             {
+                let owner = self.mention(Role::Use);
                 self.pos += 1;
-                self.struct_literal(name)
+                self.struct_literal(name, owner)
             }
-            Some(Token::Ident(name)) => Ok(Expr::Variable(name)),
+            Some(Token::Ident(name)) => {
+                self.mention(Role::Use);
+                Ok(Expr::Variable(name))
+            }
             Some(Token::Match) => self.match_expr(),
             Some(Token::Fn) => self.function(String::new()),
             Some(Token::LeftBracket) => Ok(Expr::List(self.items(Token::RightBracket)?)),
@@ -1211,27 +1406,45 @@ impl Parser {
 
     fn template(&mut self, parts: Vec<StringPart>) -> Result<Expr, Error> {
         let mut pieces = Vec::new();
+        let mut at = self.spans.get(self.pos - 1).map_or(0, |span| span.0 + 1);
+        let text = Arc::clone(&self.text);
         for part in parts {
             match part {
-                StringPart::Text(text) if text.is_empty() => {}
-                StringPart::Text(text) => pieces.push(Expr::Str(text)),
-                StringPart::Code(code) => pieces.push(self.embedded(&code)?),
+                StringPart::Text(piece) => {
+                    while text.get(at).is_some_and(|&c| c != '"')
+                        && !text[at..].starts_with(&['$', '{'])
+                    {
+                        at += if text[at] == '\\' { 2 } else { 1 };
+                    }
+                    if !piece.is_empty() {
+                        pieces.push(Expr::Str(piece));
+                    }
+                }
+                StringPart::Code(code) => {
+                    pieces.push(self.embedded(&code, at + 2)?);
+                    at += code.chars().count() + 3;
+                }
             }
         }
         Ok(Expr::Template(pieces))
     }
 
-    fn embedded(&self, code: &str) -> Result<Expr, Error> {
+    fn embedded(&mut self, code: &str, base: usize) -> Result<Expr, Error> {
         let line = self.line;
-        let tokens = lex(code)
-            .map_err(|error| Error::new(line, error.message))?
-            .into_iter()
-            .map(|(token, _)| (token, line))
-            .collect();
+        let (tokens, spans) = scan(code).map_err(|error| Error::new(line, error.message))?;
+        let tokens = tokens.into_iter().map(|(token, _)| (token, line)).collect();
 
         let mut parser = Parser::new(tokens);
         parser.line = line;
+        if !self.spans.is_empty() {
+            parser.text = Arc::clone(&self.text);
+            parser.spans = spans
+                .into_iter()
+                .map(|(start, end)| (base + start, base + end))
+                .collect();
+        }
         let expr = parser.expression()?;
+        self.index.mentions.append(&mut parser.index.mentions);
         match parser.peek() {
             None => Ok(expr),
             Some(token) => Err(Error::new(
@@ -1306,7 +1519,7 @@ impl Parser {
         }
     }
 
-    fn struct_literal(&mut self, name: String) -> Result<Expr, Error> {
+    fn struct_literal(&mut self, name: String, owner: usize) -> Result<Expr, Error> {
         let mut fields: Vec<(String, Expr)> = Vec::new();
         let opened = self.opened();
         loop {
@@ -1316,6 +1529,7 @@ impl Parser {
                 return Ok(Expr::StructLit(name, fields));
             }
             let field = self.identifier()?;
+            self.mention(Role::Member(Some(owner)));
             if fields.iter().any(|(existing, _)| *existing == field) {
                 return Err(self.error(format!("field '{field}' is listed twice")));
             }
@@ -1518,8 +1732,8 @@ fn with_ensures(block: Block, ensures: &[Ensures]) -> Block {
                 Stmt::SetIndex(target, index, value) => {
                     Stmt::SetIndex(expr(target), expr(index), expr(value))
                 }
-                Stmt::SetField(target, field, value) => {
-                    Stmt::SetField(expr(target), field, expr(value))
+                Stmt::SetField(target, field, value, at) => {
+                    Stmt::SetField(expr(target), field, expr(value), at)
                 }
                 Stmt::Expr(value) => Stmt::Expr(expr(value)),
                 other => other,
@@ -1560,8 +1774,8 @@ fn expr_with_ensures(expr: Expr, ensures: &[Ensures]) -> Expr {
         Expr::List(items) => Expr::List(all(items)),
         Expr::Index(target, index) => Expr::Index(inner(target), inner(index)),
         Expr::Record(entries) => Expr::Record(fields(entries)),
-        Expr::Field(target, name) => Expr::Field(inner(target), name),
-        Expr::OptionalField(target, name) => Expr::OptionalField(inner(target), name),
+        Expr::Field(target, name, at) => Expr::Field(inner(target), name, at),
+        Expr::OptionalField(target, name, at) => Expr::OptionalField(inner(target), name, at),
         Expr::Negate(value) => Expr::Negate(inner(value)),
         Expr::Not(value) => Expr::Not(inner(value)),
         Expr::Binary(left, op, right) => Expr::Binary(inner(left), op, inner(right)),

@@ -41,6 +41,7 @@ fn main() {
             Some("explain") => explain(&args[2..]),
             Some("replay") => replay(&args[2..]),
             Some("lsp") => lsp::serve(),
+            Some("rename" | "move" | "extract") => edit(&args[1..]),
             #[cfg(not(target_arch = "wasm32"))]
             Some(word @ ("init" | "add" | "remove" | "install")) => {
                 let cwd = std::env::current_dir().unwrap_or_default();
@@ -126,7 +127,12 @@ fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
         khipu::allow::set(&lists)?;
     }
     let command = args.get(1).map(String::as_str);
-    if record.is_some() && matches!(command, None | Some("test" | "check" | "fmt" | "replay")) {
+    if record.is_some()
+        && matches!(
+            command,
+            None | Some("test" | "check" | "fmt" | "replay" | "rename" | "move" | "extract")
+        )
+    {
         return Err("--record goes with a file to run, or with khipu run".to_string());
     }
     Ok(record)
@@ -152,6 +158,35 @@ fn read(path: &str) -> String {
                 "{}",
                 error::plain(&format!("could not read {path}: {reason}"))
             );
+            process::exit(1);
+        }
+    }
+}
+
+fn edit(words: &[String]) {
+    let dry = words.iter().any(|word| word == "--dry-run");
+    let words: Vec<String> = words
+        .iter()
+        .filter(|word| *word != "--dry-run")
+        .cloned()
+        .collect();
+    let done = khipu::edit::plan(&words).and_then(|plan| {
+        if !dry {
+            plan.write()?;
+        }
+        Ok(plan)
+    });
+    match done {
+        Ok(plan) => {
+            print!("{}", plan.report());
+            eprint!("{}", plan.warnings());
+        }
+        Err(message) if message == khipu::edit::USAGE => {
+            eprintln!("{}", error::plain(&message));
+            process::exit(2);
+        }
+        Err(message) => {
+            complain(&message);
             process::exit(1);
         }
     }

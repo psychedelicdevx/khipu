@@ -826,3 +826,101 @@ fn a_recording_is_refused_when_it_is_not_one_and_stops_where_it_was_cut() {
         assert_eq!(khipu(&args, &tape.dir).0, 2, "{args:?}");
     }
 }
+
+#[test]
+fn a_program_is_edited_by_its_names() {
+    let dir = std::env::temp_dir().join(format!("khipu-edit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let shapes = "struct Point {\n    x: number,\n}\n\nlet scale = 2\n\n// How big it is.\nfn area(w: number) -> number {\n    return w * scale\n}\n\nlet unit = area(1)\n";
+    let main = "import shapes from \"shapes.kp\"\nimport { area } from \"lib/more.kp\"\n\nfn read(value) {\n    let area = value.x\n    return area\n}\n\nprint(area(1), shapes.area(2), \"${area(3)}\")\nprint(read(shapes.Point { x: 4 }))\n";
+    write("khipu.json", "{}");
+    write("shapes.kp", shapes);
+    write(
+        "lib/more.kp",
+        "import { area } from \"../shapes.kp\"\n\nfn twice(w: number) -> number {\n    return area(w) * 2\n}\n",
+    );
+    write("main.kp", main.replace("shapes.Point", "Point").as_str());
+    write(
+        "main.kp",
+        &read("main.kp").replace(
+            "\n\nfn read",
+            "\nimport { Point } from \"shapes.kp\"\n\nfn read",
+        ),
+    );
+    let run = || khipu(&["main.kp"], &dir);
+    let first = run();
+    assert_eq!(first, (0, "2 4 6\n4\n".to_string(), String::new()));
+
+    let before = read("main.kp");
+    let (code, out, err) = khipu(&["rename", "--dry-run", "area", "size"], &dir);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains("-print(area(1), shapes.area(2), \"${area(3)}\")\n+print(size(1), shapes.size(2), \"${size(3)}\")\n"), "{out}");
+    assert!(!out.contains("let area"), "{out}");
+    assert_eq!(read("main.kp"), before);
+
+    let (code, out, err) = khipu(&["rename", "--json", "Point.x", "across"], &dir);
+    assert_eq!(code, 0, "{err}");
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let files: Vec<_> = lines
+        .iter()
+        .map(|line| line["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(files, ["main.kp", "shapes.kp"]);
+    assert!(
+        lines[1]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("-    x: number,\n+    across: number,\n")
+    );
+    let warning: serde_json::Value = serde_json::from_str(err.trim()).unwrap();
+    assert_eq!(
+        (&warning["line"], &warning["kind"]),
+        (&6.into(), &"warning".into())
+    );
+    write(
+        "main.kp",
+        &read("main.kp").replace("value.x", "value.across"),
+    );
+    assert_eq!(run(), first);
+
+    let refused = khipu(&["move", "area", "lib/sizes.kp"], &dir);
+    assert_eq!(refused.0, 1);
+    assert!(
+        refused.2.contains("would import each other"),
+        "{}",
+        refused.2
+    );
+    assert!(!dir.join("lib/sizes.kp").exists());
+    let (code, _, err) = khipu(&["move", "area", "scale", "lib/sizes.kp"], &dir);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        read("lib/sizes.kp"),
+        "let scale = 2\n\n// How big it is.\nfn area(w: number) -> number {\n    return w * scale\n}\n"
+    );
+    assert_eq!(
+        read("shapes.kp"),
+        "import { area } from \"lib/sizes.kp\"\n\nstruct Point {\n    across: number,\n}\n\nlet unit = area(1)\n"
+    );
+    assert_eq!(run(), first);
+
+    let (code, _, err) = khipu(&["extract", "main.kp:6-7", "across_of"], &dir);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(read("main.kp").contains("fn read(value) {\n    return across_of(value)\n}\n"));
+    assert_eq!(run(), first);
+
+    let taken = khipu(&["rename", "main.kp:read", "print"], &dir);
+    assert_eq!(taken.0, 1);
+    assert!(taken.2.contains("nothing is changed"), "{}", taken.2);
+    assert_eq!(khipu(&["rename", "area"], &dir).0, 2);
+    assert_eq!(
+        khipu(&["rename", "nothing", "more"], &dir).2,
+        "error: no 'nothing' in this project\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
