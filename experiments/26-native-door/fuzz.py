@@ -116,8 +116,8 @@ def program(seed):
     body.append("    if out.len() > 400 {\n        print(out)\n        out = \"\"\n    }\n}")
     last = [f"let i = {r.choice([0, 3, 20000])}"] + [f"print({call(r, r.choice(functions), True)})" for _ in range(r.randint(1, 3))]
     if r.random() < 0.25:
-        inner = "\n".join(pad + line for line in "\n".join(['let out = ""', "let shown = none", *body, "print(out)"]).split("\n"))
-        lines += [f"let task = spawn fn() {{\n{inner}\n}}", "wait(task)"]
+        inner = "\n".join(pad + line for line in "\n".join(['let out = ""', "let shown = none", *body, "print(out, g, h, on, xs, ys, p, q)", "send(done, 1)"]).split("\n"))
+        lines += ["let done = channel()", f"fn task() {{\n{inner}\n}}", "spawn(task)", "receive(done)"]
     else:
         lines += ['let out = ""', *body, "print(out)"]
     return "\n".join([*lines, "print(g, h, on, xs, ys, p, q)", *last]) + "\n"
@@ -131,6 +131,8 @@ def run(binary, text, folder):
 
 
 def without_source(result):
+    if "too much recursion" in result[2]:
+        return result[0], result[1], "too much recursion"
     text = [line for line in result[2].splitlines() if not re.match(r"\s*(= with|\||\d+ \|)", line)]
     return result[0], result[1], text
 

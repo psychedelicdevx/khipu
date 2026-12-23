@@ -744,3 +744,14 @@ fn a_range_past_exact_whole_numbers_ends_after_as_many_turns() {
     assert_eq!(native, bytecode);
     assert!(crate::native::compiled("far_range"));
 }
+
+#[test]
+fn a_function_called_from_the_bytecode_gives_the_same_answers_as_native_code() {
+    let program = "let level = -0.0\nlet flips = 0\nfn same(x) {\n    return x\n}\nfn under(x: number) -> number {\n    return x + level\n}\nfn flip(on: bool) -> bool {\n    return !on\n}\nfn count() {\n    flips = flips + 1\n}\nfn through(on: bool) -> bool {\n    count()\n    return flip(on)\n}\nlet out = \"\"\nfor i in range(100) {\n    out = \"${1 / same(-0.0)} ${same(0 / 0)} ${1 / under(-0.0)} ${flip(i > 50)} ${through(i < 50)} ${count()}\".lower()\n}\nlevel = 2\n\"${out} ${under(1)} ${flips} ${same(true)} ${same(\"text\")} ${same(7)}\"";
+    let (native, bytecode) = both_ways(program);
+    assert_eq!(bytecode, "-inf nan -inf false true none 3 200 true text 7");
+    assert_eq!(native, bytecode);
+    for name in ["same", "under", "flip", "count", "through"] {
+        assert!(crate::native::compiled(name), "{name} was not compiled");
+    }
+}
