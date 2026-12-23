@@ -70,8 +70,8 @@ pub fn deliver_record(channel: &Channel, fields: Vec<(String, Slot)>) {
     let _ = push(
         channel,
         Graph {
-            nodes: vec![Node::Record(1, values), Node::Shape(names)],
-            roots: vec![Slot::Node(0)],
+            nodes: vec![Node::Shape(names), Node::Record(0, values)],
+            roots: vec![Slot::Node(1)],
         },
     );
 }
@@ -426,7 +426,8 @@ const RECENT_SHAPES: usize = 8;
 #[derive(Default)]
 struct Packer {
     seen: HashMap<usize, usize>,
-    shapes: Vec<(Shape, usize)>,
+    recent: [Option<(Shape, usize)>; RECENT_SHAPES],
+    shapes: usize,
     nodes: Vec<Node>,
     functions: Vec<(GlobalStore, usize, Arc<PortableProto>)>,
     reached: HashSet<(usize, u32)>,
@@ -480,17 +481,17 @@ impl Packer {
 
     fn shape(&mut self, shape: &Shape) -> usize {
         let known = self
-            .shapes
+            .recent
             .iter()
-            .rev()
-            .take(RECENT_SHAPES)
+            .flatten()
             .find(|(known, _)| Rc::ptr_eq(known, shape) || known == shape);
         if let Some((_, index)) = known {
             return *index;
         }
         let index = self.nodes.len();
         self.nodes.push(Node::Shape(strings(shape)));
-        self.shapes.push((Rc::clone(shape), index));
+        self.recent[self.shapes % RECENT_SHAPES] = Some((Rc::clone(shape), index));
+        self.shapes += 1;
         index
     }
 
@@ -517,14 +518,13 @@ impl Packer {
                 List::Range(start, end) => Node::Range(*start, *end),
                 items => Node::List(items.iter().map(|v| packer.slot(&v)).collect()),
             }),
-            Value::Record(fields) => self.node(address(fields), |packer| {
-                let record = fields.borrow();
-                let shape = packer.shape(&record.shape);
-                Node::Record(
-                    shape,
-                    record.values.iter().map(|v| packer.slot(v)).collect(),
-                )
-            }),
+            Value::Record(record) => {
+                let shape = self.shape(&record.borrow().shape);
+                self.node(address(record), |packer| {
+                    let values = &record.borrow().values;
+                    Node::Record(shape, values.iter().map(|v| packer.slot(v)).collect())
+                })
+            }
             Value::Function(closure) => self.node(address(closure), |packer| {
                 let captures = closure.captures.iter().map(|c| packer.cell(c)).collect();
                 let globals = packer.node(address(&closure.globals), |_| {
@@ -583,10 +583,9 @@ struct Unpacker<'a> {
 
 #[must_use]
 pub fn unpack(graph: &Graph) -> Vec<Value> {
-    let made = graph
-        .nodes
-        .iter()
-        .map(|node| match node {
+    let mut made: Vec<Option<Made>> = Vec::with_capacity(graph.nodes.len());
+    for node in &graph.nodes {
+        let empty = match node {
             Node::List(_) => Some(Made::Value(Value::list(Vec::new()))),
             Node::Range(start, end) => {
                 let numbers = (*start..*end).map(|n| n as f64).collect();
@@ -594,7 +593,13 @@ pub fn unpack(graph: &Graph) -> Vec<Value> {
             }
             Node::Text(text) => Some(Made::Value(Value::str(text))),
             Node::Shape(shape) => Some(Made::Shape(names(shape))),
-            Node::Record(..) => Some(Made::Value(Value::record(Vec::new()))),
+            Node::Record(shape, _) => match &made[*shape] {
+                Some(Made::Shape(shape)) => Some(Made::Value(Value::shaped(Record {
+                    shape: Rc::clone(shape),
+                    values: Vec::new(),
+                }))),
+                _ => None,
+            },
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
             Node::Globals(names, _) => Some(Made::Globals(
                 Globals {
@@ -604,8 +609,9 @@ pub fn unpack(graph: &Graph) -> Vec<Value> {
                 .store(),
             )),
             _ => None,
-        })
-        .collect();
+        };
+        made.push(empty);
+    }
     let mut unpacker = Unpacker {
         nodes: &graph.nodes,
         made,
@@ -713,12 +719,8 @@ impl Unpacker<'_> {
             (Node::List(items), Some(Made::Value(Value::List(list)))) => {
                 *list.borrow_mut() = List::from_values(self.values(items));
             }
-            (Node::Record(shape, values), Some(Made::Value(Value::Record(record)))) => {
-                let values = self.values(values);
-                if let Some(Made::Shape(shape)) = &self.made[*shape] {
-                    let shape = Rc::clone(shape);
-                    *record.borrow_mut() = Record { shape, values };
-                }
+            (Node::Record(_, values), Some(Made::Value(Value::Record(record)))) => {
+                record.borrow_mut().values = self.values(values);
             }
             (Node::Cell(slot), Some(Made::Value(Value::Cell(cell)))) => {
                 *cell.borrow_mut() = self.value(slot);
