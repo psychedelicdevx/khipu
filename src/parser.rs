@@ -230,9 +230,19 @@ pub struct Parser {
     no_struct: bool,
     examples: Block,
     nesting: usize,
+    height: usize,
 }
 
-const MAX_NESTING: usize = 200;
+pub const MAX_NESTING: usize = 200;
+const MAX_HEIGHT: usize = 6000;
+
+#[must_use]
+pub fn too_deep(line: usize, levels: usize) -> Error {
+    Error::new(
+        line,
+        format!("the code is nested more than {levels} levels deep"),
+    )
+}
 
 impl Parser {
     #[must_use]
@@ -251,6 +261,7 @@ impl Parser {
             no_struct: false,
             examples: Vec::new(),
             nesting: 0,
+            height: 0,
         }
     }
 
@@ -384,6 +395,10 @@ impl Parser {
     }
 
     fn statement(&mut self) -> Result<Stmt, Error> {
+        self.beside(Self::statement_inner)
+    }
+
+    fn statement_inner(&mut self) -> Result<Stmt, Error> {
         match self.peek() {
             Some(Token::Let) => {
                 self.pos += 1;
@@ -617,6 +632,7 @@ impl Parser {
                 Ok(vec![(at, parser.statement()?)])
             })?;
             arms.push((binding.map(|(name, _)| name), body));
+            self.taller()?;
             self.skip_newlines();
             if self.peek() == Some(&Token::Comma) {
                 self.pos += 1;
@@ -672,23 +688,30 @@ impl Parser {
     }
 
     fn if_statement(&mut self) -> Result<Stmt, Error> {
-        let condition = self.restricted_expression()?;
-        let then_block = self.inside(Scope::Block, Self::block)?;
-
-        let else_block = if self.peek() == Some(&Token::Else) {
-            self.pos += 1;
-            if self.peek() == Some(&Token::If) {
-                let line = self.tokens[self.pos].1;
-                self.pos += 1;
-                Some(vec![(line, self.if_statement()?)])
-            } else {
-                Some(self.inside(Scope::Block, Self::block)?)
+        let mut branches = Vec::new();
+        let mut otherwise = None;
+        let mut line = self.line;
+        loop {
+            let condition = self.restricted_expression()?;
+            let block = self.inside(Scope::Block, Self::block)?;
+            branches.push((line, condition, block));
+            if self.peek() != Some(&Token::Else) {
+                break;
             }
-        } else {
-            None
-        };
-
-        Ok(Stmt::If(condition, then_block, else_block))
+            self.pos += 1;
+            if self.peek() != Some(&Token::If) {
+                otherwise = Some(self.inside(Scope::Block, Self::block)?);
+                break;
+            }
+            self.advance();
+            line = self.line;
+            self.taller()?;
+        }
+        let (_, condition, then) = branches.remove(0);
+        for (line, condition, then) in branches.into_iter().rev() {
+            otherwise = Some(vec![(line, Stmt::If(condition, then, otherwise))]);
+        }
+        Ok(Stmt::If(condition, then, otherwise))
     }
 
     fn block(&mut self) -> Result<Block, Error> {
@@ -704,17 +727,42 @@ impl Parser {
     fn deeper(&mut self) -> Result<(), Error> {
         self.nesting += 1;
         if self.nesting > MAX_NESTING {
-            return Err(Error::new(
-                self.line,
-                format!("the code is nested more than {MAX_NESTING} levels deep"),
-            ));
+            return Err(too_deep(self.line, MAX_NESTING));
         }
         Ok(())
     }
 
+    fn taller(&mut self) -> Result<(), Error> {
+        self.height += 1;
+        if self.height > MAX_HEIGHT {
+            return Err(too_deep(self.line, MAX_HEIGHT));
+        }
+        Ok(())
+    }
+
+    fn beside<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
+        let before = std::mem::replace(&mut self.height, 0);
+        let found = read(self);
+        self.height = self.height.max(before);
+        found
+    }
+
+    fn operand(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<Expr, Error>,
+    ) -> Result<Expr, Error> {
+        let right = self.beside(read)?;
+        self.taller()?;
+        Ok(right)
+    }
+
     fn expression(&mut self) -> Result<Expr, Error> {
         self.deeper()?;
-        let result = self.coalesce();
+        let result = self.beside(|parser| {
+            let found = parser.coalesce()?;
+            parser.taller()?;
+            Ok(found)
+        });
         self.nesting -= 1;
         result
     }
@@ -723,7 +771,7 @@ impl Parser {
         let mut left = self.or()?;
         while self.peek() == Some(&Token::QuestionQuestion) {
             self.pos += 1;
-            let right = self.or()?;
+            let right = self.operand(Self::or)?;
             left = Expr::Binary(Box::new(left), Op::Coalesce, Box::new(right));
         }
         Ok(left)
@@ -733,7 +781,7 @@ impl Parser {
         let mut left = self.and()?;
         while self.peek() == Some(&Token::OrOr) {
             self.pos += 1;
-            let right = self.and()?;
+            let right = self.operand(Self::and)?;
             left = Expr::Binary(Box::new(left), Op::Or, Box::new(right));
         }
         Ok(left)
@@ -743,7 +791,7 @@ impl Parser {
         let mut left = self.equality()?;
         while self.peek() == Some(&Token::AndAnd) {
             self.pos += 1;
-            let right = self.equality()?;
+            let right = self.operand(Self::equality)?;
             left = Expr::Binary(Box::new(left), Op::And, Box::new(right));
         }
         Ok(left)
@@ -758,7 +806,7 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
-            let right = self.comparison()?;
+            let right = self.operand(Self::comparison)?;
             left = Expr::Binary(Box::new(left), op, Box::new(right));
         }
         Ok(left)
@@ -775,7 +823,7 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
-            let right = self.term()?;
+            let right = self.operand(Self::term)?;
             left = Expr::Binary(Box::new(left), op, Box::new(right));
         }
         Ok(left)
@@ -790,7 +838,7 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
-            let right = self.factor()?;
+            let right = self.operand(Self::factor)?;
             left = Expr::Binary(Box::new(left), op, Box::new(right));
         }
         Ok(left)
@@ -806,24 +854,28 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
-            let right = self.unary()?;
+            let right = self.operand(Self::unary)?;
             left = Expr::Binary(Box::new(left), op, Box::new(right));
         }
         Ok(left)
     }
 
     fn unary(&mut self) -> Result<Expr, Error> {
-        match self.peek() {
-            Some(Token::Minus) => {
-                self.pos += 1;
-                Ok(Expr::Negate(Box::new(self.unary()?)))
-            }
-            Some(Token::Bang) => {
-                self.pos += 1;
-                Ok(Expr::Not(Box::new(self.unary()?)))
-            }
-            _ => self.call(),
+        let mut signs: Vec<fn(Box<Expr>) -> Expr> = Vec::new();
+        loop {
+            signs.push(match self.peek() {
+                Some(Token::Minus) => Expr::Negate,
+                Some(Token::Bang) => Expr::Not,
+                _ => break,
+            });
+            self.advance();
         }
+        let mut expr = self.call()?;
+        for sign in signs.into_iter().rev() {
+            self.taller()?;
+            expr = sign(Box::new(expr));
+        }
+        Ok(expr)
     }
 
     fn call(&mut self) -> Result<Expr, Error> {
@@ -857,6 +909,7 @@ impl Parser {
                 }
                 _ => return Ok(expr),
             }
+            self.taller()?;
         }
     }
 
@@ -1306,6 +1359,13 @@ impl Parser {
     }
 
     fn parse_type(&mut self) -> Result<Type, Error> {
+        self.deeper()?;
+        let found = self.parse_type_inner();
+        self.nesting -= 1;
+        found
+    }
+
+    fn parse_type_inner(&mut self) -> Result<Type, Error> {
         let base = match self.advance() {
             Some(Token::Ident(name)) => match name.as_str() {
                 "number" => Type::Number,
@@ -1436,6 +1496,7 @@ impl Parser {
 
         let mut parser = Parser::new(tokens);
         parser.line = line;
+        parser.nesting = self.nesting;
         parser.blocks = self.blocks;
         if !self.spans.is_empty() {
             parser.text = Arc::clone(&self.text);
@@ -1445,6 +1506,7 @@ impl Parser {
                 .collect();
         }
         let expr = parser.expression()?;
+        self.height = self.height.max(parser.height);
         self.examples.append(&mut parser.examples);
         self.index.mentions.append(&mut parser.index.mentions);
         match parser.peek() {

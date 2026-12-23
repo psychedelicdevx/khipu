@@ -131,7 +131,7 @@ With `--json` anywhere before the file's name, as in `khipu --json main.kp`, `kh
 
 | Field | Holds |
 |---|---|
-| `kind` | `syntax` (the lexer or parser), `type` (the checker), `compile` (the compiler: misplaced `break`, `continue` and `return` found after parsing), `hole` (a [hole](03-expressions.md#holes) listed by `khipu check`, which is not an error) or `runtime` (everything found while the program runs, including failed contracts and asserts) |
+| `kind` | `syntax` (the lexer or parser), `type` (the checker), `compile` (the compiler, which finds no mistake in a program that the stages before it let through, so this means a mistake in Khipu), `hole` (a [hole](03-expressions.md#holes) listed by `khipu check`, which is not an error) or `runtime` (everything found while the program runs, including failed contracts and asserts) |
 | `code` | the [error code](10-error-codes.md), such as `K201`; left out for a hole |
 | `message` | the message, as after `error[<code>]: ` |
 | `edit` | only when the message names its fix and the place is certain: a change to the line that makes it, with `column` (from 1), `width` (the characters to take out, 0 to only add) and `text` (what to put there) |
@@ -158,7 +158,6 @@ Each part of Khipu gives its errors a line in its own way:
 |---|---|
 | the lexer and the parser | the line of the token being read when the problem was found ([Line numbers](01-lexical-structure.md#line-numbers)) |
 | the checker | the line where the statement being checked starts, or the line of the item being checked when it starts on a later line (below); for a `match` arm, the arm's line; inside a function value written over several lines, the line of the last statement of it that was checked ([What fits where](02-types.md#what-fits-where)) |
-| the compiler: misplaced `break`, `continue` and `return` | the line of the statement; for `return`, the line of the token before it ([`return`](04-statements.md#return)) |
 | the program as it runs | the line where the running statement starts, the line of the running item when it starts on a later line (below), or the running `match` arm's line |
 
 An item of a list, an argument of a call, or a field of a record or struct literal that starts on a later line than the bracket or brace that opens it carries its own line. So at run time and in the checker an error inside a statement written over several lines points at the line of the item that failed, and a wrong argument or field type at the line of that argument or field:

@@ -350,8 +350,8 @@ error[K310]: cannot put string into list<number>
 
 A value of type `A` fits where `B` is expected when:
 
-- either is `any` or a type parameter;
-- they are the same type;
+- either is `any`;
+- they are the same type; a type parameter is the same only as itself (see [Generics](#generics));
 - `B` is `T?` and `A` is `none`, `T`, or `S?` where `S` fits `T`;
 - both are lists and their item types fit each other both ways, so `list<number>` and `list<string>` do not mix, but `list<any>` mixes with every list;
 - both are functions with the same number of parameters, where each expected parameter type fits the actual one and the actual result fits the expected result.

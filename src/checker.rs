@@ -1020,52 +1020,17 @@ impl Checker {
 
     fn expression(&mut self, expr: &Expr) -> Result<Type, Error> {
         let wanted = self.wanted.take();
+        match expr {
+            Expr::Index(..) | Expr::Field(..) | Expr::OptionalField(..) => self.member(expr),
+            Expr::Negate(_) | Expr::Not(_) | Expr::Binary(..) => self.operation(expr, wanted),
+            Expr::Call(callee, args) => self.call(callee, args),
+            _ => self.other(expr, wanted),
+        }
+    }
+
+    #[inline(never)]
+    fn member(&mut self, expr: &Expr) -> Result<Type, Error> {
         Ok(match expr {
-            Expr::Hole(line, column) => {
-                self.hole(*line, *column, wanted.unwrap_or(Type::Any));
-                Type::Any
-            }
-            Expr::Number(_) => Type::Number,
-            Expr::Bool(_) => Type::Bool,
-            Expr::Str(_) => Type::Str,
-            Expr::None => Type::None,
-            Expr::Template(parts) => {
-                for part in parts {
-                    self.expression(part)?;
-                }
-                Type::Str
-            }
-            Expr::List(items) => {
-                let mut element: Option<Type> = None;
-                let inner = match wanted {
-                    Some(Type::List(inner)) if *inner != Type::Any => Some(*inner),
-                    _ => None,
-                };
-                for item in items {
-                    self.wanted = inner.clone().or_else(|| element.clone());
-                    let ty = self.expression(item)?;
-                    if is_hole(item) {
-                        continue;
-                    }
-                    element = match element {
-                        None => Some(ty),
-                        Some(seen) if seen == ty => Some(seen),
-                        Some(_) => Some(Type::Any),
-                    };
-                }
-                Type::List(Box::new(widen(element.unwrap_or(Type::Any))))
-            }
-            Expr::Record(fields) => {
-                for (_, value) in fields {
-                    self.expression(value)?;
-                }
-                Type::Record
-            }
-            Expr::Variable(name) => {
-                let ty = self.variable(name)?;
-                self.mark_global(name);
-                self.erase(&ty)
-            }
             Expr::Index(target, index) => {
                 let target = self.expression(target)?;
                 let index = self.wanting(index, index_type(&target))?;
@@ -1112,13 +1077,13 @@ impl Checker {
                     },
                 }
             }
-            Expr::Line(line, inner) => {
-                let outer = std::mem::replace(&mut self.line, *line);
-                self.wanted = wanted;
-                let ty = self.expression(inner)?;
-                self.line = outer;
-                ty
-            }
+            _ => unreachable!("handled in expression"),
+        })
+    }
+
+    #[inline(never)]
+    fn operation(&mut self, expr: &Expr, wanted: Option<Type>) -> Result<Type, Error> {
+        Ok(match expr {
             Expr::Negate(inner) => match self.wanting(inner, Type::Number)? {
                 Type::Number | Type::Any | Type::Param(_) => Type::Number,
                 other => return self.fail(expected("'-'", "a number", &other.to_string())),
@@ -1167,6 +1132,65 @@ impl Checker {
                 };
                 self.binary(*op, &loosen(left), &loosen(right))?
             }
+            _ => unreachable!("handled in expression"),
+        })
+    }
+
+    #[inline(never)]
+    fn other(&mut self, expr: &Expr, wanted: Option<Type>) -> Result<Type, Error> {
+        Ok(match expr {
+            Expr::Hole(line, column) => {
+                self.hole(*line, *column, wanted.unwrap_or(Type::Any));
+                Type::Any
+            }
+            Expr::Number(_) => Type::Number,
+            Expr::Bool(_) => Type::Bool,
+            Expr::Str(_) => Type::Str,
+            Expr::None => Type::None,
+            Expr::Template(parts) => {
+                for part in parts {
+                    self.expression(part)?;
+                }
+                Type::Str
+            }
+            Expr::List(items) => {
+                let mut element: Option<Type> = None;
+                let inner = match wanted {
+                    Some(Type::List(inner)) if *inner != Type::Any => Some(*inner),
+                    _ => None,
+                };
+                for item in items {
+                    self.wanted = inner.clone().or_else(|| element.clone());
+                    let ty = self.expression(item)?;
+                    if is_hole(item) {
+                        continue;
+                    }
+                    element = match element {
+                        None => Some(ty),
+                        Some(seen) if seen == ty => Some(seen),
+                        Some(_) => Some(Type::Any),
+                    };
+                }
+                Type::List(Box::new(widen(element.unwrap_or(Type::Any))))
+            }
+            Expr::Record(fields) => {
+                for (_, value) in fields {
+                    self.expression(value)?;
+                }
+                Type::Record
+            }
+            Expr::Variable(name) => {
+                let ty = self.variable(name)?;
+                self.mark_global(name);
+                self.erase(&ty)
+            }
+            Expr::Line(line, inner) => {
+                let outer = std::mem::replace(&mut self.line, *line);
+                self.wanted = wanted;
+                let ty = self.expression(inner)?;
+                self.line = outer;
+                ty
+            }
             Expr::Function {
                 name,
                 type_params,
@@ -1194,9 +1218,9 @@ impl Checker {
                     None,
                 )?
             }
-            Expr::Call(callee, args) => self.call(callee, args)?,
             Expr::StructLit(name, fields) => self.struct_literal(name, fields)?,
             Expr::Match(scrutinee, arms) => self.match_expr(scrutinee, arms, wanted.as_ref())?,
+            _ => unreachable!("handled in expression"),
         })
     }
 
@@ -1270,6 +1294,7 @@ impl Checker {
         }
     }
 
+    #[inline(never)]
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Type, Error> {
         if let Expr::Field(target, method, at) = callee {
             let target_type = self.expression(target)?;

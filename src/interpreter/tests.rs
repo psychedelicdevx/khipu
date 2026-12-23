@@ -735,6 +735,63 @@ fn reports_errors_inside_interpolation_on_the_right_line() {
 }
 
 #[test]
+fn code_that_is_too_deep_is_an_error_and_a_long_chain_is_not() {
+    let sum = format!("{}1", "1 + ".repeat(5000));
+    assert_eq!(number(&sum), 5001.0);
+    let joined = format!("len({}\"b\")", "\"a\" + ".repeat(5000));
+    assert_eq!(number(&joined), 5001.0);
+    assert!(boolean(&format!("{}true", "!".repeat(5000))));
+    let rows = format!("[\n{}]", "  1 + 2 * 3,\n".repeat(7000));
+    assert_eq!(number(&format!("len({rows})")), 7000.0);
+
+    let chain = "the code is nested more than 6000 levels deep";
+    let nested = "the code is nested more than 200 levels deep";
+    let many = 100_000;
+    let cases = [
+        (format!("{}true", "!".repeat(many)), chain),
+        (format!("{}1", "-".repeat(many)), chain),
+        (format!("{}1", "1 + ".repeat(many)), chain),
+        (format!("{}true", "true && ".repeat(many)), chain),
+        (format!("print{}", "()".repeat(many)), chain),
+        (format!("{{}}{}", ".a".repeat(many)), chain),
+        (
+            format!("if true {{}}{}", " else if true {}".repeat(many)),
+            chain,
+        ),
+        (
+            format!(
+                "{}1{}",
+                "(".repeat(100),
+                format!("{})", " + 1".repeat(100)).repeat(100)
+            ),
+            chain,
+        ),
+        (format!("let x: {}number", "list<".repeat(many)), nested),
+    ];
+    for (source, message) in cases {
+        let found = error(&format!("let first = 1\n{source}"));
+        assert_eq!((found.line, found.message.as_str()), (2, message));
+        assert_eq!(found.code(), Some("K109"));
+    }
+}
+
+#[test]
+fn strings_inside_strings_count_as_levels() {
+    let nested = |depth: usize| format!("{}1{}", "\"${".repeat(depth), "}\"".repeat(depth));
+    assert_eq!(string(&nested(150)), "1");
+    let brackets = format!("\"${{{}1{}}}\"", "(".repeat(150), ")".repeat(150));
+    assert_eq!(string(&brackets), "1");
+    let both = format!("{}{brackets}{}", "(".repeat(100), ")".repeat(100));
+    for source in [nested(250), nested(4000), nested(100_000), both] {
+        let found = error(&format!("let first = 1\n{source}"));
+        assert_eq!(
+            (found.line, found.message.as_str()),
+            (2, "the code is nested more than 200 levels deep")
+        );
+    }
+}
+
+#[test]
 fn an_example_inside_a_string_is_a_test() {
     let titles = |source: &str| -> Vec<String> {
         Parser::parse(source)

@@ -1,4 +1,5 @@
 use crate::error::Error;
+use crate::parser::{MAX_NESTING, too_deep};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StringPart {
@@ -217,7 +218,7 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
         match c {
             ' ' | '\t' | '\r' => pos += 1,
             '"' => {
-                let (token, end) = lex_string(&chars, pos, line)?;
+                let (token, end) = lex_string(&chars, pos, line, 0)?;
                 tokens.push((token, line));
                 pos = end;
             }
@@ -279,7 +280,15 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
     Ok((tokens, spans))
 }
 
-fn lex_string(chars: &[char], start: usize, line: usize) -> Result<(Token, usize), Error> {
+fn lex_string(
+    chars: &[char],
+    start: usize,
+    line: usize,
+    inside: usize,
+) -> Result<(Token, usize), Error> {
+    if inside > MAX_NESTING {
+        return Err(too_deep(line, MAX_NESTING));
+    }
     let unterminated = |what: &str| Error::new(line, format!("{what} is never closed"));
     let mut parts = Vec::new();
     let mut text = String::new();
@@ -318,7 +327,7 @@ fn lex_string(chars: &[char], start: usize, line: usize) -> Result<(Token, usize
                         Some('{') => depth += 1,
                         Some('}') => depth -= 1,
                         Some('"') => {
-                            pos = match lex_string(chars, pos, line) {
+                            pos = match lex_string(chars, pos, line, inside + 1) {
                                 Ok((_, end)) => end,
                                 Err(error) if error.message.ends_with("never closed") => {
                                     return Err(unterminated("'${'"));

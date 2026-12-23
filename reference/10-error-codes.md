@@ -218,7 +218,7 @@ struct Point {
 
 ### K109: code nested too deeply
 
-Expressions and blocks can be nested 200 levels deep. Only generated code gets there: give the inner parts names, or build the value in a loop.
+Expressions, blocks and types can be nested 200 levels deep, and one expression can be a chain of close to 6000 operators, calls or fields, as one `if` can of `else if`. Only generated code gets there: give the inner parts names, or build the value in a loop.
 
 ### K110: a wrong arm in a select
 
