@@ -1,0 +1,22 @@
+fn tick() -> number { let a = Process.now()
+    while Process.now() == a {}
+    return a + 1 }
+fn time(kind: string, value: Value) {
+    let text = write_json(value)
+    assert_eq(alone_json(text), value)
+    let start = tick()
+    let n = 0
+    while Process.now() == start { alone_json(text)
+        n = n + 1 }
+    print(kind, text.len(), "characters", (1000000000 / n / text.len()).round(), "ns each")
+}
+for size in [250, 1000, 4000] {
+    let items: list<Value> = []
+    for i in range(size) { push(items, Value.Object([Member { name: "key${i}", value: Value.Number(i) }])) }
+    time("wide", Value.Items(items))
+}
+for size in [10, 20, 40] {
+    let value = Value.Null
+    for i in range(size) { value = Value.Object([Member { name: "k", value: Value.Items([value, Value.Text("x")]) }]) }
+    time("deep", value)
+}
