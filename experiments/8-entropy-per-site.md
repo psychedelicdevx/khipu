@@ -35,7 +35,7 @@ These lines were committed before the first run. The documentation programs were
 
 ## What was built
 
-A counting build of the interpreter, about 600 lines, not meant for `main`. It is one commit on the branch, "The virtual machine counts what passes through every site", and the next commit takes it out. To repeat the experiment, build that commit and run the scripts.
+A counting build of the interpreter, about 600 lines, not meant to stay. It is one commit in the history of this repository, "The virtual machine counts what passes through every site", and the next commit takes it out. To repeat the experiment, build that commit and run the scripts.
 
 - Before each instruction the virtual machine hands its operands to the counter. An instruction that fuses several, such as `JumpUnlessLocalConst`, is counted as the operator in the source, so a site has the same name however it was compiled.
 - A site is named by file, function, line and its order on the line. The same function therefore has the same name under `khipu test` and in a program.
