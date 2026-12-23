@@ -1,0 +1,71 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let STEPS = args[0]
+let COUNT = args[1]
+let WORKERS = args[2]
+let CHUNK = args[3]
+
+struct Particle {
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+}
+
+let jobs = channel()
+let done = channel()
+
+fn work() {
+    while true {
+        let job = receive(jobs)
+        if job == none {
+            break
+        }
+        let part = job[1]
+        let step = 0
+        while step < STEPS {
+            for p in part {
+                p.x = p.x + p.vx
+                p.y = p.y + p.vy
+                if p.x < 0 || p.x > 1000 {
+                    p.vx = -p.vx
+                }
+                if p.y < 0 || p.y > 1000 {
+                    p.vy = -p.vy
+                }
+            }
+            step = step + 1
+        }
+        send(done, [job[0], part])
+    }
+}
+
+for _ in range(WORKERS) {
+    spawn(work)
+}
+
+let particles = []
+let i = 0
+while i < COUNT {
+    push(particles, Particle { x: i % 1000, y: (i * 7) % 1000, vx: i % 7 - 3, vy: i % 5 - 2 })
+    i = i + 1
+}
+let chunks = 0
+let at = 0
+while at < COUNT {
+    send(jobs, [chunks, particles.slice(at, at + CHUNK)])
+    chunks = chunks + 1
+    at = at + CHUNK
+}
+close(jobs)
+let parts = range(chunks).map(fn(_) { return none })
+for _ in range(chunks) {
+    let result = receive(done)
+    parts[result[0]] = result[1]
+}
+let total = 0
+for part in parts {
+    for p in part {
+        total = total + p.x + p.y
+    }
+}
+print(total)

@@ -1,0 +1,60 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+let SIZE = args[1]
+let WORKERS = args[2]
+let POOL = args[3] == 1
+let jobs = channel()
+let sums = channel()
+
+fn part(size: number) {
+    let px = 3
+    let py = 4
+    let sum = 0
+    let at = 0
+    while at < size {
+        sum = sum + px * py
+        at = at + 1
+    }
+    send(sums, sum)
+}
+
+fn serve() {
+    while true {
+        let size = receive(jobs)
+        if size == none {
+            break
+        }
+        part(size)
+    }
+}
+
+if POOL {
+    for _ in range(WORKERS) {
+        spawn(serve)
+    }
+}
+let total = 0
+for _ in range(ROUNDS) {
+    if WORKERS == 0 {
+        let x = 3
+        let y = 4
+        let i = 0
+        while i < SIZE {
+            total = total + x * y
+            i = i + 1
+        }
+    } else {
+        for _ in range(WORKERS) {
+            if POOL {
+                send(jobs, SIZE / WORKERS)
+            } else {
+                spawn(part, SIZE / WORKERS)
+            }
+        }
+        for _ in range(WORKERS) {
+            total = total + receive(sums)
+        }
+    }
+}
+close(jobs)
+print(total)

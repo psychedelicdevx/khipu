@@ -1,0 +1,41 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let N = args[0]
+let WORKERS = args[1]
+let CHUNK = args[2]
+let jobs = channel()
+let sums = channel()
+
+fn work(point: any) {
+    let total = 0
+    while true {
+        let start = receive(jobs)
+        if start == none {
+            break
+        }
+        let i = start
+        let end = start + CHUNK
+        if end > N {
+            end = N
+        }
+        while i < end {
+            total = total + point.x * point.y
+            i = i + 1
+        }
+    }
+    send(sums, total)
+}
+
+let start = 0
+while start < N {
+    send(jobs, start)
+    start = start + CHUNK
+}
+close(jobs)
+for _ in range(WORKERS) {
+    spawn(work, { x: 3, y: 4 })
+}
+let total = 0
+for _ in range(WORKERS) {
+    total = total + receive(sums)
+}
+print(total)
