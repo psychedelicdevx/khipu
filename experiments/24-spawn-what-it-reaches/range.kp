@@ -1,0 +1,8 @@
+let out = channel()
+
+fn count(xs: list<number>) {
+    send(out, len(xs))
+}
+
+spawn(count, range(3000000))
+print(receive(out))

@@ -1,0 +1,17 @@
+let links = (Process.env("LINKS") ?? "0").to_number() ?? 0
+let done = channel()
+
+fn helper(n: number) -> number {
+    return n - 1
+}
+
+fn link(n: number) {
+    if n == 0 {
+        send(done, "end")
+    } else {
+        spawn(link, helper(n))
+    }
+}
+
+spawn(link, links)
+print(receive(done))
