@@ -10,6 +10,8 @@ The editor support, output for other programs, the native tier, web pages and th
 - hover to see the type of any name, field or method
 - autocomplete for names, keywords, struct fields and methods, and enum variants, which keeps working while the line is half typed
 - formatting, the same as `khipu fmt`
+- go to definition, for names, fields, methods and enum variants, into other files too
+- rename, in every file of the project, the same as [`khipu rename`](#changing-a-program-by-its-names)
 
 `editors/vscode` is a VS Code extension that uses it, plus syntax highlighting, the `.kp` file icon, comment toggling and bracket handling. It runs `khipu` from your `PATH`; set `khipu.path` if it lives somewhere else. To build it:
 
@@ -30,6 +32,35 @@ If you use the Symbols icon theme, run `editors/vscode/patch-symbols.sh` to give
 `khipu explain K201` prints what an error code means, with a program that is wrong and the same program put right, and `khipu explain` lists every code. The codes stay the same from version to version; the words of a message may not.
 
 `khipu api` prints the standard library as signatures: every built-in function, then every function and struct of `src/prelude.kp` with its `uses`, `requires`, `ensures` and `example` lines and without its body, about 540 lines in all. `khipu api Http` prints only what is named `Http`, a struct, a function or the methods of a type such as `string`; a name that is not there is an error listing the names that are. `khipu api main.kp` does the same for a program's own top-level functions, structs and enums, formatted first, and `khipu api main.kp area` for one of them. With `--json` each declaration is one line, `{"name": ..., "text": ...}`.
+
+## Changing a program by its names
+
+Three commands change a program by what its names mean rather than by their text, so a comment, a string or another variable that happens to be spelled the same is left alone.
+
+```bash
+khipu rename area surface
+khipu rename Point.x across
+khipu rename main.kp:12:total sum
+khipu move area scale lib/sizes.kp
+khipu extract main.kp:12-18 add_up
+```
+
+- `khipu rename <name> <new name>` renames a function, variable, struct, enum, field, method or variant everywhere it is used: in every file that imports it, inside `${...}` and in contracts. A name at the top level is given as it is, or with its file when several have it, `shapes.kp:area`. One inside a function is given with a line it is on, `main.kp:12:total`.
+- `khipu move <name>... <file.kp>` moves what a file declares at its top level to another file, which is made if it is not there, with the comments right above it. Imports are added, changed and taken away in every file that needs it.
+- `khipu extract <file.kp>:<first>-<last> <new name>` makes a function of whole lines of a file and calls it in their place. What the lines read becomes its parameters, with their types where they are known, and the one value they leave for what follows is returned.
+
+Each prints what it changed as a diff that `git apply` and `patch -p1` understand, and with `--json` as a line `{"file":"...","diff":"..."}` for each file. `--dry-run` prints it and changes nothing.
+
+Before anything is written the changed program is checked, and every name in it is compared with what it meant before. If there is an error, or a name would come to mean something else, the command says where, exits with status 1 and no file is changed. This is also what happens when:
+
+- a file that uses the name has an error already;
+- two files would import each other after a move; what they share can be moved along by naming it too;
+- a variable that is given new values would be moved away from code that uses it, since an import takes its value once;
+- lines to extract leave more than one value, return only sometimes, or share a variable with a function that changes it.
+
+What cannot be known is said and left: `value.x` where the type of `value` is not known, as for a parameter without a type, gives `warning: main.kp:18: 'x' is left as it is`. Names in comments and strings are not changed, nor is the name of a field where a struct becomes JSON.
+
+The project is the nearest folder above with a `khipu.json`, or the current folder; folders whose name starts with a dot, `target` and `node_modules` are passed over. The language server uses the same code for its rename.
 
 ## Seeing a failure again
 
