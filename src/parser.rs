@@ -837,7 +837,7 @@ impl Parser {
                 }
                 Some(Token::LeftBracket) => {
                     self.pos += 1;
-                    let index = self.expression()?;
+                    let index = self.free_expression()?;
                     self.expect(Token::RightBracket)?;
                     expr = Expr::Index(Box::new(expr), Box::new(index));
                 }

@@ -307,6 +307,8 @@ fn checks_generic_lists_and_functions() {
 fn struct_literals_do_not_confuse_conditions() {
     let source = "let Ready = true\nlet count = 0\nif Ready {\n  count = 1\n}\nwhile Ready {\n  Ready = false\n}\ncount";
     assert_eq!(number(source), 1.0);
+    let index = "struct P { x: number }\nlet xs = [1, 2]\nlet found = 0\nif xs[P { x: 1 }.x] == 2 {\n  found = xs[P { x: 0 }.x]\n}\nfound";
+    assert_eq!(number(index), 1.0);
 }
 
 #[test]
