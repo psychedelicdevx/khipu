@@ -504,8 +504,13 @@ impl Value {
 
     #[must_use]
     pub fn str(text: &str) -> Value {
+        Value::text(text.to_string())
+    }
+
+    #[must_use]
+    pub fn text(text: String) -> Value {
         charge(text.len());
-        Value::Str(Rc::new(text.to_string()))
+        Value::Str(Rc::new(text))
     }
 }
 
@@ -514,11 +519,14 @@ pub(crate) fn expected(what: &str, want: &str, found: &str) -> String {
 }
 
 pub(crate) fn expect_text(value: &Value, what: &str) -> Result<String, String> {
+    let text = expect_str(value, what)?;
+    charge(text.len());
+    Ok(text.to_string())
+}
+
+pub(crate) fn expect_str<'a>(value: &'a Value, what: &str) -> Result<&'a str, String> {
     match value {
-        Value::Str(text) => {
-            charge(text.len());
-            Ok(text.to_string())
-        }
+        Value::Str(text) => Ok(text),
         other => Err(expected(what, "a string", other.type_name())),
     }
 }

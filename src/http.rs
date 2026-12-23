@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use serde_json::Value as Json;
 
-use crate::value::{Fields, Native, Value, expect_text as text};
+use crate::value::{Fields, Native, Value, charge, expect_str, expect_text as text};
 
-pub static NATIVES: [Native; 13] = [
+pub static NATIVES: [Native; 14] = [
     Native {
         name: "serve#",
         function: serve,
@@ -50,6 +50,10 @@ pub static NATIVES: [Native; 13] = [
         function: websocket_protocol,
     },
     Native {
+        name: "match_path#",
+        function: match_path,
+    },
+    Native {
         name: "json_parse#",
         function: json_parse,
     },
@@ -68,26 +72,40 @@ fn record(pairs: Vec<(String, Value)>) -> Value {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn headers(value: &Value) -> Result<Vec<(String, String)>, String> {
+fn each_header(
+    value: &Value,
+    mut visit: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<(), String> {
     let Value::Record(record) = value else {
-        return Ok(Vec::new());
+        return Ok(());
     };
-    let mut lines = Vec::new();
     for (name, value) in record.borrow().iter() {
-        let Value::List(items) = value else {
-            lines.push((name.to_string(), value.to_string()));
-            continue;
-        };
-        for item in items.borrow().iter() {
-            let Value::Str(text) = &item else {
-                return Err(format!(
-                    "header '{name}' is a list, so each item must be a string, got {}",
-                    item.type_name()
-                ));
-            };
-            lines.push((name.to_string(), text.to_string()));
+        match value {
+            Value::Str(text) => visit(name, text)?,
+            Value::List(items) => {
+                for item in items.borrow().iter() {
+                    let Value::Str(text) = &item else {
+                        return Err(format!(
+                            "header '{name}' is a list, so each item must be a string, got {}",
+                            item.type_name()
+                        ));
+                    };
+                    visit(name, text)?;
+                }
+            }
+            other => visit(name, &other.to_string())?,
         }
     }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn headers(value: &Value) -> Result<Vec<(String, String)>, String> {
+    let mut lines = Vec::new();
+    each_header(value, |name, value| {
+        lines.push((name.to_string(), value.to_string()));
+        Ok(())
+    })?;
     Ok(lines)
 }
 
@@ -149,6 +167,25 @@ pub(crate) fn from_json(json: Json) -> Value {
     }
 }
 
+fn match_path(args: &[Value]) -> Result<Value, String> {
+    let pattern = expect_str(&args[0], "match_path")?;
+    let path = expect_str(&args[1], "match_path")?;
+    charge(pattern.len() + path.len());
+    let mut params = Vec::new();
+    let (mut want, mut got) = (pattern.split('/'), path.split('/'));
+    loop {
+        match (want.next(), got.next()) {
+            (None, None) => return Ok(Value::list(params)),
+            (Some(segment), Some(part)) => match segment.strip_prefix(':') {
+                Some(name) => params.push(Value::list(vec![Value::str(name), Value::str(part)])),
+                None if segment == part => {}
+                None => return Ok(Value::None),
+            },
+            _ => return Ok(Value::None),
+        }
+    }
+}
+
 fn json_parse(args: &[Value]) -> Result<Value, String> {
     let source = text(&args[0], "Json.parse")?;
     serde_json::from_str(&source)
@@ -169,7 +206,7 @@ fn websocket_protocol(args: &[Value]) -> Result<Value, String> {
 }
 
 fn json_stringify(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::str(&to_json(&args[0])?.to_string()))
+    Ok(Value::text(to_json(&args[0])?.to_string()))
 }
 
 #[cfg(target_arch = "wasm32")]

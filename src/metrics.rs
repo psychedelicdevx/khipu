@@ -97,6 +97,7 @@ static EXPOSED: OnceLock<String> = OnceLock::new();
 
 thread_local! {
     static ROUTE: RefCell<Option<Value>> = const { RefCell::new(None) };
+    static LABELS: RefCell<String> = const { RefCell::new(String::new()) };
     static SHARD: Arc<Mutex<Registry>> = {
         let shard = Arc::default();
         lock(&SHARDS).push(Arc::clone(&shard));
@@ -431,14 +432,21 @@ pub fn finished(method: &str, status: u16, seconds: f64) {
     } else {
         "other"
     };
-    let by_route = labels(&mut [("method", method), ("route", route)]).unwrap_or_default();
-    let by_status = format!("{by_route},status=\"{status}\"");
-    reported(SHARD.with(|shard| {
-        let mut shard = lock(shard);
-        shard.adjust(IN_FLIGHT, -1.0)?;
-        shard.record(Kind::Counter, TOTAL, &by_status, 1.0)?;
-        shard.record(Kind::Histogram, DURATION, &by_route, seconds)
-    }));
+    let recorded = LABELS.with_borrow_mut(|labels| {
+        labels.clear();
+        let _ = write!(labels, "method=\"{method}\",route=\"");
+        escape(route, labels);
+        labels.push('"');
+        let by_route = labels.len();
+        let _ = write!(labels, ",status=\"{status}\"");
+        SHARD.with(|shard| {
+            let mut shard = lock(shard);
+            shard.adjust(IN_FLIGHT, -1.0)?;
+            shard.record(Kind::Counter, TOTAL, labels, 1.0)?;
+            shard.record(Kind::Histogram, DURATION, &labels[..by_route], seconds)
+        })
+    });
+    reported(recorded);
 }
 
 fn label_text(value: &Value) -> Result<String, String> {

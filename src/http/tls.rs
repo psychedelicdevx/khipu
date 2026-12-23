@@ -8,11 +8,15 @@ pub(super) trait Stream: Read + Write + Send {
     fn tcp(&self) -> &TcpStream;
     fn close(&mut self);
     fn wait(&mut self, wait: Option<Duration>);
+    fn linger(&mut self, _: Duration) -> bool {
+        false
+    }
 }
 
 pub(super) struct Patient {
     pub(super) tcp: TcpStream,
     pub(super) wait: Option<Duration>,
+    pub(super) lingers: Option<bool>,
 }
 
 impl Read for Patient {
@@ -26,7 +30,9 @@ impl Write for Patient {
         loop {
             match (self.tcp.write(buf), self.wait) {
                 (Err(error), Some(wait)) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if !crate::poll::writable(self.tcp.as_raw_fd(), wait) {
+                    if self.lingers == Some(true)
+                        || !crate::poll::writable(self.tcp.as_raw_fd(), wait)
+                    {
                         return Err(std::io::ErrorKind::TimedOut.into());
                     }
                 }
@@ -49,6 +55,23 @@ impl Stream for Patient {
     }
     fn wait(&mut self, wait: Option<Duration>) {
         self.wait = wait;
+        if wait.is_none() && self.lingers == Some(true) {
+            let _ = self.tcp.set_nonblocking(true);
+            self.lingers = Some(false);
+        }
+    }
+    fn linger(&mut self, next: Duration) -> bool {
+        if self.lingers.is_none()
+            && (self.tcp.set_read_timeout(Some(next)).is_err()
+                || self.tcp.set_write_timeout(self.wait).is_err())
+        {
+            return false;
+        }
+        if self.lingers != Some(true) && self.tcp.set_nonblocking(false).is_err() {
+            return false;
+        }
+        self.lingers = Some(true);
+        true
     }
 }
 
@@ -109,4 +132,63 @@ pub(crate) fn client_tls(
         .map_err(|_| format!("'{host}' is not a valid host name"))?;
     rustls::ClientConnection::new(Arc::new(config), name)
         .map_err(|error| format!("cannot start TLS with {host}: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{ErrorKind, Read, Write};
+    use std::time::{Duration, Instant};
+
+    use super::{Patient, Stream};
+    use crate::http::testing::pair;
+
+    #[test]
+    fn a_connection_waits_for_its_next_request_only_until_it_is_given_back() {
+        let (mut client, server) = pair();
+        server.set_nonblocking(true).unwrap();
+        let mut stream = Patient {
+            tcp: server,
+            wait: Some(Duration::from_millis(50)),
+            lingers: None,
+        };
+        let mut buf = [0u8; 8];
+        assert_eq!(
+            stream.read(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert!(stream.linger(Duration::from_millis(50)));
+        let asked = Instant::now();
+        assert_eq!(
+            stream.read(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert!(asked.elapsed() >= Duration::from_millis(40));
+
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(5));
+            client.write_all(b"next").unwrap();
+            client
+        });
+        let read = (0..100).find_map(|_| stream.read(&mut buf).ok());
+        assert_eq!(read, Some(4));
+        let _client = writer.join().unwrap();
+
+        let block = vec![0u8; 1 << 20];
+        let refused = (0..64).find_map(|_| stream.write(&block).err()).unwrap();
+        assert_eq!(refused.kind(), ErrorKind::TimedOut);
+
+        stream.wait(None);
+        let given_back = Instant::now();
+        for _ in 0..20 {
+            assert_eq!(
+                stream.read(&mut buf).unwrap_err().kind(),
+                ErrorKind::WouldBlock
+            );
+            assert_eq!(
+                stream.write(&block).unwrap_err().kind(),
+                ErrorKind::WouldBlock
+            );
+        }
+        assert!(given_back.elapsed() < Duration::from_millis(40));
+    }
 }

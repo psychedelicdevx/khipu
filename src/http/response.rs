@@ -4,7 +4,7 @@ use std::rc::Rc;
 use super::request::valid_header_name;
 use super::server::{CONNECTIONS, id, lock, take};
 use super::tls::Stream;
-use super::{headers, text};
+use super::{each_header, text};
 use crate::value::{GlobalStore, Native, StructDef, Value};
 use crate::vm::Vm;
 
@@ -52,44 +52,44 @@ pub(super) fn write_response<S: Write + ?Sized>(
     headers_value: &Value,
     keep_alive: bool,
 ) -> Result<(), String> {
-    let mut head = format!("HTTP/1.1 {status} {}\r\n", reason(status));
+    let mut response = Vec::with_capacity(256 + body.len());
+    let _ = write!(response, "HTTP/1.1 {status} {}\r\n", reason(status));
     let mut typed = false;
-    for (name, value) in headers(headers_value)? {
+    each_header(headers_value, |name, value| {
         if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
             return Err(format!("header '{}' contains a line break", name.trim()));
         }
-        if !valid_header_name(&name) {
+        if !valid_header_name(name) {
             return Err(format!("header '{name}' is not a valid header name"));
         }
-        if matches!(
-            name.to_ascii_lowercase().as_str(),
-            "content-length" | "connection" | "transfer-encoding"
-        ) {
-            continue;
+        if ["content-length", "connection", "transfer-encoding"]
+            .iter()
+            .any(|own| name.eq_ignore_ascii_case(own))
+        {
+            return Ok(());
         }
         typed |= name.eq_ignore_ascii_case("content-type");
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
+        let _ = write!(response, "{name}: {value}\r\n");
+        Ok(())
+    })?;
     if !typed {
-        head.push_str("content-type: text/plain; charset=utf-8\r\n");
+        response.extend_from_slice(b"content-type: text/plain; charset=utf-8\r\n");
     }
-    request_id(&mut head);
-    head.push_str(&format!(
+    request_id(&mut response);
+    let _ = write!(
+        response,
         "content-length: {}\r\nconnection: {}\r\n\r\n",
         body.len(),
         if keep_alive { "keep-alive" } else { "close" }
-    ));
-    let mut response = head.into_bytes();
+    );
     response.extend_from_slice(body);
     let _ = stream.write_all(&response);
     Ok(())
 }
 
-fn request_id(head: &mut String) {
+fn request_id(head: &mut Vec<u8>) {
     if let Some(id) = crate::log::current() {
-        head.push_str("x-request-id: ");
-        head.push_str(&id);
-        head.push_str("\r\n");
+        let _ = write!(head, "x-request-id: {id}\r\n");
     }
 }
 
@@ -137,13 +137,14 @@ pub(super) fn marker(value: &Value, name: &str) -> Option<Value> {
 }
 
 pub(super) fn stream_headers(stream: &mut dyn Write, keep_alive: bool) {
-    let mut head = "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ntransfer-encoding: chunked\r\n".to_string();
+    let mut head = b"HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ntransfer-encoding: chunked\r\n".to_vec();
     request_id(&mut head);
-    head.push_str(&format!(
+    let _ = write!(
+        head,
         "connection: {}\r\n\r\n",
         if keep_alive { "keep-alive" } else { "close" }
-    ));
-    let _ = stream.write_all(head.as_bytes());
+    );
+    let _ = stream.write_all(&head);
     let _ = stream.flush();
 }
 
@@ -196,7 +197,7 @@ pub(super) fn struct_def(globals: &GlobalStore, name: &str) -> Option<Rc<StructD
     }
 }
 
-pub(super) fn response_parts(value: &Value) -> Result<(u16, Vec<u8>, Value), String> {
+pub(super) fn response_parts(value: &Value) -> Result<(u16, Value, Value), String> {
     let Value::Instance(instance) = value else {
         return Err(format!(
             "a handler must return a Response, got {}",
@@ -219,12 +220,8 @@ pub(super) fn response_parts(value: &Value) -> Result<(u16, Vec<u8>, Value), Str
             "a response status must be from 100 to 599, got {status}"
         ));
     }
-    let body = match field("body") {
-        Some(Value::Str(text)) => text.as_bytes().to_vec(),
-        Some(Value::Bytes(bytes)) => bytes.to_vec(),
-        _ => {
-            return Err("a handler must return a Response with a string or bytes body".to_string());
-        }
+    let Some(body @ (Value::Str(_) | Value::Bytes(_))) = field("body") else {
+        return Err("a handler must return a Response with a string or bytes body".to_string());
     };
     let headers = field("headers").unwrap_or_else(|| Value::record(Vec::new()));
     Ok((status as u16, body, headers))
