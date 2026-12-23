@@ -1555,3 +1555,35 @@ fn trusted_proxies_must_be_addresses() {
         "{message}"
     );
 }
+
+#[test]
+fn a_path_matches_a_pattern_piece_by_piece_and_is_charged_for_its_length() {
+    for (pattern, path, matched) in [
+        ("/", "/", "[]"),
+        ("/a/b", "/a/b", "[]"),
+        ("/a/b", "/a/c", "none"),
+        ("/a", "/a/", "none"),
+        ("/a/", "/a", "none"),
+        ("", "", "[]"),
+        ("/:x/é/:y", "/1/é/", "[[\"x\", \"1\"], [\"y\", \"\"]]"),
+        ("/:/a", "/b/a", "[[\"\", \"b\"]]"),
+        ("/a:b", "/axb", "none"),
+    ] {
+        assert_eq!(
+            string(&format!("\"${{match_path(\"{pattern}\", \"{path}\")}}\"")),
+            matched,
+            "{pattern} {path}"
+        );
+    }
+    assert_eq!(
+        super::match_path(&[Value::str("/"), Value::Number(1.0)]).unwrap_err(),
+        "match_path needs a string, got number"
+    );
+    let work = |length: usize| {
+        let args = [Value::str("/a"), Value::str(&"b".repeat(length))];
+        let before = crate::value::charged();
+        super::match_path(&args).unwrap();
+        crate::value::charged() - before
+    };
+    assert_eq!(work(1000) - work(10), 990);
+}

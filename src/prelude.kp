@@ -1189,21 +1189,7 @@ struct Request {
 fn match_path(pattern: string, path: string) -> list<list<string>>?
     example (match_path("/users/:id", "/users/7") ?? [])[0][1] == "7"
 {
-    let want = pattern.split("/")
-    let got = path.split("/")
-    if want.len() != got.len() {
-        return none
-    }
-    let params = []
-    for i in range(want.len()) {
-        let segment = want[i]
-        if segment.starts_with(":") {
-            push(params, [segment.slice(1, segment.len()), got[i]])
-        } else if segment != got[i] {
-            return none
-        }
-    }
-    return params
+    return match_path#(pattern, path)
 }
 
 struct Route {

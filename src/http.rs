@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use serde_json::Value as Json;
 
-use crate::value::{Fields, Native, Value, expect_text as text};
+use crate::value::{Fields, Native, Value, charge, expect_str, expect_text as text};
 
-pub static NATIVES: [Native; 13] = [
+pub static NATIVES: [Native; 14] = [
     Native {
         name: "serve#",
         function: serve,
@@ -48,6 +48,10 @@ pub static NATIVES: [Native; 13] = [
     Native {
         name: "websocket_protocol#",
         function: websocket_protocol,
+    },
+    Native {
+        name: "match_path#",
+        function: match_path,
     },
     Native {
         name: "json_parse#",
@@ -160,6 +164,25 @@ pub(crate) fn from_json(json: Json) -> Value {
                 .map(|(name, value)| (name, from_json(value)))
                 .collect(),
         ),
+    }
+}
+
+fn match_path(args: &[Value]) -> Result<Value, String> {
+    let pattern = expect_str(&args[0], "match_path")?;
+    let path = expect_str(&args[1], "match_path")?;
+    charge(pattern.len() + path.len());
+    let mut params = Vec::new();
+    let (mut want, mut got) = (pattern.split('/'), path.split('/'));
+    loop {
+        match (want.next(), got.next()) {
+            (None, None) => return Ok(Value::list(params)),
+            (Some(segment), Some(part)) => match segment.strip_prefix(':') {
+                Some(name) => params.push(Value::list(vec![Value::str(name), Value::str(part)])),
+                None if segment == part => {}
+                None => return Ok(Value::None),
+            },
+            _ => return Ok(Value::None),
+        }
     }
 }
 
