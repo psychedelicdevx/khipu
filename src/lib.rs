@@ -37,7 +37,7 @@ pub mod interpreter;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jit;
 pub mod jwt;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(unix)]
 mod kept;
 pub mod kernel;
 pub mod lexer;

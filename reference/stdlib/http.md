@@ -429,7 +429,7 @@ print(page.status, page.body.len(), page.headers["content-type"])
 |---|---|
 | a file that cannot be read | `cannot read style.css: it does not exist`, which in a handler is a 500 |
 
-A file of at most 64 KB may be answered from memory while the system says that it has not changed: each thread keeps up to 768 KB of them. A change made before the call by writing, truncating, renaming, deleting, changing permissions or moving a link is always in the answer. Three kinds of change can be missed for up to a second: a write through a memory mapping, a change made by another machine on a network drive, and one whose time was set back on a drive that records no change time, such as FAT. [`File.read_bytes`](file.md#read_bytes) always reads the file.
+On Linux and macOS a file of at most 64 KB may be answered from memory while the system says that it has not changed: each thread keeps up to 768 KB of them. A change made before the call by writing, truncating, renaming, deleting, changing permissions or moving a link is always in the answer. Three kinds of change can be missed for up to a second: a write through a memory mapping, a change made by another machine on a network drive, and one whose time was set back on a drive that records no change time, such as FAT. [`File.read_bytes`](file.md#read_bytes) always reads the file.
 
 The path is used as it is. Never build it from what a client sent without checking it, since `../` leads out of the folder; [`--allow file=public`](../09-errors.md#what-a-program-may-reach) keeps the program inside one.
 

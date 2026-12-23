@@ -456,7 +456,7 @@ fn read_bytes(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.read_bytes")?;
     crate::allow::file(&path)?;
     let contents = match args.get(1) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(unix)]
         Some(_) => crate::kept::read(&path),
         _ => std::fs::read(path.as_str()).map(Rc::new),
     };
