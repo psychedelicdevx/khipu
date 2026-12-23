@@ -177,6 +177,9 @@ fn call_for(name: &str, args: &Json) -> Result<Call, String> {
             .ok_or_else(|| format!("'{path}' is not a .kp file"))
     };
     let mut words = Vec::new();
+    if matches!(name, "check" | "test" | "run") {
+        words.push("--json".to_string());
+    }
     if matches!(name, "run" | "test") {
         let asked = list("allow").join(",");
         let limit = match (crate::allow::given(), asked.is_empty()) {
@@ -197,21 +200,23 @@ fn call_for(name: &str, args: &Json) -> Result<Call, String> {
     match name {
         "check" | "test" => {
             words.push(name.to_string());
-            words.push("--json".to_string());
             for file in list("files") {
                 is_program(&file)?;
                 words.push(file);
             }
         }
         "run" => {
-            words.push("--json".to_string());
-            match text("file") {
+            words.push(match text("file") {
                 Some(file) => {
                     is_program(&file)?;
-                    words.push(file);
+                    file
                 }
-                None => words.push("run".to_string()),
-            }
+                None => {
+                    let folder = text("folder").unwrap_or_else(|| ".".to_string());
+                    let main = crate::package::main_file(Path::new(&folder))?;
+                    main.display().to_string()
+                }
+            });
             words.extend(list("args"));
         }
         "api" => {

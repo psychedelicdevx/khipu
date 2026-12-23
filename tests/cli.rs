@@ -1103,6 +1103,16 @@ fn the_tools_are_served_to_old_and_new_clients() {
     assert!(said.contains("K804"), "{said}");
     let widened = json!({ "file": "secret.kp", "folder": "in", "allow": ["file=.."] });
     assert!(limited.call("run", widened).1);
+    write("in/khipu.json", "{\"main\": \"secret.kp\"}");
+    for args in [
+        json!([]),
+        json!(["--allow", "file=.."]),
+        json!(["--record", "tape"]),
+    ] {
+        let (said, _) = limited.call("run", json!({ "folder": "in", "args": args }));
+        assert!(said.contains("K804"), "{said}");
+    }
+    assert!(!dir.join("in/tape").exists());
     drop(limited.server.stdin.take());
     limited.server.wait().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
