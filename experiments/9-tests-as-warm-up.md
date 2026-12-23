@@ -28,7 +28,7 @@ These lines were committed before the first run. The standard library's own tabl
 | cpu, os | Apple M5, macOS 27.2 |
 | rust | release build, link-time optimization off, native code off |
 | record | `record.sh target/release/khipu out benchmarks`, `record.sh target/release/khipu out`, `docs.py target/release/khipu out` |
-| tables | `python3 experiments/8-entropy-per-site/table.py out` |
+| tables | `python3 experiments/8-entropy-per-site/table.py out`, and `counts.py out` for the figures in the text |
 
 The scripts are in `experiments/8-entropy-per-site/`. They need the counting build, which is described in Experiment 8. Nothing here is a timing, so there are no repeated runs; every count is exact, and a repeated recording gave the same count for every type at every site. Experiment 8 says what was wrong with the first two recordings; none of the numbers here changed with the third.
 

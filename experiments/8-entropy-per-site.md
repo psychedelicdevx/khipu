@@ -29,9 +29,9 @@ These lines were committed before the first run. The documentation programs were
 | cpu, os | Apple M5, macOS 27.2 |
 | rust | release build, link-time optimization off, native code off |
 | record | `record.sh target/release/khipu out benchmarks`, `record.sh target/release/khipu out`, `docs.py target/release/khipu out` |
-| tables | `python3 experiments/8-entropy-per-site/table.py out` |
+| tables | `python3 experiments/8-entropy-per-site/table.py out`, and `counts.py out` for the figures in the text |
 
-`record.sh`, `docs.py` and `table.py` are in `experiments/8-entropy-per-site/`. Nothing here is a timing.
+`record.sh`, `docs.py`, `table.py` and `counts.py` are in `experiments/8-entropy-per-site/`. Nothing here is a timing.
 
 ## What was built
 

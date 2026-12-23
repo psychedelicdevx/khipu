@@ -174,4 +174,5 @@ def main(folder):
                 print(f"{name}: {key[0]} {key[1]} line {key[2]} {key[3]}: {site.bits(False):.2f} bits, {site.count} times, {site.types.most_common(4)}")
 
 
-main(sys.argv[1])
+if __name__ == "__main__":
+    main(sys.argv[1])
