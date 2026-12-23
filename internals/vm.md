@@ -408,7 +408,7 @@ The function that failed has no locals of its own, and `least`, which it capture
 
 An error in native code has either no line, and goes through `fail!`, or a line of its own. For a function that failed that way `enter!` pushes the caller first, so the calls look as they would from bytecode.
 
-An error ends the run: there is no way to catch one, and `run` and `resume` drop the frames and what the run left on the stack. `BLOCKED` and `YIELDED` travel the same way, as errors with a message no program can produce, and are the two that leave the frames in place.
+An error ends the run: there is no way to catch one, and `run` and `resume` drop the frames and what the run left on the stack. `BLOCKED`, `YIELDED` and `MEETS` travel the same way, as errors with a message no program can produce, and are the three that leave the frames in place.
 
 ## Reviewing a change to `src/compiler.rs` or `src/vm.rs`
 

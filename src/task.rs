@@ -705,6 +705,7 @@ impl Unpacker {
 
 pub const BLOCKED: &str = "\u{0}blocked";
 pub const YIELDED: &str = "\u{0}yielded";
+pub const MEETS: &str = "\u{0}meets";
 
 struct World {
     live: usize,
@@ -1056,12 +1057,45 @@ struct Job {
 struct Pool {
     jobs: VecDeque<Job>,
     idle: Vec<usize>,
+    coming: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Pool {
+    fn partner(&mut self, first: &Task, waiting: usize) -> Option<Job> {
+        let (_, copies) = first.vm.at_loop()?;
+        let spare = if waiting == 1 && !first.outlived {
+            self.coming
+        } else {
+            workers().len()
+        };
+        let fits = waiting < copies
+            && (copies == 4 || !first.outlived)
+            && self.idle.is_empty()
+            && self.jobs.len() > spare
+            && self.jobs[0].code() == first.code;
+        fits.then(|| self.jobs.pop_front()).flatten()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Job {
+    fn code(&self) -> usize {
+        match self.values.roots.first() {
+            Some(Slot::Node(at)) => match &self.values.nodes[*at] {
+                Node::Function(proto, ..) => Arc::as_ptr(proto) as usize,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     jobs: VecDeque::new(),
     idle: Vec::new(),
+    coming: 0,
 });
 
 #[derive(Default)]
@@ -1164,7 +1198,9 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
             program,
             request: crate::log::current(),
         });
-        pool.idle.pop()
+        let idle = pool.idle.pop();
+        pool.coming += usize::from(idle.is_some());
+        idle
     };
     if let Some(index) = idle {
         lock(&workers[index].inbox).poked = true;
@@ -1173,10 +1209,27 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type Running = HashMap<u64, (crate::vm::Vm, Option<Done>, Program, Option<Arc<str>>)>;
+struct Task {
+    vm: crate::vm::Vm,
+    done: Option<Done>,
+    program: Program,
+    request: Option<Arc<str>>,
+    code: usize,
+    outlived: bool,
+    alone: u32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const PATIENCE: u32 = 8;
+#[cfg(not(target_arch = "wasm32"))]
+const ALONE: u32 = 4;
+
+#[cfg(not(target_arch = "wasm32"))]
+type Running = HashMap<u64, Task>;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
+    let code = job.code();
     let mut values = unpack(job.values);
     let function = values.remove(0);
     let mut vm = crate::vm::Vm::task(&job.dir);
@@ -1184,7 +1237,16 @@ fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
         finish(Err(error), job.done, &job.program, job.task);
         return;
     }
-    tasks.insert(job.task, (vm, job.done, job.program, job.request));
+    let task = Task {
+        vm,
+        done: job.done,
+        program: job.program,
+        request: job.request,
+        code,
+        outlived: false,
+        alone: 0,
+    };
+    tasks.insert(job.task, task);
     ready.push_back(job.task);
 }
 
@@ -1233,11 +1295,57 @@ pub fn still_waiting(within: std::time::Duration) -> Vec<Arc<str>> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn weave(tasks: &mut Running, waiting: &mut VecDeque<u64>, ready: &mut VecDeque<u64>) {
+    let mut met: Vec<(u64, Task)> = Vec::with_capacity(4);
+    let mut most = 0;
+    for task in waiting.iter() {
+        let Some((source, copies)) = tasks[task].vm.at_loop() else {
+            continue;
+        };
+        if met.is_empty() {
+            most = copies;
+        } else if !met[0]
+            .1
+            .vm
+            .at_loop()
+            .is_some_and(|(first, _)| Rc::ptr_eq(first, source))
+        {
+            continue;
+        }
+        if met.len() < most {
+            met.extend(tasks.remove_entry(task));
+        }
+    }
+    let copies = 1 << met.len().ilog2();
+    let last = tasks.is_empty() && met.len() == 1 && lock(&POOL).jobs.is_empty();
+    met[0].1.alone = if last { met[0].1.alone + 1 } else { 0 };
+    for (task, left) in met.drain(copies..) {
+        tasks.insert(task, left);
+    }
+    let mut vms: Vec<_> = met.iter_mut().map(|(_, task)| &mut task.vm).collect();
+    let going = crate::vm::Vm::weave(&mut vms).unwrap_or(0);
+    if going != (1 << copies) - 1 {
+        for (_, task) in &mut met {
+            task.outlived = true;
+        }
+    }
+    waiting.retain(|task| !met.iter().any(|(known, _)| known == task));
+    for done in [true, false] {
+        let part = met.iter().enumerate();
+        let part = part.filter(|(at, _)| (going & (1 << at) == 0) == done);
+        ready.extend(part.map(|(_, (task, _))| *task));
+    }
+    tasks.extend(met);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run_worker(index: usize) {
     let me = &workers()[index];
     let mut tasks: Running = HashMap::new();
     let mut parked: HashSet<u64> = HashSet::new();
     let mut ready: VecDeque<u64> = VecDeque::new();
+    let mut waiting: VecDeque<u64> = VecDeque::new();
+    let mut resumed = 0;
     let mut failed: HashMap<u64, Error> = HashMap::new();
     loop {
         {
@@ -1250,30 +1358,56 @@ fn run_worker(index: usize) {
             }
             if ready.is_empty() {
                 let mut pool = lock(&POOL);
-                if let Some(job) = pool.jobs.pop_front() {
+                let job = match waiting.front() {
+                    None => pool.jobs.pop_front(),
+                    Some(first) => pool.partner(&tasks[first], waiting.len()),
+                };
+                if let Some(job) = job {
                     drop(pool);
                     drop(inbox);
                     start(job, &mut tasks, &mut ready);
                     continue;
                 }
-                pool.idle.push(index);
-                drop(pool);
-                while inbox.woken.is_empty() && !inbox.poked {
-                    inbox = me
-                        .signal
-                        .wait(inbox)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if waiting.is_empty() {
+                    pool.idle.push(index);
+                    drop(pool);
+                    while inbox.woken.is_empty() && !inbox.poked {
+                        inbox = me
+                            .signal
+                            .wait(inbox)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                    let mut pool = lock(&POOL);
+                    let before = pool.idle.len();
+                    pool.idle.retain(|worker| *worker != index);
+                    pool.coming -= usize::from(pool.idle.len() == before);
+                    continue;
                 }
-                lock(&POOL).idle.retain(|worker| *worker != index);
-                continue;
             }
+        }
+        if !waiting.is_empty() && (ready.is_empty() || resumed >= PATIENCE) {
+            resumed = 0;
+            weave(&mut tasks, &mut waiting, &mut ready);
+            continue;
         }
         let Some(task) = ready.pop_front() else {
             continue;
         };
-        let Some((vm, _, program, request)) = tasks.get_mut(&task) else {
+        let Some(Task {
+            vm,
+            program,
+            request,
+            alone,
+            ..
+        }) = tasks.get_mut(&task)
+        else {
             continue;
         };
+        vm.meets = *alone < ALONE;
+        if !vm.meets {
+            *alone = 0;
+        }
+        resumed += 1;
         CURRENT.set(Some((index, task)));
         RUNNING.with(|running| *running.borrow_mut() = Some(Arc::clone(program)));
         crate::log::enter(request.clone());
@@ -1288,11 +1422,15 @@ fn run_worker(index: usize) {
             Err(error) if error.message == BLOCKED => {
                 parked.insert(task);
             }
-            Err(error) if error.message == YIELDED => ready.push_back(task),
+            Err(error) if error.message == YIELDED => {
+                resumed = PATIENCE;
+                ready.push_back(task);
+            }
+            Err(error) if error.message == MEETS => waiting.push_back(task),
             result => {
                 let result = match result {
                     Err(error)
-                        if tasks.get(&task).is_some_and(|(_, done, ..)| done.is_none())
+                        if tasks.get(&task).is_some_and(|task| task.done.is_none())
                             && crate::record::failing(task, index).is_err() =>
                     {
                         failed.insert(task, error);
@@ -1301,7 +1439,7 @@ fn run_worker(index: usize) {
                     }
                     result => result,
                 };
-                if let Some((_, done, program, _)) = tasks.remove(&task) {
+                if let Some(Task { done, program, .. }) = tasks.remove(&task) {
                     finish(result.map(drop), done, &program, task);
                 }
             }
