@@ -78,3 +78,15 @@ The first body that passes agrees with the deleted one on every edge case and on
 6. **Held out.** Runs 1 and 2 on the 17 functions of Experiment 30's held-out set that are not in the prelude. They come from `examples/`, the book and the reference, and were chosen for that experiment. Five of them have an `ensures`. The share is compared with that of the 72.
 
 For each function the write-up says recovered, wrong with a call that shows it, or nothing found, with the time and the number of candidates.
+
+## Settled on the practice set
+
+`practice.kp` has 13 functions, with bodies in `practice-bodies.kp`. The program was written and corrected on them alone. What they settled:
+
+- **Size.** A call through a module, such as `Math.sin(x)`, counts one more than a method, since it names the module too. A loop of size 1 comes after the expressions of size 3. Counted by its parts alone a loop came first nearly always, and `n * 3` was written as a loop.
+- **Memory.** The results kept are limited to 200 MB as counted by the program, 50 MB for each kind of loop, and one result to about 5 KB. This is less than the million results allowed above. When the limit is reached the search goes on, but builds only on what it has kept. The first versions had no such limits, and a loop with `out = out + out` filled the memory.
+- **Inputs from promises.** For a function with an `ensures`, eight random inputs that meet its `requires` join the examples, and the `ensures` must hold there. No function of the 72 has one.
+- **An example is used twice**: as a quick test of each result, when its text calls the function once, and as it is written, when a body has passed the quick test.
+- **Another body** (run 5) is one that differs from the original on one of 500 random inputs. A body that differs only elsewhere is taken for the same.
+
+On the practice set the first body was right for four of the 13, wrong for eight, and `unreachable`, which returns two strings that no constant gives, used its whole minute on 200 million candidates.
