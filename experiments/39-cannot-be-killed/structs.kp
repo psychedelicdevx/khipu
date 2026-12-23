@@ -1,0 +1,27 @@
+struct Point {
+    x: number,
+    y: number,
+    name: string,
+}
+
+let SIZE = 100000
+let TURNS = 40
+let results = channel()
+
+fn sweep(size: number, turns: number) {
+    let points = []
+    for i in range(size) {
+        push(points, Point { x: i, y: i * 2, name: "p${i}" })
+    }
+    let total = 0
+    for turn in range(turns) {
+        for point in points {
+            point.x = (point.x * 31 + turn) % 1000003
+            total = (total + point.x + len(point.name)) % 1000003
+        }
+    }
+    send(results, total)
+}
+
+spawn(sweep, SIZE, TURNS)
+print(receive(results))
