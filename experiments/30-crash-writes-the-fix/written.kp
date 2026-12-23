@@ -1,0 +1,507 @@
+fn string_len(text: string) -> number
+    example string_len("abc") == 3
+
+test "string_len, reference" {
+    assert_eq(string_len("héllo"), 5)
+}
+
+fn string_is_empty(text: string) -> bool
+    example string_is_empty("") == true
+
+test "string_is_empty, reference" {
+    assert_eq(string_is_empty(""), true)
+    assert_eq(string_is_empty(" "), false)
+}
+
+fn string_upper(text: string) -> string
+    example string_upper("ab") == "AB"
+
+test "string_upper, reference" {
+    assert_eq(string_upper("Straße 5"), "STRASSE 5")
+    assert_eq(string_upper("ß"), "SS")
+}
+
+fn string_lower(text: string) -> string
+    example string_lower("AB") == "ab"
+
+test "string_lower, reference" {
+    assert_eq(string_lower("ÇA VA"), "ça va")
+}
+
+fn string_trim(text: string) -> string
+    example string_trim(" a ") == "a"
+
+test "string_trim, reference" {
+    assert_eq(string_trim("  two words \n"), "two words")
+}
+
+fn string_split(text: string, separator: string) -> list<string>
+    example string_split("a,b", ",").len() == 2
+
+test "string_split, reference" {
+    assert_eq(string_split("a,,b", ","), ["a", "", "b"])
+    assert_eq(string_split("", ","), [""])
+    assert_eq(string_split("abc", ""), ["a", "b", "c"])
+}
+
+fn string_lines(text: string) -> list<string>
+    example string_lines("a\nb").len() == 2
+
+test "string_lines, reference" {
+    assert_eq(string_lines("one\ntwo\n"), ["one", "two"])
+    assert_eq(string_lines(""), [])
+}
+
+fn string_chars(text: string) -> list<string>
+    example string_chars("ab").len() == 2
+
+test "string_chars, reference" {
+    assert_eq(string_chars("añb"), ["a", "ñ", "b"])
+}
+
+fn string_contains(text: string, part: string) -> bool
+    example string_contains("abc", "b") == true
+
+test "string_contains, reference" {
+    assert_eq(string_contains("report.csv", "port"), true)
+    assert_eq(string_contains("report.csv", ""), true)
+}
+
+fn string_starts_with(text: string, part: string) -> bool
+    example string_starts_with("abc", "ab") == true
+
+test "string_starts_with, reference" {
+    assert_eq(string_starts_with("report.csv", "Report"), false)
+}
+
+fn string_ends_with(text: string, part: string) -> bool
+    example string_ends_with("abc", "bc") == true
+
+test "string_ends_with, reference" {
+    assert_eq(string_ends_with("report.csv", ".csv"), true)
+}
+
+fn string_replace(text: string, old: string, new: string) -> string
+    example string_replace("a-b", "-", "+") == "a+b"
+
+test "string_replace, reference" {
+    assert_eq(string_replace("a-b-c", "-", "+"), "a+b+c")
+    assert_eq(string_replace("aaa", "aa", "b"), "ba")
+    assert_eq(string_replace("abc", "", "-"), "abc")
+}
+
+fn string_index_of(text: string, part: string) -> number?
+    example string_index_of("abc", "b") == 1
+
+test "string_index_of, reference" {
+    assert_eq(string_index_of("héllo", "l"), 2)
+    assert_eq(string_index_of("héllo", "z"), none)
+}
+
+test "string_index_of, src/stdlib/tests.rs" {
+    assert_eq(string_index_of("khipu", "pu"), 3)
+}
+
+fn string_slice(text: string, start: number, end: number) -> string
+    example string_slice("abcd", 1, 3) == "bc"
+
+test "string_slice, reference" {
+    assert_eq(string_slice("khipu", 1, 3), "hi")
+    assert_eq(string_slice("khipu", -2, 5), "pu")
+    assert_eq(string_slice("khipu", 2, 99), "ipu")
+    assert_eq(string_slice("khipu", 3, 1), "")
+}
+
+test "string_slice, src/stdlib/tests.rs" {
+    assert_eq(string_slice("khipu", -3, 5), "ipu")
+}
+
+fn string_repeat(text: string, count: number) -> string
+    example string_repeat("ab", 2) == "abab"
+
+test "string_repeat, reference" {
+    assert_eq(string_repeat("ab", 3), "ababab")
+    assert_eq(string_repeat("ab", 0), "")
+}
+
+fn string_to_number(text: string) -> number?
+    example string_to_number("12.5") == 12.5
+
+test "string_to_number, reference" {
+    assert_eq(string_to_number(" 42 "), 42)
+    assert_eq(string_to_number("-1.5e3"), -1500)
+    assert_eq(string_to_number("12px"), none)
+    assert_eq(string_to_number(""), none)
+    assert_eq(string_to_number("0x10"), none)
+    assert_eq(string_to_number("7"), 7)
+}
+
+test "string_to_number, src/stdlib/tests.rs" {
+    assert_eq(string_to_number("x"), none)
+}
+
+fn string_to_bytes(text: string) -> bytes
+    example string_to_bytes("hi").len() == 2
+
+test "string_to_bytes, reference" {
+    assert_eq(string_to_bytes("é").len(), 2)
+    assert_eq(string_to_bytes("é")[0], 195)
+}
+
+test "string_to_bytes, src/stdlib/tests.rs" {
+    assert_eq(string_to_bytes("hé")[1], 195)
+    assert_eq(string_to_bytes("héllo").len(), 6)
+}
+
+fn string_to_string(text: string) -> string
+    example string_to_string("a") == "a"
+
+test "string_to_string, reference" {
+    assert_eq(string_to_string("same"), "same")
+}
+
+fn bytes_from(values: list<number>) -> bytes
+    example bytes_from([104, 105]).len() == 2
+
+test "bytes_from, src/stdlib/tests.rs" {
+    assert_eq(bytes_from([0, 7, 255])[0], 0)
+    assert_eq(bytes_from([0, 7, 255])[1], 7)
+    assert_eq(bytes_from([0, 7, 255])[2], 255)
+    assert_eq(bytes_from([104, 105]).to_string(), "hi")
+    assert_eq(len(bytes_from([])), 0)
+}
+
+fn number_to_string(n: number) -> string
+    example number_to_string(2.5) == "2.5"
+
+test "number_to_string, reference" {
+    assert_eq(number_to_string(3), "3")
+    assert_eq(number_to_string(0.1 + 0.2), "0.30000000000000004")
+}
+
+fn number_sqrt(n: number) -> number
+    example number_sqrt(4.0) == 2
+
+test "number_sqrt, reference" {
+    assert_eq(number_sqrt(16), 4)
+}
+
+fn number_floor(n: number) -> number
+    example number_floor(2.7) == 2
+
+test "number_floor, reference" {
+    assert_eq(number_floor(2.7), 2)
+    assert_eq(number_floor(-1.5), -2)
+}
+
+fn number_ceil(n: number) -> number
+    example number_ceil(2.1) == 3
+
+test "number_ceil, reference" {
+    assert_eq(number_ceil(2.1), 3)
+}
+
+fn number_round(n: number) -> number
+    example number_round(2.5) == 3
+
+test "number_round, reference" {
+    assert_eq(number_round(2.5), 3)
+}
+
+fn number_abs(n: number) -> number
+    example number_abs(-2.5) == 2.5
+
+test "number_abs, reference" {
+    assert_eq(number_abs(-3), 3)
+}
+
+fn number_pow(n: number, exponent: number) -> number
+    example number_pow(2.0, 3) == 8
+
+test "number_pow, reference" {
+    assert_eq(number_pow(2, 10), 1024)
+    assert_eq(number_pow(2, -1), 0.5)
+    assert_eq(number_pow(10, 400).to_string(), "inf")
+    assert_eq(number_pow(-8, 0.5).to_string(), "NaN")
+}
+
+fn number_min(n: number, other: number) -> number
+    example number_min(3.0, 2.0) == 2
+
+test "number_min, reference" {
+    assert_eq(number_min(3, 5), 3)
+}
+
+fn number_max(n: number, other: number) -> number
+    example number_max(3.0, 2.0) == 3
+
+fn number_clamp(n: number, low: number, high: number) -> number
+    example number_clamp(5.0, 0, 3) == 3
+
+test "number_clamp, reference" {
+    assert_eq(number_clamp(12, 0, 10), 10)
+    assert_eq(number_clamp(-2, 0, 10), 0)
+    assert_eq(number_clamp(5, 10, 1), 1)
+}
+
+fn bool_to_string(value: bool) -> string
+    example bool_to_string(true) == "true"
+
+test "bool_to_string, reference" {
+    assert_eq(bool_to_string(true).len(), 4)
+}
+
+fn list_len<T>(items: list<T>) -> number
+    costs 1
+    example list_len([1, 2, 3]) == 3
+
+test "list_len, reference" {
+    assert_eq(list_len([4, 5]), 2)
+}
+
+fn list_is_empty<T>(items: list<T>) -> bool
+    costs 1
+    example list_is_empty([1]) == false
+
+test "list_is_empty, reference" {
+    assert_eq(list_is_empty([]), true)
+}
+
+fn list_pop<T>(items: list<T>) -> T?
+    costs 1
+    example list_pop([1, 2]) == 2
+
+test "list_pop, reference" {
+    let stack = ["a", "b"]
+    assert_eq(list_pop(stack), "b")
+    assert_eq(list_pop(stack), "a")
+    assert_eq(list_pop(stack), none)
+    assert_eq(stack, [])
+}
+
+fn list_remove<T>(items: list<T>, index: number) -> T
+    costs len(items)
+    example list_remove([1, 2], 0) == 1
+
+test "list_remove, reference" {
+    let queue = ["a", "b", "c", "d"]
+    assert_eq(list_remove(queue, 1), "b")
+    assert_eq(queue, ["a", "c", "d"])
+}
+
+fn list_first<T>(items: list<T>) -> T?
+    costs 1
+    example list_first([1, 2]) == 1
+
+test "list_first, reference" {
+    let empty: list<number> = []
+    assert_eq(list_first([3, 4, 5]), 3)
+    assert_eq(list_first(empty), none)
+}
+
+fn list_last<T>(items: list<T>) -> T?
+    costs 1
+    example list_last([1, 2]) == 2
+
+test "list_last, reference" {
+    assert_eq(list_last([3, 4, 5]), 5)
+}
+
+fn list_contains<T>(items: list<T>, item: T) -> bool
+    costs len(items)
+    example list_contains([1, 2], 2) == true
+
+test "list_contains, reference" {
+    assert_eq(list_contains([{ x: 1 }, { x: 2 }], { x: 2 }), true)
+}
+
+fn list_index_of<T>(items: list<T>, item: T) -> number?
+    costs len(items)
+    example list_index_of([1, 2], 2) == 1
+
+test "list_index_of, reference" {
+    assert_eq(list_index_of([{ x: 1 }, { x: 2 }], { x: 2 }), 1)
+    assert_eq(list_index_of([{ x: 1 }, { x: 2 }], { x: 3 }), none)
+}
+
+fn list_slice<T>(items: list<T>, start: number, end: number) -> list<T>
+    costs len(items)
+    example list_slice([1, 2, 3], 1, 3).len() == 2
+
+test "list_slice, reference" {
+    assert_eq(list_slice([1, 2, 3, 4], 1, 3), [2, 3])
+    assert_eq(list_slice([1, 2, 3, 4], -2, 99), [3, 4])
+    assert_eq(list_slice([1, 2, 3, 4], 3, 1), [])
+}
+
+fn list_concat<T>(items: list<T>, other: list<T>) -> list<T>
+    costs len(items) + len(other)
+    example list_concat([1], [2]).len() == 2
+
+test "list_concat, reference" {
+    let items = [1, 2]
+    assert_eq(list_concat(items, [3]), [1, 2, 3])
+    assert_eq(items, [1, 2])
+}
+
+fn list_reversed<T>(items: list<T>) -> list<T>
+    costs len(items)
+    example list_reversed([1, 2])[0] == 2
+
+test "list_reversed, reference" {
+    let items = [1, 2]
+    assert_eq(list_reversed(items), [2, 1])
+    assert_eq(items, [1, 2])
+}
+
+fn list_sorted<T>(items: list<T>) -> list<T>
+    costs len(items) * log(len(items))
+    example list_sorted([2, 1])[0] == 1
+
+test "list_sorted, reference" {
+    assert_eq(list_sorted([10, 9, 2]), [2, 9, 10])
+    assert_eq(list_sorted(["b", "a", "C"]), ["C", "a", "b"])
+}
+
+fn list_join<T>(items: list<T>, separator: string) -> string
+    example list_join(["a", "b"], ",") == "a,b"
+
+test "list_join, reference" {
+    assert_eq(list_join(["a", "b"], ", "), "a, b")
+    assert_eq(list_join([1, 2, 3], "+"), "1+2+3")
+}
+
+fn list_sum(items: list<number>) -> number
+    costs len(items)
+    example list_sum([1, 2, 3]) == 6
+
+test "list_sum, reference" {
+    assert_eq(list_sum([3, 1, 2]), 6)
+    assert_eq(list_sum([]), 0)
+}
+
+fn list_min(items: list<number>) -> number?
+    costs len(items)
+    example list_min([3, 1]) == 1
+
+test "list_min, reference" {
+    assert_eq(list_min([3, 1, 2]), 1)
+    assert_eq(list_min([]), none)
+}
+
+fn list_max(items: list<number>) -> number?
+    costs len(items)
+    example list_max([3, 1]) == 3
+
+test "list_max, reference" {
+    assert_eq(list_max([3, 1, 2]), 3)
+}
+
+fn math_sqrt(x: number) -> number
+    example math_sqrt(9) == 3
+
+test "math_sqrt, reference" {
+    assert_eq(math_sqrt(2), 1.4142135623730951)
+}
+
+fn math_pow(x: number, exponent: number) -> number
+    example math_pow(2, 3) == 8
+
+test "math_pow, reference" {
+    assert_eq(math_pow(9, 0.5), 3)
+}
+
+fn math_abs(x: number) -> number
+    example math_abs(-2) == 2
+
+test "math_abs, reference" {
+    assert_eq(math_abs(3), 3)
+}
+
+fn math_floor(x: number) -> number
+    example math_floor(2.9) == 2
+
+fn math_ceil(x: number) -> number
+    example math_ceil(2.1) == 3
+
+fn math_round(x: number) -> number
+    example math_round(2.5) == 3
+
+test "math_round, reference" {
+    assert_eq(math_round(-2.5), -3)
+}
+
+fn math_min(a: number, b: number) -> number
+    example math_min(3, 2) == 2
+
+fn math_max(a: number, b: number) -> number
+    example math_max(3, 2) == 3
+
+test "math_max, reference" {
+    assert_eq(math_max(3, 5), 5)
+}
+
+fn math_sin(x: number) -> number
+    example Math.abs(math_sin(0)) < 0.0001
+
+test "math_sin, reference" {
+    assert_eq(math_sin(0), 0)
+}
+
+fn math_cos(x: number) -> number
+    example math_cos(0) == 1
+
+test "math_cos, reference" {
+    assert_eq(math_cos(0), 1)
+}
+
+fn math_tan(x: number) -> number
+    example Math.abs(math_tan(0)) < 0.0001
+
+test "math_tan, reference" {
+    assert_eq(math_tan(0), 0)
+}
+
+fn math_atan2(y: number, x: number) -> number
+    example Math.abs(math_atan2(0, 1)) < 0.0001
+
+test "math_atan2, reference" {
+    assert_eq(math_atan2(1, 1) * 180 / Math.pi(), 45)
+}
+
+fn math_log(x: number) -> number
+    example Math.abs(math_log(1)) < 0.0001
+
+test "math_log, reference" {
+    assert_eq(math_log(1), 0)
+    assert_eq((math_log(1000) / math_log(10)).round(), 3)
+}
+
+fn math_exp(x: number) -> number
+    example math_exp(0) == 1
+
+test "math_exp, reference" {
+    assert_eq(math_exp(0), 1)
+}
+
+fn html_escape(text: string) -> string
+    example html_escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"
+
+fn json_parse(text: string) -> any
+    example json_parse("{\"a\": 1}").a == 1
+
+test "json_parse, reference" {
+    let order = json_parse("{\"id\": 7, \"items\": [\"tea\", \"cake\"], \"note\": null}")
+    assert_eq(order.id + 1, 8)
+    assert_eq(order.items.len(), 2)
+    assert_eq(order.note, none)
+}
+
+fn match_path(pattern: string, path: string) -> list<list<string>>?
+    example (match_path("/users/:id", "/users/7") ?? [])[0][1] == "7"
+
+test "match_path, reference" {
+    assert_eq(match_path("/shops/:shop/items/:id", "/shops/north/items/7"), [["shop", "north"], ["id", "7"]])
+    assert_eq(match_path("/about", "/about"), [])
+    assert_eq(match_path("/shops/:shop", "/shops/north/"), none)
+}

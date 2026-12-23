@@ -1,0 +1,163 @@
+fn list_map<T, U>(items: list<T>, f: fn(T) -> U) -> list<U>
+    costs len(items)
+    example list_map([1, 2], fn(v) { return v * 2 })[1] == 4
+
+test "list_map, reference" {
+    assert_eq(list_map([1, 2, 3], fn(n: number) -> number { return n * n }), [1, 4, 9])
+}
+
+fn list_filter<T>(items: list<T>, keep: fn(T) -> bool) -> list<T>
+    costs len(items)
+    example list_filter([1, 2, 3], fn(v) { return v > 1 }).len() == 2
+
+test "list_filter, reference" {
+    assert_eq(list_filter([5, 12, 8, 20], fn(n: number) -> bool { return n > 7 }), [12, 8, 20])
+}
+
+fn list_reduce<T, A>(items: list<T>, start: A, f: fn(A, T) -> A) -> A
+    costs len(items)
+    example list_reduce([1, 2, 3], 0, fn(total, v) { return total + v }) == 6
+
+test "list_reduce, reference" {
+    assert_eq(list_reduce([2, 3, 4], 1, fn(product: number, n: number) -> number { return product * n }), 24)
+}
+
+fn list_find<T>(items: list<T>, matches: fn(T) -> bool) -> T?
+    costs len(items)
+    example list_find([1, 2], fn(v) { return v > 1 }) == 2
+
+test "list_find, reference" {
+    assert_eq(list_find([5, 12, 8], fn(n: number) -> bool { return n > 7 }), 12)
+    assert_eq(list_find([5], fn(n: number) -> bool { return n > 7 }), none)
+}
+
+fn list_any<T>(items: list<T>, check: fn(T) -> bool) -> bool
+    costs len(items)
+    example list_any([1, 2], fn(v) { return v == 2 }) == true
+
+test "list_any, reference" {
+    assert_eq(list_any([1, 2, 4], fn(n: number) -> bool { return n % 2 == 0 }), true)
+}
+
+fn list_all<T>(items: list<T>, check: fn(T) -> bool) -> bool
+    costs len(items)
+    example list_all([1, 2], fn(v) { return v > 0 }) == true
+
+test "list_all, reference" {
+    let empty: list<number> = []
+    assert_eq(list_all([1, 2, 4], fn(n: number) -> bool { return n % 2 == 0 }), false)
+    assert_eq(list_all(empty, fn(n: number) -> bool { return n % 2 == 0 }), true)
+}
+
+fn list_count<T>(items: list<T>, check: fn(T) -> bool) -> number
+    costs len(items)
+    example list_count([1, 2, 3], fn(v) { return v > 1 }) == 2
+
+test "list_count, reference" {
+    assert_eq(list_count([1, 2, 4], fn(n: number) -> bool { return n % 2 == 0 }), 2)
+}
+
+fn divide(a: number, b: number) -> number
+    requires b != 0
+    ensures result * b == a
+    example divide(10, 2) == 5
+    example divide(9, 3) == 3
+
+fn average(numbers: list<number>) -> number
+    requires numbers.len() > 0
+    costs len(numbers)
+    ensures result >= (numbers.min() ?? 0) && result <= (numbers.max() ?? 0)
+    example average([2, 4, 6]) == 4
+
+test "average, examples/contracts.kp" {
+    assert_eq(average([3, 5, 10]), 6)
+}
+
+fn clamp01(x: number) -> number
+    ensures result >= 0 && result <= 1
+    example clamp01(5) == 1
+    example clamp01(-2) == 0
+    example clamp01(0.25) == 0.25
+
+test "clamp01, book" {
+    assert_eq(clamp01(0.5), 0.5)
+}
+
+fn largest(numbers: list<number>) -> number
+    requires numbers.len() > 0
+    ensures numbers.contains(result)
+
+test "largest, book" {
+    assert_eq(largest([3, 8, 5]), 8)
+    assert_eq(largest([-1]), -1)
+}
+
+fn unique(names: list<string>) -> list<string>
+    costs len(names) * log(len(names))
+
+test "unique, book" {
+    assert_eq(unique(["ana", "ben", "ana"]), ["ana", "ben"])
+}
+
+fn first_or<T>(items: list<T>, fallback: T) -> T
+    example first_or([4, 5], 0) == 4
+
+test "first_or, book" {
+    assert_eq(first_or(["a"], "none yet"), "a")
+    assert_eq(first_or([], "none yet"), "none yet")
+}
+
+fn last_or<T>(items: list<T>, fallback: T) -> T
+    example last_or([1, 2, 3], 0) == 3
+
+fn safe_div(a: number, b: number) -> number?
+    example safe_div(1, 0) == none
+
+test "safe_div, book" {
+    assert_eq(safe_div(9, 3), 3)
+}
+
+fn sum_list(items: list<number>) -> number
+    example sum_list([1, 2, 3, 4]) == 10
+
+fn count_long(words: list<string>) -> number
+    example count_long(["a", "tree", "house"]) == 2
+
+fn absolute(n: number) -> number
+    ensures result >= 0
+
+test "absolute, reference" {
+    assert_eq(absolute(-3), 3)
+    assert_eq(absolute(2), 2)
+}
+
+fn common(a: list<number>, b: list<number>) -> list<number>
+    costs len(a) * len(b)
+
+test "common, reference" {
+    assert_eq(common([1, 2, 3], [2, 3, 4]), [2, 3])
+}
+
+fn describe(n: number) -> string
+    example describe(0) == "zero"
+
+test "describe, reference" {
+    assert_eq(describe(-1), "minus one")
+    assert_eq(describe(7), "the number 7")
+}
+
+fn longest(lines: list<string>) -> number
+    example longest(["one", "three"]) == 5
+
+fn greet(name: string) -> string
+    example greet("khipu") == "hello khipu"
+
+fn is_even(n: number) -> bool
+    example is_even(4) == true
+
+test "is_even, book" {
+    assert_eq(is_even(7), false)
+}
+
+fn shout(word: string) -> string
+    example shout("hey") == "HEY!"
