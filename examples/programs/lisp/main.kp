@@ -1,0 +1,157 @@
+import { Scope, Value, show } from "values.kp"
+import { library } from "library.kp"
+import { read } from "reader.kp"
+
+fn is_fault(value: Value) -> bool {
+    return match value {
+        Fault(_) => true
+        _ => false
+    }
+}
+
+fn is_true(value: Value) -> bool {
+    return match value {
+        Bool(yes) => yes
+        _ => true
+    }
+}
+
+fn items_of(value: Value) -> list<Value> {
+    return match value {
+        List(items) => items
+        _ => []
+    }
+}
+
+fn word_of(value: Value) -> string {
+    return match value {
+        Word(name) => name
+        _ => ""
+    }
+}
+
+fn define(form: list<Value>, scope: Scope) -> Value {
+    if form.len() < 3 {
+        return Value.Fault("define needs a name and a value")
+    }
+    let head = items_of(form[1])
+    if head.len() > 0 {
+        let params = head.slice(1, head.len()).map(word_of)
+        scope.define(word_of(head[0]), Value.Function(params, form[2], scope))
+        return Value.Word(word_of(head[0]))
+    }
+    let value = evaluate(form[2], scope)
+    if !is_fault(value) {
+        scope.define(word_of(form[1]), value)
+    }
+    return value
+}
+
+fn evaluate(value: Value, scope: Scope) -> Value {
+    while true {
+        let form: list<Value> = []
+        match value {
+            Word(name) => {
+                return scope.find(name) ?? Value.Fault("nothing is called ${name}")
+            }
+            List(items) => {
+                form = items
+            }
+            _ => {
+                return value
+            }
+        }
+        let count = form.len()
+        if count == 0 {
+            return value
+        }
+        let word = word_of(form[0])
+        if word == "quote" && count == 2 {
+            return form[1]
+        } else if word == "define" {
+            return define(form, scope)
+        } else if word == "fn" && count == 3 {
+            return Value.Function(items_of(form[1]).map(word_of), form[2], scope)
+        } else if word == "if" && count == 4 {
+            let test = evaluate(form[1], scope)
+            if is_fault(test) {
+                return test
+            }
+            value = match is_true(test) {
+                true => form[2]
+                false => form[3]
+            }
+        } else if word == "let" && count == 3 {
+            scope = Scope { bindings: [], outer: scope }
+            for pair in items_of(form[1]) {
+                let pair = items_of(pair)
+                if pair.len() != 2 {
+                    return Value.Fault("let needs pairs of a name and a value")
+                }
+                let given = evaluate(pair[1], scope)
+                if is_fault(given) {
+                    return given
+                }
+                scope.define(word_of(pair[0]), given)
+            }
+            value = form[2]
+        } else {
+            let parts: list<Value> = []
+            for part in form {
+                let part = evaluate(part, scope)
+                if is_fault(part) {
+                    return part
+                }
+                parts.push(part)
+            }
+            let args = parts.slice(1, count)
+            match parts[0] {
+                Built(_, work) => {
+                    return work(args)
+                }
+                Function(params, body, home) => {
+                    if params.len() != args.len() {
+                        return Value.Fault("${show(form[0])} takes ${params.len()} values, got ${args.len()}")
+                    }
+                    scope = Scope { bindings: [], outer: home }
+                    for i in range(args.len()) {
+                        scope.define(params[i], args[i])
+                    }
+                    value = body
+                }
+                other => {
+                    return Value.Fault("${show(other)} is not a function")
+                }
+            }
+        }
+    }
+    return value
+}
+
+fn run(text: string, scope: Scope) -> list<string> {
+    return read(text).map(fn(form: Value) -> string { return show(evaluate(form, scope)) })
+}
+
+fn last_of(text: string) -> string {
+    return run(text, library()).last() ?? ""
+}
+
+test "values, names and calls" {
+    assert_eq(last_of("(+ 1 (* 2 3))"), "7")
+    assert_eq(last_of("(define a 4) (let ((b 5) (c (+ b 1))) (* a c))"), "24")
+    assert_eq(last_of("(if (< 1 2) 'yes 'no)"), "yes")
+}
+
+test "a function keeps the names around it" {
+    assert_eq(last_of("(define (adder n) (fn (x) (+ x n))) (define a (adder 1)) (define b (adder 10)) (+ (a 1) (b 1))"), "13")
+}
+
+test "a loop written as a call" {
+    assert_eq(last_of("(define (sum n total) (if (= n 0) total (sum (- n 1) (+ total n)))) (sum 20000 0)"), "200010000")
+}
+
+test "a mistake is a value with a reason" {
+    assert_eq(last_of("(+ 1 (foo))"), "error: nothing is called foo")
+    assert_eq(last_of("((fn (x) x))"), "error: (fn (x) x) takes 1 values, got 0")
+    assert_eq(last_of("(1 2)"), "error: 1 is not a function")
+}
