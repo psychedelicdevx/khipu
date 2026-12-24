@@ -78,3 +78,36 @@ fn an_empty_list_has_no_average() {
         "list.average needs a list<number>, got list<string>"
     );
 }
+
+#[test]
+fn lists_are_sorted_by_their_first_difference() {
+    assert_eq!(
+        shown("[[2, \"a\"], [1, \"b\"], [1], [1, \"a\"]].sorted()"),
+        "[[1], [1, \"a\"], [1, \"b\"], [2, \"a\"]]"
+    );
+    let mixed = "can only sort numbers or strings, got number and string";
+    assert_eq!(
+        error("let xs: list<any> = [[1, 2], [2, \"a\"]]\nxs.sorted()").message,
+        mixed
+    );
+    assert_eq!(
+        error("let xs: list<any> = [[1], [1, 2], [2, \"a\"]]\nxs.sorted()").message,
+        mixed
+    );
+    assert_eq!(
+        error("let xs: list<any> = [[1], 2]\nxs.sorted()").message,
+        "can only sort numbers or strings, got list and number"
+    );
+    assert_eq!(
+        error("let xs: list<any> = [2, [1]]\nxs.sorted()").message,
+        "can only sort numbers or strings, got number and list"
+    );
+    assert_eq!(
+        error("[[[1]], [[2]]].sorted()").message,
+        "can only sort numbers or strings, got list and list"
+    );
+    assert_eq!(
+        error("[true, true].sorted()").message,
+        "can only sort numbers or strings, got bool and bool"
+    );
+}

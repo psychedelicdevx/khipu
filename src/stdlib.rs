@@ -343,7 +343,26 @@ fn reversed(args: &[Value]) -> Result<Value, String> {
 }
 
 #[inline]
-fn order(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering, String> {
+pub(crate) fn order(
+    a: &Value,
+    b: &Value,
+    work: &Cell<usize>,
+) -> Result<std::cmp::Ordering, String> {
+    if let (Value::List(x), Value::List(y)) = (a, b) {
+        let (x, y) = (x.borrow(), y.borrow());
+        for (a, b) in x.iter().zip(y.iter()) {
+            let found = order_plain(&a, &b, work)?;
+            if found.is_ne() {
+                return Ok(found);
+            }
+        }
+        return Ok(x.len().cmp(&y.len()));
+    }
+    order_plain(a, b, work)
+}
+
+#[inline]
+fn order_plain(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering, String> {
     work.set(work.get() + 1);
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => Ok(x.total_cmp(y)),
@@ -360,9 +379,20 @@ fn order(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering,
 }
 
 fn sortable(values: &[Value], work: &Cell<usize>) -> Result<(), String> {
-    if let Some(first) = values.first() {
-        for value in &values[1..] {
-            order(first, value, work)?;
+    if values.len() < 2 {
+        return Ok(());
+    }
+    let mut keys: Vec<Value> = Vec::new();
+    for value in values {
+        let (Value::List(_), Value::List(items)) = (&values[0], value) else {
+            order(&values[0], value, work)?;
+            continue;
+        };
+        for (at, item) in items.borrow().iter().enumerate() {
+            if at == keys.len() {
+                keys.push(item.clone());
+            }
+            order_plain(&keys[at], &item, work)?;
         }
     }
     Ok(())

@@ -233,9 +233,20 @@ print(people.sort_by(fn(person: record) -> any { return person.born }).map(fn(pe
 ["Mary", "Ada", "Alan"]
 ```
 
+To sort by several keys, let the function give a list of them: the second counts where the first is equal, and so on. A number is turned around by its sign, so here the highest score comes first and equal scores are in the order of the names:
+
+```js
+let scores = [["Mary", 7], ["Alan", 9], ["Ada", 7]]
+print(scores.sort_by(fn(entry: list<any>) -> any { return [-entry[1], entry[0]] }))
+```
+
+```output
+[["Alan", 9], ["Ada", 7], ["Mary", 7]]
+```
+
 | Case | Error |
 |---|---|
-| items or keys that are neither all numbers nor all strings | `can only sort numbers or strings, got number and string` |
+| items or keys that are neither all numbers, all strings, nor all lists of these with the same type at each position | `can only sort numbers or strings, got number and string` |
 
 ## join
 
