@@ -135,8 +135,39 @@ pub enum Code {
     GetGlobalField(u32, u32),
     IndexLocals(u32, u32),
     JumpUnlessLocalConst(u32, u32, Op, u32),
+    IndexLocalConst(u32, u32),
+    IndexLocal(u32),
+    BinaryLocal(u32, Op),
+    JumpUnlessLocal(u32, Op, u32),
+    PeekLocalField(u32, u32),
+    PeekLocalItem(u32, u32),
     ReturnBinary(Op),
     Loop(u32, u32),
+}
+
+pub enum Beside {
+    Local(u32),
+    Constant(u32),
+}
+
+impl Code {
+    #[inline(always)]
+    #[must_use]
+    pub fn judges(self) -> Option<(Op, Beside, u32)> {
+        let (op, constant, target) = match self {
+            Code::JumpUnlessLocal(slot, op, target) => {
+                return Some((op, Beside::Local(slot), target));
+            }
+            Code::JumpUnlessLessConst(c, target) => (Op::Less, c, target),
+            Code::JumpUnlessLessEqualConst(c, target) => (Op::LessEqual, c, target),
+            Code::JumpUnlessGreaterConst(c, target) => (Op::Greater, c, target),
+            Code::JumpUnlessGreaterEqualConst(c, target) => (Op::GreaterEqual, c, target),
+            Code::JumpUnlessEqualConst(c, target) => (Op::Equal, c, target),
+            Code::JumpUnlessNotEqualConst(c, target) => (Op::NotEqual, c, target),
+            _ => return None,
+        };
+        Some((op, Beside::Constant(constant), target))
+    }
 }
 
 pub(crate) fn text_parts(expr: &Expr) -> Option<Vec<&Expr>> {
@@ -265,13 +296,20 @@ fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
         (Code::GetField(name), Code::GetLocal(slot)) => one(Code::GetLocalField(slot, name)),
         (Code::GetField(name), Code::GetGlobal(slot)) => one(Code::GetGlobalField(slot, name)),
         (Code::Index, Code::GetLocal(index)) => match before()? {
-            Code::GetLocal(list) => two(Code::IndexLocals(list, index)),
+            Code::GetLocal(list) if free(2) => two(Code::IndexLocals(list, index)),
+            _ => one(Code::IndexLocal(index)),
+        },
+        (Code::Index, Code::Constant(index)) => match before()? {
+            Code::GetLocal(list) => two(Code::IndexLocalConst(list, index)),
             _ => None,
         },
-        (binary, Code::GetLocal(b)) => match (binary_op(binary)?, before()?) {
-            (op, Code::GetLocal(a)) => two(Code::BinaryLocals(a, b, op)),
-            _ => None,
-        },
+        (binary, Code::GetLocal(b)) => {
+            let op = binary_op(binary)?;
+            match before() {
+                Some(Code::GetLocal(a)) if free(2) => two(Code::BinaryLocals(a, b, op)),
+                _ => one(Code::BinaryLocal(b, op)),
+            }
+        }
         _ => None,
     }
 }
@@ -640,6 +678,7 @@ impl Compiler<'_> {
             Code::Jump(_) => Code::Jump(target),
             Code::PopJump(count, _) => Code::PopJump(count, target),
             Code::JumpUnlessLocals(a, b, op, _) => Code::JumpUnlessLocals(a, b, op, target),
+            Code::JumpUnlessLocal(b, op, _) => Code::JumpUnlessLocal(b, op, target),
             Code::JumpUnlessLocalConst(s, c, op, _) => Code::JumpUnlessLocalConst(s, c, op, target),
             Code::Loop(index, _) => Code::Loop(index, target),
             Code::JumpIfFalse(_, check) => Code::JumpIfFalse(target, check),
@@ -666,6 +705,19 @@ impl Compiler<'_> {
     }
 
     fn jump_unless(&mut self, check: Check) -> usize {
+        let at = self.jump_unless_held(check);
+        let code = &mut self.current().proto.code;
+        if at > 0 && code[at].judges().is_some() {
+            code[at - 1] = match code[at - 1] {
+                Code::GetLocalField(slot, name) => Code::PeekLocalField(slot, name),
+                Code::IndexLocalConst(list, index) => Code::PeekLocalItem(list, index),
+                other => other,
+            };
+        }
+        at
+    }
+
+    fn jump_unless_held(&mut self, check: Check) -> usize {
         let state = self.current();
         let here = state.proto.code.len();
         if let [.., Code::GetLocal(slot), Code::Constant(c), compare] = state.proto.code[..]
@@ -708,6 +760,9 @@ impl Compiler<'_> {
             _ if state.label == here => None,
             Some(Code::BinaryLocals(a, b, op)) if comparison_op(*op) => {
                 Some(Code::JumpUnlessLocals(*a, *b, *op, 0))
+            }
+            Some(Code::BinaryLocal(b, op)) if comparison_op(*op) => {
+                Some(Code::JumpUnlessLocal(*b, *op, 0))
             }
             Some(Code::Less) => Some(Code::JumpUnlessLess(0)),
             Some(Code::LessEqual) => Some(Code::JumpUnlessLessEqual(0)),
@@ -1545,6 +1600,18 @@ impl Compiler<'_> {
                     Code::AddConst(index)
                 } else {
                     Code::SubConst(index)
+                });
+            }
+            Expr::Binary(left, op @ (Op::Equal | Op::NotEqual), right)
+                if matches!(**right, Expr::None) =>
+            {
+                self.expression(left)?;
+                let none = self.constant(Value::None);
+                self.emit(Code::Constant(none));
+                self.emit(if matches!(op, Op::Equal) {
+                    Code::Equal
+                } else {
+                    Code::NotEqual
                 });
             }
             Expr::Binary(left, op, right) => {

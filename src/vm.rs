@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::checker::Files;
-use crate::compiler::{Capture, Code, PatternTest, Proto};
+use crate::compiler::{Beside, Capture, Code, PatternTest, Proto};
 use crate::error::Error;
 use crate::interpreter::Interpreter;
 use crate::kernel::{LoopSource, Place};
@@ -594,6 +594,23 @@ impl Vm {
         };
         self.store_loop(closure, base, source, values);
         outcome
+    }
+
+    #[inline(always)]
+    fn judged(&self, proto: &Proto, base: usize, ip: usize, a: &Value) -> Option<usize> {
+        let (op, beside, target) = proto.code[ip].judges()?;
+        let b = match beside {
+            Beside::Local(slot) => &self.stack[base + slot as usize],
+            Beside::Constant(index) => &proto.constants[index as usize],
+        };
+        let holds = match (op, a, b) {
+            (_, Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
+            (Op::Equal | Op::NotEqual, Value::Str(_), Value::Str(_))
+            | (Op::Equal | Op::NotEqual, Value::None, _)
+            | (Op::Equal | Op::NotEqual, _, Value::None) => holds(op, a, b).ok()?,
+            _ => return None,
+        };
+        Some(if holds { ip + 1 } else { target as usize })
     }
 
     fn execute(&mut self) -> Result<Value, Error> {
@@ -1683,6 +1700,30 @@ impl Vm {
                         };
                         self.stack.push(value);
                     }
+                    Code::BinaryLocal(b, op) => {
+                        let a = self.stack.pop().expect("operand");
+                        let value = match (&a, &self.stack[base + b as usize]) {
+                            (Value::Number(x), Value::Number(y)) => arithmetic(op, *x, *y),
+                            (_, b) => match binary(op, a, b.clone()) {
+                                Ok(value) => value,
+                                Err(message) => fail!(message),
+                            },
+                        };
+                        self.stack.push(value);
+                    }
+                    Code::JumpUnlessLocal(b, op, target) => {
+                        let a = self.stack.pop().expect("operand");
+                        let holds = match (&a, &self.stack[base + b as usize]) {
+                            (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
+                            (a, b) => match holds(op, a, b) {
+                                Ok(holds) => holds,
+                                Err(message) => fail!(message),
+                            },
+                        };
+                        if !holds {
+                            ip = target as usize;
+                        }
+                    }
                     Code::JumpUnlessLocals(a, b, op, target) => {
                         let (a, b) = (
                             &self.stack[base + a as usize],
@@ -1875,6 +1916,67 @@ impl Vm {
                             }
                             Ok(None) => {}
                             Err(fault) => raise!(fault),
+                        }
+                    }
+                    Code::PeekLocalField(slot, name) => {
+                        let Value::Str(name) = &proto.constants[name as usize] else {
+                            fail!("internal error: field name is not a string");
+                        };
+                        let target = &self.stack[base + slot as usize];
+                        let cache = &proto.caches[ip - 1];
+                        let held = match target {
+                            Value::Record(record) => Ref::filter_map(record.borrow(), |record| {
+                                let at = cache.known(&record.shape)?;
+                                record.values.get(at)
+                            })
+                            .ok(),
+                            Value::Instance(instance) => cache
+                                .known(&instance.def.fields)
+                                .and_then(|at| instance.look(at)),
+                            _ => None,
+                        };
+                        if let Some(held) = &held
+                            && let Some(next) = self.judged(proto, base, ip, held)
+                        {
+                            ip = next;
+                            continue;
+                        }
+                        drop(held);
+                        match field_of(target, name, cache) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
+                        }
+                    }
+                    Code::PeekLocalItem(list, index) => {
+                        let target = &self.stack[base + list as usize];
+                        let index = &proto.constants[index as usize];
+                        if let Value::List(items) = target
+                            && let List::Values(items) = &*items.borrow()
+                            && let Ok(at) = position(index, items.len())
+                            && let Some(next) = self.judged(proto, base, ip, &items[at])
+                        {
+                            ip = next;
+                            continue;
+                        }
+                        match index_into(target, index, &proto.caches[ip - 1]) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
+                        }
+                    }
+                    Code::IndexLocalConst(list, index) => {
+                        let target = &self.stack[base + list as usize];
+                        let index = &proto.constants[index as usize];
+                        match index_into(target, index, &proto.caches[ip - 1]) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
+                        }
+                    }
+                    Code::IndexLocal(index) => {
+                        let target = self.stack.pop().expect("target");
+                        let index = &self.stack[base + index as usize];
+                        match index_into(&target, index, &proto.caches[ip - 1]) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
                         }
                     }
                     Code::IndexLocals(list, index) => {
