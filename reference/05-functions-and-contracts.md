@@ -440,7 +440,7 @@ The docs checker runs a block with an `example` or a `test` through `khipu test`
 
 ### Random calls
 
-After a file's tests, `khipu test` calls every top-level function and method that has a `requires` or an `ensures` with random arguments of its parameter types, until 1000 calls have met its `requires` or 10,000 have been tried. A function whose calls take long gets fewer, but at least 100, unless ten calls run too long to wait for. A call that does not meet the function's own `requires` is not counted. Any other error is a failure: a broken `ensures`, and also an index out of range or a broken `requires` of another function, since the function's own `requires` let the call in.
+After a file's tests, `khipu test` calls every top-level function and method that has a `requires` or an `ensures` with random arguments of its parameter types, until 1000 calls have met its `requires` or 10,000 have been tried. A function whose calls take long gets fewer, but at least 100. A call that does not meet the function's own `requires` is not counted. Any other error is a failure: a broken `ensures`, and also an index out of range or a broken `requires` of another function, since the function's own `requires` let the call in.
 
 ```js
 fn last(items: list<number>) -> number
@@ -467,6 +467,10 @@ error[K401]: index -1 is out of range, the length is 0
 A failure is made as small as it can be, numbers towards 0, strings and lists shorter, and is listed as the call itself, here `✗ last: last([])`, which can be pasted into an `example`. A function that held is listed as `✓ last: 1000 random calls`. Both count in the totals. The arguments depend only on the function's name and code, so the same file gives the same calls every time.
 
 Numbers are mostly small and whole, and some are quarters. Others come from the program: a number written in the function, or in anything of the file it calls or names, is tried with its neighbours, and a number in its `requires` as a bound, so `requires seconds < 4000000000` gets numbers of every size up to there. Strings are the strings written in those places, whole, or up to 11 letters, some of them taken from those strings. Bytes, lists, optionals, and the structs and enums of the file are made from their parts, and a type parameter stands for `number`. When the `requires` refuses some calls, the items of lists it let in are used again, so that `requires names.all(is_name)` also gets lists of several names.
+
+A call is stopped after 200,000 turns of loops and calls. The smallest one that was stopped is made smaller for as long as it still takes more than 10,000, and what is left is given 100 times the turns of any call that ended, and at least 2,000,000. If it has not ended then, and its arguments are small, it is a failure, [K506](10-error-codes.md#k506-a-call-that-does-not-end). If it ends it was only slow, and the function is judged by the calls that ended. When the arguments cannot be made small, or after ten calls that were stopped, `khipu test` gives up on the function and lists it with one of them, as in `- count_up: calls run too long to test, such as count_up(10128)`. That line counts neither as passed nor as failed.
+
+A small call that does need more than 2,000,000 turns where all smaller ones need a hundredth of that is reported too, although it would end. Arguments are small when their numbers, letters and items add up to at most 1000.
 
 A function is not called when random arguments could do harm or could not be made, and is listed with the reason, as in `- save: no random calls, it uses File`:
 

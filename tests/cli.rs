@@ -290,7 +290,7 @@ fn test_calls_functions_with_contracts_with_random_inputs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("random.kp"),
-        "fn cap(n: number) -> number\n    ensures result < 30\n{\n    return n\n}\n\nfn square(n: number) -> number\n    ensures result >= 0\n{\n    return n * n\n}\n\nfn say(n: number)\n    requires n > 0\n{\n    print(n)\n}\n",
+        "fn cap(n: number) -> number\n    ensures result < 30\n{\n    return n\n}\n\nfn square(n: number) -> number\n    ensures result >= 0\n{\n    return n * n\n}\n\nfn say(n: number)\n    requires n > 0\n{\n    print(n)\n}\n\nfn count_up(n: number) -> number\n    requires n >= 0 && n < 4000000000\n{\n    let i = 0\n    while i < n {\n        i = i + 1\n    }\n    return i\n}\n",
     )
     .unwrap();
     let first = khipu(&["test", "random.kp"], &dir);
@@ -298,7 +298,7 @@ fn test_calls_functions_with_contracts_with_random_inputs() {
         first,
         (
             1,
-            "random.kp\n  ✗ cap: cap(30)\n  ✓ square: 1000 random calls\n  - say: no random calls, it uses print\n\n1 passed, 1 failed\n".to_string(),
+            "random.kp\n  ✗ cap: cap(30)\n  ✓ square: 1000 random calls\n  - say: no random calls, it uses print\n  - count_up: calls run too long to test, such as count_up(CALL)\n\n1 passed, 1 failed\n".to_string(),
             "error[K502]: cap ensures result < 30, but it returned 30\n --> random.kp:4\n  |\n4 |     return n\n  |     ^^^^^^^^\n  = with result = 30\n  = in cap(n = 30)\n\n".to_string()
         )
     );
@@ -317,6 +317,7 @@ fn test_calls_functions_with_contracts_with_random_inputs() {
         [
             serde_json::json!({ "file": "random.kp", "function": "square", "passed": true, "calls": 1000 }),
             serde_json::json!({ "file": "random.kp", "function": "say", "passed": null, "skipped": "it uses print" }),
+            serde_json::json!({ "file": "random.kp", "function": "count_up", "passed": null, "skipped": "calls run too long to test", "call": "count_up(CALL)" }),
             serde_json::json!({ "passed": 1, "failed": 1, "unimplemented": 0 }),
         ]
     );

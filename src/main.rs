@@ -459,6 +459,11 @@ fn contract_tried(path: &str, name: &str, outcome: &Outcome, source: &str) {
                 line["passed"] = json!(null);
                 line["skipped"] = json!(reason);
             }
+            Outcome::TooLong(call) => {
+                line["passed"] = json!(null);
+                line["skipped"] = json!("calls run too long to test");
+                line["call"] = json!(call);
+            }
         }
         println!("{line}");
         return;
@@ -472,6 +477,9 @@ fn contract_tried(path: &str, name: &str, outcome: &Outcome, source: &str) {
         }
         Outcome::Needs(needed) => println!("  ○ {name}: random calls, which needs {needed}"),
         Outcome::Skipped(reason) => println!("  - {name}: no random calls, {reason}"),
+        Outcome::TooLong(call) => {
+            println!("  - {name}: calls run too long to test, such as {call}");
+        }
     }
 }
 
@@ -610,7 +618,7 @@ fn test_files(paths: &[String]) {
             match outcome {
                 Outcome::Held(_) => passed += 1,
                 Outcome::Broke { .. } => failed += 1,
-                Outcome::Needs(_) | Outcome::Skipped(_) => {}
+                Outcome::Needs(_) | Outcome::Skipped(_) | Outcome::TooLong(_) => {}
             }
             contract_tried(path, &name, &outcome, &source);
         }

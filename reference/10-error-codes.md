@@ -1319,6 +1319,57 @@ test "share_of_each" {
 }
 ```
 
+### K506: a call that does not end
+
+`khipu test` called the function with small random arguments, and the call had not ended after 100 times the work of any call that did. The error is at the loop or call where it was, with the values it had there. Most often a loop does not move on in one of its cases.
+
+```js
+fn words(text: string) -> number
+    ensures result >= 0
+{
+    let count = 0
+    let at = 0
+    while at < text.len() {
+        if text[at] == " " {
+            count = count + 1
+        } else {
+            at = at + 1
+        }
+    }
+    return count + 1
+}
+
+test "words" {
+    assert_eq(words("one"), 1)
+}
+```
+
+```error
+error[K506]: words had not ended after 100 times the work of any call that did
+```
+
+Right:
+
+```js
+fn words(text: string) -> number
+    ensures result >= 0
+{
+    let count = 0
+    let at = 0
+    while at < text.len() {
+        if text[at] == " " {
+            count = count + 1
+        }
+        at = at + 1
+    }
+    return count + 1
+}
+
+test "words" {
+    assert_eq(words("one"), 1)
+}
+```
+
 ## Tasks
 
 ### K601: a deadlock
