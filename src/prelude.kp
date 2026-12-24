@@ -78,6 +78,26 @@ fn string#ends_with(self: string, part: string) -> bool
     return ends_with#(self, part)
 }
 
+fn string#strip_prefix(self: string, prefix: string) -> string
+    example "v1.2".strip_prefix("v") == "1.2"
+    example "1.2".strip_prefix("v") == "1.2"
+{
+    if starts_with#(self, prefix) {
+        return slice#(self, len(prefix), len(self))
+    }
+    return self
+}
+
+fn string#strip_suffix(self: string, suffix: string) -> string
+    example "notes.txt".strip_suffix(".txt") == "notes"
+    example "notes".strip_suffix(".txt") == "notes"
+{
+    if ends_with#(self, suffix) {
+        return slice#(self, 0, len(self) - len(suffix))
+    }
+    return self
+}
+
 fn string#replace(self: string, old: string, new: string) -> string
     example "a-b".replace("-", "+") == "a+b"
     example "ab".replace("", "+") == "ab"

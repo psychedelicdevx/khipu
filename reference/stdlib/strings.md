@@ -123,6 +123,23 @@ print(file.contains("port"), file.starts_with("Report"), file.ends_with(".csv"),
 true false true true
 ```
 
+## strip_prefix, strip_suffix
+
+```text
+fn string.strip_prefix(self: string, prefix: string) -> string
+fn string.strip_suffix(self: string, suffix: string) -> string
+```
+
+The string without the prefix it starts with, or the suffix it ends with, taken off once. A string that does not have it comes back as it was.
+
+```js
+print("v1.2".strip_prefix("v"), "1.2".strip_prefix("v"), "notes.txt".strip_suffix(".txt"))
+```
+
+```output
+1.2 1.2 notes
+```
+
 ## replace
 
 ```text
