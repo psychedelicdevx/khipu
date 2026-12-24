@@ -108,6 +108,10 @@ khipu fmt --check hello.kp
 
 The second form changes nothing and exits with an error if the file is not already formatted, which is handy in a pre-commit hook. The code in this book is in `khipu fmt` style.
 
+## Finding a command
+
+`khipu --help` lists the commands, and `khipu help fmt` says what one of them does. A mistyped command is an error that names the one you may have meant.
+
 ## Comments
 
 A comment starts with `//` and runs to the end of the line.

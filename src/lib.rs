@@ -22,6 +22,7 @@ pub mod allow;
 pub mod api;
 pub mod auth;
 pub mod checker;
+pub mod cli;
 pub mod codes;
 pub mod compiler;
 pub mod cookie;
@@ -73,6 +74,9 @@ pub mod stdlib;
 pub mod task;
 #[cfg(test)]
 mod testing;
+pub mod time;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod timer;
 pub mod value;
 pub mod vm;
 pub mod wasmgen;

@@ -1,6 +1,27 @@
 # Tooling
 
-The editor support, output for other programs, the native tier, web pages and the playground. Installing the `khipu` command itself is in the [README](../README.md#getting-started).
+The command line, editor support, output for other programs, the native tier, web pages and the playground. Installing the `khipu` command itself is in the [README](../README.md#getting-started).
+
+## The command line
+
+`khipu --help` lists the commands and options, `khipu help fmt` or `khipu fmt --help` says what one of them does, and `khipu --version` prints the version. A word that is no command and no file is an error that names the nearest command:
+
+```text
+$ khipu tset main.kp
+error: no command or file 'tset'; did you mean 'test'?
+```
+
+Options of `khipu` stand before the file; every word after `main.kp` goes to the program, `--help` too. A command ends with status 0 when all went well, 1 when a program or a file has a mistake, and 2 when the command line has one, so a script can tell them apart. [The reference](../reference/09-errors.md#every-way-a-program-stops) has every case.
+
+`khipu completions` prints a script that completes commands, options, error codes and `.kp` files:
+
+```bash
+echo 'source <(khipu completions zsh)' >> ~/.zshrc
+echo 'eval "$(khipu completions bash)"' >> ~/.bashrc
+khipu completions fish > ~/.config/fish/completions/khipu.fish
+```
+
+In zsh the line has to come after `compinit`.
 
 ## Editor support
 

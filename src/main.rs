@@ -10,7 +10,7 @@ use khipu::error::{self, Error};
 use khipu::interpreter::{Interpreter, Value};
 use khipu::parser::{Expr, Parser, Stmt};
 use khipu::property::{Cost, Measured, Outcome};
-use khipu::{format, lexer, lsp, parser, property};
+use khipu::{cli, format, lexer, lsp, parser, property};
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,14 +38,17 @@ fn main() {
         process::exit(1);
     }));
 
-    let record = take_started(&mut args).unwrap_or_else(|message| {
-        complain(&message);
-        process::exit(2);
-    });
+    let record = take_started(&mut args).unwrap_or_else(|message| misused(&message));
+    understand(&mut args);
 
     let khipu = thread::Builder::new()
         .stack_size(khipu::STACK_SIZE)
         .spawn(move || match args.get(1).map(String::as_str) {
+            Some("help") => help(args.get(2)),
+            Some("completions") => match cli::completions(&args[2]) {
+                Ok(script) => print!("{script}"),
+                Err(message) => misused(&message),
+            },
             Some("fmt") => format_files(&args[2..]),
             Some("test") => test_files(&args[2..]),
             Some("check") => check_files(&args[2..]),
@@ -73,12 +76,10 @@ fn main() {
             #[cfg(not(target_arch = "wasm32"))]
             Some("web") => {
                 let (path, output) = match &args[2..] {
-                    [path] => (path, None),
-                    [path, flag, output] if flag == "-o" => (path, Some(Path::new(output))),
-                    _ => {
-                        eprintln!("usage: khipu web <file.kp> [-o page.html]");
-                        process::exit(2);
+                    [path, flag, output] | [flag, output, path] if flag == "-o" => {
+                        (path, Some(Path::new(output)))
                     }
+                    rest => (&rest[0], None),
                 };
                 match khipu::web::build(Path::new(path), output) {
                     Ok(page) => println!("wrote {}", page.display()),
@@ -122,6 +123,65 @@ fn main() {
     }
 }
 
+fn understand(args: &mut Vec<String>) {
+    let command = args.get(1).and_then(|word| cli::find(word));
+    if command.is_some_and(|command| command.name != "run") {
+        let given = args.len();
+        args.retain(|word| word != "--json");
+        error::set_json(error::json() || args.len() < given);
+    }
+    let Some(word) = args.get(1) else { return };
+    let rest = &args[2..];
+    match word.as_str() {
+        "--help" | "-h" => help(None),
+        "--version" | "-V" => println!("{}", cli::version()),
+        _ => {
+            if let Some(command) = command {
+                let own = if word == "run" {
+                    rest.len().min(1)
+                } else {
+                    rest.len()
+                };
+                if rest[..own]
+                    .iter()
+                    .any(|word| word == "--help" || word == "-h")
+                {
+                    help(Some(word));
+                    process::exit(0);
+                }
+                if let Err(message) = command.check(rest) {
+                    misused(&message);
+                }
+            } else if word.starts_with('-')
+                || !(word.ends_with(".kp") || word.contains('/') || Path::new(word).exists())
+            {
+                misused(&cli::unknown(word));
+            }
+            return;
+        }
+    }
+    process::exit(0);
+}
+
+fn help(word: Option<&String>) {
+    match word {
+        None => print!("{}", cli::overview()),
+        Some(word) => match cli::find(word) {
+            Some(command) => print!("{}", command.help()),
+            None => misused(&cli::unknown(word)),
+        },
+    }
+}
+
+fn misused(message: &str) -> ! {
+    if message.starts_with("usage: ") {
+        eprintln!("{}", error::plain(message));
+    } else {
+        complain(message);
+    }
+    process::exit(2);
+}
+
 fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut lists = Vec::new();
     let mut record = None;
@@ -151,15 +211,8 @@ fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
     if !lists.is_empty() {
         khipu::allow::set(&lists)?;
     }
-    let command = args.get(1).map(String::as_str);
-    if record.is_some()
-        && matches!(
-            command,
-            None | Some(
-                "test" | "check" | "fmt" | "replay" | "rename" | "move" | "extract" | "mcp"
-            )
-        )
-    {
+    let runs = |word: &String| word == "run" || cli::find(word).is_none();
+    if record.is_some() && !args.get(1).is_some_and(runs) {
         return Err("--record goes with a file to run, or with khipu run".to_string());
     }
     Ok(record)
@@ -208,10 +261,6 @@ fn edit(words: &[String]) {
             print!("{}", plan.report());
             eprint!("{}", plan.warnings());
         }
-        Err(message) if message == khipu::edit::USAGE => {
-            eprintln!("{}", error::plain(&message));
-            process::exit(2);
-        }
         Err(message) => {
             complain(&message);
             process::exit(1);
@@ -220,11 +269,7 @@ fn edit(words: &[String]) {
 }
 
 fn replay(args: &[String]) {
-    let [place] = args else {
-        eprintln!("{}", error::plain("usage: khipu replay <recording>"));
-        process::exit(2);
-    };
-    match khipu::record::load(place) {
+    match khipu::record::load(&args[0]) {
         Ok((path, source)) => run_program(&path, &source),
         Err(message) => {
             complain(&message);
@@ -287,10 +332,6 @@ fn warn_of(left: khipu::task::Unfinished, what: &str) {
 fn format_files(args: &[String]) {
     let check = args.iter().any(|arg| arg == "--check");
     let paths: Vec<&String> = args.iter().filter(|arg| *arg != "--check").collect();
-    if paths.is_empty() {
-        eprintln!("usage: khipu fmt [--check] <file.kp>...");
-        process::exit(2);
-    }
     let mut failed = false;
     for path in paths {
         let source = read(path);
@@ -336,13 +377,9 @@ fn explain(args: &[String]) {
             }
             return;
         }
-        [code] => sections
+        [code, ..] => sections
             .iter()
             .find(|section| section.code.eq_ignore_ascii_case(code)),
-        _ => {
-            eprintln!("{}", error::plain("usage: khipu explain [code]"));
-            process::exit(2);
-        }
     };
     let Some(section) = found else {
         complain(&format!(
@@ -367,10 +404,7 @@ fn api(args: &[String]) {
         [one] if one.ends_with(".kp") => (Some(one), None),
         [one] => (None, Some(one)),
         [file, name] if file.ends_with(".kp") => (Some(file), Some(name)),
-        _ => {
-            eprintln!("{}", error::plain("usage: khipu api [file.kp] [name]"));
-            process::exit(2);
-        }
+        _ => misused(&cli::usage("api")),
     };
     let mut items = match file {
         Some(path) => {
@@ -420,10 +454,6 @@ fn api(args: &[String]) {
 }
 
 fn check_files(paths: &[String]) {
-    if paths.is_empty() {
-        eprintln!("{}", error::plain("usage: khipu check <file.kp>..."));
-        process::exit(2);
-    }
     let mut failed = false;
     for path in paths {
         let source = read(path);
@@ -577,10 +607,6 @@ fn verdict(errors: Vec<Error>, fails: Option<&str>, line: usize) -> Option<Error
 }
 
 fn test_files(paths: &[String]) {
-    if paths.is_empty() {
-        eprintln!("{}", error::plain("usage: khipu test <file.kp>..."));
-        process::exit(2);
-    }
     let json = error::json();
     let (mut passed, mut failed, mut unimplemented) = (0, 0, 0);
     for path in paths {

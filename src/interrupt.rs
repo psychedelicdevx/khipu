@@ -85,6 +85,7 @@ mod tests {
             "let n = 0\nwhile true {\n    while n % 1000 < 999 {\n        n = n + 1\n    }\n    n = n + 1\n}",
             "fn fib(n: number) -> number {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\nfib(80)",
             "let c = channel()\nspawn(fn() {\n    let n = 0\n    for i in range(3000000000) {\n        n = n + i % 3\n    }\n})\nreceive(c)",
+            "Time.sleep(60)",
         ];
         let stopped = programs.map(stops);
         let wrong: Vec<_> = stopped
