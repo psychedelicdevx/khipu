@@ -188,6 +188,7 @@ module.exports = grammar({
         $.false,
         $.none,
         $.list,
+        $.map,
         $.record,
         $.struct_literal,
         $.hole,
@@ -252,6 +253,10 @@ module.exports = grammar({
     parenthesized_expression: ($) => seq('(', $._expression, ')'),
 
     list: ($) => seq('[', commaSep($._expression), ']'),
+
+    map: ($) => seq('[', choice(':', commaSep1($.map_entry)), ']'),
+
+    map_entry: ($) => seq(field('key', $._expression), ':', field('value', $._expression)),
 
     record: ($) => seq('{', commaSep($.record_field), '}'),
 
@@ -318,7 +323,7 @@ module.exports = grammar({
         $.optional_type,
       ),
 
-    generic_type: ($) => seq(field('name', alias($.identifier, $.type_identifier)), '<', field('argument', $._type), '>'),
+    generic_type: ($) => seq(field('name', alias($.identifier, $.type_identifier)), '<', commaSep1(field('argument', $._type)), '>'),
 
     function_type: ($) =>
       prec.right(
