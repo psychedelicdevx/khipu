@@ -134,7 +134,7 @@ An instance can be lazy. `Instance::lazy` takes a function that makes a field fr
 
 A string is an `Rc<String>`, UTF-8 text, and bytes are an `Rc<Vec<u8>>`. `len` of a string counts its characters by walking them, so it costs the length of the string. `text[i]` and `text.slice(a, b)` walk from the start to the place they are asked for, also when the text is all ASCII, since a string does not know that it is; a position counted from the end needs the count first. The same operations on bytes go straight to the place.
 
-A program cannot change a string, but the runtime does when nobody can tell. `+` calls `Rc::make_mut` on its left side: if this is the only pointer to the string, the right side is appended in place, and otherwise the text is copied first. `text = text + part` compiles to an update that does the same on the variable itself, so building a string in a loop appends to one buffer.
+A program cannot change a string, but the runtime does when nobody can tell. `+` calls `Rc::make_mut` on its left side: if this is the only pointer to the string, the right side is appended in place, and otherwise the text is copied first. `text = text + part` compiles to an update that does the same on the variable itself, and `text = text + a + b` joins the parts first and then does so too, so building a string in a loop appends to one buffer.
 
 ```js
 let a = "ab"

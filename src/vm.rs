@@ -153,6 +153,89 @@ impl Vm {
         }
     }
 
+    fn own_text(&mut self, mut text: Rc<String>, room: usize) -> Value {
+        if let Some(own) = Rc::get_mut(&mut text) {
+            own.reserve(room);
+            return Value::Str(text);
+        }
+        charge(text.len());
+        let mut built = self.text_with_capacity(text.len() + room);
+        Rc::get_mut(&mut built)
+            .expect("a new string has no other owner")
+            .push_str(&text);
+        Value::Str(built)
+    }
+
+    #[inline(never)]
+    fn text_from(&mut self, room: usize) -> Result<(), String> {
+        let begun = match self.stack.pop().expect("text to go on from") {
+            Value::Str(text) => self.own_text(text, room),
+            other => binary(Op::Add, other, Value::str(""))?,
+        };
+        self.stack.push(begun);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn text_add(&mut self) -> Result<(), String> {
+        let value = self.stack.pop().expect("text to add");
+        match (self.stack.last_mut(), &value) {
+            (Some(Value::Str(built)), Value::Str(more)) => append_text(built, more),
+            _ => return binary(Op::Add, Value::str(""), value).map(|_| ()),
+        }
+        self.recycle(value);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn add_to_local(&mut self, at: usize, room: usize) -> Result<(), String> {
+        let begun = match (&self.stack[at], self.stack.last()) {
+            (Value::Str(_), Some(Value::Str(_))) => return self.text_from(room),
+            (held, Some(first)) => binary(Op::Add, held.clone(), first.clone())?,
+            _ => return Err("internal error: nothing to add".to_string()),
+        };
+        *self.stack.last_mut().expect("looked at above") = begun;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn join_local(&mut self, at: usize, more: Rc<String>) {
+        if let Value::Str(text) = &mut self.stack[at] {
+            append_text(text, &more);
+        }
+        self.recycle(Value::Str(more));
+    }
+
+    #[inline(never)]
+    fn add_to_under(&mut self, room: usize) -> Result<(), String> {
+        let first = self.stack.pop().expect("operand");
+        let under = self.stack.pop().expect("operand");
+        if let (Value::Str(_), Value::Str(_)) = (&under, &first) {
+            self.stack.extend([under, first]);
+            return self.text_from(room);
+        }
+        let added = binary(Op::Add, under, first)?;
+        self.stack.extend([Value::None, added]);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn join_global(&mut self, place: &mut Option<Value>) {
+        let value = self.stack.pop().expect("value to store");
+        let under = self.stack.pop().expect("value read before");
+        if matches!(place, Some(Value::Function(_) | Value::Native(_))) {
+            crate::native::invalidate();
+        }
+        *place = Some(under);
+        match (place, value) {
+            (Some(Value::Str(text)), Value::Str(more)) => {
+                append_text(text, &more);
+                self.recycle(Value::Str(more));
+            }
+            (place, value) => *place = Some(value),
+        }
+    }
+
     #[must_use]
     pub fn turns_left(&self) -> u32 {
         self.budget
@@ -1427,6 +1510,43 @@ impl Vm {
                             &value,
                         );
                         self.recycle(value);
+                    }
+                    Code::TextFrom(room) => {
+                        if let Err(message) = self.text_from(room as usize) {
+                            fail!(message);
+                        }
+                    }
+                    Code::TextAdd => {
+                        if let Err(message) = self.text_add() {
+                            fail!(message);
+                        }
+                    }
+                    Code::AddToLocal(slot, room) => {
+                        let (at, last) = (base + slot as usize, self.stack.len() - 1);
+                        if let (Value::Number(x), Value::Number(y)) =
+                            (&self.stack[at], &self.stack[last])
+                        {
+                            self.stack[last] = Value::Number(x + y);
+                        } else if let Err(message) = self.add_to_local(at, room as usize) {
+                            fail!(message);
+                        }
+                    }
+                    Code::JoinLocal(slot) => {
+                        let value = self.stack.pop().expect("value to store");
+                        let at = base + slot as usize;
+                        if let Value::Str(more) = value {
+                            self.join_local(at, more);
+                        } else {
+                            self.stack[at] = value;
+                        }
+                    }
+                    Code::AddToUnder(room) => {
+                        if let Err(message) = self.add_to_under(room as usize) {
+                            fail!(message);
+                        }
+                    }
+                    Code::JoinGlobal(slot) => {
+                        self.join_global(&mut closure.globals.borrow_mut().values[slot as usize]);
                     }
                     Code::IterInit => {
                         let items = match self.stack.pop().expect("iterable") {

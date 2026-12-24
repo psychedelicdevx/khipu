@@ -1213,3 +1213,214 @@ fn an_enum_value_equals_itself_without_looking_inside() {
         "enum Box {\n    Of(any)\n}\nlet n = Box.Of(0 / 0)\nn == n && n != Box.Of(0 / 0)"
     ));
 }
+
+const CHAIN: &str = "let log: list<any> = []
+fn say(x: any) -> any {
+    log.push(x)
+    return x
+}
+";
+
+#[test]
+fn a_chain_of_text_gives_what_each_plus_gives_alone() {
+    let given = |chain: &str| {
+        string(&format!(
+            "{CHAIN}let x: any = \"é\"\nlet n: any = 2\n{chain}"
+        ))
+    };
+    for (chain, expected) in [
+        ("\"<\" + x + \">\"", "<é>"),
+        ("x + \", \" + x", "é, é"),
+        ("x + \"${n}\" + x", "é2é"),
+        ("x + x + \"a\" + x + \"\" + x", "ééaéé"),
+        (
+            "\"a\" + (x + \"b\") + (\"c\" + \"d\") + \"${x}${n}\"",
+            "aébcdé2",
+        ),
+        ("x + (\"a\" + x) + (x + x)", "éaééé"),
+        ("\"\" + x", "é"),
+        (
+            "let y = x + \"a\" + x\nlet z = y + \"b\"\nx + y + z",
+            "ééaééaéb",
+        ),
+        (
+            "\"a\" + match n { 1 => \"b\", other => \"c${other}\" } + x",
+            "ac2é",
+        ),
+        (
+            "x + \"a\" + match n { held => match x { inner => inner + \"b\" + held.to_string() } } + \"c\"",
+            "éaéb2c",
+        ),
+        (
+            "\"${match x { held => held + \"-\" + match n { inner => \"${inner}\" + held } }}\" + x",
+            "é-2éé",
+        ),
+    ] {
+        assert_eq!(given(chain), expected, "{chain}");
+    }
+}
+
+#[test]
+fn a_chain_fails_at_the_operand_that_is_not_text_and_runs_none_after_it() {
+    let cannot = |left: &str, right: &str| {
+        format!(
+            "cannot use '+' on {left} and {right}, use \"${{...}}\" to put values inside a string"
+        )
+    };
+    for (chain, left, right, line, ran) in [
+        (
+            "say(\"a\") + \"b\" + say(1) + say(\"c\")",
+            "string",
+            "number",
+            7,
+            2,
+        ),
+        ("say(1) + \"b\" + say(\"c\")", "number", "string", 7, 1),
+        (
+            "say(none) + \"${say(2)}\" + say(\"c\")",
+            "none",
+            "string",
+            7,
+            2,
+        ),
+        ("say(1) + say(2) + \"b\" + say(3)", "number", "string", 7, 2),
+        (
+            "\"a\" + [\n    say([1])\n][0] + say(\"c\")",
+            "string",
+            "list",
+            7,
+            1,
+        ),
+        (
+            "say(\"a\") + say(\"b\") + say(true) + \"c\" + say(1)",
+            "string",
+            "bool",
+            7,
+            3,
+        ),
+        (
+            "\"a\" + (say(1) + \"b\") + say(\"c\")",
+            "number",
+            "string",
+            7,
+            1,
+        ),
+    ] {
+        for start in [
+            "print(",
+            "out = (",
+            "out = out + (",
+            "out = \"\" + (",
+            "out = out + \"\" + say(",
+        ] {
+            let mut interpreter = Interpreter::new();
+            let source = format!("{CHAIN}let out: any = \"\"\n{start}{chain})");
+            let failed = crate::testing::run_in(&mut interpreter, &source).unwrap_err();
+            assert_eq!(
+                (failed.message, failed.line),
+                (cannot(left, right), line),
+                "{start}{chain}"
+            );
+            let logged = crate::testing::run_in(&mut interpreter, "log.len()").unwrap();
+            assert!(
+                matches!(logged, Some(Value::Number(n)) if n == ran as f64),
+                "{start}{chain} {logged:?}"
+            );
+            let out = crate::testing::run_in(&mut interpreter, "out").unwrap();
+            assert!(matches!(out, Some(Value::Str(text)) if text.is_empty()));
+        }
+    }
+}
+
+#[test]
+fn a_variable_added_to_itself_and_more_is_read_first() {
+    for (kind, before, after) in [
+        ("global", "", "x"),
+        ("local", "fn run() -> any {\n", "return x\n}\nrun()"),
+    ] {
+        let given = |body: &str| {
+            run(&format!("{before}{body}\n{after}"))
+                .unwrap()
+                .unwrap()
+                .to_string()
+        };
+        for (body, expected) in [
+            (
+                "let x: any = \"s\"\nlet a: any = \"b\"\nx = x + a + a",
+                "sbb",
+            ),
+            ("let x: any = 1\nlet a: any = 2\nx = x + a + a", "5"),
+            (
+                "let x: any = 1\nlet a: any = 2\nx = x + a + (a + a) + a",
+                "9",
+            ),
+            ("let x: any = \"s\"\nx = x + x + x", "sss"),
+            (
+                "let x: any = \"s\"\nlet y = x\nx = x + \"a\" + y\ny = y + x + \"!\"\nx = x + y + \"\"",
+                "sasssas!",
+            ),
+            (
+                "let x: any = \"s\"\nx = x + \"a\" + match 1 { held => x + \"b\" + held.to_string() } + \"c\"",
+                "sasb1c",
+            ),
+            (
+                "let x: any = \"s\"\nlet a: any = \"b\"\nx = x + a + match a { held => held + a } + a",
+                "sbbbb",
+            ),
+            (
+                "let x: any = \"s\"\nlet f = fn(n: any) -> any { return n }\nx = x + f(\"a\") + f(\"b\") + f(\"c\")",
+                "sabc",
+            ),
+        ] {
+            assert_eq!(given(body), expected, "{kind}: {body}");
+        }
+    }
+    for (start, add, expected) in [("\"s\"", "\"a\"", "sabz"), ("1", "1", "9")] {
+        let (to, part) = if start == "1" {
+            ("5", "2")
+        } else {
+            ("\"z\"", "\"b\"")
+        };
+        let source = format!(
+            "fn same(a: any, b: any) -> any {{ return b }}\nfn run(n: any) -> any {{\n    let x: any = {start}\n    x = x + {add} + same(match n {{ _ => {{ x = {to} }} }}, {part}) + x\n    return x\n}}\nrun(1)"
+        );
+        assert_eq!(run(&source).unwrap().unwrap().to_string(), expected);
+    }
+    let changes = "let x: any = \"s\"\nfn f(to: any) -> any {\n    x = to\n    return \"b\"\n}\n";
+    for (line, expected) in [
+        ("x = x + f(\"z\") + f(1)", "sbb"),
+        ("x = x + \"a\" + f(none)", "sab"),
+        ("x = x + f(f) + \"a\"", "sba"),
+        ("x = \"a\" + x + f(\"z\") + x", "asbz"),
+    ] {
+        assert_eq!(string(&format!("{changes}{line}\nx")), expected, "{line}");
+    }
+    assert_eq!(
+        string(
+            "fn run() -> any {\n    let x: any = \"s\"\n    let f = fn() -> any {\n        x = \"z\"\n        return \"b\"\n    }\n    x = x + f() + \"a\" + x\n    return x\n}\nrun()"
+        ),
+        "sbaz"
+    );
+}
+
+#[test]
+fn appending_several_parts_stays_in_place() {
+    let work = |body: &str, turns: usize| {
+        let source = format!(
+            "fn same(x: any) -> any {{\n    return x\n}}\nfn build(n: number) -> any {{\n    let out: any = \"\"\n    let a: any = \"ab\"\n    for i in range(n) {{\n        {body}\n    }}\n    return out\n}}\nbuild({turns}).len()"
+        );
+        let before = crate::value::charged();
+        assert!(number(&source) >= turns as f64);
+        crate::value::charged() - before
+    };
+    for body in [
+        "out = out + a + a",
+        "out = out + a + \",\"",
+        "out = out + \"<\" + same(a) + \">\"",
+        "out = out + same(a) + same(a) + same(a)",
+        "out = out + \"${i}\" + a",
+    ] {
+        let (once, twice) = (work(body, 2000), work(body, 4000));
+        assert!(twice < once * 5 / 2, "{body}: {once} and {twice}");
+    }
+}
