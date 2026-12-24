@@ -99,3 +99,32 @@ test "a glider crosses the edge and comes back to its place" {
     board.place(".#.\n..#\n###", 0, 0)
     assert_eq(after(board, 32), board)
 }
+
+let patterns = {
+    glider: ".#.\n..#\n###",
+    acorn: ".#.....\n...#...\n##..###",
+    gun: "........................#\n......................#.#\n............##......##............##\n...........#...#....##............##\n##........#.....#...##\n##........#...#.##....#.#\n..........#.....#.......#\n...........#...#\n............##",
+}
+
+let escape = bytes([27]).to_string() ?? ""
+
+fn draw(board: Board) -> string {
+    return escape + "[H" + board.show().replace("#", "██").replace(".", "  ")
+}
+
+let args = Process.args()
+let name = args.first() ?? "gun"
+let generations = 1
+if args.len() > 1 {
+    generations = args[1].to_number() ?? 1
+}
+if keys(patterns).contains(name) {
+    let board = Board.empty(48, 24)
+    board.place(patterns[name], 2, 2)
+    for _ in range(generations) {
+        print(draw(board))
+        board = step(board)
+    }
+} else {
+    print("no pattern is called ${name}, there are ${keys(patterns).join(", ")}")
+}
