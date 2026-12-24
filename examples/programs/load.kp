@@ -124,7 +124,7 @@ if args.len() > 1 {
 }
 let seconds = 1
 let tally = load(ask, clients, seconds)
-let sorted = tally.times.sorted()
-print("${clients} clients got ${sorted.len()} answers in ${seconds} s, ${tally.failed} of them not good")
-print("half within ${milliseconds(at_share(sorted, 0.5))}, 99 of 100 within ${milliseconds(at_share(sorted, 0.99))}, the slowest ${milliseconds(at_share(sorted, 1))}\n")
-print(chart(spread(sorted)))
+let ordered = tally.times.sorted()
+print("${clients} clients got ${ordered.len()} answers in ${seconds} s, ${tally.failed} of them not good")
+print("half within ${milliseconds(at_share(ordered, 0.5))}, 99 of 100 within ${milliseconds(at_share(ordered, 0.99))}, the slowest ${milliseconds(at_share(ordered, 1))}\n")
+print(chart(spread(ordered)))
