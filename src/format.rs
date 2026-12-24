@@ -288,6 +288,9 @@ mod tests {
     #[test]
     fn keeps_generics_types_and_records_tidy() {
         same("fn largest<T>(items: list<T>, score: fn(T) -> number) -> T? {\n    return none\n}\n");
+        same(
+            "struct Pair<A, B> {\n    a: A\n}\nenum Option<T> { Some(T), Nothing }\nlet p: Pair<number, Option<list<string>>?> = none\n",
+        );
         same("let p = Point { x: 1, y: -2 }\nlet empty = {}\n");
         same("if !done && a < b {\n    print(\"${a} < ${b}\")\n}\n");
     }

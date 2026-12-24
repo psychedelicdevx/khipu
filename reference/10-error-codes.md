@@ -1054,6 +1054,40 @@ for n in 0..last {
 }
 ```
 
+### K317: the wrong number of types
+
+A struct or enum with type parameters takes one type for each, in the order of its declaration. Without any, as in `Pair`, each is `any`.
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn total(p: Pair<number>) -> number {
+    return p.a + p.b
+}
+```
+
+```error
+error[K317]: 'Pair<A, B>' expects 2 types, got 1
+ --> main.kp:5
+  |
+5 | fn total(p: Pair<number>) -> number {
+  |    ^^^^^
+```
+
+Right:
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn total(p: Pair<number, number>) -> number {
+    return p.a + p.b
+}
+```
+
 ### K401: an index outside the list
 
 The first item is at 0, so the last is at the length minus 1.

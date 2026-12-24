@@ -43,36 +43,82 @@ pub enum Type {
     Bytes,
     Function(Vec<Type>, Box<Type>),
     Optional(Box<Type>),
-    Named(String),
+    Named(String, Vec<Type>),
     Param(String),
-    Struct(Name),
+    Struct(Name, Vec<Type>),
     StructDef(Name),
-    Enum(Name),
+    Enum(Name, Vec<Type>),
     EnumDef(Name),
     Channel,
 }
 
 impl Type {
     #[must_use]
-    pub fn renamed(&self, name: &impl Fn(&Name) -> Option<Name>) -> Type {
-        let named = |found: &Name, make: fn(Name) -> Type| name(found).map_or(Type::Any, make);
+    pub fn optional(self) -> Type {
         match self {
-            Type::Struct(found) => named(found, Type::Struct),
-            Type::StructDef(found) => named(found, Type::StructDef),
-            Type::Enum(found) => named(found, Type::Enum),
-            Type::EnumDef(found) => named(found, Type::EnumDef),
-            Type::List(inner) => Type::List(Box::new(inner.renamed(name))),
-            Type::Optional(inner) => match inner.renamed(name) {
-                Type::Any => Type::Any,
-                inner => Type::Optional(Box::new(inner)),
-            },
-            Type::Function(params, returns) => Type::Function(
-                params.iter().map(|param| param.renamed(name)).collect(),
-                Box::new(returns.renamed(name)),
-            ),
+            Type::None | Type::Any | Type::Optional(_) => self,
+            other => Type::Optional(Box::new(other)),
+        }
+    }
+
+    #[must_use]
+    pub fn mapped(&self, change: &dyn Fn(&Type) -> Option<Type>) -> Type {
+        if let Some(changed) = change(self) {
+            return changed;
+        }
+        let all = |types: &[Type]| types.iter().map(|ty| ty.mapped(change)).collect();
+        match self {
+            Type::List(inner) => Type::List(Box::new(inner.mapped(change))),
+            Type::Optional(inner) => inner.mapped(change).optional(),
+            Type::Function(params, returns) => {
+                Type::Function(all(params), Box::new(returns.mapped(change)))
+            }
+            Type::Named(name, args) => Type::Named(name.clone(), all(args)),
+            Type::Struct(name, args) => Type::Struct(name.clone(), all(args)),
+            Type::Enum(name, args) => Type::Enum(name.clone(), all(args)),
             other => other.clone(),
         }
     }
+
+    #[must_use]
+    pub fn renamed(&self, name: &dyn Fn(&Name) -> Option<Name>) -> Type {
+        self.mapped(&|ty| {
+            let (found, args) = match ty {
+                Type::Struct(found, args) | Type::Enum(found, args) => (found, &args[..]),
+                Type::StructDef(found) | Type::EnumDef(found) => (found, &[][..]),
+                _ => return None,
+            };
+            let Some(found) = name(found) else {
+                return Some(Type::Any);
+            };
+            let args = args.iter().map(|arg| arg.renamed(name)).collect();
+            Some(match ty {
+                Type::Struct(..) => Type::Struct(found, args),
+                Type::Enum(..) => Type::Enum(found, args),
+                Type::StructDef(_) => Type::StructDef(found),
+                _ => Type::EnumDef(found),
+            })
+        })
+    }
+
+    #[must_use]
+    pub fn filled(&self, params: &[String], args: &[Type]) -> Type {
+        self.mapped(&|ty| match ty {
+            Type::Param(name) | Type::Named(name, _) => {
+                let at = params.iter().position(|param| param == name)?;
+                Some(args.get(at).cloned().unwrap_or(Type::Any))
+            }
+            _ => None,
+        })
+    }
+}
+
+fn applied(f: &mut std::fmt::Formatter, name: &str, args: &[Type]) -> std::fmt::Result {
+    if args.iter().all(|arg| *arg == Type::Any) {
+        return write!(f, "{name}");
+    }
+    let args: Vec<String> = args.iter().map(Type::to_string).collect();
+    write!(f, "{name}<{}>", args.join(", "))
 }
 
 impl std::fmt::Display for Type {
@@ -93,10 +139,10 @@ impl std::fmt::Display for Type {
                 write!(f, "fn({}) -> {returns}", params.join(", "))
             }
             Type::Optional(inner) => write!(f, "{inner}?"),
-            Type::Named(name) | Type::Param(name) => write!(f, "{name}"),
-            Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
-                write!(f, "{name}")
-            }
+            Type::Param(name) => write!(f, "{name}"),
+            Type::StructDef(name) | Type::EnumDef(name) => write!(f, "{name}"),
+            Type::Named(name, args) => applied(f, name, args),
+            Type::Struct(name, args) | Type::Enum(name, args) => applied(f, &name.text, args),
         }
     }
 }
@@ -110,13 +156,26 @@ pub enum Import {
 #[derive(Debug, Clone)]
 pub struct StructDecl {
     pub name: String,
+    pub type_params: Vec<String>,
     pub fields: Vec<(String, Type)>,
     pub methods: Vec<(String, Expr)>,
+}
+
+impl StructDecl {
+    #[must_use]
+    pub fn whole(&self) -> Type {
+        let own = |param: &String| Type::Named(param.clone(), Vec::new());
+        Type::Named(
+            self.name.clone(),
+            self.type_params.iter().map(own).collect(),
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct EnumDecl {
     pub name: String,
+    pub type_params: Vec<String>,
     pub variants: Vec<(String, Vec<Type>)>,
 }
 
@@ -189,7 +248,7 @@ pub enum Expr {
         param_types: Vec<Option<Type>>,
         returns: Option<Type>,
         uses: Option<Vec<String>>,
-        costs: Option<Costs>,
+        costs: Option<Box<Costs>>,
         body: Arc<Block>,
     },
     Call(Box<Expr>, Vec<Expr>),
@@ -1019,22 +1078,7 @@ impl Parser {
 
     fn function_inner(&mut self, name: String) -> Result<Expr, Error> {
         let declared_at = self.line;
-        let mut type_params = Vec::new();
-        if self.peek() == Some(&Token::Less) {
-            self.pos += 1;
-            loop {
-                type_params.push(self.identifier()?);
-                self.mention(Role::Type);
-                match self.advance() {
-                    Some(Token::Comma) => {}
-                    Some(Token::Greater) => break,
-                    Some(token) => {
-                        return Err(self.error(format!("expected ',' or '>', got {token}")));
-                    }
-                    None => return Err(self.error("type parameters are never closed".to_string())),
-                }
-            }
-        }
+        let type_params = self.type_params()?;
         self.expect(Token::LeftParen)?;
         let mut params = Vec::new();
         let mut param_types = Vec::new();
@@ -1133,7 +1177,7 @@ impl Parser {
                     own.into_iter()
                         .filter(|mention| mention.name != "log" || params.contains(&mention.name)),
                 );
-                costs = Some(Costs { line, text, amount });
+                costs = Some(Box::new(Costs { line, text, amount }));
                 continue;
             }
             clauses.push((line, word, condition, text));
@@ -1234,6 +1278,49 @@ impl Parser {
         })
     }
 
+    fn type_params(&mut self) -> Result<Vec<String>, Error> {
+        let mut found = Vec::new();
+        if self.peek() != Some(&Token::Less) {
+            return Ok(found);
+        }
+        self.pos += 1;
+        loop {
+            let name = self.identifier()?;
+            self.mention(Role::Type);
+            if found.contains(&name) {
+                return Err(self.error(format!("type parameter '{name}' is listed twice")));
+            }
+            found.push(name);
+            match self.advance() {
+                Some(Token::Comma) => {}
+                Some(Token::Greater) => return Ok(found),
+                Some(token) => {
+                    return Err(self.error(format!("expected ',' or '>', got {token}")));
+                }
+                None => return Err(self.error("type parameters are never closed".to_string())),
+            }
+        }
+    }
+
+    fn type_args(&mut self) -> Result<Vec<Type>, Error> {
+        let mut found = Vec::new();
+        if self.peek() != Some(&Token::Less) {
+            return Ok(found);
+        }
+        self.pos += 1;
+        loop {
+            found.push(self.parse_type()?);
+            match self.advance() {
+                Some(Token::Comma) => {}
+                Some(Token::Greater) => return Ok(found),
+                Some(token) => {
+                    return Err(self.error(format!("expected ',' or '>', got {token}")));
+                }
+                None => return Err(self.error("expected '>', got end of input".to_string())),
+            }
+        }
+    }
+
     fn effects(&mut self) -> Result<Vec<String>, Error> {
         if self.peek() == Some(&Token::NoneKeyword) {
             self.pos += 1;
@@ -1267,6 +1354,11 @@ impl Parser {
                 "struct names start with a capital letter, so '{name}' cannot be one"
             )));
         }
+        self.inside(Scope::Block, |parser| parser.struct_body(name, owner))
+    }
+
+    fn struct_body(&mut self, name: String, owner: usize) -> Result<Stmt, Error> {
+        let type_params = self.type_params()?;
         self.expect(Token::LeftBrace)?;
         let mut fields: Vec<(String, Type)> = Vec::new();
         let mut methods: Vec<(String, Expr)> = Vec::new();
@@ -1284,7 +1376,20 @@ impl Parser {
                     if methods.iter().any(|(existing, _)| *existing == method) {
                         return Err(self.error(format!("method '{method}' is defined twice")));
                     }
+                    let line = self.line;
                     let function = self.function(method.clone())?;
+                    if let Expr::Function {
+                        type_params: own, ..
+                    } = &function
+                        && let Some(twice) = own.iter().find(|own| type_params.contains(own))
+                    {
+                        return Err(Error::new(
+                            line,
+                            format!(
+                                "type parameter '{twice}' is listed twice, for {name} and for '{method}'"
+                            ),
+                        ));
+                    }
                     methods.push((method, function));
                 }
                 Some(Token::Ident(_)) => {
@@ -1309,6 +1414,7 @@ impl Parser {
         }
         Ok(Stmt::Struct(Arc::new(StructDecl {
             name,
+            type_params,
             fields,
             methods,
         })))
@@ -1317,6 +1423,11 @@ impl Parser {
     fn enum_decl(&mut self) -> Result<Stmt, Error> {
         let name = self.identifier()?;
         let owner = self.mention(Role::Enum);
+        self.inside(Scope::Block, |parser| parser.enum_body(name, owner))
+    }
+
+    fn enum_body(&mut self, name: String, owner: usize) -> Result<Stmt, Error> {
+        let type_params = self.type_params()?;
         self.expect(Token::LeftBrace)?;
         let mut variants: Vec<(String, Vec<Type>)> = Vec::new();
         loop {
@@ -1351,7 +1462,11 @@ impl Parser {
                 self.pos += 1;
             }
         }
-        Ok(Stmt::Enum(Arc::new(EnumDecl { name, variants })))
+        Ok(Stmt::Enum(Arc::new(EnumDecl {
+            name,
+            type_params,
+            variants,
+        })))
     }
 
     fn match_expr(&mut self) -> Result<Expr, Error> {
@@ -1464,25 +1579,19 @@ impl Parser {
 
     fn parse_type_inner(&mut self) -> Result<Type, Error> {
         let base = match self.advance() {
-            Some(Token::Ident(name)) => match name.as_str() {
-                "number" => Type::Number,
-                "bool" => Type::Bool,
-                "string" => Type::Str,
-                "any" => Type::Any,
-                "list" => {
-                    if self.peek() == Some(&Token::Less) {
-                        self.pos += 1;
-                        let inner = self.parse_type()?;
-                        self.expect(Token::Greater)?;
-                        Type::List(Box::new(inner))
-                    } else {
-                        Type::List(Box::new(Type::Any))
-                    }
-                }
-                "record" => Type::Record,
-                "bytes" => Type::Bytes,
-                "channel" => Type::Channel,
-                _ => {
+            Some(Token::Ident(name)) => {
+                let built_in = match name.as_str() {
+                    "number" => Some(Type::Number),
+                    "bool" => Some(Type::Bool),
+                    "string" => Some(Type::Str),
+                    "any" => Some(Type::Any),
+                    "list" => Some(Type::List(Box::new(Type::Any))),
+                    "record" => Some(Type::Record),
+                    "bytes" => Some(Type::Bytes),
+                    "channel" => Some(Type::Channel),
+                    _ => None,
+                };
+                if built_in.is_none() {
                     self.mention(Role::Use);
                     if let (Some(Token::Dot), Some(Token::Ident(inner))) =
                         (self.peek(), self.peek_next())
@@ -1491,9 +1600,20 @@ impl Parser {
                             "'{name}.{inner}' cannot be a type, import the name itself: import {{ {inner} }} from \"...\""
                         )));
                     }
-                    Type::Named(name)
                 }
-            },
+                let mut args = self.type_args()?;
+                match (built_in, args.len()) {
+                    (None, _) => Type::Named(name, args),
+                    (Some(ty), 0) => ty,
+                    (Some(Type::List(_)), 1) => Type::List(Box::new(args.remove(0))),
+                    (Some(Type::List(_)), given) => {
+                        return Err(self.error(format!("'list<T>' expects 1 type, got {given}")));
+                    }
+                    (Some(_), given) => {
+                        return Err(self.error(format!("'{name}' expects 0 types, got {given}")));
+                    }
+                }
+            }
             Some(Token::NoneKeyword) => Type::None,
             Some(Token::Fn) => {
                 self.expect(Token::LeftParen)?;
@@ -1521,10 +1641,7 @@ impl Parser {
         };
         if self.peek() == Some(&Token::Question) {
             self.pos += 1;
-            return Ok(match base {
-                Type::None | Type::Any | Type::Optional(_) => base,
-                other => Type::Optional(Box::new(other)),
-            });
+            return Ok(base.optional());
         }
         Ok(base)
     }

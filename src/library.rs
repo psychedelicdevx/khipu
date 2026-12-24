@@ -238,9 +238,15 @@ fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {
 fn types<'a>(all: impl Iterator<Item = &'a Type>, see: &mut dyn FnMut(&str)) {
     for ty in all {
         match ty {
-            Type::Named(name) | Type::Param(name) => see(name),
-            Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
-                see(&name.text)
+            Type::Param(name) => see(name),
+            Type::StructDef(name) | Type::EnumDef(name) => see(&name.text),
+            Type::Named(name, args) => {
+                see(name);
+                types(args.iter(), see);
+            }
+            Type::Struct(name, args) | Type::Enum(name, args) => {
+                see(&name.text);
+                types(args.iter(), see);
             }
             Type::List(inner) | Type::Optional(inner) => types([&**inner].into_iter(), see),
             Type::Function(params, returns) => {

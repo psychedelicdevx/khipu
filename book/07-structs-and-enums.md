@@ -214,6 +214,60 @@ match code {
 not found
 ```
 
+## Types with parameters
+
+A pair of a number and a string has the same shape as a pair of two strings. Name the types that vary in angle brackets, and one struct does for all of them:
+
+```js
+struct Pair<A, B> {
+    first: A,
+    second: B,
+
+    fn swap(self) -> Pair<B, A> {
+        return Pair { first: self.second, second: self.first }
+    }
+}
+
+let price = Pair { first: "tea", second: 3 }
+print(price.second + 1)
+print(price.swap())
+```
+
+```text
+4
+Pair { first: 3, second: "tea" }
+```
+
+You do not say that `price` is a `Pair<string, number>`; the checker sees it from the two values, and stops `price.first + 1` before the program runs. You write the types where you would write any other, as in `fn cheaper(a: Pair<string, number>, b: Pair<string, number>)`.
+
+Enums take parameters too:
+
+```js
+enum Loaded<T> {
+    Waiting,
+    Ready(T),
+    Failed(string),
+}
+
+fn show(page: Loaded<list<string>>) -> string {
+    return match page {
+        Loaded.Waiting => "...",
+        Loaded.Ready(lines) => lines.join(", "),
+        Loaded.Failed(why) => "sorry: ${why}",
+    }
+}
+
+print(show(Loaded.Ready(["a", "b"])))
+print(show(Loaded.Failed("no network")))
+```
+
+```text
+a, b
+sorry: no network
+```
+
+In the arm for `Ready`, `lines` is a `list<string>`, because that is what this `Loaded` holds.
+
 ## Exercises
 
 1. Write a struct `Rect` with `width` and `height` and a method `area(self)`. Print the area of a 3 by 4 one.

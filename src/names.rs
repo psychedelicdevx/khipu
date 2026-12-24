@@ -196,10 +196,16 @@ impl File {
     fn member_of(&self, owner: Option<&Type>) -> Target {
         match owner {
             Some(
-                Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name),
+                Type::Struct(name, _)
+                | Type::StructDef(name)
+                | Type::Enum(name, _)
+                | Type::EnumDef(name),
             ) if name.home.is_some() => Target::Away(name.clone()),
             Some(
-                Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name),
+                Type::Struct(name, _)
+                | Type::StructDef(name)
+                | Type::Enum(name, _)
+                | Type::EnumDef(name),
             ) => self
                 .symbols
                 .iter()

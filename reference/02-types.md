@@ -196,7 +196,7 @@ type     = base [ "?" ] ;
 base     = "number" | "bool" | "string" | "any" | "record" | "bytes" | "channel" | "none"
          | "list" [ "<" type ">" ]
          | "fn" "(" [ type { "," type } ] ")" [ "->" type ]
-         | name ;
+         | name [ "<" type { "," type } ">" ] ;
 ```
 
 | Type | Holds |
@@ -208,6 +208,7 @@ base     = "number" | "bool" | "string" | "any" | "record" | "bytes" | "channel"
 | `fn(A, B) -> R` | a function taking `A` and `B` and returning `R`; without `-> R` it returns `none` |
 | `T?` | a `T` or `none` |
 | a struct or enum name | an instance of that struct, a value of that enum |
+| `Pair<A, B>` | an instance of a struct, or a value of an enum, with type parameters; `Pair` alone is `Pair<any, any>` (see [Type parameters](06-structs-and-enums.md#type-parameters)) |
 | a type parameter `T` | whatever the call binds `T` to (see [Generics](#generics)) |
 | `any` | anything; the checker accepts every use of it |
 
@@ -354,6 +355,7 @@ A value of type `A` fits where `B` is expected when:
 - they are the same type; a type parameter is the same only as itself (see [Generics](#generics));
 - `B` is `T?` and `A` is `none`, `T`, or `S?` where `S` fits `T`;
 - both are lists and their item types fit each other both ways, so `list<number>` and `list<string>` do not mix, but `list<any>` mixes with every list;
+- both are the same struct and their types fit each other both ways, as for lists, or both are the same enum and each type of `A` fits that of `B`;
 - both are functions with the same number of parameters, where each expected parameter type fits the actual one and the actual result fits the expected result.
 
 `T?` does not fit where `T` is expected. The message then ends with `(it might be none, use ?? to give a fallback)`:

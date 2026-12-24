@@ -66,7 +66,7 @@ struct Target<'a> {
     name: String,
     owner: Option<&'a str>,
     function: &'a Expr,
-    type_params: &'a [String],
+    type_params: Vec<String>,
     params: &'a [String],
     types: Vec<Option<Type>>,
     body: &'a Block,
@@ -113,7 +113,7 @@ impl<'a> World<'a> {
                     for (method, function) in &decl.methods {
                         world.methods.entry(method).or_default().push(function);
                         let name = format!("{}.{method}", decl.name);
-                        world.target(name, Some(&decl.name), function);
+                        world.target(name, Some(decl), function);
                     }
                 }
                 Stmt::Enum(decl) => {
@@ -142,7 +142,7 @@ impl<'a> World<'a> {
         world
     }
 
-    fn target(&mut self, name: String, owner: Option<&'a str>, function: &'a Expr) {
+    fn target(&mut self, name: String, owner: Option<&'a StructDecl>, function: &'a Expr) {
         let Expr::Function {
             type_params,
             params,
@@ -157,13 +157,14 @@ impl<'a> World<'a> {
         if let (Some(owner), Some(first), Some(None)) = (owner, params.first(), types.first())
             && first == "self"
         {
-            types[0] = Some(Type::Named(owner.to_string()));
+            types[0] = Some(owner.whole());
         }
+        let shared = owner.map_or(&[][..], |owner| &owner.type_params);
         self.targets.push(Target {
             name,
-            owner,
+            owner: owner.map(|owner| owner.name.as_str()),
             function,
-            type_params,
+            type_params: [shared, type_params].concat(),
             params,
             types,
             body,
@@ -184,12 +185,12 @@ impl<'a> World<'a> {
         }
     }
 
-    fn making<'t>(&'t self, target: &Target<'t>) -> Making<'t> {
+    fn making<'t>(&'t self, target: &'t Target<'t>) -> Making<'t> {
         let mut reached = Vec::new();
         self.effect(target.function, &mut reached);
         let mut making = Making {
             world: self,
-            type_params: target.type_params,
+            type_params: &target.type_params,
             rng: Rng::seeded(&target.name),
             numbers: Vec::new(),
             bounds: Vec::new(),
@@ -398,13 +399,13 @@ impl<'a> World<'a> {
                     .map(|values| Expr::Call(bytes.clone(), vec![values]))
                     .collect()
             }
-            (Type::Named(name), Expr::StructLit(_, fields)) => {
+            (Type::Named(name, args), Expr::StructLit(_, fields)) => {
                 let Some(decl) = self.structs.get(name.as_str()) else {
                     return Vec::new();
                 };
                 let mut found = Vec::new();
                 for (index, (_, ty)) in decl.fields.iter().enumerate() {
-                    for simpler in again(ty, &fields[index].1) {
+                    for simpler in again(&ty.filled(&decl.type_params, args), &fields[index].1) {
                         let mut fields = fields.clone();
                         fields[index].1 = simpler;
                         found.push(Expr::StructLit(name.clone(), fields));
@@ -412,7 +413,7 @@ impl<'a> World<'a> {
                 }
                 found
             }
-            (Type::Named(name), Expr::Call(variant, payload)) => {
+            (Type::Named(name, args), Expr::Call(variant, payload)) => {
                 let (Some(decl), Expr::Field(_, chosen, _)) =
                     (self.enums.get(name.as_str()), &**variant)
                 else {
@@ -426,7 +427,7 @@ impl<'a> World<'a> {
                     .collect();
                 let types = decl.variants.iter().find(|(name, _)| name == chosen);
                 for (index, ty) in types.iter().flat_map(|(_, types)| types).enumerate() {
-                    for simpler in again(ty, &payload[index]) {
+                    for simpler in again(&ty.filled(&decl.type_params, args), &payload[index]) {
                         let mut payload = payload.clone();
                         payload[index] = simpler;
                         found.push(Expr::Call(variant.clone(), payload));
@@ -672,8 +673,8 @@ impl Making<'_> {
                         .collect(),
                 )
             }
-            Type::Named(name) if self.type_params.contains(name) => self.number(),
-            Type::Named(name) => {
+            Type::Named(name, _) if self.type_params.contains(name) => self.number(),
+            Type::Named(name, args) => {
                 if depth > DEEPEST {
                     return None;
                 }
@@ -682,7 +683,10 @@ impl Making<'_> {
                     let fields = decl
                         .fields
                         .iter()
-                        .map(|(field, ty)| Some((field.clone(), self.value(ty, depth + 1)?)))
+                        .map(|(field, ty)| {
+                            let ty = ty.filled(&decl.type_params, args);
+                            Some((field.clone(), self.value(&ty, depth + 1)?))
+                        })
                         .collect::<Option<_>>()?;
                     Expr::StructLit(name.clone(), fields)
                 } else {
@@ -697,7 +701,7 @@ impl Making<'_> {
                         }
                         let payload = payload
                             .iter()
-                            .map(|ty| self.value(ty, depth + 1))
+                            .map(|ty| self.value(&ty.filled(&decl.type_params, args), depth + 1))
                             .collect::<Option<_>>()?;
                         Some(Expr::Call(Box::new(made), payload))
                     })?
@@ -717,11 +721,11 @@ impl Making<'_> {
                     }
                 }
             }
-            (Type::Named(name), Expr::StructLit(_, fields)) => {
+            (Type::Named(name, args), Expr::StructLit(_, fields)) => {
                 let world = self.world;
                 if let Some(decl) = world.structs.get(name.as_str()) {
                     for ((_, ty), (_, value)) in decl.fields.iter().zip(fields) {
-                        self.keep(ty, value);
+                        self.keep(&ty.filled(&decl.type_params, args), value);
                     }
                 }
             }

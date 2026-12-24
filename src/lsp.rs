@@ -156,24 +156,19 @@ impl Document {
             None => self.type_of(&word, line)?,
         };
         let body = match &ty {
-            Type::StructDef(name) | Type::EnumDef(name) => {
-                let kind = if matches!(ty, Type::StructDef(_)) {
-                    Type::Struct(name.clone())
-                } else {
-                    ty.clone()
-                };
-                let keyword = if matches!(ty, Type::StructDef(_)) {
-                    "struct"
-                } else {
-                    "enum"
+            Type::StructDef(_) | Type::EnumDef(_) => {
+                let whole = self.checker().whole(&ty);
+                let (keyword, kind) = match &ty {
+                    Type::StructDef(_) => ("struct", &whole),
+                    _ => ("enum", &ty),
                 };
                 let members: Vec<String> = self
                     .checker()
-                    .members(&kind)
+                    .members(kind)
                     .into_iter()
                     .map(|(name, ty)| format!("    {name}: {ty}"))
                     .collect();
-                format!("{keyword} {name} {{\n{}\n}}", members.join("\n"))
+                format!("{keyword} {whole} {{\n{}\n}}", members.join("\n"))
             }
             _ => format!("{word}: {ty}"),
         };
@@ -629,6 +624,26 @@ mod tests {
                 .contains("struct Point {\n    length: fn() -> number\n    x: number")
         );
         assert_eq!(document.hover(0, 0).as_deref(), None);
+    }
+
+    #[test]
+    fn a_type_with_parameters_is_shown_with_them() {
+        let source = "enum Option<T> {\n    Some(T)\n    Nothing\n}\n\nstruct Pair<A, B> {\n    a: A\n    b: B\n\n    fn swap(self) -> Pair<B, A> {\n        return Pair { a: self.b, b: self.a }\n    }\n}\n\nlet p = Pair { a: 1, b: Option.Some(\"x\") }\nprint(p.b)\n";
+        let document = Document::new(source.to_string(), Files::default());
+        let shown = |line, column| document.hover(line, column).unwrap();
+        assert_eq!(
+            shown(0, 6),
+            "```khipu\nenum Option<T> {\n    Nothing: Option<T>\n    Some: fn(T) -> Option<T>\n}\n```"
+        );
+        assert_eq!(
+            shown(5, 8),
+            "```khipu\nstruct Pair<A, B> {\n    a: A\n    b: B\n    swap: fn() -> Pair<B, A>\n}\n```"
+        );
+        assert_eq!(
+            shown(14, 4),
+            "```khipu\np: Pair<number, Option<string>>\n```"
+        );
+        assert_eq!(shown(15, 8), "```khipu\nb: Option<string>\n```");
     }
 
     #[test]

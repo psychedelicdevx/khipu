@@ -5,7 +5,7 @@ A struct is a named set of typed fields with methods; an enum is a named set of 
 ## Struct declarations
 
 ```ebnf
-struct = "struct" Name "{" { ( field | method ) [ "," ] } "}" ;
+struct = "struct" Name [ "<" name { "," name } ">" ] "{" { ( field | method ) [ "," ] } "}" ;
 field  = name ":" type ;
 method = "fn" name function ;
 ```
@@ -154,7 +154,7 @@ Two instances are equal when their structs have the same name and their fields a
 ## Enum declarations
 
 ```ebnf
-enum    = "enum" Name "{" { variant [ "," ] } "}" ;
+enum    = "enum" Name [ "<" name { "," name } ">" ] "{" { variant [ "," ] } "}" ;
 variant = name [ "(" type { "," type } ")" ] ;
 ```
 
@@ -265,3 +265,75 @@ error[K312]: match on Shape is missing Shape.Circle
 ```
 
 When the matched value's type is `any`, the checker still checks a pattern that names its enum, such as `Shape.Circle(r)`: the variant must exist and the number of names must match. A pattern without the enum's name, such as `Circle(r)`, is not checked before the program runs, and one whose number of names differs from the value's is the error `<Enum>.<Variant> holds <n> values, but the pattern names <m>` when that arm is tried, with `values` even when `<n>` is 1, as in `A.X holds 1 values, but the pattern names 2`.
+
+## Type parameters
+
+A struct or an enum can name type parameters after its name. They stand for types in the fields, the methods and the values of the variants:
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+
+    fn swap(self) -> Pair<B, A> {
+        return Pair { a: self.b, b: self.a }
+    }
+
+    fn with<C>(self, b: C) -> Pair<A, C> {
+        return Pair { a: self.a, b: b }
+    }
+}
+
+enum Option<T> {
+    Some(T)
+    Nothing
+}
+
+fn found(names: list<string>, name: string) -> Option<number> {
+    for at in range(names.len()) {
+        if names[at] == name {
+            return Option.Some(at)
+        }
+    }
+    return Option.Nothing
+}
+
+let p: Pair<number, string> = Pair { a: 1, b: "one" }
+let flipped: Pair<string, number> = p.swap()
+print(flipped, p.with(true))
+let at: number = match found(["x", "y"], "y") {
+    Some(at) => at
+    Nothing => -1
+}
+print(at)
+```
+
+```output
+Pair { a: "one", b: 1 } Pair { a: 1, b: true }
+1
+```
+
+A type names them in angle brackets: `Pair<number, string>`. As many must stand there as the declaration has, or none at all: `Pair` is `Pair<any, any>`, as `list` is `list<any>`. The wrong number is `'Pair<A, B>' expects 2 types, got 1`. An error prints the whole type.
+
+A struct literal and a variant take no types, since the checker finds them: each parameter is the type of the first field or value that mentions it, and the others have to fit. One that nothing mentions, as in `Option.Nothing`, is `any`, and so is one that is given only `none`. Where a type is expected, by a `let`, a parameter, a field or a declared result, and the values fit it, that type is taken: `let p: Pair<number?, string> = Pair { a: 1, b: "one" }`.
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+let p: Pair<number, string> = Pair { a: 1, b: 2 }
+```
+
+```error
+error[K301]: 'p' should be Pair<number, string>, got Pair<number, number>
+ --> main.kp:6
+  |
+6 | let p: Pair<number, string> = Pair { a: 1, b: 2 }
+  |     ^
+```
+
+A field or method of a value has the types of that value, so `p.b` above is a `string`. A static method takes them from its arguments. Two types with the same name fit when their arguments do: for a struct both ways, since its fields can be set, so `Pair<number, number>` does not fit `Pair<number?, number>`; for an enum, whose values never change, `Option<number>` fits `Option<number?>`.
+
+Inside the declaration a type parameter is a type of its own, as [in a function](02-types.md#generics). A method may add parameters of its own, with other names: `type parameter 'A' is listed twice, for Pair and for 'map'`. The types are gone when the program runs: a value prints as `Pair { a: 1, b: "one" }`, and two values are compared by what they hold.

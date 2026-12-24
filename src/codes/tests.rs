@@ -100,6 +100,7 @@ fn every_message_in_the_source_has_a_code() {
             if [
                 "tests.rs",
                 "testing.rs",
+                "generics.rs",
                 "codes.rs",
                 "cli.rs",
                 "build.rs",
