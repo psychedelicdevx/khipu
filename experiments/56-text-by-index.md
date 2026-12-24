@@ -1,6 +1,6 @@
 # Experiment 56 — a text read by index in linear time
 
-**Verdict: yes, on all four lines. The change is in `src/`.** A loop over the positions of a text of 80,000 letters is 36× faster, 25× with accents, and takes time in proportion to the length. A scanner over 200 KB of source is 32× faster. Each thread remembers where the characters of the last four texts it read begin.
+**Verdict: yes, on all four lines. The change is in `src/`.** A loop over the positions of a text of 80,000 letters is 34× faster, 25× with accents, and takes time in proportion to the length. A scanner over 200 KB of source is 30× faster. Each thread remembers where the characters of the last four texts it read begin.
 
 ## Context
 
@@ -40,12 +40,12 @@ The other ways through a text, `backwards`, `jumps`, `both_ends`, `two_texts`, `
 | | |
 |---|---|
 | date | 2026-12-24 |
-| base | `main` at 96758c2, which has experiment 55 |
+| base | `main` at d50bb40, which has experiments 48, 55 and 58 |
 | cpu, os | Apple M5, macOS 27.2 |
 
 ```
 E=experiments/56-text-by-index
-python3 $E/generated.py main new 2000 30001
+python3 $E/generated.py main new 2000 40001
 python3 $E/measure.py 5 main,new "$E/walk.kp 80000 ascii forwards" "$E/walk.kp 80000 accents forwards"
 python3 $E/measure.py 7 new "$E/walk.kp 100000 ascii forwards" "$E/walk.kp 1000000 ascii forwards"
 python3 $E/measure.py 3 main,new "$E/scanner.kp 200000 ascii" "$E/scanner.kp 200000 accents"
@@ -68,7 +68,7 @@ python3 experiments/43-builtins-read-in-place/measure.py suite 7 main,again,new
 
 - *The text is freed and its address used again.* The block of an `Rc` is not freed while a `Weak` points to it, so no other text can have the address. The characters are freed, only the block of 40 bytes stays.
 - *The text grows in place.* `Rc::make_mut` is the only way a string that is a value changes, and it moves the text to a new block if there is a `Weak`. That would cost an allocation for each append, so `append_text` takes the entry out first, appends in place, counts the new characters and puts it back. The build of a text that asks for its own `len` is linear too.
-- *A dead string lends its buffer to the next.* Its entry is dropped first.
+- *A dead string lends its buffer to the next, or a finished one is taken over to grow, as experiment 58 does for `x = x + a + b`.* Its entry is dropped first.
 - *Tasks.* The entries belong to a thread, and an `Rc` never leaves its thread.
 
 There is no `unsafe` in it.
@@ -79,9 +79,9 @@ There is no `unsafe` in it.
 
 ## Nothing different
 
-- 2,000 generated programs gave the same output as `main` with the final build: 9 MB, and 761 of them end with an error, which is compared as well. 8,000 others did with the four builds before it, the first of them from before experiment 55.
-- To see that they would notice, two builds were made wrong on purpose. One counted the bytes of an append in place of its characters, and differed at the third program. The other kept the bare address of a text in place of a `Weak`, and differed at the second.
-- The tests of `src/places` ask for every place of texts of one to four bytes a character in a scrambled order, across the borders of 64, and hold texts that grow, that are shared while they grow, and that die.
+- 2,000 generated programs gave the same output as `main` with the final build: 18 MB, and 773 of them end with an error, which is compared as well. 10,000 others did with the five builds before it, on older versions of `main`.
+- To see that they would notice, two builds were made wrong on purpose. One counted the bytes of an append in place of its characters, and differed at the first program. The other kept the bare address of a text in place of a `Weak`, and differed at the second. The tests in `src/places` fail with either.
+- The tests of `src/places` ask for every place of texts of one to four bytes a character in a scrambled order, across the borders of 64, and hold texts that grow, that are shared while they grow, and that die. One reads a text by index, appends to it in place with one, two and three parts, as a variable of a function and of the program, and with `trim`, `replace` and `Html.escape` sharing it, and reads all of it again each time.
 
 ## Measured
 
@@ -91,45 +91,52 @@ Milliseconds for the whole process, of which an empty program takes 2.7.
 
 | | `main` | now | |
 |---|---|---|---|
-| 80,000 letters | 238.7 (238.2–239.2) | 6.7 (6.3–6.9) | **36×** |
-| 80,000, one in ten with an accent | 262.2 (261.9–263.2) | 10.3 (9.9–10.6) | **25×** |
-| 80,000, one to four bytes each | 592.1 (590.6–600.5) | 12.1 (11.5–13.0) | **49×** |
-| scanner, 200 KB of source | 1,853.8 (1,850.6–1,857.7) | 58.6 (57.4–60.8) | **32×** |
-| scanner, the same with an accent in it | 1,851.8 (1,851.1–1,853.1) | 68.2 (67.5–70.3) | **27×** |
+| 80,000 letters | 239.0 (237.8–263.6) | 7.0 (6.7–7.8) | **34×** |
+| 80,000, one in ten with an accent | 262.2 (261.6–263.0) | 10.5 (10.0–10.9) | **25×** |
+| 80,000, one to four bytes each | 591.6 (590.5–592.2) | 12.0 (11.9–12.1) | **49×** |
+| scanner, 200 KB of source | 1,854.1 (1,851.0–1,856.5) | 61.5 (57.5–61.6) | **30×** |
+| scanner, the same with an accent in it | 1,851.8 (1,849.6–1,865.5) | 70.0 (69.8–70.6) | **26×** |
 
 **Growing**, ten times the letters, less an empty program:
 
 | | 100,000 | 1,000,000 | |
 |---|---|---|---|
-| letters | 7.5 (7.3–8.0) | 51.4 (48.4–52.9) | 10.2× |
-| with accents | 12.0 (11.8–12.0) | 94.1 (92.6–94.7) | 9.9× |
-| one to four bytes | 13.5 (13.4–13.9) | 107.8 (107.4–110.0) | 9.8× |
+| letters | 7.6 (7.2–8.0) | 50.3 (49.4–51.1) | 9.5× |
+| with accents | 12.2 (11.9–12.4) | 96.0 (94.8–98.0) | 9.8× |
+| one to four bytes | 14.1 (13.6–14.3) | 112.8 (110.5–116.1) | 9.6× |
 
 **Other ways through a text** of 40,000 letters, which decide nothing:
 
 | | letters, `main` | now | accents, `main` | now |
 |---|---|---|---|---|
-| `backwards`, `len` asked once | 16.3 | 4.7 | 17.6 | 6.5 |
-| `jumps`, 7 ahead and 3 on | 27.4 | 4.0 | 29.8 | 5.6 |
-| `both_ends` at once | 15.9 | 4.5 | 17.4 | 6.1 |
-| `two_texts` side by side | 124.0 | 7.6 | 135.9 | 10.2 |
-| `slices` of two characters | 64.4 | 5.6 | 70.7 | 7.9 |
-| `grows`, asking its `len` each time | 50.6 | 3.9 | 50.5 | 4.0 |
+| `backwards`, `len` asked once | 16.4 | 4.5 | 17.4 | 6.4 |
+| `jumps`, 7 ahead and 3 on | 27.2 | 4.1 | 29.9 | 5.2 |
+| `both_ends` at once | 16.0 | 4.7 | 17.5 | 6.5 |
+| `two_texts` side by side | 123.8 | 6.8 | 136.0 | 10.1 |
+| `slices` of two characters | 64.1 | 5.4 | 70.5 | 8.0 |
+| `grows`, asking its `len` each time | 50.5 | 3.9 | 50.4 | 4.0 |
 
 **Programs that could get slower**, 15 rounds:
 
 | | `main` | a copy of it | now | |
 |---|---|---|---|---|
-| `words` | 174.6 (172.8–181.3) | 173.9 | 173.2 (171.4–177.1) | 0.992 |
-| `json` | 77.6 (75.6–80.2) | 80.0 | 77.9 (76.0–81.5) | 1.003 |
-| `page` | 106.9 (104.0–116.6) | 111.1 | 109.5 (107.1–120.4) | 1.024, the copy 1.039 |
-| `slugs` | 75.6 (71.4–81.8) | 75.9 | 76.8 (73.8–84.4) | 1.016 |
-| `lines`, 2,000 texts of 90 characters | 28.9 (26.4–31.4) | 27.2 | 24.8 (23.8–27.7) | 0.857 |
-| `short`, words of 3 to 5 letters | 47.7 (44.7–55.0) | 47.3 | 47.4 (44.7–51.6) | 0.994 |
-| `six_texts`, 4 of 10,000 letters in turn | 8.9 (8.7–9.2) | 8.9 | 6.5 (6.4–6.9) | 0.730 |
-| `six_texts`, 6 of them | 11.7 (11.5–11.9) | 11.8 | 12.2 (11.8–12.7) | 1.043 |
+| `words` | 177.5 (175.0–183.8) | 178.0 | 177.2 (172.9–179.7) | 0.998 |
+| `json` | 79.0 (76.1–82.2) | 79.1 | 79.4 (77.1–82.9) | 1.005 |
+| `page` | 39.8 (36.1–41.7) | 39.8 | 39.5 (38.4–40.4) | 0.992 |
+| `slugs` | 69.7 (67.7–72.8) | 71.2 | 69.9 (67.2–74.6) | 1.002 |
+| `lines`, 2,000 texts of 90 characters | 29.9 (27.3–39.0) | 32.9 | 24.3 (23.7–26.5) | 0.814 |
+| `short`, words of 3 to 5 letters | 47.8 (45.4–51.2) | 48.5 | 48.2 (46.3–52.1) | 1.008 |
+| `six_texts`, 4 of 10,000 letters in turn | 8.8 (8.5–10.6) | 8.9 | 6.7 (6.3–8.6) | 0.755 |
+| `six_texts`, 6 of them | 11.7 (11.4–11.9) | 11.8 | 12.1 (11.8–12.5) | 1.034 |
 
-**The suite**, 7 rounds. SUITE
+**The suite**, 7 rounds. Eighteen of the twenty programs took 0.943 to 1.018 times as long as `main`. Two were over the line by more than the copy was, and were measured again with 31 rounds, as the third line of the threshold asks:
+
+| | 7 rounds | a copy of `main` | 31 rounds | a copy of `main` |
+|---|---|---|---|---|
+| `parallel` | 42.8 → 44.4, 1.038 | 1.010 | 44.3 → 44.5, 1.004 | 0.995 |
+| the empty program | 2.5 → 2.7, 1.076 | 1.064 | 2.7 → 2.7, 1.004 | 1.009 |
+
+Earlier builds had `mandelbrot`, `calls`, `globals` and `parallel` over the line, none of them twice in the same build. Two equal builds lie up to 8% apart in the shortest programs, so a line at 2% says little about one run.
 
 ## What lost
 
@@ -140,17 +147,17 @@ Milliseconds for the whole process, of which an empty program takes 2.7.
 
 | | Asked for | Found |
 |---|---|---|
-| the loop, 80,000 letters, and with accents | at least 20× faster | **36×** and **25×** |
-| ten times the letters, up to 1,000,000 | at most 12× as long | 9.8 to 10.2× as long |
-| the scanner, 200 KB | at least 5× faster | **32×** |
-| slower than 1.02× | none | none; one was at 1.023 and at 1.009 when repeated |
+| the loop, 80,000 letters, and with accents | at least 20× faster | **34×** and **25×** |
+| ten times the letters, up to 1,000,000 | at most 12× as long | 9.5 to 9.8× as long |
+| the scanner, 200 KB | at least 5× faster | **30×** |
+| slower than 1.02× | none | none; two were over it once, and at 1.004 when repeated |
 | programs that differ | none of 2,000 | none of 2,000 |
 
 It is kept.
 
 ## What this does not show
 
-- **More than four texts at once** in one loop start over each time, and take as long as before, or 4% longer. More than four tasks on one worker that each scan a text of their own start over once for each turn they get, not for each character.
+- **More than four texts at once** in one loop start over each time, and take as long as before, or 3% longer. More than four tasks on one worker that each scan a text of their own start over once for each turn they get, not for each character.
 - **Memory.** A thread holds on to the block of 40 bytes of four texts that are gone, and to the places in them: one eighth of the size of the text at most, and nothing for a text whose `len` was asked and is all ASCII. For 100 MB of other text that is up to 12 MB until four other texts were read. It was worked out and not measured.
 - **Loops that copy** are still quadratic: `rest = rest.slice(1, rest.len())` makes a new text each time.
 - **One machine.** Servers and the build for the browser were not timed.
