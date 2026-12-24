@@ -252,7 +252,7 @@ Since `slow.kp` had shaped the rule, eleven more slow functions were written for
 
 15 of those 23 slow functions were `✓` before and are now listed as `calls run too long to test`. No function outside the two files changed its answer. The library has no `requires` or `ensures`, only `costs`, which are measured in another way, so it says nothing here.
 
-The faults of this experiment are now found in 543 of 633 cases, 86%, counting the 11 on top of the 532; the other 620 were not run again.
+All 633 faults were run again: 546 are found, 86%, where it was 532. The three beyond the 11 never end either, in `json.kp:164`, `query.kp:52` and `url.kp:84`. In the table above they stand under readers that take more, where reading them had put them.
 
 **Still wrong by design:** a function that does little for most small arguments and more than 2,000,000 turns for one of them is reported, although it ends. The message says what was seen, that the call had not ended after 100 times the work of any call that did, and not that it never will.
 
