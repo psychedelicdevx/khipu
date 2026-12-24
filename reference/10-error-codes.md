@@ -303,7 +303,7 @@ print(limit)
 
 ### K203: a type that does not exist
 
-A type is `number`, `string`, `bool`, `none`, `any`, `bytes`, `record`, `channel`, `list<...>`, a function type, or the name of a struct or enum in this file.
+A type is `number`, `string`, `bool`, `none`, `any`, `bytes`, `record`, `channel`, `list<...>`, a function type, or the name of a struct or enum in this file or [imported in braces](07-modules-and-packages.md#types-from-another-file) from another.
 
 ```js
 fn half(n: int) -> int {
@@ -1482,7 +1482,7 @@ import shared from "shared.kp"
 
 ### K703: a name the imported file does not have
 
-Only names defined at the top level of the other file can be imported. The first block here is the file `area.kp`:
+Only names defined at the top level of the other file can be imported. A name used as a type is looked for before the program starts, any other when the `import` runs. The first block here is the file `area.kp`:
 
 ```js area.kp
 let width = 3

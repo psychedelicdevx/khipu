@@ -25,7 +25,7 @@ pub fn plain(message: &str) -> String {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Error {
     pub line: usize,
     pub message: String,
@@ -43,7 +43,7 @@ pub enum Stage {
     Hole,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Calls {
     pub locals: Vec<(String, String)>,
     pub shown: Vec<Call>,

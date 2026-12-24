@@ -82,7 +82,15 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &["'*' uses *, so the signature of * should say 'uses *'"],
     ),
     ("K213", SYNTAX, &["unknown effect '*', *"]),
-    ("K203", ANY, &["unknown type '*'"]),
+    (
+        "K203",
+        ANY,
+        &[
+            "unknown type '*'",
+            "unknown type '*', since *",
+            "'*' cannot be a type, *",
+        ],
+    ),
     ("K204", ANY, &["* has both a field and a method called '*'"]),
     (
         "K205",

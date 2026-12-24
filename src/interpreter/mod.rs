@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::checker::{Checker, declared};
+use crate::checker::{Checker, Files, declared};
 use crate::compiler::{Globals, compile_script};
 use crate::error::{Error, Stage};
 use crate::library::declares;
@@ -35,14 +35,19 @@ impl Interpreter {
 
     #[must_use]
     pub fn in_dir(dir: &Path) -> Self {
-        Interpreter::with_modules(dir, Rc::default(), Rc::default())
+        Interpreter::beside(Files::in_dir(dir))
     }
 
-    pub fn with_modules(dir: &Path, modules: Modules, loading: Loading) -> Self {
+    #[must_use]
+    pub fn beside(files: Files) -> Self {
+        Interpreter::with_modules(files, Rc::default(), Rc::default())
+    }
+
+    pub fn with_modules(files: Files, modules: Modules, loading: Loading) -> Self {
         Interpreter {
-            checker: Checker::new(),
+            checker: Checker::beside(files.clone()),
             globals: Globals::default(),
-            vm: Vm::new(dir, modules, loading),
+            vm: Vm::new(files, modules, loading),
             slices: 0,
         }
     }

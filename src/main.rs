@@ -5,6 +5,7 @@ use std::process;
 use std::sync::Arc;
 use std::thread;
 
+use khipu::checker::Files;
 use khipu::error::{self, Error};
 use khipu::interpreter::{Interpreter, Value};
 use khipu::parser::{Expr, Parser, Stmt};
@@ -229,9 +230,9 @@ fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
 
 fn run_program(path: &str, source: &str) {
     khipu::task::set_program(path, source);
-    let dir = Path::new(path).parent().unwrap_or(Path::new("."));
+    let files = Files::of(Path::new(path));
     if let Err(error) =
-        parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
+        parse(source).and_then(|program| Interpreter::beside(files).run_main(&program))
     {
         khipu::record::ending(khipu::task::Unfinished::default());
         eprintln!("{}", error.report(path, source));
@@ -405,8 +406,7 @@ fn check_files(paths: &[String]) {
     let mut failed = false;
     for path in paths {
         let source = read(path);
-        let dir = Path::new(path).parent().unwrap_or(Path::new("."));
-        let mut interpreter = Interpreter::in_dir(dir);
+        let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
         let checked =
             Parser::parse(&source).and_then(|program| interpreter.check_and_compile(&program));
         if let Err(error) = checked {
@@ -548,8 +548,7 @@ fn test_files(paths: &[String]) {
         let (tests, setup): (Vec<_>, Vec<_>) = program
             .into_iter()
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
-        let dir = Path::new(path).parent().unwrap_or(Path::new("."));
-        let mut interpreter = Interpreter::in_dir(dir);
+        let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
         khipu::http::skip_serving(true);
         let ran = interpreter.run(&setup);
         khipu::http::skip_serving(false);
@@ -673,6 +672,7 @@ fn repl() {
             continue;
         }
 
+        interpreter.checker.files.forget();
         match parse(&source).and_then(|program| interpreter.run(&program)) {
             Ok(Some(Value::None) | None) => {}
             Ok(Some(value)) => println!("= {value}"),

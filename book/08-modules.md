@@ -52,9 +52,41 @@ print(rectangle_area(2, 5))
 
 Asking for a name the file does not have is an error naming the file and the name, and a file that is not there is `cannot find missing.kp`.
 
+A struct or an enum imported this way is also a type, with the fields, methods and variants it has in its own file. Here is a second module, `shapes.kp`:
+
+```js shapes.kp
+struct Square {
+    side: number
+
+    fn area(self) -> number {
+        return self.side * self.side
+    }
+}
+```
+
+```js
+import { Square } from "shapes.kp"
+
+fn total(squares: list<Square>) -> number {
+    let sum = 0
+    for s in squares {
+        sum = sum + s.area()
+    }
+    return sum
+}
+
+print(total([Square { side: 2 }, Square { side: 3 }]))
+```
+
+```text
+13
+```
+
+Writing `s.width` there is an error before the program starts, as it would be in `shapes.kp`. A type is always written as one name, so `shapes.Square` after `import shapes from "shapes.kp"` is not one: import `Square` in braces.
+
 ## How loading works
 
-A module's code runs once, the first time anything imports it, and every later import of it gets the same module. That means top-level `print` calls in a module run once, and a module's variables are shared between everyone who imports it. Types are checked across the boundary: calling `circle_area("x")` is rejected, like any other call with a typed parameter.
+A module's code runs once, the first time anything imports it, and every later import of it gets the same module. That means top-level `print` calls in a module run once, and a module's variables are shared between everyone who imports it. Structs and enums are checked across the boundary, functions are not: calling `circle_area("x")` is an error only when the call runs.
 
 Paths are relative to the file that contains the import, so a project can keep files in folders: `import util from "lib/util.kp"`.
 

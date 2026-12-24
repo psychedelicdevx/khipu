@@ -1,5 +1,5 @@
 use super::{Checker, Hole};
-use crate::testing::{boolean, error, number, string};
+use crate::testing::{boolean, error, number, run_files, string};
 
 #[test]
 fn logical_operators_name_what_they_need() {
@@ -835,5 +835,280 @@ fn costs_are_made_of_the_sizes_of_parameters() {
             "fn f(costs: number, log: number) -> number\n    costs costs * log(log)\n{\n    return costs + log\n}\nf(1, 2)"
         ),
         3.0
+    );
+}
+
+const SHAPES: &str = "struct Square {
+    side: number
+    fn area(self) -> number { return self.side * self.side }
+    fn unit() -> Square { return Square { side: 1 } }
+}
+enum Color { Red, Mixed(number, number) }
+fn grow(s: Square, by: number) -> Square { return Square { side: s.side + by } }
+let count = 1
+";
+
+fn shown(name: &str, files: &[(&str, &str)]) -> String {
+    run_files(name, files).unwrap().unwrap().to_string()
+}
+
+fn refused(
+    name: &str,
+    files: &[(&str, &str)],
+) -> (Option<String>, usize, String, Option<&'static str>) {
+    let error = run_files(name, files).unwrap_err();
+    let file = error.file.as_ref().and_then(|file| file.file_name());
+    let file = file.map(|file| file.to_string_lossy().into_owned());
+    let code = error.code();
+    (file, error.line, error.message, code)
+}
+
+#[test]
+fn a_type_of_another_file_is_an_annotation_like_one_of_its_own() {
+    let main = "import { Square, Color, grow } from \"shapes.kp\"
+struct Card { square: Square, color: Color? }
+fn area(s: Square) -> number { return s.area() }
+fn first(squares: list<Square>, otherwise: Square) -> Square {
+    for square in squares { return square }
+    return otherwise
+}
+fn sum(color: Color) -> number {
+    return match color { Color.Red => 0, Mixed(a, b) => a + b }
+}
+let made: Square = Square { side: 3 }
+let card = Card { square: grow(made, 2), color: Color.Mixed(4, 5) }
+[area(made), area(card.square), area(first([], Square.unit())), sum(card.color ?? Color.Red)]";
+    assert_eq!(
+        shown("type-used", &[("shapes.kp", SHAPES), ("main.kp", main)]),
+        "[9, 25, 1, 9]"
+    );
+    for (body, line, message) in [
+        (
+            "fn f(s: Square) -> string { return s.area() }",
+            2,
+            "'f' should return string, got number",
+        ),
+        (
+            "fn f(s: Square) { return s.width }",
+            2,
+            "Square has no field 'width'",
+        ),
+        (
+            "fn f(c: Color) { return match c { Color.Red => 1 } }",
+            2,
+            "match on Color is missing Color.Mixed",
+        ),
+        (
+            "Square { side: \"a\" }",
+            2,
+            "'Square.side' should be number, got string",
+        ),
+        (
+            "fn f(s: Square) { return s }\nf(Color.Red)",
+            3,
+            "argument 1 of 'f' should be Square, got Color",
+        ),
+        ("Color.Blue", 2, "Color has no variant 'Blue'"),
+    ] {
+        let main = format!("import {{ Square, Color }} from \"shapes.kp\"\n{body}");
+        let found = refused("type-wrong", &[("shapes.kp", SHAPES), ("main.kp", &main)]);
+        assert_eq!((found.1, found.2.as_str()), (line, message), "{body}");
+    }
+}
+
+#[test]
+fn a_type_keeps_its_meaning_through_two_files() {
+    let files = [
+        ("point.kp", "struct Point { x: number }"),
+        (
+            "shape.kp",
+            "import { Point } from \"point.kp\"\nstruct Shape {\n  at: Point\n  fn moved(self, by: number) -> Shape { return Shape { at: Point { x: self.at.x + by } } }\n}",
+        ),
+    ];
+    let main = "import { Shape } from \"shape.kp\"
+struct Point { y: string }
+fn far(s: Shape) -> number { return s.moved(2).at.x }
+fn own(p: Point) -> string { return p.y }
+fn both() -> string {
+    import { Point } from \"shape.kp\"
+    let s = Shape { at: Point { x: 1 } }
+    return \"${far(s)}\"
+}
+both() + own(Point { y: \"!\" })";
+    assert_eq!(
+        shown("type-through", &[files[0], files[1], ("main.kp", main)]),
+        "3!"
+    );
+    let same = "import { Shape } from \"shape.kp\"\nimport { Point } from \"point.kp\"\nfn x(p: Point) -> number { return p.x }\nx(Shape { at: Point { x: 7 } }.at)";
+    assert_eq!(
+        shown("type-same", &[files[0], files[1], ("main.kp", same)]),
+        "7"
+    );
+}
+
+#[test]
+fn types_of_the_same_name_in_two_files_are_two_types() {
+    let files = [
+        (
+            "a.kp",
+            "struct Square { side: number }\nfn make() { return Square { side: 1 } }",
+        ),
+        (
+            "b.kp",
+            "struct Square { side: number }\nstruct Holder { inner: Square }",
+        ),
+    ];
+    let own = "import { Holder } from \"b.kp\"\nstruct Square { side: string }\nlet s = Square { side: \"a\" }\nfn f(h: Holder) -> number { return h.inner.side }\ns.side";
+    assert_eq!(
+        shown("same-own", &[files[0], files[1], ("main.kp", own)]),
+        "a"
+    );
+    let mixed = "import { Holder } from \"b.kp\"\nimport { Square } from \"a.kp\"\nHolder { inner: Square { side: 1 } }";
+    let found = refused("same-mixed", &[files[0], files[1], ("main.kp", mixed)]);
+    assert_eq!(found.1, 3);
+    assert!(
+        found
+            .2
+            .starts_with("'Holder.inner' should be Square, got Square (one is from ")
+            && found.2.contains("a.kp, the other from ")
+            && found.2.ends_with("b.kp)"),
+        "{}",
+        found.2
+    );
+    let twice = "import { Square } from \"a.kp\"\nlet one = Square { side: 1 }\nimport { Square } from \"b.kp\"\n[one.side, Square { side: 2 }.side]";
+    assert_eq!(
+        shown("same-twice", &[files[0], files[1], ("main.kp", twice)]),
+        "[1, 2]"
+    );
+    let named = format!("{twice}\nfn f(s: Square) {{ return s }}");
+    let found = refused("same-named", &[files[0], files[1], ("main.kp", &named)]);
+    assert_eq!(
+        (found.2.as_str(), found.3),
+        (
+            "unknown type 'Square', since this file gives the name twice",
+            Some("K203")
+        )
+    );
+}
+
+#[test]
+fn files_that_import_each_other_do_not_hang_the_checker() {
+    let looped = [
+        ("a.kp", "import { B } from \"b.kp\"\nstruct A { b: B? }"),
+        ("b.kp", "\nimport { A } from \"a.kp\"\nstruct B { a: A? }"),
+        (
+            "main.kp",
+            "import { A } from \"a.kp\"\nfn f(a: A) { return a }",
+        ),
+    ];
+    let message = "a.kp is part of an import loop".to_string();
+    assert_eq!(
+        refused("type-loop", &looped),
+        (Some("b.kp".to_string()), 2, message, Some("K702"))
+    );
+    let itself = [(
+        "main.kp",
+        "import { A } from \"main.kp\"\nfn f(a: A) { return a }",
+    )];
+    let message = "main.kp is part of an import loop".to_string();
+    assert_eq!(
+        refused("type-itself", &itself),
+        (Some("main.kp".to_string()), 1, message, Some("K702"))
+    );
+    let later = [
+        (
+            "a.kp",
+            "struct A { x: number }\nfn f(a: A) -> number {\n  import { B } from \"b.kp\"\n  let b = B { a: a }\n  return b.a.x\n}",
+        ),
+        ("b.kp", "import { A } from \"a.kp\"\nstruct B { a: A }"),
+        ("main.kp", "import { A, f } from \"a.kp\"\nf(A { x: 5 })"),
+    ];
+    assert_eq!(shown("type-later", &later), "5");
+}
+
+#[test]
+fn a_type_that_an_imported_file_does_not_have_is_named() {
+    let file = ("shapes.kp", SHAPES);
+    for (main, line, message, code) in [
+        (
+            "import { Circle } from \"shapes.kp\"\nfn f(c: Circle) { return c }",
+            1,
+            "shapes.kp has no 'Circle'",
+            "K703",
+        ),
+        (
+            "import { Circle } from \"gone.kp\"\nfn f(c: Circle) { return c }",
+            1,
+            "cannot find gone.kp",
+            "K701",
+        ),
+        (
+            "import { grow } from \"shapes.kp\"\nfn f(c: grow) { return c }",
+            2,
+            "unknown type 'grow'",
+            "K203",
+        ),
+        (
+            "import { count } from \"shapes.kp\"\nlet c: count = 1",
+            2,
+            "unknown type 'count'",
+            "K203",
+        ),
+        (
+            "import shapes from \"shapes.kp\"\nfn f(c: shapes.Square) { return c }",
+            2,
+            "'shapes.Square' cannot be a type, import the name itself: import { Square } from \"...\"",
+            "K203",
+        ),
+    ] {
+        assert_eq!(
+            refused("type-gone", &[file, ("main.kp", main)]),
+            (None, line, message.to_string(), Some(code)),
+            "{main}"
+        );
+    }
+    let broken = ("shapes.kp", "\nstruct Square { side: Nope }");
+    let main = "import { Square } from \"shapes.kp\"\nfn f(s: Square) { return s }";
+    assert_eq!(
+        refused("type-broken", &[broken, ("main.kp", main)]),
+        (
+            Some("shapes.kp".to_string()),
+            2,
+            "unknown type 'Nope'".to_string(),
+            Some("K203")
+        )
+    );
+    let unused = "if false {\n  import { Circle } from \"shapes.kp\"\n  import { Oval } from \"gone.kp\"\n}\n1";
+    assert_eq!(shown("type-unused", &[file, ("main.kp", unused)]), "1");
+}
+
+#[test]
+fn an_import_inside_a_block_changes_nothing_before_it() {
+    let main = "struct Square { width: number }
+fn f() -> number {
+    let own = Square { width: 2 }
+    import { Square } from \"shapes.kp\"
+    let other: Square = Square { side: 3 }
+    return own.width * other.area()
+}
+f() + Square { width: 1 }.width";
+    assert_eq!(
+        shown("type-inside", &[("shapes.kp", SHAPES), ("main.kp", main)]),
+        "19"
+    );
+}
+
+#[test]
+fn a_built_in_struct_in_an_imported_one_is_the_same_struct() {
+    let page = "struct Page { answer: Response }\nfn make() -> Page { return Page { answer: Response { status: 200, body: \"\", headers: {} } } }";
+    let main = "import { Page, make } from \"page.kp\"\nfn status(r: Response) -> number { return r.status }\nfn of(p: Page) -> number { return status(p.answer) }\nof(make())";
+    assert_eq!(
+        shown("type-built-in", &[("page.kp", page), ("main.kp", main)]),
+        "200"
+    );
+    let own = "import { Page, make } from \"page.kp\"\nstruct Response { text: string }\nfn of(p: Page) -> number { return p.answer.status }\nlet mine = Response { text: \"a\" }\n[of(make()), mine.text]";
+    assert_eq!(
+        shown("type-own-built-in", &[("page.kp", page), ("main.kp", own)]),
+        "[200, \"a\"]"
     );
 }

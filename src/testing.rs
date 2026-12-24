@@ -1,3 +1,4 @@
+use crate::checker::Files;
 use crate::error::Error;
 use crate::interpreter::{Interpreter, Value};
 use crate::{lexer::lex, parser::Parser};
@@ -55,7 +56,7 @@ pub(crate) fn run_files(name: &str, files: &[(&str, &str)]) -> Result<Option<Val
     }
     let main = std::fs::read_to_string(dir.join("main.kp")).unwrap();
     let program = Parser::new(lex(&main)?).parse_program()?;
-    let result = Interpreter::in_dir(&dir).run(&program);
+    let result = Interpreter::beside(Files::of(&dir.join("main.kp"))).run(&program);
     std::fs::remove_dir_all(&dir).unwrap();
     result
 }
