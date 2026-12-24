@@ -1,0 +1,53 @@
+fn triple(n: number) -> number
+    example triple(2) == 6
+
+fn is_zero(n: number) -> bool
+    example is_zero(0) == true
+    example is_zero(3) == false
+
+fn second_word(text: string) -> string
+    example second_word("one two three") == "two"
+    example second_word("a b") == "b"
+
+fn squares(items: list<number>) -> list<number>
+    costs len(items)
+    example squares([1, 2, 3]) == [1, 4, 9]
+
+fn blank_lines(lines: list<string>) -> number
+    example blank_lines(["a", "", "b", ""]) == 2
+    example blank_lines(["a"]) == 0
+
+fn between(n: number, low: number, high: number) -> bool
+    example between(3, 1, 5) == true
+    example between(0, 1, 5) == false
+    example between(9, 1, 5) == false
+
+fn evens(items: list<number>) -> list<number>
+    costs len(items)
+    example evens([1, 2, 3, 4]) == [2, 4]
+
+fn sign_text(n: number) -> string
+    example sign_text(3) == "3"
+    example sign_text(-3) == ""
+
+fn initials(words: list<string>) -> string
+    example initials(["red", "green", "blue"]) == "rgb"
+
+fn longer(a: string, b: string) -> string
+    ensures result == a || result == b
+    example longer("a", "bcd") == "bcd"
+    example longer("four", "x") == "four"
+
+fn nearest(n: number, step: number) -> number
+    requires step > 0
+    example nearest(7, 5) == 5
+    example nearest(9, 4) == 8
+
+fn after_first<T>(items: list<T>, item: T) -> number?
+    costs len(items)
+    example after_first([4, 5, 6], 5) == 2
+    example after_first([4, 5, 6], 9) == none
+
+fn unreachable(text: string, n: number) -> string
+    example unreachable("abc", 3) == "zebra-17"
+    example unreachable("de", -2) == "yak?"

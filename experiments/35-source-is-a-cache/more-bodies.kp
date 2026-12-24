@@ -1,0 +1,2 @@
+fn list_sort_by<T>(items: list<T>, key: fn(T) -> any) -> list<T> { return items.sort_by(key) }
+fn auth_equal(a: string, b: string) -> bool { return Auth.equal(a, b) }
