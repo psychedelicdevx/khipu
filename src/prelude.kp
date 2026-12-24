@@ -769,6 +769,24 @@ struct File {
     {
         delete_folder#(path, true)
     }
+
+    fn copy(path: string, to: string) uses File
+        example File.copy != none
+    {
+        copy_file#(path, to)
+    }
+
+    fn copy_folder(path: string, to: string) uses File
+        example File.copy_folder != none
+    {
+        copy_folder#(path, to)
+    }
+
+    fn move(path: string, to: string) uses File
+        example File.move != none
+    {
+        move_file#(path, to)
+    }
 }
 
 struct Process {

@@ -182,3 +182,34 @@ false
 | the folder is not empty | `cannot delete the folder out: it is not empty, File.delete_folder_and_contents deletes what is in it too` |
 | a file, or a link to a folder | `cannot delete the folder out: it is not a folder, use File.delete` |
 
+## copy, copy_folder, move
+
+```text
+fn File.copy(path: string, to: string) uses File
+fn File.copy_folder(path: string, to: string) uses File
+fn File.move(path: string, to: string) uses File
+```
+
+`copy` copies one file and its permissions, and `copy_folder` a folder with everything in it. `move` gives a file or folder another path, on another disk too. The second path is always the new path itself and not the folder to put it in, and a file that is already there is replaced. `copy_folder` adds to a folder that is already there.
+
+```js
+File.make_folder("notes")
+File.write("notes/tea.txt", "green")
+File.copy("notes/tea.txt", "notes/copy.txt")
+File.copy_folder("notes", "backup")
+File.move("backup/copy.txt", "backup/coffee.txt")
+print(File.list("notes"), File.list("backup"))
+```
+
+```output
+["copy.txt", "tea.txt"] ["coffee.txt", "tea.txt"]
+```
+
+| Case | Error |
+|---|---|
+| nothing at the first path | `cannot copy a.txt: it does not exist`, or `cannot move ...` |
+| no folder for the second path | `cannot copy a.txt to no/b.txt: the folder to copy to does not exist` |
+| `copy` with a folder | `cannot copy notes to backup: it is a folder, use File.copy_folder` |
+| both paths lead to one file | `cannot copy a.txt to ./a.txt: they are the same file` |
+| a folder into itself | `cannot copy notes to notes/old: that is inside it` |
+

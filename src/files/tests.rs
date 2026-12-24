@@ -74,3 +74,96 @@ fn folders_are_made_with_their_parents_and_deleted_with_care() {
     folder.does("File.delete_folder_and_contents(at + \"/a\")");
     assert!(!folder.0.join("a").exists());
 }
+
+#[test]
+fn a_copy_holds_the_same_and_nothing_is_copied_onto_itself() {
+    let folder = Folder::new("copy");
+    folder.does("File.write(at + \"/one\", \"1\")\nFile.copy(at + \"/one\", at + \"/two\")");
+    assert_eq!(folder.says("File.read(at + \"/two\")"), "1");
+    fs::hard_link(folder.0.join("one"), folder.0.join("same")).unwrap();
+    for name in ["one", "same", "./one"] {
+        assert_eq!(
+            folder.fails(&format!("File.copy(at + \"/one\", at + \"/{name}\")")),
+            format!("cannot copy AT/one to AT/{name}: they are the same file")
+        );
+    }
+    assert_eq!(folder.says("File.read(at + \"/one\")"), "1");
+    for (call, message) in [
+        (
+            "copy(at + \"/no\", at + \"/x\")",
+            "cannot copy AT/no: it does not exist",
+        ),
+        (
+            "copy(at + \"/one\", at + \"/no/x\")",
+            "cannot copy AT/one to AT/no/x: the folder to copy to does not exist",
+        ),
+        (
+            "copy(at, at + \"/x\")",
+            "cannot copy AT to AT/x: it is a folder, use File.copy_folder",
+        ),
+        (
+            "copy_folder(at + \"/one\", at + \"/x\")",
+            "cannot copy AT/one to AT/x: it is a file, use File.copy",
+        ),
+        (
+            "copy_folder(at, at + \"/x/y\")",
+            "cannot copy AT to AT/x/y: that is inside it",
+        ),
+        (
+            "copy_folder(at + \"/no\", at + \"/x\")",
+            "cannot copy AT/no: it does not exist",
+        ),
+    ] {
+        assert_eq!(folder.fails(&format!("File.{call}")), message);
+    }
+}
+
+#[test]
+fn a_folder_is_copied_with_its_links_and_permissions() {
+    let folder = Folder::new("tree");
+    let at = |name: &str| folder.0.join(name);
+    fs::create_dir_all(at("a/deep/er")).unwrap();
+    fs::write(at("a/deep/er/one"), "1").unwrap();
+    fs::write(at("outside"), "kept").unwrap();
+    symlink("deep/er/one", at("a/link")).unwrap();
+    fs::set_permissions(at("a/deep/er/one"), fs::Permissions::from_mode(0o640)).unwrap();
+    fs::set_permissions(at("a/deep"), fs::Permissions::from_mode(0o555)).unwrap();
+    fs::create_dir_all(at("b/deep/er")).unwrap();
+    symlink(at("outside"), at("b/deep/er/one")).unwrap();
+    folder.does("File.copy_folder(at + \"/a\", at + \"/b\")");
+    assert_eq!(fs::read_to_string(at("b/link")).unwrap(), "1");
+    assert_eq!(
+        fs::read_link(at("b/link")).unwrap().to_str(),
+        Some("deep/er/one")
+    );
+    assert_eq!(fs::read_to_string(at("outside")).unwrap(), "kept");
+    assert_eq!(at("b/deep").metadata().unwrap().mode() & 0o777, 0o555);
+    assert_eq!(
+        at("b/deep/er/one").metadata().unwrap().mode() & 0o777,
+        0o640
+    );
+    for name in ["a/deep", "b/deep"] {
+        fs::set_permissions(at(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn a_file_or_folder_moves_and_a_link_moves_as_a_link() {
+    let folder = Folder::new("move");
+    folder.does("File.make_folder(at + \"/a\")\nFile.write(at + \"/a/one\", \"1\")");
+    symlink("a/one", folder.0.join("link")).unwrap();
+    folder.does("File.move(at + \"/a\", at + \"/b\")\nFile.move(at + \"/link\", at + \"/b/link\")");
+    assert_eq!(folder.says("File.read(at + \"/b/one\")"), "1");
+    assert_eq!(
+        folder.says("File.info(at + \"/b/link\").link ?? \"\""),
+        "a/one"
+    );
+    assert_eq!(
+        folder.fails("File.move(at + \"/no\", at + \"/x\")"),
+        "cannot move AT/no: it does not exist"
+    );
+    assert_eq!(
+        folder.fails("File.move(at + \"/b/one\", at + \"/no/x\")"),
+        "cannot move AT/b/one to AT/no/x: the folder to move it to does not exist"
+    );
+}
