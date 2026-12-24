@@ -11,7 +11,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Numbers](numbers.md) | the methods of `number` and `bool`, and `Math` |
 | [Bytes](bytes.md) | `bytes(values)` and the methods of `bytes` |
 | [Tasks and channels](channels.md) | `spawn`, `channel`, `send`, `receive`, `close` |
-| [Files](file.md) | `File` |
+| [Files](file.md) | `File`, `FileInfo` |
 | [Paths](path.md) | `Path` |
 | [Process](process.md) | `Process` and `input` |
 | [Json](json.md) | `Json` |

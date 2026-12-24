@@ -167,3 +167,35 @@ fn a_file_or_folder_moves_and_a_link_moves_as_a_link() {
         "cannot move AT/b/one to AT/no/x: the folder to move it to does not exist"
     );
 }
+
+#[test]
+fn what_is_known_about_a_file() {
+    let folder = Folder::new("info");
+    folder
+        .does("File.write(at + \"/one\", \"four\")\nFile.set_permissions(at + \"/one\", \"600\")");
+    symlink("one", folder.0.join("link")).unwrap();
+    symlink("nowhere", folder.0.join("dead")).unwrap();
+    let info = |name: &str| {
+        folder.says(&format!(
+            "let i = File.info(at + \"/{name}\")\n\"${{i.size}} ${{i.kind}} ${{i.permissions}} ${{i.link}}\""
+        ))
+    };
+    assert_eq!(info("one"), "4 file 600 none");
+    assert_eq!(info("link"), "4 file 600 one");
+    assert!(info("dead").starts_with("7 link "), "{}", info("dead"));
+    assert!(info("").contains(" folder "));
+    let age = number(&folder.here("Process.now() - File.info(at + \"/one\").changed"));
+    assert!((-2.0..60.0).contains(&age), "{age}");
+    assert_eq!(
+        folder.fails("File.info(at + \"/no\")"),
+        "cannot look at AT/no: it does not exist"
+    );
+    for wrong in ["64", "00644", "648", "rw-", "+44"] {
+        assert_eq!(
+            folder.fails(&format!("File.set_permissions(at + \"/one\", \"{wrong}\")")),
+            format!(
+                "'permissions' should be three or four digits from 0 to 7, such as \"644\", got \"{wrong}\""
+            )
+        );
+    }
+}

@@ -155,6 +155,58 @@ print(File.list(".").filter(fn(name: string) -> bool { return name.ends_with(".c
 | no such folder | `cannot list data: it does not exist` |
 | the path is a file | `cannot list a.csv: Not a directory (os error 20)` |
 
+## info
+
+```text
+fn File.info(path: string) -> FileInfo uses File
+```
+
+```text
+struct FileInfo {
+    size: number,
+    kind: string,
+    changed: number,
+    permissions: string,
+    link: string?,
+}
+```
+
+What is known about a file or folder: its size in bytes, its kind, when its contents last changed as seconds since 1970 with a fraction, and its permissions as `chmod` takes them. The kind is `"file"`, `"folder"`, `"link"` or `"other"`, which is a pipe, a socket or a device. For a symbolic link `link` is where it leads, and the other fields are about what is there; the kind is `"link"` only for one that leads nowhere.
+
+```js
+File.write("tea.txt", "green")
+let info = File.info("tea.txt")
+print(info.size, info.kind, info.link)
+print(Process.now() - info.changed < 60)
+```
+
+```output
+5 file none
+true
+```
+
+It fails with `cannot look at tea.txt: it does not exist`.
+
+## set_permissions
+
+```text
+fn File.set_permissions(path: string, permissions: string) uses File
+```
+
+Sets who may read, write and run a file, as three digits: for the owner, the group and everyone else. Each digit is the sum of 4 to read, 2 to write and 1 to run.
+
+```js
+File.write("deploy.sh", "echo done")
+File.set_permissions("deploy.sh", "750")
+print(File.info("deploy.sh").permissions)
+```
+
+```output
+750
+```
+
+Anything else fails with `'permissions' should be three or four digits from 0 to 7, such as "644", got "rwx"`.
+
 ## make_folder, delete_folder, delete_folder_and_contents
 
 ```text

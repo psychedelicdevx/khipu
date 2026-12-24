@@ -752,6 +752,20 @@ struct File {
         return list_dir#(folder)
     }
 
+    fn info(path: string) -> FileInfo uses File
+        example File.info("src/prelude.kp").kind == "file"
+        example File.info("src").kind == "folder"
+    {
+        let found = file_info#(path)
+        return FileInfo { size: found[0], kind: found[1], changed: found[2], permissions: found[3], link: found[4] }
+    }
+
+    fn set_permissions(path: string, permissions: string) uses File
+        example File.set_permissions != none
+    {
+        file_permissions#(path, permissions)
+    }
+
     fn make_folder(path: string) uses File
         example File.make_folder("src") == none
     {
@@ -787,6 +801,14 @@ struct File {
     {
         move_file#(path, to)
     }
+}
+
+struct FileInfo {
+    size: number,
+    kind: string,
+    changed: number,
+    permissions: string,
+    link: string?,
 }
 
 struct Process {
