@@ -63,3 +63,99 @@ test "marks without an end are only letters" {
     assert_eq(inline("*a **b [c](d"), "*a **b [c](d")
     assert_eq(inline(""), "")
 }
+
+enum Block {
+    Heading(number, string)
+    Paragraph(string)
+    Items(bool, list<string>)
+    Quote(list<string>)
+    Code(string, list<string>)
+    Line
+}
+
+fn heading_level(line: string) -> number
+    example heading_level("## Tea") == 2
+    example heading_level("#tea") == 0
+{
+    let level = 0
+    while level < line.len() && line[level] == "#" {
+        level = level + 1
+    }
+    if level <= 6 && level < line.len() && line[level] == " " {
+        return level
+    }
+    return 0
+}
+
+fn item_text(line: string) -> string?
+    example item_text("- milk") == "milk"
+    example item_text("12. eggs") == "eggs"
+    example item_text("12 eggs") == none
+{
+    if line.starts_with("- ") || line.starts_with("* ") {
+        return line.slice(2, line.len())
+    }
+    let dot = line.index_of(". ") ?? 0
+    if dot > 0 && line.slice(0, dot).chars().all(fn(mark: string) -> bool { return "0123456789".contains(mark) }) {
+        return line.slice(dot + 2, line.len())
+    }
+    return none
+}
+
+fn starts_block(line: string) -> bool {
+    return line.trim() == "" || line.starts_with("```") || line.starts_with("> ") || line == "---" || heading_level(line) > 0 || item_text(line) != none
+}
+
+fn blocks(text: string) -> list<Block> {
+    let lines = text.lines()
+    let found: list<Block> = []
+    let at = 0
+    while at < lines.len() {
+        let line = lines[at]
+        let start = at
+        at = at + 1
+        if line.trim() == "" {
+            continue
+        }
+        if line.starts_with("```") {
+            while at < lines.len() && lines[at] != "```" {
+                at = at + 1
+            }
+            found.push(Block.Code(line.slice(3, line.len()).trim(), lines.slice(start + 1, at)))
+            at = at + 1
+        } else if heading_level(line) > 0 {
+            let level = heading_level(line)
+            found.push(Block.Heading(level, line.slice(level + 1, line.len()).trim()))
+        } else if line == "---" {
+            found.push(Block.Line)
+        } else if line.starts_with("> ") {
+            while at < lines.len() && lines[at].starts_with("> ") {
+                at = at + 1
+            }
+            found.push(Block.Quote(lines.slice(start, at).map(fn(line: string) -> string { return line.slice(2, line.len()) })))
+        } else if item_text(line) != none {
+            while at < lines.len() && item_text(lines[at]) != none {
+                at = at + 1
+            }
+            let items = lines.slice(start, at).map(fn(line: string) -> string { return item_text(line) ?? "" })
+            found.push(Block.Items("0123456789".contains(line[0]), items))
+        } else {
+            while at < lines.len() && !starts_block(lines[at]) {
+                at = at + 1
+            }
+            found.push(Block.Paragraph(lines.slice(start, at).join(" ")))
+        }
+    }
+    return found
+}
+
+test "a page is cut into blocks" {
+    let page = ["# Tea", "", "Water", "and leaves.", "- green", "- black", "```sh", "- boil", "```", "---"]
+    assert_eq(blocks(page.join("\n")), [
+        Block.Heading(1, "Tea"),
+        Block.Paragraph("Water and leaves."),
+        Block.Items(false, ["green", "black"]),
+        Block.Code("sh", ["- boil"]),
+        Block.Line,
+    ])
+}
