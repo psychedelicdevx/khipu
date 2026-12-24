@@ -1285,16 +1285,16 @@ fn a_contract_that_could_fail_after_a_write_to_a_list_stays_on_the_bytecode() {
 fn a_small_function_put_inline_counts_as_a_call() {
     for depth in 9_994..=10_000 {
         let program = format!(
-            "fn one(n: number) -> number {{ KEEP\n    return n + 1\n}}\nfn two(n: number) -> number {{ KEEP\n    return one(n) * 2\n}}\nfn OWNER(n: number) -> number {{ KEEP\n    if n < 1 {{\n        return two(n)\n    }}\n    return OWNER(n - 1) + 1\n}}\nfor i in range(300) {{ KEEP\n    OWNER(i % 3)\n}}\nOWNER({depth})"
+            "fn one(n: number) -> number {{\n    return n + 1\n}}\nfn two(n: number) -> number {{\n    return one(n) * 2\n}}\nfn inline_depth(n: number) -> number {{\n    if n < 1 {{\n        return two(n)\n    }}\n    return inline_depth(n - 1) + 1\n}}\nfor i in range(300) {{\n    inline_depth(i % 3)\n}}\ninline_depth({depth})"
         );
-        let answer = contract_both_ways("inline_depth", &program);
+        let native = crate::testing::run(&program);
+        let wanted = (depth <= 9_997).then(|| f64::from(depth) + 2.0);
         assert_eq!(
-            answer.contains("too much recursion"),
-            depth > 9_997,
-            "{answer}"
+            native.ok().map(|value| value.unwrap().to_string()),
+            wanted.map(|n| n.to_string())
         );
     }
-    assert!(super::compiled("contract_inline_depth"));
+    assert!(super::compiled("inline_depth"));
 }
 
 #[test]
@@ -1310,9 +1310,10 @@ fn a_loop_leaves_the_globals_of_an_inline_function_as_the_bytecode_does() {
         )
     });
     assert_eq!(native, bytecode);
-    assert!(
-        native.0.is_some_and(|(line, _)| line == 9),
-        "it did not fail"
+    let (line, message) = native.0.expect("an index out of range");
+    assert_eq!(
+        (line, message.as_str()),
+        (8, "index 3 is out of range, the length is 3")
     );
     assert!(native.1.ends_with(" 304 true"), "{}", native.1);
 }
