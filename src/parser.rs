@@ -1,3 +1,4 @@
+mod arguments;
 mod ranges;
 
 use std::path::PathBuf;
@@ -187,9 +188,10 @@ pub enum Expr {
         type_params: Vec<String>,
         params: Vec<String>,
         param_types: Vec<Option<Type>>,
+        defaults: Vec<Option<Expr>>,
         returns: Option<Type>,
         uses: Option<Vec<String>>,
-        costs: Option<Costs>,
+        costs: Option<Box<Costs>>,
         body: Arc<Block>,
     },
     Call(Box<Expr>, Vec<Expr>),
@@ -1038,6 +1040,7 @@ impl Parser {
         self.expect(Token::LeftParen)?;
         let mut params = Vec::new();
         let mut param_types = Vec::new();
+        let mut defaults = Vec::new();
         if self.peek() != Some(&Token::RightParen) {
             loop {
                 let param = self.identifier()?;
@@ -1052,6 +1055,7 @@ impl Parser {
                 } else {
                     None
                 });
+                defaults.push(self.default_value(&params, &defaults)?);
                 if self.peek() != Some(&Token::Comma) {
                     break;
                 }
@@ -1059,6 +1063,7 @@ impl Parser {
             }
         }
         self.expect(Token::RightParen)?;
+        let mut start = Self::computed_defaults(&params, &mut defaults)?;
         let returns = if self.peek() == Some(&Token::Arrow) {
             self.pos += 1;
             Some(self.parse_type()?)
@@ -1133,7 +1138,7 @@ impl Parser {
                     own.into_iter()
                         .filter(|mention| mention.name != "log" || params.contains(&mention.name)),
                 );
-                costs = Some(Costs { line, text, amount });
+                costs = Some(Box::new(Costs { line, text, amount }));
                 continue;
             }
             clauses.push((line, word, condition, text));
@@ -1220,17 +1225,19 @@ impl Parser {
                 body.push((end, lined(returning(None, &ensures, false, end), end)));
             }
         }
-        checks.append(&mut body);
+        start.append(&mut checks);
+        start.append(&mut body);
 
         Ok(Expr::Function {
             name,
             type_params,
             params,
             param_types,
+            defaults,
             returns,
             uses,
             costs,
-            body: Arc::new(checks),
+            body: Arc::new(start),
         })
     }
 
@@ -1760,6 +1767,7 @@ pub fn hole_reached() -> Expr {
 #[must_use]
 pub fn requirements(body: &Block) -> Vec<String> {
     body.iter()
+        .skip_while(|(_, stmt)| matches!(stmt, Stmt::If(_, _, None)))
         .map_while(|(_, stmt)| match stmt {
             Stmt::If(_, _, Some(fail)) => match fail.as_slice() {
                 [(_, Stmt::Expr(fail))] => contract_text(fail),
@@ -1982,6 +1990,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             type_params,
             params,
             param_types,
+            defaults,
             returns,
             uses,
             costs,
@@ -1991,6 +2000,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             type_params,
             params,
             param_types,
+            defaults,
             returns,
             uses,
             costs,

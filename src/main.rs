@@ -738,6 +738,7 @@ fn test_files(paths: &[String]) {
                     type_params: Vec::new(),
                     params: Vec::new(),
                     param_types: Vec::new(),
+                    defaults: Vec::new(),
                     returns: None,
                     uses: None,
                     costs: None,

@@ -1635,10 +1635,11 @@ impl Compiler<'_> {
                 name,
                 params,
                 param_types,
+                defaults,
                 returns,
                 body,
                 ..
-            } => self.function(name, params, param_types, returns.as_ref(), body)?,
+            } => self.function(name, params, param_types, defaults, returns.as_ref(), body)?,
             Expr::Match(scrutinee, arms) => {
                 let state = self.current();
                 let held = std::mem::take(&mut state.temps);
@@ -1693,6 +1694,7 @@ impl Compiler<'_> {
         name: &str,
         params: &[String],
         param_types: &[Option<Type>],
+        defaults: &[Option<Expr>],
         returns: Option<&Type>,
         body: &Arc<Block>,
     ) -> Result<(), Error> {
@@ -1716,6 +1718,7 @@ impl Compiler<'_> {
             name: name.to_string(),
             params: params.to_vec(),
             param_types: param_types.to_vec(),
+            defaults: defaults.to_vec(),
             returns: returns.cloned(),
             looping: crate::kernel::has_loop(body),
             body: Arc::clone(body),

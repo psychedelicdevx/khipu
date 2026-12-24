@@ -1,0 +1,207 @@
+use crate::testing::{boolean, error, number, run_files, string};
+
+const CONNECT: &str = "fn connect(host: string, port: number = 5432, secure = true) -> string {
+    return \"${host}:${port} ${secure}\"
+}
+";
+
+#[test]
+fn a_parameter_left_out_takes_its_default() {
+    let said = |call: &str| string(&format!("{CONNECT}{call}"));
+    assert_eq!(said("connect(\"db\")"), "db:5432 true");
+    assert_eq!(said("connect(\"db\", 1)"), "db:1 true");
+    assert_eq!(said("connect(\"db\", 1, false)"), "db:1 false");
+    assert_eq!(number("let f = fn(a = -2) { return a }\nf()"), -2.0);
+    assert!(boolean("let f = fn(a = none) { return a }\nf() == none"));
+    assert_eq!(
+        number(
+            "fn outer() {\n    fn inner(a, b = a * 2) { return a + b }\n    return inner(3)\n}\nouter()"
+        ),
+        9.0
+    );
+}
+
+#[test]
+fn a_default_is_computed_at_each_call() {
+    assert_eq!(
+        string(
+            "let made = 0
+fn next() -> number {
+    made = made + 1
+    return made
+}
+fn add(item: number, to: list<number> = [], id: number = next()) -> list<number> {
+    push(to, item * 10 + id)
+    return to
+}
+\"${add(1)} ${add(2)} ${add(3, [0])} ${add(4, [], 0)} ${add(5)}\""
+        ),
+        "[11] [22] [0, 33] [40] [54]"
+    );
+    assert_eq!(
+        number(
+            "fn later(a = 5, f = fn() { return a }) {\n    a = a + 1\n    return f()\n}\nlater()"
+        ),
+        6.0
+    );
+}
+
+#[test]
+fn methods_and_calls_the_checker_cannot_see_take_defaults_too() {
+    let program = "struct Shop {
+    name: string
+    fn open(name: string = \"corner\") -> Shop {
+        return Shop { name: name }
+    }
+    fn sells(self, what: string, times: number = 1 + 1) -> string {
+        return \"${self.name} ${what} ${times}\"
+    }
+}
+fn any(value) {
+    return value
+}
+";
+    let said = |call: &str| string(&format!("{program}{call}"));
+    assert_eq!(said("Shop.open().sells(\"tea\")"), "corner tea 2");
+    assert_eq!(said("any(Shop).open(\"b\").sells(\"tea\", 1)"), "b tea 1");
+    assert_eq!(said("any(Shop.open()).sells(\"tea\")"), "corner tea 2");
+    assert_eq!(said("{ open: Shop.open }.open().name"), "corner");
+    let files = [
+        ("lib.kp", CONNECT),
+        (
+            "main.kp",
+            "import { connect } from \"lib.kp\"\nimport \"lib.kp\" as lib\nconnect(\"a\") + \", \" + lib.connect(\"b\", 1)",
+        ),
+    ];
+    let said = run_files("defaults", &files).unwrap().unwrap();
+    assert_eq!(said.to_string(), "a:5432 true, b:1 true");
+}
+
+#[test]
+fn a_task_starts_with_the_defaults() {
+    assert_eq!(
+        number(
+            "let out = channel()
+fn work(a: number, b: number = 20, c: number = a + b) {
+    send(out, a + b + c)
+}
+spawn(work, 1)
+receive(out)"
+        ),
+        42.0
+    );
+}
+
+#[test]
+fn a_function_with_defaults_stays_native() {
+    let program = "fn NAME(n: number, step: number = 2, up: bool = true) -> number {
+    let total = 0
+    let at = 0
+    while at < n {
+        total = total + (if_up(up) * at)
+        at = at + step
+    }
+    return total
+}
+fn if_up(up: bool) -> number {
+    if up {
+        return 1
+    }
+    return -1
+}
+fn twice_NAME(n: number) -> number {
+    return NAME(n) + NAME(n, 1, false)
+}
+";
+    let program = program.replace("NAME", "default_steps");
+    assert_eq!(number(&format!("{program}default_steps(1000)")), 249_500.0);
+    assert!(crate::native::compiled("default_steps"));
+    assert_eq!(
+        number(&format!(
+            "{program}let sum = 0\nfor i in 0..200 {{\n    sum = sum + twice_default_steps(10)\n}}\nsum"
+        )),
+        -5000.0
+    );
+    assert!(crate::native::compiled("twice_default_steps"));
+}
+
+#[test]
+fn contracts_see_the_default() {
+    let program = "fn half(n: number, by: number = n - 6) -> number
+    requires by != 0
+    ensures result * by == n
+{
+    return n / by
+}
+";
+    assert_eq!(number(&format!("{program}half(8)")), 4.0);
+    let found = error(&format!("{program}\nhalf(6)"));
+    assert_eq!(
+        (found.line, found.message.as_str()),
+        (8, "half requires by != 0 (n = 6, by = 0)")
+    );
+}
+
+#[test]
+fn defaults_say_what_is_wrong() {
+    for (source, line, message) in [
+        ("connect()", 4, "connect expects at least 1 argument, got 0"),
+        (
+            "connect(\"a\", 1, true, 2)",
+            4,
+            "connect expects at most 3 arguments, got 4",
+        ),
+        (
+            "let f = [connect][0]\nf()",
+            5,
+            "f expects 3 arguments, got 0",
+        ),
+        (
+            "fn any(f) { return f }\nany(connect)()",
+            5,
+            "connect expects at least 1 argument, got 0",
+        ),
+        (
+            "fn f(a: number = \"x\") {}",
+            4,
+            "'a' should be number, got string",
+        ),
+        (
+            "fn f(\n    a: number,\n    b: list<number> = [\"x\"]) {}",
+            6,
+            "'b' should be list<number>, got list<string>",
+        ),
+        (
+            "fn f(a = 1, b) {}",
+            4,
+            "'b' needs a default, because 'a' before it has one",
+        ),
+        (
+            "fn f(a = b, b = 1) {}",
+            4,
+            "the default of 'a' can only use the parameters before it, not 'b'",
+        ),
+        (
+            "fn f(a = a + 1) {}",
+            4,
+            "the default of 'a' can only use the parameters before it, not 'a'",
+        ),
+        (
+            "struct S {\n    x: number\n    fn m(self, a, b = 1) {}\n}\nS { x: 1 }.m()",
+            8,
+            "m expects at least 1 argument, got 0",
+        ),
+        (
+            "struct S {\n    x: number\n    fn m(self, a, b = 1) {}\n}\nfn any(s) { return s }\nany(S { x: 1 }).m()",
+            9,
+            "S.m expects at least 1 argument, got 0",
+        ),
+    ] {
+        let found = error(&format!("{CONNECT}{source}"));
+        assert_eq!(
+            (found.line, found.message.as_str()),
+            (line, message),
+            "{source}"
+        );
+    }
+}

@@ -1717,6 +1717,7 @@ mod tests {
                     Ast::Function {
                         params,
                         param_types,
+                        defaults,
                         returns,
                         body,
                         ..
@@ -1725,6 +1726,7 @@ mod tests {
                     name,
                     params,
                     param_types,
+                    defaults,
                     returns,
                     looping: crate::kernel::has_loop(&body),
                     body,

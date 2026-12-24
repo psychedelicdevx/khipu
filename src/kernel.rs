@@ -217,10 +217,11 @@ pub enum Stmt {
     BrokenContract,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Signature {
     pub params: Vec<Kind>,
     pub returns: Kind,
+    pub defaults: Vec<Option<Ast>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -519,6 +520,7 @@ pub struct Source {
     pub name: String,
     pub params: Vec<String>,
     pub param_types: Vec<Option<Type>>,
+    pub defaults: Vec<Option<Ast>>,
     pub returns: Option<Type>,
     pub body: Arc<Block>,
     pub looping: bool,
@@ -646,7 +648,11 @@ pub fn assumed_signature(source: &Source, outer: &Outer) -> Result<Signature, Re
         },
         ty => kind_of(ty.as_ref(), &structs)?,
     };
-    let signature = Signature { params, returns };
+    let signature = Signature {
+        params,
+        returns,
+        defaults: source.defaults.clone(),
+    };
     valid_signature(&signature, &outer.layouts.borrow())?;
     Ok(signature)
 }
@@ -825,6 +831,7 @@ fn lower_copies(
     let signature = Signature {
         params: kinds.repeat(copies),
         returns: Kind::Num,
+        defaults: Vec::new(),
     };
     valid_signature(&signature, &structs)?;
     let mut lowering = Lowering {
@@ -1590,6 +1597,10 @@ impl Lowering<'_> {
                     .insert(name.clone(), list);
                 return Ok(Vec::new());
             }
+            AstStmt::If(Ast::Call(callee, _), ..) if matches!(&**callee, Ast::Variable(callee) if callee == crate::arguments::MISSING) =>
+            {
+                return Ok(Vec::new());
+            }
             AstStmt::Let(name, None, Ast::Call(callee, args)) if matches!(&**callee, Ast::Variable(callee) if callee == TURNS) =>
             {
                 return self.turn_count(name, args);
@@ -2144,11 +2155,21 @@ impl Lowering<'_> {
                 let Some((index, signature)) = (self.callees)(name) else {
                     return Err(Rejected::Needs(name.clone()));
                 };
+                let left_out = signature
+                    .defaults
+                    .iter()
+                    .skip(args.len())
+                    .map_while(|default| {
+                        default
+                            .as_ref()
+                            .filter(|default| crate::arguments::literal(default))
+                    });
+                let args: Vec<&Ast> = args.iter().chain(left_out).collect();
                 if signature.params.len() != args.len() {
                     return unsupported("a call with the wrong number of arguments");
                 }
                 let mut lowered = Vec::with_capacity(args.len());
-                for (arg, kind) in args.iter().zip(&signature.params) {
+                for (arg, kind) in args.into_iter().zip(&signature.params) {
                     lowered.push(self.operand(arg, *kind, "an argument of another type")?);
                 }
                 let passes_row = lowered.iter().any(|arg| match arg {
@@ -2471,6 +2492,7 @@ pub fn top_level(program: &Block) -> Vec<Rc<Source>> {
                 crate::parser::Expr::Function {
                     params,
                     param_types,
+                    defaults,
                     returns,
                     body,
                     ..
@@ -2479,6 +2501,7 @@ pub fn top_level(program: &Block) -> Vec<Rc<Source>> {
                 name: name.clone(),
                 params: params.clone(),
                 param_types: param_types.clone(),
+                defaults: defaults.clone(),
                 returns: returns.clone(),
                 looping: has_loop(body),
                 body: Arc::clone(body),

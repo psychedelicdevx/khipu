@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::arguments::fill;
 use crate::checker::Files;
 use crate::compiler::{Beside, Capture, Code, PatternTest, Proto};
 use crate::error::Error;
@@ -305,7 +306,7 @@ impl Vm {
         self.resume()
     }
 
-    pub fn prepare(&mut self, function: Value, args: Vec<Value>) -> Result<(), Error> {
+    pub fn prepare(&mut self, function: Value, mut args: Vec<Value>) -> Result<(), Error> {
         let closure = match &function {
             Value::Function(closure) => Rc::clone(closure),
             other => {
@@ -315,17 +316,11 @@ impl Vm {
                 ));
             }
         };
-        let expected = closure.proto.arity as usize;
-        if args.len() != expected {
-            return Err(Error::new(
-                0,
-                format!(
-                    "{} expects {expected} argument{}, got {}",
-                    closure.proto.label(),
-                    if expected == 1 { "" } else { "s" },
-                    args.len()
-                ),
-            ));
+        if args.len() != closure.proto.arity as usize {
+            fill(&mut args, 0, &closure.proto, 0, || {
+                closure.proto.label().to_string()
+            })
+            .map_err(|message| Error::new(0, message))?;
         }
         let bottom = self.stack.len();
         self.stack.push(function);
@@ -677,14 +672,14 @@ impl Vm {
             macro_rules! enter {
                 ($function:expr, $argc:expr, $base:expr, $return_to:expr) => {{
                     let function: Rc<Closure> = $function;
-                    let expected = function.proto.arity as usize;
-                    if $argc != expected {
-                        fail!(format!(
-                            "{} expects {expected} argument{}, got {}",
-                            function.proto.label(),
-                            if expected == 1 { "" } else { "s" },
-                            $argc
-                        ));
+                    let argc = function.proto.arity as usize;
+                    if $argc != argc
+                        && let Err(message) =
+                            fill(&mut self.stack, $base, &function.proto, 0, || {
+                                function.proto.label().to_string()
+                            })
+                    {
+                        fail!(message);
                     }
                     if let Some(forward) = function.proto.forward
                         && self.budget > 1
@@ -698,7 +693,7 @@ impl Vm {
                         if let Some(native) = native {
                             let args_at: usize = $base;
                             self.budget -= 1;
-                            match native.call(&self.stack[args_at..args_at + $argc]) {
+                            match native.call(&self.stack[args_at..args_at + argc]) {
                                 Ok(value) => {
                                     self.stack.truncate($return_to);
                                     self.stack.push(if forward.returns {
@@ -733,7 +728,7 @@ impl Vm {
                         let args_at: usize = $base;
                         match crate::native::call(
                             &native,
-                            &self.stack[args_at..args_at + $argc],
+                            &self.stack[args_at..args_at + argc],
                             &function.globals,
                             self.frames.len() as u32,
                         ) {
@@ -1238,15 +1233,15 @@ impl Vm {
                             let Some(function) = self.library.called(kind, name) else {
                                 fail!(format!("{of} has no method '{name}'"));
                             };
-                            let expected = function.proto.arity as usize;
-                            if expected != argc + 1 {
-                                fail!(format!(
-                                    "{of}.{name} expects {} argument{}, got {argc}",
-                                    expected.saturating_sub(1),
-                                    if expected == 2 { "" } else { "s" }
-                                ));
+                            if function.proto.arity as usize != argc + 1
+                                && let Err(message) =
+                                    fill(&mut self.stack, target_at, &function.proto, 1, || {
+                                        format!("{of}.{name}")
+                                    })
+                            {
+                                fail!(message);
                             }
-                            enter!(function, argc + 1, target_at, target_at)
+                            enter!(function, self.stack.len() - target_at, target_at, target_at)
                         }
                         let target = self.stack[target_at].clone();
                         match &target {
@@ -1258,16 +1253,23 @@ impl Vm {
                                     .find(|(method, _)| **method == ***name)
                                     .map(|(_, value)| value.clone());
                                 if let Some(Value::Function(function)) = method {
-                                    let expected = function.proto.arity as usize;
-                                    if expected != argc + 1 {
-                                        fail!(format!(
-                                            "{}.{name} expects {} argument{}, got {argc}",
-                                            instance.def.name,
-                                            expected.saturating_sub(1),
-                                            if expected == 2 { "" } else { "s" }
-                                        ));
+                                    if function.proto.arity as usize != argc + 1
+                                        && let Err(message) = fill(
+                                            &mut self.stack,
+                                            target_at,
+                                            &function.proto,
+                                            1,
+                                            || format!("{}.{name}", instance.def.name),
+                                        )
+                                    {
+                                        fail!(message);
                                     }
-                                    enter!(function, argc + 1, target_at, target_at)
+                                    enter!(
+                                        function,
+                                        self.stack.len() - target_at,
+                                        target_at,
+                                        target_at
+                                    )
                                 }
                                 let field = proto.caches[ip - 1]
                                     .constant(&instance.def.fields, name)

@@ -401,6 +401,7 @@ impl Making<'_> {
                     name: String::new(),
                     type_params: Vec::new(),
                     param_types: vec![None; names.len()],
+                    defaults: vec![None; names.len()],
                     params: names,
                     returns: None,
                     uses: None,
