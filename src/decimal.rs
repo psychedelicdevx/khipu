@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::bigint::{Whole, written};
+use crate::number::Shape;
 use crate::value::{Native, Value, expect_number as number, expect_text as text};
 
 pub static NATIVES: &[Native] = &[
@@ -19,6 +20,10 @@ pub static NATIVES: &[Native] = &[
     Native {
         name: "decimal_divide#",
         function: decimal_divide,
+    },
+    Native {
+        name: "decimal_format#",
+        function: decimal_format,
     },
 ];
 
@@ -166,6 +171,18 @@ fn decimal_divide(args: &[Value]) -> Result<Value, String> {
     let below = shifted(&b.whole, a.places);
     let whole = rounded(&above, &below, &args[3])?;
     written(&Decimal { whole, places })
+}
+
+fn decimal_format(args: &[Value]) -> Result<Value, String> {
+    let mut amount = read(&args[0])?;
+    let shape = Shape::read(&args[1])?;
+    if let Some(places) = shape.places {
+        let above = shifted(&amount.whole, places);
+        let below = shifted(&Whole::new(false, vec![1]), amount.places);
+        amount.whole = rounded(&above, &below, &Value::str("half_up"))?;
+        amount.places = places;
+    }
+    Ok(Value::text(shape.write(&amount.written())))
 }
 
 #[cfg(test)]

@@ -112,3 +112,20 @@ fn division_has_the_places_asked_for() {
         assert_eq!(error(&format!("{one}one.{call}")).message, message);
     }
 }
+
+#[test]
+fn an_amount_on_a_bill() {
+    for (call, written) in [
+        ("Decimal.of(0).format(2)", "0.00"),
+        ("Decimal.of(-0.004).format(2)", "0.00"),
+        ("Decimal.of(1.005).format(2)", "1.01"),
+        (
+            "Decimal.of(-1234567.891).format_with({ places: 2, group: \".\", point: \",\" })",
+            "-1.234.567,89",
+        ),
+        ("Decimal.of(1234.5).format_with({})", "1234.5"),
+        ("Decimal.of(7).format(0)", "7"),
+    ] {
+        assert_eq!(shown(call), written, "{call}");
+    }
+}

@@ -1731,6 +1731,18 @@ struct Decimal {
         return self.digits
     }
 
+    fn format(self, places: number) -> string
+        example Decimal.of(1234.5).format(2) == "1234.50"
+    {
+        return decimal_format#(self.digits, { places: places })
+    }
+
+    fn format_with(self, options: record) -> string
+        example Decimal.of(1234.5).format_with({ places: 2, group: "," }) == "1,234.50"
+    {
+        return decimal_format#(self.digits, options)
+    }
+
     fn to_number(self) -> number
         example Decimal.of(1.5).to_number() == 1.5
     {

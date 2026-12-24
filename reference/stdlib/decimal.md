@@ -117,3 +117,21 @@ print(price.to_string(), price.to_number() + 1)
 ```output
 19.9 20.9
 ```
+
+## format, format_with
+
+```text
+fn Decimal.format(self, places: number) -> string
+fn Decimal.format_with(self, options: record) -> string
+```
+
+The amount as text with exactly that many decimals, a half rounded away from zero, and the same with the options of [`number.format_with`](numbers.md#format-format_with-percent): `places`, `group` and `point`.
+
+```js
+let total = Decimal.of(1234.5)
+print(total.format(2), total.format_with({ places: 2, group: "," }), total.format_with({ places: 2, group: ".", point: "," }))
+```
+
+```output
+1234.50 1,234.50 1.234,50
+```
