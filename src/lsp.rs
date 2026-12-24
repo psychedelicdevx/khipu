@@ -375,6 +375,7 @@ fn named_at(
             && (mention.at..=mention.at + mention.name.chars().count()).contains(&at)
             && mention.role != Role::Result
     })?;
+    let mention = mention + usize::from(crate::edit::field_and_name(&place.mentions, mention));
     match project.meaning(file, mention) {
         Meaning::Known(id) => Some((project, id)),
         _ => None,
