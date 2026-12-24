@@ -12,7 +12,7 @@ struct Board {
         return Board {
             width: width,
             height: height,
-            cells: range(width * height).map(fn(_: number) -> bool { return false }),
+            cells: [false].repeat(width * height),
         }
     }
 
@@ -35,9 +35,7 @@ struct Board {
             }
             return "."
         })
-        return range(self.height).map(fn(y: number) -> string {
-            return marks[y * self.width..(y + 1) * self.width].join("")
-        }).join("\n")
+        return marks.chunks(self.width).map(fn(row: list<string>) -> string { return row.join("") }).join("\n")
     }
 }
 
