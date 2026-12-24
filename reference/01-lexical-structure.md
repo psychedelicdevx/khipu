@@ -63,26 +63,41 @@ A single `&` or `|` is not an operator; it is an unexpected character.
 ## Numbers
 
 ```ebnf
-number = digit { digit | "." } ;
-digit  = "0" … "9" ;
+number   = digits [ "." [ digits ] ] [ ( "e" | "E" ) [ "+" | "-" ] digits ]
+         | "0x" hex { [ "_" ] hex } | "0o" octal { [ "_" ] octal } | "0b" bit { [ "_" ] bit } ;
+digits   = digit { [ "_" ] digit } ;
 ```
 
-A number literal starts with an ASCII digit and takes every digit and dot that follows. The text is then read as a 64-bit floating point number, and if it is not one (two dots, for example) the program is rejected with `'<text>' is not a valid number`. Every number in Khipu is a 64-bit float; there is no separate integer literal.
+A number is written in decimal, with a fraction and a power of ten if needed, or as a whole number in hexadecimal (`0xff`), octal (`0o17`) or binary (`0b1010`). `1e-9` is 1 divided by 1 000 000 000. An underscore between two digits means nothing and makes long numbers easier to read: `1_000_000`, `0xffff_0000`. The digits `a` to `f` may be small or capital; `x`, `o` and `b` are small.
 
-- Leading zeros are allowed: `007` is `7`.
+Every number in Khipu is a 64-bit float, however it is written; there is no separate integer literal. A whole number above 2^53, which is `9007199254740992`, is rounded to the nearest one a float can hold.
+
+- Leading zeros are allowed and do not mean octal: `007` is `7`.
 - A trailing dot is allowed: `1.` is `1`.
 - A leading dot is not part of a number: `.5` is the token `.` followed by `5`, an error wherever it appears.
-- There is no exponent, hexadecimal, binary or underscore form: `1e3` is the number `1` followed by the name `e3`.
 - There are no negative literals: `-5` is negation applied to `5`.
-- Because the dot belongs to the number, a method cannot be called on a bare number literal: `2.pow(3)` reads as the number `2.` followed by the name `pow`. Write `(2).pow(3)`.
+- Because the dot belongs to the number, a method cannot be called on a bare number literal. Write `(2).pow(3)`, not `2.pow(3)`.
 
 ```js
 print(007, 1., 2.50, (2).pow(3), -5)
+print(1_000_000, 0xff, 0o17, 0b1010, 2.5e3, 1e-3)
 ```
 
 ```output
 7 1 2.5 8 -5
+1000000 255 15 10 2500 0.001
 ```
+
+A number starts with an ASCII digit and takes every letter, digit, dot and underscore that follows, so a mistake is reported for the whole of it, with the reason when there is one to give:
+
+| Written | Error |
+|---|---|
+| `1.2.3`, `5px`, `0XFF` | `'5px' is not a valid number` |
+| `1__0`, `1_`, `0x_f` | `'1_' is not a valid number, '_' can only stand between two digits` |
+| `0x`, `1e` | `'0x' is not a valid number, it needs a digit after '0x'`, `'1e' is not a valid number, it needs a digit at the end` |
+| `0b12`, `0o8`, `0xfg` | `'0b12' is not a valid number, '2' is not a binary digit` |
+| `1e999`, and more than 128 bits after `0x`, `0o` or `0b` | `'1e999' is not a valid number, it is too large` |
+| `2.pow(3)` | `'2.pow' is not a valid number, write (2).pow` |
 
 ```js
 print(1.2.3)
@@ -97,15 +112,15 @@ error[K101]: '1.2.3' is not a valid number
 ```
 
 ```js
-print(1e3)
+let flags = 0b12
 ```
 
 ```error
-error[K103]: expected ',' or ')', got 'e3'
+error[K101]: '0b12' is not a valid number, '2' is not a binary digit
  --> main.kp:1
   |
-1 | print(1e3)
-  |        ^^
+1 | let flags = 0b12
+  |             ^^^^
 ```
 
 How numbers print is described in [Types](02-types.md#numbers).
