@@ -174,3 +174,22 @@ test "text gets smaller" {
     let text = "the quick brown fox jumps over the lazy dog ".repeat(50).to_bytes()
     assert(pack(text).len() < text.len() * 0.7)
 }
+
+let args = Process.args()
+if args.len() == 3 && ["pack", "unpack"].contains(args[0]) {
+    let data = File.read_bytes(args[1])
+    let made = match args[0] {
+        "pack" => pack(data)
+        _ => unpack(data)
+    }
+    File.write_bytes(args[2], made)
+    print("${args[1]} has ${data.len()} bytes, ${args[2]} has ${made.len()}")
+} else {
+    let text = "she sells sea shells by the sea shore "
+    let codes = codes_of(grow(counts_of(text.to_bytes())))
+    for letter in ["s", "e", " ", "b"] {
+        print("'${letter}' is ${codes[letter.to_bytes()[0]]}")
+    }
+    let packed = pack(text.repeat(20).to_bytes())
+    print("${text.len() * 20} bytes became ${packed.len()}")
+}
