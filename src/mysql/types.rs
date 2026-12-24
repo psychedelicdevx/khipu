@@ -267,7 +267,9 @@ pub fn translate(sql: &str, backslash: bool) -> Result<(String, Vec<usize>), Str
                 .position(|pair| pair == b"*/")
                 .map_or(rest.len(), |end| end + 4),
             b'?' => {
-                return Err("the query has a ?; parameters are written $1, $2 and so on".to_string());
+                return Err(
+                    "the query has a ?; parameters are written $1, $2 and so on".to_string()
+                );
             }
             b'$' => {
                 let digits = rest[1..].iter().take_while(|b| b.is_ascii_digit()).count();
