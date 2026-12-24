@@ -301,7 +301,7 @@ All calls of Khipu functions go through the `enter!` macro in `execute`. In orde
 5. takes 1 off `budget`, and yields if a preemptive VM has used it up;
 6. pushes the caller as a `Frame` and makes the callee the running function.
 
-`Return` takes the result off the stack, cuts the stack to `return_to`, which removes the arguments, the locals and the callee if it was pushed, puts the result there and restores the caller. When there is no caller, the result is what `execute` returns. A Khipu call therefore uses no Rust stack, and neither does `xs.map(f)`, since `map` is written in Khipu in `src/prelude.kp`. Only `Import` runs a program inside a program: `run_module` makes a new `Interpreter`, with its own `Vm`, for the file.
+`Return` takes the result off the stack, cuts the stack to `return_to`, which removes the arguments, the locals and the callee if it was pushed, puts the result there and restores the caller. When there is no caller, the result is what `execute` returns. A Khipu call therefore uses no Rust stack, and neither does `xs.map(f)`, since `map` is written in Khipu in `src/prelude.kp`. Only `Import` runs a program inside a program: `load_module` makes a new `Interpreter`, with its own `Vm`, for the file, and the importing `Vm` keeps it while it waits for a channel.
 
 ### Built-ins
 

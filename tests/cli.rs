@@ -203,6 +203,122 @@ fn load(out: channel) {
 }
 
 #[test]
+fn a_module_that_waits_parks_the_task_that_imports_it() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-waiting-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let waits = "let ready = channel()
+spawn(fn() {
+    send(ready, 40)
+})
+";
+    write(
+        "low.kp",
+        &format!("print(\"low\")\n{waits}let low = receive(ready)\n"),
+    );
+    write(
+        "middle.kp",
+        &format!("import {{ low }} from \"low.kp\"\n{waits}let middle = low + receive(ready)\n"),
+    );
+    write(
+        "top.kp",
+        &format!(
+            "{waits}let first = receive(ready)\nimport {{ middle }} from \"middle.kp\"\nlet top = first + middle\n"
+        ),
+    );
+    let tasks = "let out = channel()
+fn load(n: number) {
+    let sum = n
+    for _ in range(2) {
+        import { top } from \"top.kp\"
+        import { low } from \"low.kp\"
+        sum = sum + top + low
+    }
+    send(out, sum)
+}
+for n in range(40) {
+    spawn(load, n)
+}
+let all = 0
+for _ in range(40) {
+    all = all + receive(out)
+}
+print(all)
+";
+    write("tasks.kp", tasks);
+    let lows = "low\n".repeat(40);
+    assert_eq!(
+        khipu(&["tasks.kp"], &dir),
+        (0, format!("{lows}{}\n", 780 + 40 * 320), String::new())
+    );
+
+    write(
+        "round.kp",
+        &format!("{waits}let a = receive(ready)\nimport {{ b }} from \"back.kp\"\n"),
+    );
+    write(
+        "back.kp",
+        &format!("{waits}let b = receive(ready)\nimport {{ a }} from \"round.kp\"\n"),
+    );
+    write(
+        "breaks.kp",
+        &format!(
+            "{waits}fn half(n: number) -> number\n    requires n > 40\n{{\n    return n / 2\n}}\nlet a = half(receive(ready))\n"
+        ),
+    );
+    for (name, found) in [
+        (
+            "round.kp",
+            "round.kp is part of an import loop\n --> back.kp:6\n",
+        ),
+        (
+            "breaks.kp",
+            "half requires n > 40 (n = 40)\n  --> breaks.kp:10\n",
+        ),
+    ] {
+        write("flat.kp", &format!("import {{ a }} from \"{name}\"\n"));
+        write(
+            "task.kp",
+            &format!(
+                "let out = channel()\nspawn(fn() {{\n    import {{ a }} from \"{name}\"\n    send(out, a)\n}})\nreceive(out)\n"
+            ),
+        );
+        let (code, _, flat) = khipu(&["flat.kp"], &dir);
+        let (task_code, _, task) = khipu(&["task.kp"], &dir);
+        assert_eq!((code, task_code), (1, 1), "{flat}{task}");
+        assert!(flat.contains(found), "{flat}");
+        assert_eq!(task.replacen("in a spawned task: ", "", 1), flat);
+    }
+
+    write(
+        "never.kp",
+        "let empty = channel()\nlet never = receive(empty)\n",
+    );
+    write(
+        "ends.kp",
+        "fn stuck() {\n    import { never } from \"never.kp\"\n}\nspawn(stuck)\nlet other = channel()\nspawn(fn() { send(other, 1) })\nprint(receive(other))\n",
+    );
+    let (code, out, err) = khipu(&["ends.kp"], &dir);
+    assert_eq!((code, out.as_str()), (0, "1\n"), "{err}");
+    assert!(err.is_empty() || err.contains(": stuck\n"), "{err}");
+
+    write(
+        "events.kp",
+        "print(\"begins\")\nlet pipe = channel()\nsend(pipe, Math.random())\nlet done = receive(pipe) + Math.random()\nprint(\"ends\")\n",
+    );
+    write(
+        "many.kp",
+        "let out = channel()\nfn load(n: number) {\n    import { done } from \"events.kp\"\n    send(out, \"${n} ${done}\")\n}\nfor n in range(12) {\n    spawn(load, n)\n}\nfor _ in range(12) {\n    print(receive(out))\n}\n",
+    );
+    for _ in 0..5 {
+        let recorded = khipu(&["--record", "many.tape", "many.kp"], &dir);
+        assert_eq!(recorded.0, 0, "{}", recorded.2);
+        assert_eq!(khipu(&["replay", "many.tape"], &dir), recorded);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_test_waits_for_an_answer_that_a_task_of_an_earlier_test_gives() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-answer-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

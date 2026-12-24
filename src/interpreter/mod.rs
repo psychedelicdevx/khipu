@@ -69,6 +69,10 @@ impl Interpreter {
         self.execute(program, false)
     }
 
+    pub fn resume(&mut self) -> Result<Option<Value>, Error> {
+        self.vm.resume().map(Some)
+    }
+
     pub fn run_main(&mut self, program: &Block) -> Result<Option<Value>, Error> {
         self.execute(program, true)
     }
