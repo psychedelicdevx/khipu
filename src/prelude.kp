@@ -652,7 +652,7 @@ fn input(prompt: string) -> string? uses Process
     return input#(prompt)
 }
 
-fn time#zoned(unix: number, zone: string) -> Time {
+fn time#zoned#(unix: number, zone: string) -> Time {
     let parts = time_at#(unix, zone)
     return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7], offset: parts[8], zone: parts[9] }
 }
@@ -679,7 +679,7 @@ struct Time {
         example Time.at(0).year == 1970
         example Time.at(1798126200.5).hour == 15
     {
-        return time#zoned(unix, "UTC")
+        return time#zoned#(unix, "UTC")
     }
 
     fn date(year: number, month: number, day: number) -> Time
@@ -691,19 +691,19 @@ struct Time {
     fn with_time(self, hour: number, minute: number, second: number) -> Time
         example Time.date(2026, 12, 24).with_time(15, 30, 0).iso() == "2026-12-24T15:30:00Z"
     {
-        return time#zoned(time_on#("with_time", self.year, self.month, self.day, hour, minute, second, 0, self.zone), self.zone)
+        return time#zoned#(time_on#("with_time", self.year, self.month, self.day, hour, minute, second, 0, self.zone), self.zone)
     }
 
     fn with_zone(self, zone: string) -> Time uses Time
         example Time.date(2026, 12, 24).with_zone("+01:00").iso() == "2026-12-24T00:00:00+01:00"
     {
-        return time#zoned(time_on#("with_zone", self.year, self.month, self.day, self.hour, self.minute, self.second, self.millisecond, zone), zone)
+        return time#zoned#(time_on#("with_zone", self.year, self.month, self.day, self.hour, self.minute, self.second, self.millisecond, zone), zone)
     }
 
     fn in_zone(self, zone: string) -> Time uses Time
         example Time.at(0).in_zone("+02:00").hour == 2
     {
-        return time#zoned(self.unix, zone)
+        return time#zoned#(self.unix, zone)
     }
 
     fn local(self) -> Time uses Time
@@ -721,49 +721,49 @@ struct Time {
     fn add(self, seconds: number) -> Time
         example Time.at(0).add(90).minute == 1
     {
-        return time#zoned(self.unix + seconds, self.zone)
+        return time#zoned#(self.unix + seconds, self.zone)
     }
 
     fn add_days(self, days: number) -> Time
         example Time.date(2026, 12, 24).add_days(8).day == 1
     {
-        return time#zoned(time_move#(self.unix, self.offset, self.zone, "add_days", days), self.zone)
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_days", days), self.zone)
     }
 
     fn add_months(self, months: number) -> Time
         example Time.date(2026, 1, 31).add_months(1).day == 28
     {
-        return time#zoned(time_move#(self.unix, self.offset, self.zone, "add_months", months), self.zone)
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_months", months), self.zone)
     }
 
     fn add_years(self, years: number) -> Time
         example Time.date(2024, 2, 29).add_years(1).day == 28
     {
-        return time#zoned(time_move#(self.unix, self.offset, self.zone, "add_years", years), self.zone)
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_years", years), self.zone)
     }
 
     fn start_of_day(self) -> Time
         example Time.at(1798126200).start_of_day().unix == 1798070400
     {
-        return time#zoned(time_start#(self.unix, self.zone, "day"), self.zone)
+        return time#zoned#(time_start#(self.unix, self.zone, "day"), self.zone)
     }
 
     fn start_of_week(self) -> Time
         example Time.date(2026, 12, 24).start_of_week().day == 21
     {
-        return time#zoned(time_start#(self.unix, self.zone, "week"), self.zone)
+        return time#zoned#(time_start#(self.unix, self.zone, "week"), self.zone)
     }
 
     fn start_of_month(self) -> Time
         example Time.date(2026, 12, 24).start_of_month().day == 1
     {
-        return time#zoned(time_start#(self.unix, self.zone, "month"), self.zone)
+        return time#zoned#(time_start#(self.unix, self.zone, "month"), self.zone)
     }
 
     fn start_of_year(self) -> Time
         example Time.date(2026, 12, 24).start_of_year().month == 1
     {
-        return time#zoned(time_start#(self.unix, self.zone, "year"), self.zone)
+        return time#zoned#(time_start#(self.unix, self.zone, "year"), self.zone)
     }
 
     fn since(self, other: Time) -> number
@@ -866,7 +866,7 @@ struct Time {
         if read == none {
             return none
         }
-        return time#zoned(read[0], read[1])
+        return time#zoned#(read[0], read[1])
     }
 
     fn parse_as(text: string, pattern: string) -> Time?
@@ -876,7 +876,7 @@ struct Time {
         if read == none {
             return none
         }
-        return time#zoned(read[0], read[1])
+        return time#zoned#(read[0], read[1])
     }
 
     fn duration(seconds: number) -> string
