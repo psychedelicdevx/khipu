@@ -282,6 +282,23 @@ print([1, 2, 9, 1].take_while(small), [1, 2, 9, 1].drop_while(small))
 [1, 2] [9, 1]
 ```
 
+## partition
+
+```text
+fn list.partition<T>(self: list<T>, test: fn(T) -> bool) -> list<list<T>>
+```
+
+A list of two lists: the items for which the function gives `true`, then the others, both in the order they had.
+
+```js
+let split = [5, 12, 8, 20].partition(fn(n: number) -> bool { return n > 7 })
+print(split[0], split[1])
+```
+
+```output
+[12, 8, 20] [5]
+```
+
 ## reduce
 
 ```text

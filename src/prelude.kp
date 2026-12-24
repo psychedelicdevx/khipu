@@ -418,6 +418,22 @@ fn list#drop_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
     return slice#(self, at, len(self))
 }
 
+fn list#partition<T>(self: list<T>, test: fn(T) -> bool) -> list<list<T>>
+    costs len(self)
+    example [1, 2, 3].partition(fn(v) { return v > 1 }) == [[2, 3], [1]]
+{
+    let passed: list<T> = []
+    let failed: list<T> = []
+    for item in self {
+        if test(item) {
+            push(passed, item)
+        } else {
+            push(failed, item)
+        }
+    }
+    return [passed, failed]
+}
+
 fn list#reduce<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> A
     costs len(self)
     example [1, 2, 3].reduce(0, fn(total, v) { return total + v }) == 6
