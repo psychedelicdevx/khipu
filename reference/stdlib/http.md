@@ -55,6 +55,76 @@ Any status is an answer and not an error, 404 and 500 included, so check `ok()` 
 | a header name or value that HTTP does not allow | `cannot reach http://localhost:8080/: http: invalid HTTP header name` |
 | a value that JSON cannot hold | the errors of [`Json.stringify`](json.md#stringify) |
 
+## client
+
+```text
+fn Http.client(options: record) -> HttpClient uses Http
+fn HttpClient.request(self, method: string, url: string, body: string, headers: record) -> Response uses Http
+fn HttpClient.get(self, url: string) -> Response uses Http
+fn HttpClient.post(self, url: string, body: string) -> Response uses Http
+fn HttpClient.post_json(self, url: string, value: any) -> Response uses Http
+fn HttpClient.get_all(self, urls: list<string>) -> list<Response> uses Http
+fn HttpClient.upload(self, url: string, fields: record, files: record) -> Response uses Http, File
+fn HttpClient.download(self, url: string, path: string) -> Response uses Http, File
+```
+
+For more than one call to the same service: a client keeps a beginning of the address, headers and cookies, and its connections stay open, which saves the time to open one for each call. Make it once at the top of the program; tasks and handlers can share it. The options, all of which may be left out:
+
+| Option | Means | Without it |
+|---|---|---|
+| `base` | the beginning of every address that does not begin with `http://` or `https://` | none |
+| `headers` | headers to send with every call; ones given to `request` take their place | none |
+| `timeout` | seconds until a call is given up | 30 |
+| `retries` | how often to try again, at most 20 | 0 |
+| `cookies` | whether to keep the cookies of the answers and send them back | `false` |
+
+```js
+fn handle(request: Request) -> Response {
+    if request.path == "/form" {
+        let form = request.form()
+        return Response.text("${form.get("name")} sent ${form.files[0].file_name}, ${form.files[0].size} bytes")
+    }
+    return Response.text("${request.path} for ${request.headers.authorization}")
+}
+
+Http.serve(8080, handle)
+```
+
+```js
+let api = Http.client({ base: "http://localhost:8080", headers: { authorization: "Bearer x" }, retries: 3 })
+print(api.get("/users").body)
+for reply in api.get_all(["/users/1", "/users/2"]) {
+    print(reply.body)
+}
+File.write("note.txt", "hello")
+print(api.upload("/form", { name: "Ada" }, { note: "note.txt" }).body)
+print(api.download("/report", "report.txt").status, File.read("report.txt"))
+```
+
+```output
+/users for Bearer x
+/users/1 for Bearer x
+/users/2 for Bearer x
+Ada sent note.txt, 5 bytes
+200 /report for Bearer x
+```
+
+- `get_all` asks for up to 8 addresses at the same time and gives the answers in the order of the addresses.
+- `upload` sends a form with `POST`: `fields` holds text, numbers and bools, `files` the path of a file for each name. The files are read while they are sent.
+- `download` writes the answer to a file while it comes, whatever its size, and gives a `Response` with an empty body. The file appears under its name only when it is whole. When the status is not 2xx no file is written and the body is in the `Response`. For `upload` and `download` the `timeout` is how long the other side may be silent, not how long the whole may take.
+- `retries` counts for an answer 429, 502, 503 or 504 and for a server that cannot be reached. The first pause is about half a second and each one is twice as long as the one before, up to 30 seconds, unless the server says how long with `retry-after`; when it wants more than a minute, its answer is given to the program. `POST` and `PATCH` are tried again only after a 429 or a 503, since after another failure nobody knows whether the server did what was asked.
+- The headers of a client go only to the address in `base`. A redirect to another server is followed without `authorization` and `cookie`.
+- Cookies are kept in memory and follow the rules of a browser for domain, path, `secure` and expiry.
+
+| Case | Error |
+|---|---|
+| an option that is not in the table | `Http.client has no option 'retry', the options are base, headers, timeout, retries, cookies` |
+| a `base` that is no web address | `cannot reach example.com: bad uri: example.com is missing scheme` |
+| more than 10 redirects | `cannot reach http://localhost:8080/: more than 10 redirects` |
+| a file that cannot be read or written | `cannot read note.txt: ` or `cannot write report.txt: ` and the reason |
+
+The errors of [`get`](#get-post-post_json-request) are the same here. An error in one address of `get_all` stops them all.
+
 ## events, events_with
 
 ```text

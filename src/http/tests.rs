@@ -2038,6 +2038,147 @@ fn options_for_other_origins_are_checked_before_the_server_starts() {
     }
 }
 
+const REMOTE: &str = "let tries = channel()
+send(tries, 0)
+fn handle(request: Request) -> Response {
+    let headers = request.headers
+    let cookie = \"\"
+    if keys(headers).contains(\"cookie\") {
+        cookie = headers.cookie
+    }
+    if request.path == \"/login\" {
+        return Cookie.set(Response.redirect(\"me?x=1\"), \"sid\", \"7\", { secure: false })
+    }
+    if request.path == \"/me\" {
+        return Response.text(\"${request.method} ${cookie} ${request.query} ${keys(headers).contains(\"content-type\")}\")
+    }
+    if request.path == \"/away\" {
+        return Response.redirect(\"http://127.0.0.1:${request.query}/secret\")
+    }
+    if request.path == \"/secret\" {
+        return Response.text(\"${keys(headers).contains(\"authorization\")} ${keys(headers).contains(\"x-own\")}\")
+    }
+    if request.path == \"/loop\" {
+        return Response.redirect(\"/loop\")
+    }
+    if request.path == \"/busy\" {
+        let n = (receive(tries) ?? 0) + 1
+        send(tries, n)
+        if n % 3 != 0 {
+            return Response { status: 503, body: \"busy\", headers: { \"retry-after\": \"0\" } }
+        }
+        return Response.text(\"try ${n} ${request.body}\")
+    }
+    if request.path == \"/form\" {
+        let form = request.form_with({ max_file: 5000000 })
+        let file = form.files[0]
+        return Response.text(\"${form.get(\"name\")} ${form.get(\"age\")} ${file.name} ${file.file_name} ${file.type} ${file.size}\")
+    }
+    if request.path == \"/large\" {
+        return Response { status: 200, body: \"x\".repeat(12000000), headers: {} }
+    }
+    return Response.text(\"${request.method} ${request.path} ${request.body}\")
+}";
+
+fn remote() -> u16 {
+    let port = free_port();
+    start_server(port, REMOTE);
+    port
+}
+
+#[test]
+fn a_client_keeps_its_base_headers_and_cookies_between_calls() {
+    let (port, other) = (remote(), remote());
+    let client = format!(
+        "let api = Http.client({{ base: \"http://localhost:{port}/\", headers: {{ authorization: \"Bearer x\", \"x-own\": \"1\" }}, cookies: true }})\n"
+    );
+    for (program, expected) in [
+        ("api.get(\"/notes\").body".to_string(), "GET /notes "),
+        (
+            "api.post(\"notes\", \"hello\").body".to_string(),
+            "POST /notes hello",
+        ),
+        ("api.get(\"\").body".to_string(), "GET / "),
+        (
+            "api.post_json(\"/login\", 1).body".to_string(),
+            "GET sid=7 x=1 false",
+        ),
+        (
+            "api.get(\"/login\").status\nlet reply = api.get(\"/me\")\nreply.body".to_string(),
+            "GET sid=7  false",
+        ),
+        ("api.get(\"/secret\").body".to_string(), "true true"),
+        (format!("api.get(\"/away?{other}\").body"), "false true"),
+        (
+            format!("api.get(\"http://127.0.0.1:{other}/secret\").body"),
+            "false false",
+        ),
+    ] {
+        assert_eq!(string(&format!("{client}{program}")), expected, "{program}");
+    }
+    assert_eq!(
+        error(&format!("{client}api.get(\"/loop\")")).message,
+        format!("cannot reach http://localhost:{port}/loop: more than 10 redirects")
+    );
+    assert_eq!(
+        string(&format!(
+            "Http.client({{}}).get(\"http://localhost:{port}/login\").body"
+        )),
+        "GET  x=1 false"
+    );
+}
+
+#[test]
+fn a_client_tries_again_when_the_server_is_busy() {
+    let port = remote();
+    let ask = |retries: u32| {
+        string(&format!(
+            "let reply = Http.client({{ base: \"http://localhost:{port}\", retries: {retries} }}).post(\"/busy\", \"x\")\n\"${{reply.status}} ${{reply.body}}\""
+        ))
+    };
+    assert_eq!(ask(0), "503 busy");
+    assert_eq!(ask(1), "200 try 3 x");
+    assert_eq!(ask(1), "503 busy");
+    let gone = free_port();
+    let started = std::time::Instant::now();
+    let message = error(&format!(
+        "Http.client({{ retries: 1 }}).get(\"http://localhost:{gone}/\")"
+    ))
+    .message;
+    assert!(
+        message.starts_with(&format!("cannot reach http://localhost:{gone}/: ")),
+        "{message}"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_millis(250));
+}
+
+#[test]
+fn what_is_wrong_with_the_options_of_a_client_is_said() {
+    for (options, message) in [
+        ("{ base: 1 }", "'base' should be a string, got number"),
+        (
+            "{ base: \"example.com\" }",
+            "cannot reach example.com: bad uri: example.com is missing scheme",
+        ),
+        ("{ headers: [] }", "'headers' should be a record, got list"),
+        (
+            "{ timeout: 0 }",
+            "'timeout' should be a number of seconds above 0 and up to 86400, got 0",
+        ),
+        (
+            "{ retries: 1.5 }",
+            "'retries' should be a whole number from 0 to 20, got 1.5",
+        ),
+        ("{ cookies: 1 }", "'cookies' should be a bool, got number"),
+        (
+            "{ retry: 1 }",
+            "Http.client has no option 'retry', the options are base, headers, timeout, retries, cookies",
+        ),
+    ] {
+        assert_eq!(error(&format!("Http.client({options})")).message, message);
+    }
+}
+
 #[test]
 fn a_task_that_sends_to_a_socket_whose_client_left_does_not_stop_the_server() {
     let port = free_port();

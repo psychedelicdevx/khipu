@@ -1358,7 +1358,45 @@ struct Route {
     timeout: number?,
 }
 
+struct HttpClient {
+    id: number,
+    owner: channel,
+
+    fn request(self, method: string, url: string, body: string, headers: record) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        let parts = client_request#(self.id, method, url, body, headers)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+    }
+
+    fn get(self, url: string) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        return self.request("GET", url, "", {})
+    }
+
+    fn post(self, url: string, body: string) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        return self.request("POST", url, body, {})
+    }
+
+    fn post_json(self, url: string, value: any) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        return self.request("POST", url, json_stringify#(value), { "content-type": "application/json" })
+    }
+
+}
+
 struct Http {
+    fn client(options: record) -> HttpClient uses Http
+        example Http.client({ retries: 3 }).id > 0
+    {
+        let made = client#(options)
+        return HttpClient { id: made[0], owner: made[1] }
+    }
+
     fn request(method: string, url: string, body: string, headers: record) -> Response uses Http
         example Http.request != none
     {
