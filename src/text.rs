@@ -18,6 +18,7 @@ pub static NATIVES: &[Native] = &[
     native("from_code#", from_code),
     native("graphemes#", graphemes_native),
     native("reversed_text#", reversed),
+    native("natural_key#", natural_key),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -144,6 +145,30 @@ fn reversed(args: &[Value]) -> Result<Value, String> {
     let mut found = graphemes(text(&args[0], "reversed")?);
     found.reverse();
     Ok(Value::text(found.concat()))
+}
+
+fn push_run(out: &mut String, digits: &str) {
+    if digits.len() < 9 {
+        out.push(char::from(b'0' + digits.len() as u8));
+    } else {
+        out.push('9');
+        push_run(out, &digits.len().to_string());
+    }
+    out.push_str(digits);
+}
+
+fn natural_key(args: &[Value]) -> Result<Value, String> {
+    let mut rest = text(&args[0], "natural_key")?;
+    let mut out = String::with_capacity(rest.len() + 8);
+    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+        out.push_str(&rest[..at]);
+        let run = &rest[at..];
+        let end = run.find(|c: char| !c.is_ascii_digit()).unwrap_or(run.len());
+        push_run(&mut out, run[..end].trim_start_matches('0'));
+        rest = &run[end..];
+    }
+    out.push_str(rest);
+    Ok(Value::text(out))
 }
 
 #[cfg(test)]

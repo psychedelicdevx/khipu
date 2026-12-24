@@ -107,3 +107,37 @@ fn what_people_see_as_one_character_stays_together() {
     }
     assert_eq!(string("\"ae\u{301}👍🏽\".reversed()"), "👍🏽e\u{301}a");
 }
+
+#[test]
+fn numbers_inside_text_sort_by_size() {
+    let long = "1".repeat(40);
+    let longer = "1".repeat(120);
+    let sorted = [
+        "",
+        "0",
+        "1",
+        "9",
+        "10",
+        "12345678",
+        "123456789",
+        &long,
+        &longer,
+        "a",
+        "a0b",
+        "a1b",
+        "a1c",
+        "a02",
+        "a2b",
+        "a10",
+        "b",
+    ];
+    let keys: Vec<String> = sorted
+        .iter()
+        .map(|text| {
+            super::natural_key(&[crate::value::Value::str(text)])
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert!(keys.is_sorted(), "{keys:?}");
+}

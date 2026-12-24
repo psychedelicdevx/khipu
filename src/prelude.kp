@@ -49,6 +49,12 @@ fn string#compare(self: string, other: string) -> number
     return order#(self, other)
 }
 
+fn string#natural_key(self: string) -> string
+    example "file2".natural_key().compare("file10".natural_key()) == -1
+{
+    return natural_key#(self)
+}
+
 fn string#trim(self: string) -> string
     example " a ".trim() == "a"
 {

@@ -72,6 +72,27 @@ true false
 -1 1 0
 ```
 
+## natural_key
+
+```text
+fn string.natural_key(self: string) -> string
+```
+
+A key for [`sort_by`](lists.md#sorted-sort_by-sorted_desc-sort_by_desc) that puts the numbers inside strings in order of size, the way people number files and versions. It is made for comparing, not for reading. Zeros before a number do not count.
+
+```js
+let files = ["file10", "file2", "File1", "file1"]
+print(files.sorted())
+print(files.sort_by(fn(name: string) -> any { return name.natural_key() }))
+print(files.sort_by(fn(name: string) -> any { return name.lower().natural_key() }))
+```
+
+```output
+["File1", "file1", "file10", "file2"]
+["File1", "file1", "file2", "file10"]
+["File1", "file1", "file2", "file10"]
+```
+
 ## trim, trim_start, trim_end
 
 ```text

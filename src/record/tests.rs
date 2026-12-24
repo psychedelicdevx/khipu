@@ -80,6 +80,7 @@ const FREE: &[&str] = &[
     "from_code#",
     "graphemes#",
     "reversed_text#",
+    "natural_key#",
 ];
 
 #[test]
