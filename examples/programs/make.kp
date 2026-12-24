@@ -120,3 +120,42 @@ test "the longest chain" {
     assert_eq(slots.last(), Slot { name: "eat", start: 25, end: 27 })
     assert_eq(longest_chain(tasks, slots), ["cut", "cook", "eat"])
 }
+
+fn perform(names: channel, done: channel) {
+    let name = receive(names)
+    while name != none {
+        send(done, name)
+        name = receive(names)
+    }
+}
+
+fn run(tasks: list<Task>, workers: number) -> list<string>
+    requires workers >= 1 && order_of(tasks).fault == none
+    ensures is_sound(tasks, Order { names: result })
+{
+    let names = channel()
+    let done = channel()
+    for _ in range(workers) {
+        spawn(perform, names, done)
+    }
+    let waiting = tasks.slice(0, tasks.len())
+    let finished: list<string> = []
+    while finished.len() < tasks.len() {
+        let ready = waiting.filter(fn(task: Task) -> bool { return task.needs.all(fn(need: string) -> bool { return finished.contains(need) }) })
+        waiting = waiting.filter(fn(task: Task) -> bool { return !ready.contains(task) })
+        for task in ready {
+            send(names, task.name)
+        }
+        finished.push(receive(done))
+    }
+    close(names)
+    return finished
+}
+
+test "a wide plan runs in a sound order" {
+    let lines = range(100).map(fn(i: number) -> string {
+        let needs = range(i).filter(fn(j: number) -> bool { return (i * 7 + j * 13) % 11 == 0 }).map(fn(j: number) -> string { return "t${j}" })
+        return "t${i}: 1 ${needs.join(" ")}"
+    })
+    assert_eq(run(read_tasks(lines.join("\n")), 4).len(), 100)
+}
