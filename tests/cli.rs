@@ -202,6 +202,39 @@ fn load(out: channel) {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_test_waits_for_an_answer_that_a_task_of_an_earlier_test_gives() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-answer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut program = "let questions = channel()
+fn echo() {
+    while true {
+        send(receive(questions), 1)
+    }
+}
+fn work() {
+    let back = channel()
+    send(questions, back)
+    let xs = [1]
+    print(xs[receive(back) + 4])
+}
+test \"starts\" {
+    spawn(echo)
+}
+"
+    .to_string();
+    for i in 0..200 {
+        program += &format!(
+            "test \"work {i}\" fails \"index 5 is out of range\" {{\n    spawn(work)\n}}\n"
+        );
+    }
+    std::fs::write(dir.join("ask.kp"), program).unwrap();
+    let (code, out, err) = khipu(&["test", "ask.kp"], &dir);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.ends_with("201 passed, 0 failed\n"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn gives_way(name: &str, endless: &str, tasks: usize) {
     let dir = std::env::temp_dir().join(format!("khipu-cli-way-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

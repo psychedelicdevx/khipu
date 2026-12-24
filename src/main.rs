@@ -640,10 +640,10 @@ fn test_files(paths: &[String]) {
             let first = khipu::task::next_id();
             let ran = interpreter.run(&vec![(line, Stmt::Expr(call))]);
             let ended = ran.is_ok();
-            let mut left = khipu::task::unfinished_since(first, FOR_THE_KNOWN, false);
+            let mut left = khipu::task::unfinished_since(first, FOR_THE_KNOWN, true);
             if left.running.iter().any(|name| !endless.contains(name)) {
                 let rest = AFTER_A_TEST - FOR_THE_KNOWN;
-                left = khipu::task::unfinished_since(first, rest, false);
+                left = khipu::task::unfinished_since(first, rest, true);
                 endless.extend(left.running.iter().cloned());
             }
             let mut errors = khipu::task::failures();

@@ -166,6 +166,29 @@ fn a_task_still_working_when_the_program_ends_is_named() {
 }
 
 #[test]
+fn a_test_waits_as_long_as_its_tasks_go_on_ending() {
+    use std::time::Duration;
+    let left = |test| {
+        let program = super::program();
+        super::lock(&program.world).names = (0..5).map(|task| (task, "work".into())).collect();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for task in 0..5 {
+                    std::thread::sleep(Duration::from_millis(300));
+                    super::lock(&program.world).names.remove(&task);
+                    program.wake.notify_all();
+                }
+            });
+            super::unfinished_since(0, Duration::from_secs(1), test)
+                .running
+                .len()
+        })
+    };
+    assert_eq!(left(true), 0);
+    assert_ne!(left(false), 0);
+}
+
+#[test]
 fn a_task_listening_to_the_outside_is_not_named_when_the_program_ends() {
     struct Silent;
     impl super::Endpoint for Silent {

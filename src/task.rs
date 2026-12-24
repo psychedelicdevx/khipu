@@ -1480,20 +1480,42 @@ pub struct Unfinished {
     pub running: Vec<Arc<str>>,
 }
 
+const FOR_AN_ANSWER: std::time::Duration = std::time::Duration::from_millis(50);
+
 #[must_use]
 pub fn unfinished(within: std::time::Duration) -> Unfinished {
-    unfinished_since(0, within, true)
+    unfinished_since(0, within, false)
 }
 
 #[must_use]
-pub fn unfinished_since(first: u64, within: std::time::Duration, servers: bool) -> Unfinished {
+pub fn unfinished_since(first: u64, within: std::time::Duration, test: bool) -> Unfinished {
     let program = program();
-    let deadline = std::time::Instant::now() + within;
+    let mut deadline = std::time::Instant::now() + within;
     let mut world = lock(&program.world);
-    while world.names.keys().any(|task| {
-        *task >= first && !world.waiting.contains_key(task) && !world.serving.contains(task)
-    }) {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+    let mut asked = None;
+    let mut least = usize::MAX;
+    loop {
+        let runs = |task: &u64| !world.waiting.contains_key(task) && !world.serving.contains(task);
+        let own = world.names.keys().filter(|task| **task >= first);
+        let running = own.filter(|task| runs(task)).count();
+        let until = if running > 0 {
+            if test && running < least {
+                least = running;
+                deadline = std::time::Instant::now() + within;
+            }
+            asked = None;
+            deadline
+        } else if world
+            .names
+            .keys()
+            .any(|task| *task >= first && !world.serving.contains(task))
+            && world.names.keys().any(runs)
+        {
+            *asked.get_or_insert_with(|| std::time::Instant::now() + FOR_AN_ANSWER)
+        } else {
+            break;
+        };
+        let left = until.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             break;
         }
@@ -1506,7 +1528,7 @@ pub fn unfinished_since(first: u64, within: std::time::Duration, servers: bool) 
     let mut tasks: Vec<_> = world
         .names
         .iter()
-        .filter(|(task, _)| **task >= first && (servers || !world.serving.contains(task)))
+        .filter(|(task, _)| **task >= first && (!test || !world.serving.contains(task)))
         .collect();
     tasks.sort_unstable();
     let mut left = Unfinished::default();

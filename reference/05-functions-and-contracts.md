@@ -669,7 +669,7 @@ The body stops at its first error, so nothing after the failing call runs: write
 
 ### Tests that spawn tasks
 
-A test is over when the tasks it spawned are. After its last line `khipu test` waits up to one second for each of them to finish or to wait on a channel, and an error in one fails the test like an error of its own, also while the test itself is still running or waiting on a channel. With `fails`, that error can be the one the test must stop with. A test that spawns nothing is not waited for.
+A test is over when the tasks it spawned are. After its last line `khipu test` waits for each of them to finish or to wait on a channel, for up to one second after the last one that did, with up to 50 milliseconds more while a task of an earlier test still runs and may answer, and an error in one fails the test like an error of its own, also while the test itself is still running or waiting on a channel. With `fails`, that error can be the one the test must stop with. A test that spawns nothing is not waited for.
 
 ```js
 fn add_one(value: any) {
