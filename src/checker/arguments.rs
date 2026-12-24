@@ -1,5 +1,5 @@
 use super::Checker;
-use crate::arguments::{literal, needed};
+use crate::arguments::{literal, name, needed, no_names, places, wrong_count};
 use crate::error::Error;
 use crate::parser::Expr;
 
@@ -47,6 +47,34 @@ impl Checker {
             .iter()
             .rposition(|scope| scope.contains_key(name))?;
         self.shapes.get(depth)?.get(name).cloned()
+    }
+
+    pub(super) fn arranged<'a>(
+        &self,
+        label: &str,
+        all: usize,
+        args: &'a [Expr],
+        shape: Option<&Shape>,
+    ) -> Result<Vec<(usize, &'a Expr)>, Error> {
+        let names: Vec<&String> = args.iter().filter_map(name).collect();
+        let given = args.len() - names.len();
+        let needed = shape.map_or(all, |shape| shape.needed);
+        let places = match shape {
+            _ if names.is_empty() && (needed..=all).contains(&given) => Vec::new(),
+            _ if names.is_empty() => return self.fail(wrong_count(label, needed, all, given)),
+            None => return self.fail(no_names(label)),
+            Some(shape) => places(label, &shape.params, needed, given, &names)
+                .or_else(|message| self.fail(message))?,
+        };
+        let named = args[given..].iter().map(|arg| match arg {
+            Expr::Named(_, value) => &**value,
+            other => other,
+        });
+        Ok(args[..given]
+            .iter()
+            .enumerate()
+            .chain(places.into_iter().zip(named))
+            .collect())
     }
 
     pub(super) fn defaults(&mut self, function: &Expr) -> Result<(), Error> {

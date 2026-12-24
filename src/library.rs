@@ -223,6 +223,7 @@ fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {
                 | Expr::Binary(..)
                 | Expr::Call(..)
                 | Expr::Match(..)
+                | Expr::Named(..)
                 | Expr::Line(..) => {}
             },
             Node::Pattern(Pattern::Variant {

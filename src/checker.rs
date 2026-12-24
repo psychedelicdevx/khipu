@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use serde_json::json;
 
-use crate::arguments::wrong_count;
+use crate::arguments::name as name_of;
 use crate::compiler::Check;
 use crate::cost::{Amount, Costs};
 use crate::error::{Error, Stage};
@@ -1478,6 +1478,10 @@ impl Checker {
                 self.mark_global(name);
                 self.erase(&ty)
             }
+            Expr::Named(_, value) => {
+                self.wanted = wanted;
+                self.expression(value)?
+            }
             Expr::Line(line, inner) => {
                 let outer = std::mem::replace(&mut self.line, *line);
                 self.wanted = wanted;
@@ -1818,19 +1822,23 @@ impl Checker {
         args: &[Expr],
         shape: Option<&Shape>,
     ) -> Result<Type, Error> {
-        let needed = shape.map_or(params.len(), |shape| shape.needed);
-        if !(needed..=params.len()).contains(&args.len()) {
-            return self.fail(wrong_count(name, needed, params.len(), args.len()));
-        }
+        let given = args.iter().take_while(|arg| name_of(arg).is_none()).count();
         let mut bindings = HashMap::new();
-        for (index, (arg, param)) in args.iter().zip(params).enumerate() {
+        for (index, arg) in self.arranged(name, params.len(), args, shape)? {
+            let param = &params[index];
             let actual = self.wanting(arg, substitute(param, &bindings))?;
             if !unify(param, &actual, &mut bindings) {
                 let expected = substitute(param, &bindings);
-                let mut message = format!(
-                    "argument {} of '{name}' should be {expected}, got {actual}",
-                    index + 1
-                );
+                let mut message = match shape {
+                    Some(shape) if index >= given => format!(
+                        "argument '{}' of '{name}' should be {expected}, got {actual}",
+                        shape.params[index]
+                    ),
+                    _ => format!(
+                        "argument {} of '{name}' should be {expected}, got {actual}",
+                        index + 1
+                    ),
+                };
                 if let Type::Optional(inner) = &actual
                     && assignable(inner, &expected)
                 {
@@ -2116,7 +2124,7 @@ fn imports(block: &Block) -> impl Iterator<Item = &str> {
 fn hole_at(expr: &Expr) -> Option<(usize, Option<(usize, usize)>)> {
     match expr {
         Expr::Hole(line, column) => Some((*line, *column)),
-        Expr::Line(_, inner) => hole_at(inner),
+        Expr::Line(_, inner) | Expr::Named(_, inner) => hole_at(inner),
         _ => None,
     }
 }

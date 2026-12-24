@@ -70,7 +70,7 @@ fn any(value) {
         ("lib.kp", CONNECT),
         (
             "main.kp",
-            "import { connect } from \"lib.kp\"\nimport \"lib.kp\" as lib\nconnect(\"a\") + \", \" + lib.connect(\"b\", 1)",
+            "import { connect } from \"lib.kp\"\nimport lib from \"lib.kp\"\nconnect(\"a\") + \", \" + lib.connect(\"b\", 1)",
         ),
     ];
     let said = run_files("defaults", &files).unwrap().unwrap();
@@ -196,6 +196,145 @@ fn defaults_say_what_is_wrong() {
             9,
             "S.m expects at least 1 argument, got 0",
         ),
+    ] {
+        let found = error(&format!("{CONNECT}{source}"));
+        assert_eq!(
+            (found.line, found.message.as_str()),
+            (line, message),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn an_argument_can_be_given_by_name() {
+    let said = |call: &str| string(&format!("{CONNECT}{call}"));
+    assert_eq!(said("connect(\"db\", secure: false)"), "db:5432 false");
+    assert_eq!(
+        said("connect(\"db\", secure: false, port: 1)"),
+        "db:1 false"
+    );
+    assert_eq!(said("connect(port: 2, host: \"b\")"), "b:2 true");
+    assert_eq!(
+        said("connect(\n    \"db\",\n    port: 5,\n    secure: 1 > 2,\n)"),
+        "db:5 false"
+    );
+    assert_eq!(said("[connect][0](\"db\", port: 4)"), "db:4 true");
+    assert_eq!(
+        said("let record = { connect: connect }\nrecord.connect(\"db\", port: 4)"),
+        "db:4 true"
+    );
+    assert_eq!(number("[1, 2, 3, 4].slice(start: 1, end: 3).len()"), 2.0);
+    assert_eq!(
+        string(
+            "let order = \"\"
+fn note(what: string) -> string {
+    order = order + what
+    return what
+}
+fn f(a: string, b: string, c: string = note(\"c\")) {}
+f(b: note(\"b\"), a: note(\"a\"))
+order"
+        ),
+        "bac"
+    );
+}
+
+#[test]
+fn methods_take_arguments_by_name() {
+    let program = "struct Point {
+    x: number
+    y: number
+    fn at(x: number, y: number = 0) -> Point {
+        return Point { x: x, y: y }
+    }
+    fn moved(self, right: number = 0, down: number = 0) -> Point {
+        return Point { x: self.x + right, y: self.y + down }
+    }
+    fn shown(self) -> string {
+        return \"${self.x},${self.y}\"
+    }
+}
+fn any(value) {
+    return value
+}
+";
+    let said = |call: &str| string(&format!("{program}{call}"));
+    assert_eq!(said("Point.at(y: 2, x: 1).shown()"), "1,2");
+    assert_eq!(said("Point.at(1).moved(down: 5).shown()"), "1,5");
+    assert_eq!(said("any(Point).at(y: 2, x: 1).shown()"), "1,2");
+    assert_eq!(said("any(Point.at(1)).moved(down: 5).shown()"), "1,5");
+}
+
+#[test]
+fn a_call_by_name_stays_native() {
+    let program = "fn weigh(a: number, b: number = 2, c: number = 3) -> number {
+    return a * 100 + b * 10 + c
+}
+fn weigh_all(n: number) -> number {
+    let total = 0
+    for i in 0..n {
+        total = total + weigh(i, c: 1) - weigh(i, b: 1)
+    }
+    return total
+}
+weigh_all(1000)";
+    assert_eq!(number(program), 8000.0);
+    assert!(crate::native::compiled("weigh_all"));
+}
+
+#[test]
+fn arguments_by_name_say_what_is_wrong() {
+    for (source, line, message) in [
+        (
+            "connect(\"a\", prot: 1)",
+            4,
+            "connect has no parameter 'prot'",
+        ),
+        (
+            "connect(\"a\", host: \"b\")",
+            4,
+            "connect gets 'host' twice",
+        ),
+        (
+            "connect(\"a\", port: 1, port: 2)",
+            4,
+            "connect gets 'port' twice",
+        ),
+        ("connect(port: 1)", 4, "connect is missing 'host'"),
+        (
+            "connect(\"a\", port: 1, true)",
+            4,
+            "the argument after 'port' needs a name too",
+        ),
+        (
+            "connect(\n    \"a\",\n    port: \"b\")",
+            6,
+            "argument 'port' of 'connect' should be number, got string",
+        ),
+        (
+            "connect(1, port: 1)",
+            4,
+            "argument 1 of 'connect' should be string, got number",
+        ),
+        ("print(value: 1)", 4, "print takes no arguments by name"),
+        ("len(value: [])", 4, "len takes no arguments by name"),
+        (
+            "fn any(f) { return f }\nany(connect)(\"a\", prot: 1)",
+            5,
+            "connect has no parameter 'prot'",
+        ),
+        (
+            "fn any(f) { return f }\nany(connect)(port: 1)",
+            5,
+            "connect is missing 'host'",
+        ),
+        (
+            "enum E { A(number) }\nE.A(x: 1)",
+            5,
+            "E.A takes no arguments by name",
+        ),
+        ("\"a\".upper(x: 1)", 4, "string.upper has no parameter 'x'"),
     ] {
         let found = error(&format!("{CONNECT}{source}"));
         assert_eq!(

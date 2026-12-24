@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::compiler::Proto;
 use crate::parser::Expr;
 use crate::value::{Native, Value};
@@ -90,6 +92,93 @@ pub fn fill(
     let left_out = defaults.get(got..).unwrap_or_default();
     stack.extend(left_out.iter().flatten().map(value));
     Ok(())
+}
+
+pub fn places(
+    label: &str,
+    params: &[String],
+    needed: usize,
+    given: usize,
+    names: &[impl AsRef<str>],
+) -> Result<Vec<usize>, String> {
+    if given > params.len() {
+        let got = given + names.len();
+        return Err(wrong_count(label, needed, params.len(), got));
+    }
+    let mut places = Vec::with_capacity(names.len());
+    for name in names.iter().map(AsRef::as_ref) {
+        let Some(at) = params.iter().position(|param| param == name) else {
+            return Err(format!("{label} has no parameter '{name}'"));
+        };
+        if at < given || places.contains(&at) {
+            return Err(format!("{label} gets '{name}' twice"));
+        }
+        places.push(at);
+    }
+    match (given..needed).find(|at| !places.contains(at)) {
+        Some(at) => Err(format!("{label} is missing '{}'", params[at])),
+        None => Ok(places),
+    }
+}
+
+pub fn place(
+    stack: &mut Vec<Value>,
+    base: usize,
+    proto: &Proto,
+    receiver: usize,
+    label: &str,
+    names: &[Rc<str>],
+) -> Result<(), String> {
+    let Some(source) = proto.source.as_deref() else {
+        return Err(no_names(label));
+    };
+    let given = stack.len() - names.len() - base;
+    let own = receiver.min(given);
+    let places = places(
+        label,
+        &source.params[own..],
+        needed(&source.defaults) - own,
+        given - own,
+        names,
+    )?;
+    let named = stack.split_off(base + given);
+    stack.extend(
+        source.defaults[given..]
+            .iter()
+            .map(|default| default.as_ref().map_or(Value::None, value)),
+    );
+    for (at, value) in places.into_iter().zip(named) {
+        stack[base + own + at] = value;
+    }
+    Ok(())
+}
+
+#[must_use]
+pub fn no_names(label: &str) -> String {
+    format!("{label} takes no arguments by name")
+}
+
+pub fn spread(defaults: &[(String, Option<Expr>)], args: &[Expr]) -> Option<Vec<Expr>> {
+    let given = args.iter().take_while(|arg| name(arg).is_none()).count();
+    let mut spread = args[..given].to_vec();
+    let mut named = args[given..].iter().peekable();
+    for (param, default) in defaults.get(given..)? {
+        let next = named.next_if(|arg| name(arg) == Some(param));
+        spread.push(match (next, default) {
+            (Some(Expr::Named(_, value)), _) => (**value).clone(),
+            (_, Some(default)) if literal(default) => default.clone(),
+            _ => return None,
+        });
+    }
+    named.next().is_none().then_some(spread)
+}
+
+#[must_use]
+pub fn name(arg: &Expr) -> Option<&String> {
+    match arg {
+        Expr::Named(name, _) => Some(name),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

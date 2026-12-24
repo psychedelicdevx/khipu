@@ -1045,6 +1045,7 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bo
         | Expr::OptionalField(inner, ..)
         | Expr::Negate(inner)
         | Expr::Not(inner)
+        | Expr::Named(_, inner)
         | Expr::Line(_, inner) => visit_expr(inner, see),
         Expr::Function { body, .. } => visit_block(body, see),
         Expr::Call(callee, args) => {

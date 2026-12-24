@@ -221,7 +221,7 @@ pub enum Stmt {
 pub struct Signature {
     pub params: Vec<Kind>,
     pub returns: Kind,
-    pub defaults: Vec<Option<Ast>>,
+    pub defaults: Vec<(String, Option<Ast>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,6 +495,7 @@ fn walk_expr(expr: &Ast, names: Names) {
         | Ast::OptionalField(inner, ..)
         | Ast::Negate(inner)
         | Ast::Not(inner)
+        | Ast::Named(_, inner)
         | Ast::Line(_, inner) => walk_expr(inner, (used, called, bound)),
         Ast::Function { body, .. } => walk_block(body, used, called, bound),
         Ast::Match(subject, arms) => {
@@ -651,7 +652,12 @@ pub fn assumed_signature(source: &Source, outer: &Outer) -> Result<Signature, Re
     let signature = Signature {
         params,
         returns,
-        defaults: source.defaults.clone(),
+        defaults: source
+            .params
+            .iter()
+            .cloned()
+            .zip(source.defaults.iter().cloned())
+            .collect(),
     };
     valid_signature(&signature, &outer.layouts.borrow())?;
     Ok(signature)
@@ -2155,21 +2161,13 @@ impl Lowering<'_> {
                 let Some((index, signature)) = (self.callees)(name) else {
                     return Err(Rejected::Needs(name.clone()));
                 };
-                let left_out = signature
-                    .defaults
-                    .iter()
-                    .skip(args.len())
-                    .map_while(|default| {
-                        default
-                            .as_ref()
-                            .filter(|default| crate::arguments::literal(default))
-                    });
-                let args: Vec<&Ast> = args.iter().chain(left_out).collect();
-                if signature.params.len() != args.len() {
+                let Some(args) = crate::arguments::spread(&signature.defaults, args)
+                    .filter(|args| args.len() == signature.params.len())
+                else {
                     return unsupported("a call with the wrong number of arguments");
-                }
+                };
                 let mut lowered = Vec::with_capacity(args.len());
-                for (arg, kind) in args.into_iter().zip(&signature.params) {
+                for (arg, kind) in args.iter().zip(&signature.params) {
                     lowered.push(self.operand(arg, *kind, "an argument of another type")?);
                 }
                 let passes_row = lowered.iter().any(|arg| match arg {
@@ -2267,6 +2265,7 @@ impl Lowering<'_> {
             Ast::Function { .. } => return unsupported("a nested function"),
             Ast::Match(..) => return unsupported("match"),
             Ast::Hole(..) => return unsupported("a hole"),
+            Ast::Named(..) => return unsupported("an argument by name"),
         })
     }
 }

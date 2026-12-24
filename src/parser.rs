@@ -198,6 +198,7 @@ pub enum Expr {
     StructLit(String, Vec<(String, Expr)>),
     Match(Box<Expr>, Vec<Arm>),
     Line(usize, Box<Expr>),
+    Named(String, Box<Expr>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -241,6 +242,7 @@ pub enum Role {
     Assign,
     OwnMember(usize),
     Member(Option<usize>),
+    Argument(Option<usize>),
     Return,
     Jump,
 }
@@ -949,7 +951,7 @@ impl Parser {
             match self.peek() {
                 Some(Token::LeftParen) => {
                     self.pos += 1;
-                    let args = self.items(Token::RightParen)?;
+                    let args = self.arguments(&expr)?;
                     expr = Expr::Call(Box::new(expr), args);
                 }
                 Some(Token::LeftBracket) => {
@@ -993,7 +995,11 @@ impl Parser {
             .map_or(self.line, |(_, line)| *line)
     }
 
-    fn items(&mut self, closing: Token) -> Result<Vec<Expr>, Error> {
+    fn items(
+        &mut self,
+        closing: Token,
+        item: impl Fn(&mut Self, &[Expr], usize) -> Result<Expr, Error>,
+    ) -> Result<Vec<Expr>, Error> {
         let mut items = Vec::new();
         let opened = self.opened();
         loop {
@@ -1002,7 +1008,7 @@ impl Parser {
                 self.pos += 1;
                 return Ok(items);
             }
-            items.push(self.element(opened)?);
+            items.push(item(self, &items, opened)?);
             self.skip_newlines();
             match self.advance() {
                 Some(Token::Comma) => {}
@@ -1563,7 +1569,11 @@ impl Parser {
             }
             Some(Token::Match) => self.match_expr(),
             Some(Token::Fn) => self.function(String::new()),
-            Some(Token::LeftBracket) => Ok(Expr::List(self.items(Token::RightBracket)?)),
+            Some(Token::LeftBracket) => Ok(Expr::List(
+                self.items(Token::RightBracket, |parser, _, opened| {
+                    parser.element(opened)
+                })?,
+            )),
             Some(Token::LeftBrace) => self.record(),
             Some(Token::LeftParen) => {
                 let expr = self.free_expression()?;
@@ -1958,6 +1968,7 @@ fn expr_with_ensures(expr: Expr, ensures: &[Ensures]) -> Expr {
         Expr::Call(callee, args) => Expr::Call(inner(callee), all(args)),
         Expr::StructLit(name, entries) => Expr::StructLit(name, fields(entries)),
         Expr::Line(line, value) => Expr::Line(line, inner(value)),
+        Expr::Named(name, value) => Expr::Named(name, inner(value)),
         other => other,
     }
 }

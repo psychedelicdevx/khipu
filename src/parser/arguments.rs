@@ -1,5 +1,5 @@
-use super::{Block, Expr, Parser, Stmt};
-use crate::arguments::{MISSING, literal};
+use super::{Block, Expr, Parser, Role, Stmt};
+use crate::arguments::{MISSING, literal, name};
 use crate::error::Error;
 use crate::lexer::Token;
 use crate::property::{Node, visit_expr};
@@ -16,6 +16,28 @@ fn uses<'a>(expr: &Expr, names: &'a [String]) -> Option<&'a String> {
 }
 
 impl Parser {
+    pub(super) fn arguments(&mut self, callee: &Expr) -> Result<Vec<Expr>, Error> {
+        let callee = matches!(callee, Expr::Variable(_) | Expr::Field(..))
+            .then(|| self.index.mentions.last().map(|mention| mention.at))
+            .flatten();
+        self.items(Token::RightParen, |parser, args, opened| {
+            let by_name = matches!(parser.peek(), Some(Token::Ident(_)))
+                && matches!(parser.tokens.get(parser.pos + 1), Some((Token::Colon, _)));
+            if !by_name {
+                return match args.last().and_then(name) {
+                    Some(before) => {
+                        Err(parser.error(format!("the argument after '{before}' needs a name too")))
+                    }
+                    None => parser.element(opened),
+                };
+            }
+            let name = parser.identifier()?;
+            parser.mention(Role::Argument(callee));
+            parser.pos += 1;
+            Ok(Expr::Named(name, Box::new(parser.element(opened)?)))
+        })
+    }
+
     pub(super) fn default_value(
         &mut self,
         params: &[String],

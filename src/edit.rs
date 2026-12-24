@@ -376,6 +376,7 @@ pub fn find(project: &mut Project, wanted: &str) -> Result<Id, String> {
 pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String> {
     is_name(new)?;
     let symbol = project.files[id.file].symbols[id.symbol].clone();
+    let parameter = id.member.is_none() && project.files[id.file].is_parameter(&symbol);
     let old = id.member.clone().unwrap_or(symbol.name);
     if let (None, Role::Import(path)) = (&id.member, &symbol.role) {
         return Err(format!(
@@ -392,7 +393,7 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
         return Err(format!("it is called '{new}' already"));
     }
     let near = project.files[id.file].path.clone();
-    if symbol.top || id.member.is_some() {
+    if symbol.top || id.member.is_some() || parameter {
         project.open_with(&root(near.parent().unwrap_or(&near)), &old)?;
     }
     sound(project)?;
@@ -410,7 +411,11 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
                     mention.at + old.chars().count(),
                     new.to_string(),
                 ));
-            } else if id.member.is_some() && *meaning == Meaning::Unknown && mention.name == old {
+            } else if (id.member.is_some()
+                || matches!(mention.role, Role::Argument(_)) && parameter)
+                && *meaning == Meaning::Unknown
+                && mention.name == old
+            {
                 unsure.push((place.path.clone(), place.line_of(mention.at), old.clone()));
             }
         }

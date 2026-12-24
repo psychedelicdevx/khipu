@@ -90,6 +90,7 @@ pub enum Code {
     CheckBool(Check),
     JumpIfNotNoneKeep(u32),
     JumpIfNoneKeep(u32),
+    Named(u32),
     Call(u32),
     CallGlobal(u32, u32),
     CallGlobalLocal(u32, u32),
@@ -1488,6 +1489,20 @@ impl Compiler<'_> {
         self.pieces(pieces)
     }
 
+    fn named(&mut self, args: &[Expr]) {
+        let names: Rc<[Rc<str>]> = args
+            .iter()
+            .filter_map(crate::arguments::name)
+            .map(|name| Rc::from(name.as_str()))
+            .collect();
+        if !names.is_empty() {
+            let shapes = &mut self.current().proto.shapes;
+            shapes.push(names);
+            let index = (shapes.len() - 1) as u32;
+            self.emit(Code::Named(index));
+        }
+    }
+
     fn operands<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) -> Result<(), Error> {
         let mut held = 0;
         for expr in exprs {
@@ -1672,6 +1687,7 @@ impl Compiler<'_> {
                 };
                 self.operands(std::iter::once(&**target).chain(args))?;
                 let name = self.name_constant(method);
+                self.named(args);
                 self.emit(Code::Invoke(name, args.len() as u32));
             }
             Expr::Call(callee, args) => {
@@ -1679,12 +1695,15 @@ impl Compiler<'_> {
                     && let Var::Global(slot) = self.resolve(name)?
                 {
                     self.operands(args)?;
+                    self.named(args);
                     self.emit(Code::CallGlobal(slot, args.len() as u32));
                     return Ok(());
                 }
                 self.operands(std::iter::once(&**callee).chain(args))?;
+                self.named(args);
                 self.emit(Code::Call(args.len() as u32));
             }
+            Expr::Named(_, value) => self.expression(value)?,
         }
         Ok(())
     }
@@ -1841,6 +1860,7 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
         | Expr::OptionalField(inner, ..)
         | Expr::Negate(inner)
         | Expr::Not(inner)
+        | Expr::Named(_, inner)
         | Expr::Line(_, inner) => walk_expr(inner, inside, names),
         Expr::Call(callee, args) => {
             walk_expr(callee, inside, names);
