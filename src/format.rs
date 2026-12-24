@@ -41,7 +41,7 @@ pub fn format(source: &str) -> Result<String, Error> {
         let level = match opened_at.len().checked_sub(closing.max(1)) {
             Some(at) => opened_at[at] + usize::from(closing == 0),
             None => 0,
-        } + usize::from(clause);
+        } + usize::from(clause || tokens.first() == Some(&Token::Pipe));
         let mut code = join(&tokens, &spans, &chars);
         if spaced_clause {
             code.insert(spans[0].1 - spans[0].0, ' ');
@@ -290,6 +290,14 @@ mod tests {
         same("fn largest<T>(items: list<T>, score: fn(T) -> number) -> T? {\n    return none\n}\n");
         same("let p = Point { x: 1, y: -2 }\nlet empty = {}\n");
         same("if !done && a < b {\n    print(\"${a} < ${b}\")\n}\n");
+    }
+
+    #[test]
+    fn a_pipe_is_one_step_further_in() {
+        let source = "let n = [3, 1]\n|>sorted(up:true)|>first\n      |> with(fn(x=1,y:number=2) {\nreturn x\n})\nprint(n)\n";
+        let formatted = "let n = [3, 1]\n    |> sorted(up: true) |> first\n    |> with(fn(x = 1, y: number = 2) {\n        return x\n    })\nprint(n)\n";
+        assert_eq!(format(source).unwrap(), formatted);
+        assert_eq!(format(formatted).unwrap(), formatted);
     }
 
     #[test]

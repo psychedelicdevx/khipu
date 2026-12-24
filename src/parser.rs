@@ -1,4 +1,5 @@
 mod arguments;
+mod pipe;
 mod ranges;
 
 use std::path::PathBuf;
@@ -821,7 +822,7 @@ impl Parser {
     }
 
     fn expression(&mut self) -> Result<Expr, Error> {
-        self.nested(Self::range)
+        self.nested(Self::pipe)
     }
 
     fn nested(&mut self, read: fn(&mut Self) -> Result<Expr, Error>) -> Result<Expr, Error> {

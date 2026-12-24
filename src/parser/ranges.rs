@@ -76,12 +76,13 @@ impl Parser {
     }
 
     fn index_inner(&mut self) -> Result<Expr, Error> {
+        let line = self.next_line();
         let start = match self.peek() {
             Some(Token::DotDot | Token::DotDotEqual) => Expr::Number(0.0),
             _ => self.coalesce()?,
         };
         let Some(counts) = self.range_sign() else {
-            return Ok(start);
+            return self.piped(line, start);
         };
         let end = if !counts && self.peek() == Some(&Token::RightBracket) {
             Expr::Number(END)

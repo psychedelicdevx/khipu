@@ -398,3 +398,66 @@ receive(out)"
         );
     }
 }
+
+#[test]
+fn a_pipe_puts_the_value_first() {
+    let program = "fn add(a: number, b: number = 1) -> number {
+    return a + b
+}
+fn sum(items: list<number>) -> number {
+    let total = 0
+    for item in items {
+        total = total + item
+    }
+    return total
+}
+let tools = { twice: fn(n) { return n * 2 }, all: [add] }
+";
+    let given = |call: &str| number(&format!("{program}{call}"));
+    assert_eq!(given("5 |> add"), 6.0);
+    assert_eq!(given("5 |> add(2) |> add(b: 10)"), 17.0);
+    assert_eq!(given("1 + 2 |> add"), 4.0);
+    assert_eq!(given("1..4 |> sum"), 6.0);
+    assert_eq!(given("0..=10 by 5 |> sum |> tools.twice"), 30.0);
+    assert_eq!(given("5 |> tools.all[0..1][0]"), 6.0);
+    assert_eq!(given("5 |> fn(n) { return n - 1 }"), 4.0);
+    assert_eq!(given("[7, 8][0 |> add]"), 8.0);
+    assert_eq!(
+        given("let n = [1, 2]\n    |> sum\n\n    // and twice\n    |> tools.twice\nn"),
+        6.0
+    );
+    assert_eq!(given("fn f() {\n    return 1\n        |> add\n}\nf()"), 2.0);
+}
+
+#[test]
+fn a_pipe_says_what_is_wrong_on_its_line() {
+    let program = "fn add(a: number, b: number) -> number {
+    return a + b
+}
+fn any(x) {
+    return x
+}
+";
+    for (source, line, message) in [
+        ("1\n    |> add", 8, "add expects 2 arguments, got 1"),
+        ("1\n    |> any\n    |> 5", 9, "number is not a function"),
+        (
+            "\"a\"\n    |> add(1)",
+            7,
+            "argument 1 of 'add' should be number, got string",
+        ),
+        (
+            "any(\"a\")\n    |> any\n    |> add(1)\n    |> any",
+            2,
+            "cannot use '+' on string and number",
+        ),
+        ("1 |>", 7, "unexpected end of input"),
+    ] {
+        let found = error(&format!("{program}{source}"));
+        assert_eq!(
+            (found.line, found.message.as_str()),
+            (line, message),
+            "{source}"
+        );
+    }
+}
