@@ -246,7 +246,7 @@ pub enum Expr {
         param_types: Vec<Option<Type>>,
         returns: Option<Type>,
         uses: Option<Vec<String>>,
-        costs: Option<Costs>,
+        costs: Option<Box<Costs>>,
         body: Arc<Block>,
     },
     Call(Box<Expr>, Vec<Expr>),
@@ -1183,7 +1183,7 @@ impl Parser {
                     own.into_iter()
                         .filter(|mention| mention.name != "log" || params.contains(&mention.name)),
                 );
-                costs = Some(Costs { line, text, amount });
+                costs = Some(Box::new(Costs { line, text, amount }));
                 continue;
             }
             clauses.push((line, word, condition, text));

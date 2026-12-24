@@ -1144,7 +1144,7 @@ impl Checker {
                     body,
                     Some(&self_type),
                 )?;
-                self.costs(costs.as_ref(), params, &checked)?;
+                self.costs(costs.as_deref(), params, &checked)?;
                 if let Type::Function(_, inferred) = checked
                     && let Some(found) = self
                         .structs
@@ -1591,7 +1591,7 @@ impl Checker {
                     body,
                     None,
                 )?;
-                self.costs(costs.as_ref(), params, &function)?;
+                self.costs(costs.as_deref(), params, &function)?;
                 function
             }
             Expr::StructLit(name, fields) => self.struct_literal(name, fields, wanted.as_ref())?,
