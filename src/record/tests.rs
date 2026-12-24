@@ -70,6 +70,7 @@ const FREE: &[&str] = &[
     "auth_equal#",
     "auth_bearer#",
     "limit_address#",
+    "time_at#",
     "whole#",
     "order#",
     "trim_start#",
@@ -107,7 +108,6 @@ const FREE: &[&str] = &[
     "decimal_parse#",
     "decimal_divide#",
     "decimal_format#",
-    "time_at#",
 ];
 
 #[test]
@@ -125,13 +125,13 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::auth::NATIVES.iter())
         .chain(crate::jwt::NATIVES.iter())
         .chain(crate::limit::NATIVES.iter())
+        .chain(crate::time::NATIVES.iter())
         .chain(crate::lists::NATIVES)
         .chain(crate::text::NATIVES)
         .chain(crate::number::NATIVES)
         .chain(crate::records::NATIVES)
         .chain(crate::bigint::NATIVES)
         .chain(crate::decimal::NATIVES)
-        .chain(crate::time::NATIVES.iter())
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

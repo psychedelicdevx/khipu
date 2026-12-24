@@ -1,0 +1,164 @@
+import { add_todo, remove_todo, set_done, sign_in, sign_up, todos_of } from "store.kp"
+
+Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
+
+fn text_field(request: Request, name: string, least: number, most: number) -> string? {
+    let headers = request.headers
+    if !keys(headers).contains("content-type") || !headers["content-type"].starts_with("application/json") {
+        return none
+    }
+    if !request.body.trim().starts_with("{") {
+        return none
+    }
+    let form = request.json()
+    if !keys(form).contains(name) || !Json.stringify(form[name]).starts_with("\"") {
+        return none
+    }
+    let text = form[name].trim()
+    if text.len() < least || text.len() > most {
+        return none
+    }
+    return text
+}
+
+fn person_of(request: Request) -> number? {
+    let session = Session.read(request)
+    if keys(session).contains("person") {
+        return session.person
+    }
+    return none
+}
+
+fn refuse(status: number, reason: string) -> Response {
+    let response = Response.from_json({ error: reason })
+    response.status = status
+    return response
+}
+
+fn enter(request: Request, open: fn(string, string) -> number?, failed: Response) -> Response {
+    let busy = Limit.check(request, "enter", 1, 10)
+    if busy != none {
+        return busy ?? failed
+    }
+    let name = text_field(request, "name", 1, 40)
+    let password = text_field(request, "password", 8, 200)
+    if name == none || password == none {
+        return refuse(422, "a name of 1 to 40 letters and a password of 8 to 200 are needed")
+    }
+    let person = open(name ?? "", password ?? "")
+    if person == none {
+        return failed
+    }
+    return Session.write(Response.from_json({ name: name }), { person: person }, { max_age: 30 * 86400 })
+}
+
+fn post_sign_up(request: Request, _: list) -> Response {
+    return enter(request, sign_up, refuse(409, "somebody has this name"))
+}
+
+fn post_sign_in(request: Request, _: list) -> Response {
+    return enter(request, sign_in, refuse(401, "the name or the password is wrong"))
+}
+
+fn post_sign_out(request: Request, _: list) -> Response {
+    return Session.clear(Response.from_json({}), {})
+}
+
+fn ask(handle: fn(Request, list) -> Response, body: any, cookie: string, params: list) -> Response {
+    let text = Json.stringify(body)
+    let headers = { "content-type": "application/json", cookie: cookie }
+    return handle(Request { method: "POST", path: "/", query: "", query_params: {}, headers: headers, body: text, bytes: text.to_bytes(), ip: "192.0.2.${Math.random_int(1, 250)}" }, params)
+}
+
+fn cookie_of(response: Response) -> string {
+    return response.headers["set-cookie"][0].split(";")[0]
+}
+
+test "signing up, in and out" {
+    let ada = { name: "ada", password: "a good password" }
+    assert_eq(ask(post_sign_up, ada, "", []).status, 200)
+    assert_eq(ask(post_sign_up, ada, "", []).status, 409)
+    assert_eq(ask(post_sign_in, { name: "ada", password: "a bad password" }, "", []).status, 401)
+    assert(cookie_of(ask(post_sign_in, ada, "", [])).len() > 40)
+    assert_eq(cookie_of(ask(post_sign_out, {}, "", [])), "session=")
+}
+
+test "a form with something missing" {
+    for form in [{ name: "ada" }, { name: 3, password: "a good password" }, { name: "", password: "a good password" }, []] {
+        assert_eq(ask(post_sign_up, form, "", []).status, 422)
+    }
+}
+
+fn signed_in(work: fn(number, Request, number) -> Response) -> fn(Request, list) -> Response {
+    return fn(request: Request, params: list) -> Response {
+        let person = person_of(request)
+        if person == none {
+            return refuse(401, "sign in first")
+        }
+        let id = 0
+        if params.len() > 0 {
+            id = params[0][1].to_number() ?? 0
+        }
+        return work(person ?? 0, request, id)
+    }
+}
+
+let get_todos = signed_in(fn(person: number, _: Request, id: number) -> Response {
+    return Response.from_json(todos_of(person))
+})
+
+let post_todo = signed_in(fn(person: number, request: Request, _: number) -> Response {
+    let text = text_field(request, "text", 1, 500)
+    if text == none {
+        return refuse(422, "a text of 1 to 500 letters is needed")
+    }
+    let made = Response.from_json(add_todo(person, text ?? ""))
+    made.status = 201
+    return made
+})
+
+fn changed(found: bool) -> Response {
+    if found {
+        return Response { status: 204, body: "", headers: {} }
+    }
+    return refuse(404, "you have no such todo")
+}
+
+let post_done = signed_in(fn(person: number, _: Request, id: number) -> Response { return changed(set_done(person, id, true)) })
+let post_undone = signed_in(fn(person: number, _: Request, id: number) -> Response { return changed(set_done(person, id, false)) })
+let delete_todo = signed_in(fn(person: number, _: Request, id: number) -> Response { return changed(remove_todo(person, id)) })
+
+test "a day with a list" {
+    let cookie = cookie_of(ask(post_sign_up, { name: "bo", password: "bo's password" }, "", []))
+    let made = ask(post_todo, { text: " buy milk " }, cookie, [])
+    assert_eq([made.status, made.json().text], [201, "buy milk"])
+    let id = "${made.json().id}"
+    assert_eq(ask(post_done, none, cookie, [["id", id]]).status, 204)
+    assert_eq(ask(get_todos, none, cookie, []).json()[0].done, true)
+    assert_eq(ask(delete_todo, none, cookie, [["id", id]]).status, 204)
+    assert_eq(ask(delete_todo, none, cookie, [["id", id]]).status, 404)
+    assert_eq(ask(get_todos, none, cookie, []).json(), [])
+}
+
+test "nobody gets in with another cookie" {
+    let cookie = cookie_of(ask(post_sign_up, { name: "cy", password: "cy's password" }, "", []))
+    assert_eq(ask(get_todos, none, cookie, []).status, 200)
+    for other in ["", "session=abc", cookie.slice(0, cookie.len() - 6) + "AAAAAA"] {
+        assert_eq(ask(get_todos, none, other, []).status, 401)
+    }
+}
+
+let routes = [
+    Route { method: "POST", pattern: "/people", handler: post_sign_up },
+    Route { method: "POST", pattern: "/session", handler: post_sign_in },
+    Route { method: "DELETE", pattern: "/session", handler: post_sign_out },
+    Route { method: "GET", pattern: "/todos", handler: get_todos },
+    Route { method: "POST", pattern: "/todos", handler: post_todo },
+    Route { method: "POST", pattern: "/todos/:id/done", handler: post_done },
+    Route { method: "DELETE", pattern: "/todos/:id/done", handler: post_undone },
+    Route { method: "DELETE", pattern: "/todos/:id", handler: delete_todo },
+]
+
+Http.serve_with(8080, Http.router(routes, fn(request: Request) -> Response {
+    return refuse(404, "nothing at ${request.path}")
+}), { max_body: 10000 })
