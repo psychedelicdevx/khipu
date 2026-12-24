@@ -1,196 +1,197 @@
 use std::collections::BTreeMap;
-use std::fs::{self, Metadata};
-use std::os::unix::fs::MetadataExt;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, ExitStatus};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime};
 
-use crate::poll::Notices;
+use signal_hook::consts::{SIGINT, SIGTERM};
 
-const SETTLE: Duration = Duration::from_millis(20);
-const PAUSE: Duration = Duration::from_millis(250);
-const TRIES: usize = 10;
+const LOOK: Duration = Duration::from_millis(100);
+const LEAVE: Duration = Duration::from_secs(11);
 
-#[derive(Debug, PartialEq)]
-pub struct Change {
-    pub path: PathBuf,
-    pub kind: &'static str,
+type Stamps = BTreeMap<PathBuf, Option<(SystemTime, u64)>>;
+
+struct Watch {
+    khipu: PathBuf,
+    words: Vec<String>,
+    programs: Vec<PathBuf>,
+    checks: bool,
+    stopped: Arc<AtomicBool>,
 }
 
-#[derive(PartialEq)]
-struct Stamp {
-    folder: bool,
-    inode: u64,
-    mode: u32,
-    size: u64,
-    modified: (i64, i64),
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
 }
 
-impl Stamp {
-    fn of(found: &Metadata) -> Stamp {
-        Stamp {
-            folder: found.is_dir(),
-            inode: found.ino(),
-            mode: found.mode(),
-            size: found.len(),
-            modified: (found.mtime(), found.mtime_nsec()),
-        }
-    }
+fn again(stamps: &Stamps) -> Stamps {
+    let look = |path: &PathBuf| (path.clone(), stamp(path));
+    stamps.keys().map(look).collect()
 }
 
-type Seen = BTreeMap<PathBuf, Stamp>;
-
-pub struct Watcher {
-    roots: Vec<PathBuf>,
-    seen: Seen,
-    notices: Option<Notices>,
-    asks: bool,
-    pause: Duration,
-}
-
-impl Watcher {
-    #[must_use]
-    pub fn new(roots: Vec<PathBuf>) -> Watcher {
-        let mut watcher = Watcher {
-            roots,
-            seen: Seen::new(),
-            notices: Notices::new().ok(),
-            asks: true,
-            pause: PAUSE,
-        };
-        watcher.seen = watcher.look();
-        watcher
-    }
-
-    pub fn next(&mut self, within: Duration) -> Vec<Change> {
-        let started = Instant::now();
-        loop {
-            let left = within.saturating_sub(started.elapsed());
-            if self.wait(left) {
-                std::thread::sleep(SETTLE);
-                let now = self.look();
-                let changes = difference(&self.seen, &now);
-                self.seen = now;
-                if !changes.is_empty() {
-                    return changes;
-                }
-            }
-            if started.elapsed() >= within {
-                return Vec::new();
-            }
-        }
-    }
-
-    fn wait(&self, within: Duration) -> bool {
-        let nap = if self.asks {
-            within.min(self.pause)
-        } else {
-            within
-        };
-        let told = match &self.notices {
-            Some(notices) => notices.wait(nap),
-            None => {
-                std::thread::sleep(nap);
-                false
-            }
-        };
-        told || self.asks
-    }
-
-    fn look(&mut self) -> Seen {
-        for _ in 1..TRIES {
-            let started = Instant::now();
-            let seen = scan(&self.roots);
-            self.pause = PAUSE.max(started.elapsed() * 10);
-            if !self.listen(&seen) {
-                return seen;
-            }
-        }
-        scan(&self.roots)
-    }
-
-    fn listen(&mut self, seen: &Seen) -> bool {
-        self.asks = true;
-        let Some(notices) = &mut self.notices else {
-            return false;
-        };
-        let around = self
-            .roots
-            .iter()
-            .filter(|root| seen.get(*root).is_none_or(|stamp| !stamp.folder))
-            .map(|root| match root.parent() {
-                Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
-                _ => PathBuf::from("."),
-            });
-        let around: Vec<(PathBuf, u64)> = around
-            .map(|folder| {
-                let inode = folder.metadata().map_or(0, |found| found.ino());
-                (folder, inode)
-            })
-            .collect();
-        let inside = |folders: bool| {
-            seen.iter()
-                .filter(move |(_, stamp)| stamp.folder == folders)
-                .map(|(path, stamp)| (path.as_path(), stamp.inode))
-        };
-        let around = around.iter().map(|(path, inode)| (path.as_path(), *inode));
-        let folders = around.chain(inside(true));
-        let (new, all) = if Notices::OF_FILES {
-            notices.listen(folders.chain(inside(false)))
-        } else {
-            notices.listen(folders)
-        };
-        self.asks = !all;
-        new
+fn time(took: Duration) -> String {
+    if took < Duration::from_secs(1) {
+        format!("{} ms", took.as_millis())
+    } else {
+        format!("{:.1} s", took.as_secs_f64())
     }
 }
 
-fn scan(roots: &[PathBuf]) -> Seen {
-    let mut seen = Seen::new();
-    let mut left = Vec::new();
-    for root in roots {
-        if let Ok(found) = root.metadata() {
-            if found.is_dir() {
-                left.push(root.clone());
-            }
-            seen.insert(root.clone(), Stamp::of(&found));
-        }
+fn ending(status: ExitStatus) -> String {
+    match status.code() {
+        Some(0) => "ended".to_string(),
+        Some(code) => format!("ended with status {code}"),
+        None => "was stopped".to_string(),
     }
-    while let Some(folder) = left.pop() {
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            if let Ok(found) = entry.metadata() {
-                if found.is_dir() {
-                    left.push(entry.path());
-                }
-                seen.insert(entry.path(), Stamp::of(&found));
-            }
-        }
-    }
-    seen
 }
 
-fn difference(before: &Seen, now: &Seen) -> Vec<Change> {
-    let change = |path: &Path, kind| Change {
-        path: path.to_path_buf(),
-        kind,
-    };
-    let new = now
+pub fn start(words: &[String]) -> Result<(), String> {
+    let mut options = Vec::new();
+    if crate::error::json() {
+        options.push("--json".to_string());
+    }
+    if let Some(list) = crate::allow::given() {
+        options.extend(["--allow".to_string(), list?]);
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let named: Vec<PathBuf> = words
         .iter()
-        .filter_map(|(path, stamp)| match before.get(path) {
-            None => Some(change(path, "created")),
-            Some(old) if old != stamp && !(old.folder && stamp.folder) => {
-                Some(change(path, "changed"))
-            }
-            Some(_) => None,
-        });
-    let gone = before.keys().filter(|path| !now.contains_key(*path));
-    let mut changes: Vec<Change> = new.collect();
-    changes.extend(gone.map(|path| change(path, "deleted")));
-    changes.sort_by(|a, b| a.path.cmp(&b.path));
-    changes
+        .filter(|word| word.ends_with(".kp"))
+        .map(PathBuf::from)
+        .collect();
+    let (programs, checks) = match words[0].as_str() {
+        "run" => (vec![crate::package::main_file(&cwd)?], true),
+        "test" | "check" => (named, false),
+        file if file.ends_with(".kp") => (vec![PathBuf::from(file)], true),
+        other => {
+            return Err(format!(
+                "khipu watch takes a file, run, test or check, got '{other}'"
+            ));
+        }
+    };
+    let stopped = Arc::new(AtomicBool::new(false));
+    for signal in [SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, Arc::clone(&stopped))
+            .map_err(|error| format!("cannot wait for signals: {error}"))?;
+    }
+    let khipu = std::env::current_exe().map_err(|error| format!("cannot find khipu: {error}"))?;
+    let watch = Watch {
+        khipu,
+        words: [options, words.to_vec()].concat(),
+        programs,
+        checks,
+        stopped,
+    };
+    watch.keep_running()
 }
 
-#[cfg(test)]
-mod tests;
+impl Watch {
+    fn stamps(&self) -> Stamps {
+        let mut paths = Vec::new();
+        for program in &self.programs {
+            let parts = crate::pack::parts(program);
+            paths.extend(parts.files.into_iter().map(|(file, _)| file));
+            paths.extend(parts.missing);
+            let data = crate::build::data_of(program).unwrap_or_default();
+            paths.extend(data.into_iter().map(|(_, file)| file));
+            if let Ok(Some((root, _))) = crate::package::project(program) {
+                paths.push(root.join(crate::package::MANIFEST));
+            }
+        }
+        let look = |path: PathBuf| {
+            let stamp = stamp(&path);
+            (path, stamp)
+        };
+        paths.into_iter().map(look).collect()
+    }
+
+    fn keep_running(&self) -> Result<(), String> {
+        loop {
+            let mut seen = self.stamps();
+            if std::io::stdout().is_terminal() {
+                print!("\x1b[2J\x1b[3J\x1b[H");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
+            let started = Instant::now();
+            let mut child = Command::new(&self.khipu)
+                .args(&self.words)
+                .spawn()
+                .map_err(|error| format!("cannot start khipu: {error}"))?;
+            let (mut running, mut looked) = (true, Instant::now());
+            loop {
+                sleep(LOOK / 20);
+                if self.stopped.load(Ordering::Relaxed) {
+                    stop(&mut child);
+                    return Ok(());
+                }
+                if running && let Ok(Some(status)) = child.try_wait() {
+                    running = false;
+                    eprintln!(
+                        "khipu watch: {} after {}; waiting for a change",
+                        ending(status),
+                        time(started.elapsed())
+                    );
+                }
+                if looked.elapsed() < LOOK {
+                    continue;
+                }
+                looked = Instant::now();
+                let mut now = again(&seen);
+                let Some(changed) = now.keys().find(|path| now[*path] != seen[*path]).cloned()
+                else {
+                    continue;
+                };
+                loop {
+                    sleep(LOOK / 2);
+                    let next = again(&now);
+                    if next == now {
+                        break;
+                    }
+                    now = next;
+                }
+                seen = self.stamps();
+                let shown = crate::error::display(&changed);
+                if running && self.checks && !self.passes() {
+                    eprintln!(
+                        "khipu watch: {shown} changed and has a mistake; what ran before goes on"
+                    );
+                    continue;
+                }
+                stop(&mut child);
+                break;
+            }
+        }
+    }
+
+    fn passes(&self) -> bool {
+        let files = self
+            .programs
+            .iter()
+            .flat_map(|program| crate::pack::parts(program).files)
+            .map(|(file, _)| file);
+        Command::new(&self.khipu)
+            .arg("check")
+            .args(files)
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+}
+
+fn stop(child: &mut Child) {
+    if !matches!(child.try_wait(), Ok(None)) {
+        return;
+    }
+    let asked = Command::new("kill").arg(child.id().to_string()).status();
+    let until = Instant::now() + LEAVE;
+    while asked.as_ref().is_ok_and(ExitStatus::success) && Instant::now() < until {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}

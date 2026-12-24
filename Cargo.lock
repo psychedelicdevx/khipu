@@ -558,6 +558,7 @@ name = "khipu"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "cranelift-codegen",
  "cranelift-frontend",
  "cranelift-jit",

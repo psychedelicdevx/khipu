@@ -50,6 +50,18 @@ Measured on 2026-11-28 on an Apple M5 with 10 cores, macOS 27.2 arm64, rustc 1.1
 
 `cargo test` alone takes about 10 seconds: the library binary 2.62 s for 202 tests, `tests/fuzz.rs` 1.44 s, `tests/native_memory.rs` 1.35 s, `tests/http_fuzz.rs` 1.31 s, `tests/wasm_kernels.rs` 0.13 s, and the binary and doc-test targets 0.00 s. The five slowest individual tests in the report-time run were `http::tests::a_slow_handler_does_not_delay_the_others` 2.112 s, `malformed_requests_never_crash_or_hang_the_server` 1.275 s, `http::tests::the_websocket_client_compresses_and_answers_pings_kept_alive` 1.216 s, `mutated_programs_never_crash` 1.004 s and `http::tests::keep_alive_reuses_a_connection_and_pipelining_is_answered_in_order` 0.966 s. The release build dominates the hook; the two tests that bind fixed ports can lose a race with another process, in which case rerun the commit rather than changing the test.
 
+## Releases
+
+Pushing a tag such as `v0.2.0`, equal to the version in `Cargo.toml`, starts `.github/workflows/release.yml`. It builds `khipu` with the web runtime for macOS and Linux, on ARM and x86-64, tries each one, and publishes them with their SHA-256 sums and `install.sh` as a GitHub release. The builds can only read the repository; a last job that runs no code from it attaches the files to a draft and then publishes it. `install.sh` picks the file for the computer it runs on, compares the sum and puts `khipu` in `~/.local/bin`, or in `KHIPU_INSTALL`; `sh install.sh v0.2.0` takes that version instead of the latest.
+
+There is none for Windows, where Khipu does not compile yet. Found by reading the source, not by compiling it there, these are the places:
+
+- `src/poll.rs` has an event loop for `kqueue` and one for `epoll`, and waits on single sockets with `poll`. Windows needs a third, on `WSAPoll` or completion ports, and another way to read the processor time of the process than `getrusage`.
+- `src/http/server.rs`, `src/http/websocket.rs` and `src/http/tls.rs` name sockets by `RawFd`, which is `RawSocket` there.
+- `khipu watch` stops a program with the `kill` command; without it the program is ended at once and a server does not finish its requests.
+- `path:` packages are symbolic links and are refused outside Unix; `src/kept.rs` is left out there already, so served files are read anew each time.
+- Many tests use Unix permissions, links, sockets or shells.
+
 ## Dependencies
 
 Each crate in `Cargo.toml` and why a few lines of our own would not do:
@@ -59,6 +71,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `serde_json` | JSON parsing and serialising for `Http` and `Json` |
 | `rustls` | TLS for the HTTP server and client, with its default provider, `aws-lc-rs`, for the cryptography and the post-quantum key exchange |
 | `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
+| `aws-lc-rs` | RSA encryption of the password when `Mysql` signs in without TLS, which `ring` cannot do; it comes with `rustls`, so naming it adds no crate |
 | `signal-hook` | Graceful shutdown on SIGINT/SIGTERM |
 | `cranelift-codegen` | Native code generation |
 | `cranelift-frontend` | Cranelift IR builder |
@@ -106,7 +119,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
 | `src/files.rs`, `src/files/` | The natives behind `File` for folders, copies, moves, facts, searches, temporary files, pieces and following, and their tests |
-| `src/watch.rs`, `src/watch/` | Watching files and folders: two pictures of a tree compared, taken again when `poll.rs` gives a notice or a moment has passed, and their tests |
+| `src/changes.rs`, `src/changes/` | Watching files and folders: two pictures of a tree compared, taken again when `poll.rs` gives a notice or a moment has passed, and their tests |
 | `src/process.rs`, `src/process/` | `Process`: facts about this process, and the tests of it and of `Path` |
 | `src/ending.rs` | What happens when the program ends or gets a signal: removing temporary files |
 | `src/feed.rs` | Channels that a thread of ours fills, and bytes cut into lines with a bound on how many wait |
@@ -116,6 +129,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
 | `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
 | `src/postgres.rs`, `src/postgres/` | Protocol messages (`messages.rs`), the URL, TLS, SCRAM sign-in and queries (`connection.rs`), the type mapping (`types.rs`), and their tests |
+| `src/mysql.rs`, `src/mysql/` | Packets (`messages.rs`), signing in, prepared statements and the state of a transaction (`connection.rs`), `$1` turned into `?` and the type mapping (`types.rs`) for `Mysql`, and their tests, which run against a real server when `KHIPU_MYSQL_URL` or `KHIPU_MARIADB_URL` is set |
 | `src/sqlite.rs`, `src/sqlite/` | Opening a file or memory database, `$1` parameters bound by number, the type mapping and transactions for `Sqlite`, and their tests |
 | `src/redis.rs`, `src/redis/` | The URL, RESP encoding and decoding, signing in and choosing a database, the reply mapping and the subscriber thread for `Redis`, and their tests |
 | `src/log.rs`, `src/log/` | `Log`: one JSON object per line on stderr, the levels, the request id the server mints or takes from `x-request-id` and the thread-local that carries it into handlers and their tasks, and their tests |
@@ -126,6 +140,10 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/limit.rs`, `src/limit/` | `Limit`: the token bucket, the registry of buckets shared by every worker in sharded maps with a bound on how many it keeps, and their tests |
 | `src/jwt.rs`, `src/jwt/` | `Jwt`: the key record that names the one algorithm, HS256 with `ring::hmac` and ES256 with `ring::signature`, P-256 keys read from PKCS#8, SPKI or the raw point without a parser, the claims checked on the way in and out, and their tests |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
+| `src/new.rs`, `src/new/` | `khipu new` and `khipu init`, and the programs a project starts with |
+| `src/pack.rs` | What a program is made of, all it imports, as one block of bytes; and answering its imports and file reads from that block |
+| `src/build.rs` | `khipu build`: putting that block behind a copy of Khipu, the header of a macOS executable and its signature |
+| `src/watch.rs` | `khipu watch`: the files a program is made of, looked at ten times a second, and the process that is stopped and started again |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |
 | `src/vm.rs` | Runs the bytecode: one tight loop, calls without native recursion |
 | `src/kernel.rs` | Finds functions that work only with numbers and bools, and lowers them to a small typed IR |

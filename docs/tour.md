@@ -159,7 +159,7 @@ Every error in this table is found by the checker, so the program stops before i
 Packages come straight from git, with no central registry. A project is a folder with a `khipu.json`:
 
 ```bash
-khipu init                                                  # creates khipu.json and main.kp
+khipu new shop && cd shop                                   # a folder with khipu.json and main.kp
 khipu add colors https://github.com/someone/colors.git#v1.0 # a tag, branch or commit after #
 khipu add util path:../util                                 # or a folder next to yours
 khipu run                                                   # runs the main file

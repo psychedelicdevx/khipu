@@ -28,11 +28,11 @@ mod native {
     use std::time::Duration;
 
     use crate::allow;
+    use crate::changes::Watcher;
     use crate::feed::{Lines, Room};
     use crate::stdlib::{failed, whole};
     use crate::task::{self, Slot};
     use crate::value::{Value, expect_text as text};
-    use crate::watch::Watcher;
 
     const PIECE: usize = 64 * 1024;
     const PAUSE: Duration = Duration::from_millis(100);
