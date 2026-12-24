@@ -5,7 +5,8 @@ An expression computes a value. This chapter gives the grammar the parser accept
 ## Grammar and precedence
 
 ```ebnf
-expression = coalesce [ ( ".." | "..=" ) coalesce [ "by" coalesce ] ] ;
+expression = spread { "|>" postfix } ;
+spread     = coalesce [ ( ".." | "..=" ) coalesce [ "by" coalesce ] ] ;
 coalesce   = or { "??" or } ;
 or         = and { "||" and } ;
 and        = equality { "&&" equality } ;
@@ -24,6 +25,7 @@ From loosest to tightest:
 
 | Level | Operators | Grouping |
 |---|---|---|
+| 0 | `\|>` | left |
 | 1 | `..` `..=` | none |
 | 2 | `??` | left |
 | 3 | `\|\|` | left |
@@ -35,7 +37,7 @@ From loosest to tightest:
 | 9 | unary `-` `!` | right |
 | 10 | call `()`, index `[]`, field `.`, optional field `?.` | left |
 
-Every binary operator groups to the left, so `10 - 4 - 3` is `3`. A range is the loosest, so `0..n + 1` ends at `n + 1`. `??` comes next, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
+Every binary operator groups to the left, so `10 - 4 - 3` is `3`. The pipe is the loosest. A range comes next, so `0..n + 1` ends at `n + 1`. `??` follows, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
 
 ```js
 print(2 + 3 * 4, (2 + 3) * 4, 10 - 4 - 3, 2 * -3, !true == false, none ?? 1 + 2)
@@ -254,9 +256,42 @@ true 7 [1, 4, 9, 16, 25, 36, 49]
 | a step of 0 | `a range cannot go by 0` |
 | more than 134,217,728 numbers with `by`, outside a `for` | `a range with 'by' would make a list larger than 1 GB` |
 
+## The pipe
+
+`value |> f` is `f(value)`, and `value |> f(2)` is `f(value, 2)`: the value becomes the first argument of the call on the right. What stands on the right is a name, a field, a function or a call of one of these. A line may start with `|>`, so a value can go through several functions from top to bottom:
+
+```js
+fn add(a: number, b: number) -> number {
+    return a + b
+}
+fn doubled(n: number) -> number {
+    return n * 2
+}
+let total = 1 + 2
+    |> doubled
+    |> add(10)
+print(total, 5 |> add(b: 1))
+```
+
+```output
+16 6
+```
+
+The value is evaluated before the other arguments. An error in a call is reported on the line of that call.
+
 ## Calls
 
-`f(a, b)` evaluates `f`, then the arguments left to right, and calls the result. Calling something that is not a function is the error `<kind> is not a function`. The number of arguments must equal the number of parameters exactly; there are no default, optional or rest parameters. A wrong count is `<name> expects <n> argument(s), got <m>`, from the checker when the function's type is known and when the call runs otherwise.
+`f(a, b)` evaluates `f`, then the arguments left to right, and calls the result. Calling something that is not a function is the error `<kind> is not a function`. Every parameter without a [default](05-functions-and-contracts.md#defaults) needs an argument, and there are no more arguments than parameters. A wrong count is `<name> expects <n> argument(s), got <m>`, with `at least` or `at most` before the number when the function has defaults, from the checker when the function's type is known and when the call runs otherwise.
+
+An argument can be given by the name of its parameter, `f(a, port: 5433)`. Those come after the ones without a name, in any order, and are evaluated in the order they are written. It works for every function, method and static method written in Khipu, the standard library's included, but not for built-in functions and the values of an enum variant.
+
+| Case | Error |
+|---|---|
+| a name the function does not have | `connect has no parameter 'prot'` |
+| a parameter given twice | `connect gets 'port' twice` |
+| a parameter without a default left out | `connect is missing 'host'` |
+| a function that has no names | `print takes no arguments by name` |
+| an argument without a name after one with a name | `the argument after 'port' needs a name too` |
 
 ```js
 fn pair(a, b) {

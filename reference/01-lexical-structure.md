@@ -55,6 +55,7 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `?.` | read a field unless the value is `none` |
 | `->` | the return type of a function |
 | `=>` | an arm of `match` or `select` |
+| `\|>` | the [pipe](03-expressions.md#the-pipe): the value on its left goes into the call on its right |
 | `..` | a [range](03-expressions.md#ranges) without its end; `..=`, three characters, is one with it |
 
 | One character | Meaning |
