@@ -90,6 +90,26 @@ print(apply(fn(n: number) -> number { return n * 2 }, 21))
 42
 ```
 
+## Names for types
+
+A long type can get a name, which other files can import:
+
+```js
+type Check = fn(string) -> bool
+
+fn count(words: list<string>, check: Check) -> number {
+    return words.filter(check).len()
+}
+
+print(count(["a", "bb", "cc"], fn(word: string) -> bool { return word.len() == 2 }))
+```
+
+```text
+2
+```
+
+The name and the type are the same thing; it only makes signatures and errors easier to read.
+
 ## Optional types
 
 A type followed by `?` may also be `none`. Any function that can fail to find something returns one:
