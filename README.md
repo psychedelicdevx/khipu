@@ -84,6 +84,8 @@ khipu api Json
 khipu explain K201
 ```
 
+`khipu --help` lists every command, and `khipu completions zsh` prints a script for [completion in your shell](docs/tooling.md#the-command-line).
+
 The other programs in `examples/` are one feature each, and `examples/backend/main.kp` is a whole service, users to metrics, that [chapter 15 of the book](book/15-a-whole-backend.md) walks route by route.
 
 New to the language? [The Khipu Book](book/README.md) teaches it chapter by chapter, with examples that run.
@@ -120,6 +122,9 @@ All of it is online at [psychedelicdevx.github.io/khipu](https://psychedelicdevx
 | 11. Documentation | `██████████` 5 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
+| 14. Everyday language | `░░░░░░░░░░` 0 / 9 |
+| 15. A wider library | `░░░░░░░░░░` 0 / 12 |
+| 16. Tools | `░░░░░░░░░░` 0 / 11 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which was issue #32 and is fixed, an hour now peaks at 35.7 MB; the full run on an idle machine is still owed)
 
