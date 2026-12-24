@@ -155,13 +155,13 @@ mod native {
     }
 
     pub fn hash_native(args: &[Value]) -> Result<Value, String> {
-        hash(&text(&args[0], "Auth.hash")?).map(|hash| Value::str(&hash))
+        hash(text(&args[0], "Auth.hash")?).map(|hash| Value::str(&hash))
     }
 
     pub fn verify_native(args: &[Value]) -> Result<Value, String> {
         verify(
-            &text(&args[0], "Auth.verify")?,
-            &text(&args[1], "Auth.verify")?,
+            text(&args[0], "Auth.verify")?,
+            text(&args[1], "Auth.verify")?,
         )
         .map(Value::Bool)
     }
@@ -172,8 +172,8 @@ mod native {
 
     pub fn equal_native(args: &[Value]) -> Result<Value, String> {
         Ok(Value::Bool(equal(
-            &text(&args[0], "Auth.equal")?,
-            &text(&args[1], "Auth.equal")?,
+            text(&args[0], "Auth.equal")?,
+            text(&args[1], "Auth.equal")?,
         )))
     }
 

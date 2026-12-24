@@ -1,0 +1,26 @@
+let folder = Process.env("FOLDER") ?? "."
+
+fn served(request: Request, params: list<list<string>>) -> Response {
+    return Response.file(folder + "/door/name.txt")
+}
+
+fn read(request: Request, params: list<list<string>>) -> Response {
+    return Response.text(File.read(folder + "/door/name.txt"))
+}
+
+fn append(request: Request, params: list<list<string>>) -> Response {
+    File.append(folder + "/door/log.txt", "x")
+    return Response.text("appended")
+}
+
+fn not_found(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+let routes = [
+    Route { method: "GET", pattern: "/served", handler: served },
+    Route { method: "GET", pattern: "/read", handler: read },
+    Route { method: "GET", pattern: "/append", handler: append },
+]
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+Http.serve(port, Http.router(routes, not_found))

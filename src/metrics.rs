@@ -478,13 +478,13 @@ fn label_text(value: &Value) -> Result<String, String> {
 }
 
 fn record_native(args: &[Value]) -> Result<Value, String> {
-    let kind = match text(&args[0], "Metrics")?.as_str() {
+    let kind = match text(&args[0], "Metrics")? {
         "counter" => Kind::Counter,
         "gauge" => Kind::Gauge,
         _ => Kind::Histogram,
     };
     let name = text(&args[1], "Metrics")?;
-    if [TOTAL, DURATION, IN_FLIGHT].contains(&name.as_str()) {
+    if [TOTAL, DURATION, IN_FLIGHT].contains(&name) {
         return Err(format!(
             "metric '{name}' is one the server records itself, so give it another name"
         ));
@@ -503,13 +503,13 @@ fn record_native(args: &[Value]) -> Result<Value, String> {
             args[3].type_name()
         ));
     };
-    record(kind, &name, &labels, value)?;
+    record(kind, name, &labels, value)?;
     Ok(Value::None)
 }
 
 fn set_buckets(args: &[Value]) -> Result<Value, String> {
     let name = text(&args[0], "Metrics.buckets")?;
-    if [TOTAL, IN_FLIGHT].contains(&name.as_str()) {
+    if [TOTAL, IN_FLIGHT].contains(&name) {
         return Err(format!(
             "metric '{name}' is one the server records itself, so give it another name"
         ));
@@ -531,7 +531,7 @@ fn set_buckets(args: &[Value]) -> Result<Value, String> {
             )),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    buckets(&name, bounds)?;
+    buckets(name, bounds)?;
     Ok(Value::None)
 }
 
@@ -561,7 +561,7 @@ fn expose(args: &[Value]) -> Result<Value, String> {
             "Metrics.expose needs a path starting with '/' and without a query, got '{path}'"
         ));
     }
-    let exposed = EXPOSED.get_or_init(|| path.clone());
+    let exposed = EXPOSED.get_or_init(|| path.to_string());
     if *exposed != path {
         return Err(format!(
             "Metrics.expose was given '{exposed}' already, so it cannot also answer '{path}'"

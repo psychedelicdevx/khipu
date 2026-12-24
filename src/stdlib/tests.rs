@@ -25,7 +25,7 @@ fn native_checks_name_what_is_needed_and_what_was_given() {
         "slice needs a whole number, got 0.5"
     );
     assert_eq!(
-        super::items(&wrong, "join").unwrap_err(),
+        super::items(&wrong, "join").map(|_| ()).unwrap_err(),
         "join needs a list, got number"
     );
     assert_eq!(
@@ -219,5 +219,72 @@ fn bytes_hold_binary_data_and_convert_to_and_from_strings() {
     assert_eq!(
         error("\"x\".to_bytes() + \"y\"").message,
         "cannot use '+' on bytes and string, use \"${...}\" to put values inside a string"
+    );
+}
+
+#[test]
+fn a_built_in_charges_for_its_arguments_and_its_result() {
+    let text = |text: &str| Value::str(text);
+    let n = Value::Number;
+    let words = || Value::list(vec![text("b"), text("é"), text("a")]);
+    let widened = || {
+        let mut numbers = crate::value::List::from_values(vec![n(2.0), n(-0.0), n(1.5)]);
+        numbers.push(text("x"));
+        numbers.pop();
+        Value::from_list(numbers)
+    };
+    let hello = || text("héllo");
+    let ranges = vec![Value::range(0, 2), Value::range(5, 6)];
+    let half = "slice needs a whole number, got 0.5";
+    let calls: [(crate::value::NativeFn, Vec<Value>, &str, u64); 15] = [
+        (super::starts_with, vec![hello(), text("h")], "true", 7),
+        (super::upper, vec![text("aß")], "\"ASS\"", 6),
+        (
+            super::replace,
+            vec![text("aaa"), text("aa"), text("b")],
+            "\"ba\"",
+            8,
+        ),
+        (
+            super::replace,
+            vec![text("aé"), text(""), text("b")],
+            "\"aé\"",
+            7,
+        ),
+        (super::slice, vec![hello(), n(1.0), n(3.0)], "\"él\"", 3),
+        (super::slice, vec![hello(), n(-2.0), n(99.0)], "\"lo\"", 2),
+        (super::slice, vec![hello(), n(9.0), n(1.0)], "\"\"", 0),
+        (super::slice, vec![hello(), n(0.5), n(1.0)], half, 0),
+        (super::contains, vec![words(), text("é")], "true", 5),
+        (super::index_of, vec![text("aéb"), text("b")], "2", 1),
+        (super::join, vec![words(), text("é")], "\"béééa\"", 13),
+        (super::sum, vec![widened()], "3.5", 3),
+        (super::reversed, vec![widened()], "[1.5, -0, 2]", 6),
+        (super::slice, vec![widened(), n(1.0), n(2.0)], "[-0]", 4),
+        (super::concat, ranges, "[0, 1, 5]", 6),
+    ];
+    for (function, args, expected, charge) in calls {
+        let before = crate::value::charged();
+        let shown = function(&args).map_or_else(|error| error, |value| format!("{value:?}"));
+        let work = crate::value::charged() - before;
+        assert_eq!((shown.as_str(), work), (expected, charge));
+    }
+}
+
+#[test]
+fn text_is_indexed_by_character() {
+    assert_eq!(string("\"aé🧶b\"[2]"), "🧶");
+    assert_eq!(string("\"aé🧶b\"[3]"), "b");
+    assert_eq!(
+        error("\"aé🧶b\"[4]").message,
+        "index 4 is out of range, the length is 4"
+    );
+    assert_eq!(
+        error("\"é\"[1.5]").message,
+        "index must be a whole number, got 1.5"
+    );
+    assert_eq!(
+        string("let xs: list<any> = [1]\nxs.push(xs)\nxs.join(\"-\")"),
+        "1-[1, ...]"
     );
 }

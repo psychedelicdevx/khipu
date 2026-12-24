@@ -301,6 +301,10 @@ All calls of Khipu functions go through the `enter!` macro in `execute`. In orde
 
 A built-in is a `Native`: a name and a Rust function that takes a slice of values and gives a value or a message (`NativeFn` in `src/value.rs`). No frame is pushed. The slice is the arguments where they lie on the stack. A built-in is given neither the VM nor its line; the VM turns the message into an error. `CallGlobalLocal(slot, local)` is `CallGlobal` with one argument that is a local: when the global is a built-in it is called on a slice of the slot itself, and when it is a function of the program the local is pushed and the call goes on as usual.
 
+A built-in reads its arguments where they are. `expect_text` in `src/value.rs` gives a `&str` into the string that was passed, and `items` in `src/stdlib.rs` a borrow of the list, so a call allocates only for what it gives back. A built-in that finishes a `String` hands it over with `Value::text`; `Value::str` is for text that belongs to something else, and copies it.
+
+Both `expect_text` and `items` call `charge` with the length of what they lend. That number is the work `khipu test` compares with a function's `costs`, and it is what the built-in may have to read, not what it did read: `starts_with` charges the whole text and looks at its start.
+
 `Native::call` is the one door to all of them, and it is where a run is recorded or replayed.
 
 ### Methods

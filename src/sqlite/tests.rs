@@ -417,6 +417,19 @@ assert_eq(one.query(inside, []), [{{ called: "c", type: "" }}, {{ called: "b", t
 }
 
 #[test]
+fn a_table_that_keeps_statements_of_its_own_still_names_its_columns() {
+    pass(
+        r#"
+let db = Sqlite.connect(":memory:")
+db.query("create virtual table r using rtree(id, low, high)", [])
+db.query("insert into r values (1, 0, 5)", [])
+assert_eq(db.query("select * from r", []), [{ id: 1, low: 0, high: 5 }])
+assert_eq(db.query("select high from r where low < 3", []), [{ high: 5 }])
+"#,
+    );
+}
+
+#[test]
 fn names_in_a_file_that_are_not_text_are_read_like_other_broken_text() {
     let path = scratch("broken");
     super::open(&path)
