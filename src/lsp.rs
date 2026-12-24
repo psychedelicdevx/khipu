@@ -344,6 +344,23 @@ fn beside(documents: &HashMap<String, Document>, uri: &str) -> Files {
     })
 }
 
+fn check_others(documents: &mut HashMap<String, Document>, changed: &str) -> Vec<String> {
+    let mut others: Vec<String> = documents
+        .iter()
+        .filter(|(uri, document)| *uri != changed && document.text.contains("import"))
+        .map(|(uri, _)| uri.clone())
+        .collect();
+    others.retain(|uri| {
+        let files = beside(documents, uri);
+        documents.get_mut(uri).is_some_and(|document| {
+            let before = document.diagnostics();
+            document.update(document.text.clone(), files);
+            document.diagnostics() != before
+        })
+    });
+    others
+}
+
 fn named_at(
     documents: &HashMap<String, Document>,
     uri: &str,
@@ -414,7 +431,7 @@ pub fn serve() {
             .as_str()
             .unwrap_or("")
             .to_string();
-        let mut publish = false;
+        let mut publish = Vec::new();
         let mut refused = None;
 
         let result = match method {
@@ -435,7 +452,8 @@ pub fn serve() {
                 let text = params["textDocument"]["text"].as_str().unwrap_or("");
                 let files = beside(&documents, &uri);
                 documents.insert(uri.clone(), Document::new(text.to_string(), files));
-                publish = true;
+                publish = check_others(&mut documents, &uri);
+                publish.push(uri);
                 None
             }
             "textDocument/didChange" => {
@@ -446,7 +464,8 @@ pub fn serve() {
                 let files = beside(&documents, &uri);
                 if let (Some(text), Some(document)) = (text, documents.get_mut(&uri)) {
                     document.update(text.to_string(), files);
-                    publish = true;
+                    publish = check_others(&mut documents, &uri);
+                    publish.push(uri);
                 }
                 None
             }
@@ -457,6 +476,7 @@ pub fn serve() {
                     json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                             "params": { "uri": uri, "diagnostics": [] } }),
                 );
+                publish = check_others(&mut documents, &uri);
                 None
             }
             "textDocument/hover" => {
@@ -513,11 +533,11 @@ pub fn serve() {
             };
             send(&mut out, reply);
         }
-        if publish && let Some(document) = documents.get(&uri) {
+        for uri in publish {
             send(
                 &mut out,
                 json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                        "params": { "uri": uri, "diagnostics": document.diagnostics() } }),
+                        "params": { "uri": uri, "diagnostics": documents[&uri].diagnostics() } }),
             );
         }
     }
@@ -735,7 +755,7 @@ mod tests {
             &shapes,
             "let a = 1\nstruct Square { side: Nope }\n",
         );
-        documents.insert(shapes, draft);
+        documents.insert(shapes.clone(), draft);
         let broken = open(&documents, &main, text).diagnostics();
         assert_eq!(broken[0]["range"]["start"]["line"], 0);
         let message = broken[0]["message"].as_str().unwrap();
@@ -743,6 +763,12 @@ mod tests {
             message.ends_with("shapes.kp:2: unknown type 'Nope'"),
             "{message}"
         );
+        assert_eq!(
+            check_others(&mut documents, &shapes),
+            std::slice::from_ref(&main)
+        );
+        assert_eq!(documents[&main].diagnostics(), broken);
+        assert!(check_others(&mut documents, &shapes).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
