@@ -57,6 +57,7 @@ mod places;
 pub mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
+pub mod process;
 pub mod property;
 pub mod record;
 #[cfg(not(target_arch = "wasm32"))]

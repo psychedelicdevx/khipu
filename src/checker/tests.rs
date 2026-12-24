@@ -769,7 +769,20 @@ fn every_library_function_that_reaches_outside_says_so() {
                 &["fetch#", "websocket_connect#", " serve#", "serve_tls#"],
                 "Http",
             ),
-            (&["args#", "env#", "now#", " exit#", "input#"], "Process"),
+            (
+                &[
+                    "args#",
+                    "env#",
+                    "now#",
+                    " exit#",
+                    "input#",
+                    "cwd#",
+                    "pid#",
+                    "hostname#",
+                    "platform#",
+                ],
+                "Process",
+            ),
             (&["db_run#", "db_begin#", "db_commit#"], "Database"),
             (&["redis_run#", "redis_subscribe#"], "Redis"),
         ] {

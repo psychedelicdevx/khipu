@@ -424,6 +424,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "select can only receive *",
             "repeat would make *",
             "unknown HTTP method '*'",
+            "cannot tell the way to *",
+            "* has no option '*', *",
+            "'*' cannot be *",
+            "this program was not made by *",
+            "* wrote more than * bytes, *",
         ],
     ),
 ];

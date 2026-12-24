@@ -639,6 +639,30 @@ struct Process {
         return now#()
     }
 
+    fn cwd() -> string uses Process
+        example Path.is_absolute(Process.cwd()) == true
+    {
+        return cwd#()
+    }
+
+    fn pid() -> number uses Process
+        example Process.pid() > 0
+    {
+        return pid#()
+    }
+
+    fn hostname() -> string uses Process
+        example Process.hostname().len() > 0
+    {
+        return hostname#()
+    }
+
+    fn platform() -> string uses Process
+        example ["macos", "linux"].contains(Process.platform()) == true
+    {
+        return platform#()
+    }
+
     fn exit(code: number) uses Process
         example Process.exit != none
     {

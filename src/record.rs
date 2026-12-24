@@ -16,12 +16,13 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 40] = [
+pub const TAKEN: [&str; 44] = [
     "accept#",
     "append_file#",
     "args#",
     "auth_hash#",
     "auth_token#",
+    "cwd#",
     "db_begin#",
     "db_close#",
     "db_commit#",
@@ -32,6 +33,7 @@ pub const TAKEN: [&str; 40] = [
     "env#",
     "fetch#",
     "file_exists#",
+    "hostname#",
     "input#",
     "jwt_keypair#",
     "jwt_sign#",
@@ -42,6 +44,8 @@ pub const TAKEN: [&str; 40] = [
     "listen#",
     "metrics_render#",
     "now#",
+    "pid#",
+    "platform#",
     "random#",
     "read_bytes#",
     "read_file#",
