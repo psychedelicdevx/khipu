@@ -1404,6 +1404,12 @@ struct HttpClient {
         return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
     }
 
+    fn download(self, url: string, path: string) -> Response uses Http, File
+        example Http.client({}).id > 0
+    {
+        let parts = client_download#(self.id, url, path)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+    }
 }
 
 struct Http {

@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 33] = [
+pub static NATIVES: [Native; 34] = [
     Native {
         name: "serve#",
         function: serve,
@@ -42,6 +42,10 @@ pub static NATIVES: [Native; 33] = [
     Native {
         name: "client_upload#",
         function: upload,
+    },
+    Native {
+        name: "client_download#",
+        function: download,
     },
     Native {
         name: "files#",
@@ -296,6 +300,8 @@ use unavailable as get_all;
 #[cfg(target_arch = "wasm32")]
 use unavailable as upload;
 #[cfg(target_arch = "wasm32")]
+use unavailable as download;
+#[cfg(target_arch = "wasm32")]
 use unavailable as keep;
 #[cfg(target_arch = "wasm32")]
 use unavailable as headers_with;
@@ -345,7 +351,7 @@ use around::{
     route_limits, secure,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use client::{client, get_all, request as client_request, upload};
+use client::{client, download, get_all, request as client_request, upload};
 #[cfg(not(target_arch = "wasm32"))]
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]

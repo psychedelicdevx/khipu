@@ -2176,7 +2176,7 @@ fn a_client_asks_for_several_pages_at_once_and_gives_them_in_order() {
 }
 
 #[test]
-fn a_client_sends_files_in_a_form() {
+fn a_client_sends_files_and_saves_large_answers_without_holding_them() {
     let port = remote();
     let dir = std::env::temp_dir().join(format!("khipu-client-{port}"));
     std::fs::create_dir_all(&dir).unwrap();
@@ -2189,6 +2189,19 @@ fn a_client_sends_files_in_a_form() {
         )),
         "Ada 36 photo photo.png image/png 3000000"
     );
+    assert_eq!(
+        string(&format!(
+            "{client}let reply = api.download(\"/large\", \"{folder}/large\")\n\"${{reply.status}} ${{reply.body.len()}} ${{File.read_bytes(\"{folder}/large\").len()}}\""
+        )),
+        "200 0 12000000"
+    );
+    assert_eq!(
+        string(&format!(
+            "{client}let reply = api.download(\"/busy\", \"{folder}/none\")\n\"${{reply.status}} ${{reply.body}} ${{File.exists(\"{folder}/none\")}}\""
+        )),
+        "503 busy false"
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     assert_eq!(
         error(&format!(
             "{client}api.upload(\"/form\", {{}}, {{ photo: \"/nonexistent/x\" }})"

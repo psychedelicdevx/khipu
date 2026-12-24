@@ -464,6 +464,52 @@ pub fn get_all(args: &[Value]) -> Result<Value, String> {
     ))
 }
 
+pub fn download(args: &[Value]) -> Result<Value, String> {
+    let client = named(&args[0])?;
+    let url = text(&args[1], "download")?;
+    let path = text(&args[2], "download")?;
+    crate::allow::file(path)?;
+    let load = Load::default();
+    let order = client.order("GET", url, Vec::new(), &load, true)?;
+    let answer = client.send(&order)?;
+    if !answer.status().is_success() {
+        return Answer::read(answer, &order.url).map(Answer::value);
+    }
+    let (parts, body) = answer.into_parts();
+    let mut body = body.into_with_config().limit(u64::MAX).reader();
+    let part = format!(
+        "{path}.{:08x}.part",
+        u32::from_ne_bytes(crate::http::websocket::random())
+    );
+    let saved = std::fs::File::create(&part)
+        .map_err(|error| format!("cannot write {path}: {error}"))
+        .and_then(|mut file| {
+            let mut piece = vec![0; 64 * 1024];
+            loop {
+                let read = body.read(&mut piece).map_err(|error| {
+                    format!("cannot read the reply from {}: {error}", order.url)
+                })?;
+                if read == 0 {
+                    return Ok(());
+                }
+                std::io::Write::write_all(&mut file, &piece[..read])
+                    .map_err(|error| format!("cannot write {path}: {error}"))?;
+                if let Some(late) = crate::http::late() {
+                    return Err(late);
+                }
+            }
+        })
+        .and_then(|()| {
+            std::fs::rename(&part, path).map_err(|error| format!("cannot write {path}: {error}"))
+        });
+    if let Err(message) = saved {
+        let _ = std::fs::remove_file(&part);
+        return Err(message);
+    }
+    let empty = Response::from_parts(parts, ureq::Body::builder().data(Vec::new()));
+    Answer::read(empty, &order.url).map(Answer::value)
+}
+
 pub fn upload(args: &[Value]) -> Result<Value, String> {
     let client = named(&args[0])?;
     let url = text(&args[1], "upload")?;
