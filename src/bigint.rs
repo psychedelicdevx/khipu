@@ -7,6 +7,8 @@ pub static NATIVES: &[Native] = &[
     native("big#", big),
     native("big_of#", big_of),
     native("big_parse#", big_parse),
+    native("big_power#", big_power),
+    native("big_power_mod#", big_power_mod),
 ];
 
 const BASE: u32 = 1_000_000_000;
@@ -306,6 +308,70 @@ fn big_parse(args: &[Value]) -> Result<Value, String> {
         Some(found) => written(&found),
         None => Ok(Value::None),
     }
+}
+
+fn big_power(args: &[Value]) -> Result<Value, String> {
+    let mut square = read(&args[0])?;
+    let mut exponent = number(&args[1], "power")? as u64;
+    let top = square.limbs.last().copied().unwrap_or(1);
+    let size = (square.limbs.len().max(1) - 1) as f64 * WIDTH as f64 + f64::from(top).log10();
+    if size * exponent as f64 > MOST_DIGITS as f64 {
+        return Err(format!(
+            "power would make a number of more than {MOST_DIGITS} digits"
+        ));
+    }
+    if square.limbs == [1] {
+        exponent %= 2;
+    }
+    let mut found = Whole::new(false, vec![1]);
+    while exponent > 0 {
+        if exponent % 2 == 1 {
+            found = found.times(&square);
+        }
+        exponent /= 2;
+        if exponent > 0 {
+            square = square.times(&square);
+        }
+    }
+    written(&found)
+}
+
+const LONGEST_MODULUS: usize = 5000;
+
+fn big_power_mod(args: &[Value]) -> Result<Value, String> {
+    let (base, exponent, modulus) = (read(&args[0])?, read(&args[1])?, read(&args[2])?);
+    if exponent.negative {
+        return Err(format!(
+            "power_mod needs an exponent of 0 or more, got {exponent}"
+        ));
+    }
+    if modulus.negative || modulus.is_zero() {
+        return Err(format!("power_mod needs a modulus above 0, got {modulus}"));
+    }
+    for part in [&base, &exponent, &modulus] {
+        if part.limbs.len() > LONGEST_MODULUS.div_ceil(WIDTH) {
+            return Err(format!(
+                "power_mod needs numbers of at most {LONGEST_MODULUS} digits"
+            ));
+        }
+    }
+    let within = |n: Whole| n.over(&modulus).1;
+    let mut bits = Vec::new();
+    let mut left = exponent.limbs;
+    while !left.is_empty() {
+        let (half, bit) = divide_small(&left, 2);
+        bits.push(bit == 1);
+        left = half;
+    }
+    let base = within(within(base).plus(&modulus));
+    let mut found = within(Whole::new(false, vec![1]));
+    for bit in bits.into_iter().rev() {
+        found = within(found.times(&found));
+        if bit {
+            found = within(found.times(&base));
+        }
+    }
+    written(&found)
 }
 
 #[cfg(test)]

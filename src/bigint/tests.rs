@@ -176,3 +176,54 @@ fn a_program_divides_large_numbers() {
         (2, "divide needs a number other than 0 to divide by")
     );
 }
+
+#[test]
+fn powers() {
+    let two = "let two = BigInt.of(2)\n";
+    assert_eq!(
+        shown(&format!("{two}two.power(100).to_string()")),
+        "1267650600228229401496703205376"
+    );
+    assert_eq!(shown("BigInt.of(-3).power(3).to_string()"), "-27");
+    assert_eq!(shown("BigInt.of(0).power(0).to_string()"), "1");
+    assert_eq!(shown("BigInt.of(0).power(9).to_string()"), "0");
+    assert_eq!(
+        shown("BigInt.of(-1).power(9007199254740991).to_string()"),
+        "-1"
+    );
+    for (call, message) in [
+        (
+            "power(-1)",
+            "power needs a whole number of 0 or more, got -1",
+        ),
+        (
+            "power(9999999)",
+            "power would make a number of more than 1000000 digits",
+        ),
+        (
+            "power_mod(BigInt.of(-1), two)",
+            "power_mod needs an exponent of 0 or more, got -1",
+        ),
+        (
+            "power_mod(two, BigInt.of(0))",
+            "power_mod needs a modulus above 0, got 0",
+        ),
+        (
+            "power_mod(two, two.power(20000))",
+            "power_mod needs numbers of at most 5000 digits",
+        ),
+    ] {
+        assert_eq!(error(&format!("{two}two.{call}")).message, message);
+    }
+}
+
+#[test]
+fn powers_within_a_modulus_follow_fermat() {
+    let prime = "let p = BigInt.of(2).power(521).subtract(BigInt.of(1))\nlet one = BigInt.of(1)\n";
+    assert_eq!(
+        shown(&format!(
+            "{prime}[BigInt.of(-5).power_mod(p.subtract(one), p) == one, BigInt.of(3).power_mod(p, p) == BigInt.of(3), one.power_mod(one, one).to_string()]"
+        )),
+        "[true, true, \"0\"]"
+    );
+}

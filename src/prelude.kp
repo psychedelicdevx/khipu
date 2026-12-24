@@ -1623,6 +1623,18 @@ struct BigInt {
         return BigInt { digits: big#("gcd", self.digits, other.digits) }
     }
 
+    fn power(self, exponent: number) -> BigInt
+        example BigInt.of(2).power(64).to_string() == "18446744073709551616"
+    {
+        return BigInt { digits: big_power#(self.digits, whole#("power", exponent, 0)) }
+    }
+
+    fn power_mod(self, exponent: BigInt, modulus: BigInt) -> BigInt
+        example BigInt.of(4).power_mod(BigInt.of(13), BigInt.of(497)) == BigInt.of(445)
+    {
+        return BigInt { digits: big_power_mod#(self.digits, exponent.digits, modulus.digits) }
+    }
+
     fn negate(self) -> BigInt
         example BigInt.of(2).negate() == BigInt.of(-2)
     {

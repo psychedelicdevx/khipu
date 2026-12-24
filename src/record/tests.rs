@@ -95,6 +95,8 @@ const FREE: &[&str] = &[
     "big#",
     "big_of#",
     "big_parse#",
+    "big_power#",
+    "big_power_mod#",
 ];
 
 #[test]

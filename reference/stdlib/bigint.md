@@ -82,6 +82,32 @@ print(a.divide(b).to_string(), a.remainder(b).to_string(), BigInt.of(12).gcd(Big
 |---|---|
 | dividing by 0 | `divide needs a number other than 0 to divide by` |
 
+## power, power_mod
+
+```text
+fn BigInt.power(self, exponent: number) -> BigInt
+fn BigInt.power_mod(self, exponent: BigInt, modulus: BigInt) -> BigInt
+```
+
+The number to a power, and what is left of it when it is divided by a modulus, worked out without ever making the whole power; that result is always from 0 up to but not including the modulus. `power_mod` takes a time that depends on its numbers, so it is for learning and for checking, not for keys that must stay secret.
+
+```js
+print(BigInt.of(2).power(100).to_string())
+print(BigInt.of(4).power_mod(BigInt.of(13), BigInt.of(497)).to_string())
+```
+
+```output
+1267650600228229401496703205376
+445
+```
+
+| Case | Error |
+|---|---|
+| an exponent below 0 or not whole | `power needs a whole number of 0 or more, got -1` |
+| a power over a million digits | `power would make a number of more than 1000000 digits` |
+| a modulus of 0 or less | `power_mod needs a modulus above 0, got 0` |
+| a number over 5000 digits given to `power_mod` | `power_mod needs numbers of at most 5000 digits` |
+
 ## compare
 
 ```text
