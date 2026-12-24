@@ -717,6 +717,59 @@ struct Hex {
     }
 }
 
+struct Url {
+    scheme: string,
+    user: string?,
+    password: string?,
+    host: string,
+    port: number?,
+    path: string,
+    query: string?,
+    fragment: string?,
+
+    fn parse(text: string) -> Url?
+        example Url.parse("https://khipu.dev:8080/docs?q=1")?.port == 8080
+        example Url.parse("/docs") == none
+    {
+        let parts = url_parse#(text)
+        if parts == none {
+            return none
+        }
+        return Url { scheme: parts[0], user: parts[1], password: parts[2], host: parts[3], port: parts[4], path: parts[5], query: parts[6], fragment: parts[7] }
+    }
+
+    fn to_string(self) -> string
+        example fn(url: Url) -> string { return url.to_string() } != none
+    {
+        return url_build#(self.scheme, self.user, self.password, self.host, self.port, self.path, self.query, self.fragment)
+    }
+
+    fn encode(text: string) -> string
+        example Url.encode("tea & cake") == "tea%20%26%20cake"
+    {
+        return url_encode#(text)
+    }
+
+    fn decode(text: string) -> string?
+        example Url.decode("tea%20%26%20cake") == "tea & cake"
+        example Url.decode("100%") == none
+    {
+        return url_decode#(text)
+    }
+
+    fn parse_query(query: string) -> list<list<string>>
+        example Url.parse_query("tag=a&tag=b+c")[1][1] == "b c"
+    {
+        return query_parse#(query)
+    }
+
+    fn build_query(pairs: list<list<string>>) -> string
+        example Url.build_query([["tag", "a"], ["tag", "b c"]]) == "tag=a&tag=b%20c"
+    {
+        return pairs.map(fn(pair: list<string>) -> string { return url_encode#(pair[0]) + "=" + url_encode#(pair[1]) }).join("&")
+    }
+}
+
 struct Html {
     fn escape(text: string) -> string
         example Html.escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"
