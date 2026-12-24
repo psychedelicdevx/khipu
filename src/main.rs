@@ -544,7 +544,10 @@ fn test_files(paths: &[String]) {
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
         let dir = Path::new(path).parent().unwrap_or(Path::new("."));
         let mut interpreter = Interpreter::in_dir(dir);
-        if let Err(error) = interpreter.run(&setup) {
+        khipu::http::skip_serving(true);
+        let ran = interpreter.run(&setup);
+        khipu::http::skip_serving(false);
+        if let Err(error) = ran {
             test_failed(path, None, &error, &source);
             failed += 1;
             continue;

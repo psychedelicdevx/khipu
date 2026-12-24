@@ -171,6 +171,37 @@ fn a_failure_inside_khipu_exits_with_1_and_says_where() {
 }
 
 #[test]
+fn khipu_test_does_not_start_the_server_a_file_ends_in() {
+    let dir = std::env::temp_dir().join(format!("khipu-test-serve-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.kp"),
+        "fn hello(request) {\n    return Response.text(\"hi\")\n}\ntest \"sums\" {\n    assert_eq(1 + 1, 2)\n}\nHttp.serve(18765, hello)\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .args(["test", "app.kp"])
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ended = (0..600).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.try_wait().unwrap().is_some()
+    });
+    if !ended {
+        child.kill().unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(ended, "khipu test was still serving after a minute");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed, 0 failed"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not serving http on port 18765"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn check_and_json_give_what_a_tool_can_read() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-json-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

@@ -1042,6 +1042,14 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
     start_pool(tls, handler, Limits::default(), Vec::new(), port, "https")
 }
 
+thread_local! {
+    static SKIPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn skip_serving(skip: bool) {
+    SKIPPED.set(skip);
+}
+
 const WORKER_STACK: usize = 16 * 1024 * 1024;
 const WORKERS_PER_CORE: usize = 2;
 const MIN_WORKERS: usize = 4;
@@ -1086,6 +1094,10 @@ fn start_pool(
 ) -> Result<Value, String> {
     if crate::record::replaying() {
         return replay_pool(&handler, limits, port, scheme);
+    }
+    if SKIPPED.get() {
+        eprintln!("not serving {scheme} on port {port}: khipu test does not start servers");
+        return Ok(Value::None);
     }
     let opened = tls().and_then(|tls| {
         let listener = bind(port)?;
