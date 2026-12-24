@@ -64,3 +64,65 @@ test "a cell can hold what its peers do not" {
     assert_eq(choices(read_grid(easy), 2), [1, 2, 4])
     assert_eq(choices(read_grid(easy), 40), [5])
 }
+
+fn is_solved(grid: list<number>) -> bool {
+    return range(81).all(fn(cell: number) -> bool {
+        return grid[cell] > 0 && !peers[cell].any(fn(peer: number) -> bool { return grid[peer] == grid[cell] })
+    })
+}
+
+fn fill(grid: list<number>) -> bool {
+    let best = -1
+    let options: list<number> = []
+    for cell in range(81) {
+        if grid[cell] == 0 {
+            let found = choices(grid, cell)
+            if best == -1 || found.len() < options.len() {
+                best = cell
+                options = found
+            }
+            if options.len() < 2 {
+                break
+            }
+        }
+    }
+    if best == -1 {
+        return true
+    }
+    for digit in options {
+        grid[best] = digit
+        if fill(grid) {
+            return true
+        }
+    }
+    grid[best] = 0
+    return false
+}
+
+fn solve(puzzle: string) -> list<number>?
+    requires puzzle.len() == 81
+    ensures result == none || is_solved(result ?? [])
+{
+    let grid = read_grid(puzzle)
+    for cell in range(81) {
+        if grid[cell] > 0 && peers[cell].any(fn(peer: number) -> bool { return grid[peer] == grid[cell] }) {
+            return none
+        }
+    }
+    if fill(grid) {
+        return grid
+    }
+    return none
+}
+
+test "an easy puzzle" {
+    assert_eq((solve(easy) ?? []).slice(0, 9), [5, 3, 4, 6, 7, 8, 9, 1, 2])
+}
+
+test "a puzzle that breaks the rules has no solution" {
+    assert_eq(solve("55" + ".".repeat(79)), none)
+}
+
+test "a cell with nothing left to put has no solution" {
+    assert_eq(solve("12345678." + "........9" + ".".repeat(63)), none)
+}
