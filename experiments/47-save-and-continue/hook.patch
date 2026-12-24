@@ -1,0 +1,178 @@
+diff --git a/src/keep.rs b/src/keep.rs
+index 57bd32f..1d2ef10 100644
+--- a/src/keep.rs
++++ b/src/keep.rs
+@@ -353,9 +353,11 @@ impl Place {
+         file.write_all(format!("{MARK}{VERSION}\n").as_bytes())?;
+         file.write_all(&digest(&[&writer.out]))?;
+         file.write_all(&writer.out)?;
+-        file.sync_all()?;
++        if trying().is_empty() { file.sync_all()?; }
++        die("file");
+         fs::rename(&new, &self.path)?;
+         self.lock = Some(file);
++        if !trying().is_empty() { return Ok(()); }
+         #[cfg(unix)]
+         File::open(
+             self.path
+@@ -489,8 +491,9 @@ impl Added {
+             ));
+         };
+         file.write_all(rest).map_err(failed)?;
+-        file.sync_all().map_err(failed)?;
++        if trying().is_empty() { file.sync_all().map_err(failed)?; }
+         self.written += self.text.len() as u64;
++        die("added");
+         self.text.clear();
+         Ok(())
+     }
+@@ -607,6 +610,40 @@ pub fn module(file: &Path, source: &str) -> Result<(), Error> {
+     Ok(())
+ }
+ 
++static PUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++pub fn trying() -> &'static str {
++    static HOW: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    HOW.get_or_init(|| std::env::var("KHIPU_KEEP_TRY").unwrap_or_default())
++}
++
++pub fn demand() {
++    if trying().is_empty() || !on() {
++        return;
++    }
++    want();
++    let mut desk = lock(&DESK);
++    while !desk.busy && (desk.open.is_none() || SEEN.get() == desk.round) {
++        desk = TURN.wait_timeout(desk, Duration::from_millis(20)).unwrap_or_else(PoisonError::into_inner).0;
++        desk.wanted |= desk.open.is_none();
++        TURN.notify_all();
++    }
++}
++
++fn die(place: &str) {
++    static LEFT: Mutex<Option<u64>> = Mutex::new(None);
++    if std::env::var("KHIPU_KEEP_DIE_AT").is_ok_and(|at| at == place) {
++        let mut left = lock(&LEFT);
++        let first = || std::env::var("KHIPU_KEEP_DIE").ok()?.parse().ok();
++        let now = left.or_else(first).unwrap_or(0);
++        if now == 1 {
++            let _ = std::io::stdout().flush();
++            unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
++        }
++        *left = Some(now.saturating_sub(1).max(u64::from(now == 0) * 1_000_000_000));
++    }
++}
++
+ pub fn rest(save: impl FnOnce(&Tables) -> Vec<(u64, Vec<u8>)>) {
+     if !asked() {
+         return;
+@@ -630,6 +667,10 @@ pub fn rest(save: impl FnOnce(&Tables) -> Vec<(u64, Vec<u8>)>) {
+     while desk.open.is_some() && desk.round == round {
+         desk = TURN.wait(desk).unwrap_or_else(PoisonError::into_inner);
+     }
++    drop(desk);
++    while !trying().is_empty() && PUT.load(Ordering::SeqCst) < round {
++        std::thread::yield_now();
++    }
+ }
+ 
+ pub fn import<T>(load: impl FnOnce() -> T) -> Option<T> {
+@@ -707,6 +748,7 @@ fn put(place: &mut Place, state: &mut State) {
+             place.path.display()
+         ));
+     }
++    die("state");
+     for file in &mut state.files {
+         if let Err(message) = file.finish() {
+             stop(&format!(
+@@ -729,16 +771,25 @@ fn run_keeper(top: u64, count: usize, every: Duration) {
+                 .0;
+         }
+         drop(desk);
++        let began = Instant::now();
+         let Some((mut state, stopped)) = snapshot(top, count) else {
+             return;
+         };
+         let mut place = lock(&PLACE);
+         let Some(place) = place.as_mut() else { return };
+         put(place, &mut state);
++        PUT.store(lock(&DESK).round, Ordering::SeqCst);
+         for (file, done) in lock(&OUTSIDE).files.iter_mut().zip(&state.files) {
+             file.text.drain(..file.flying);
+             (file.written, file.flying) = (done.written, 0);
+         }
++        if std::env::var_os("KHIPU_KEEP_REPORT").is_some() {
++            eprintln!(
++                "kept {:.3} {:.3}",
++                stopped.as_secs_f64() * 1e3,
++                began.elapsed().as_secs_f64() * 1e3
++            );
++        }
+         due = Instant::now() + every.max(stopped * 20);
+     }
+ }
+diff --git a/src/task.rs b/src/task.rs
+index 032038e..fbb501f 100644
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -1467,6 +1467,7 @@ fn run_worker(index: usize) {
+     let mut resumed = 0;
+     let mut failed: HashMap<u64, Error> = HashMap::new();
+     loop {
++        if !tasks.is_empty() { crate::keep::demand(); }
+         crate::keep::rest(|tables| {
+             let parts = tasks.iter();
+             parts
+diff --git a/src/task/whole.rs b/src/task/whole.rs
+index 7495feb..ca4f420 100644
+--- a/src/task/whole.rs
++++ b/src/task/whole.rs
+@@ -58,6 +58,7 @@ pub fn run_top(vm: &mut Vm, task: u64) -> Result<Value, Error> {
+             keep::end();
+             return result;
+         }
++        keep::demand();
+         keep::rest(|tables| vec![(task, vm.save(tables))]);
+     }
+ }
+diff --git a/src/vm.rs b/src/vm.rs
+index 3dcfe38..5f29977 100644
+--- a/src/vm.rs
++++ b/src/vm.rs
+@@ -20,7 +20,7 @@ use crate::value::{
+ 
+ const MAX_FRAMES: usize = 10_000;
+ pub const SLICE: u32 = 10_000;
+-const KEPT_SLICE: u32 = 1_024;
++
+ const LONG: std::time::Duration = std::time::Duration::from_millis(100);
+ const SPARE_CAPACITY: usize = 4096;
+ 
+@@ -131,7 +131,7 @@ impl Vm {
+         Vm {
+             globals: Globals::default().store(),
+             dir: dir.to_path_buf(),
+-            slice: if crate::keep::on() { KEPT_SLICE } else { SLICE },
++            slice: if crate::keep::on() { (if crate::keep::trying().is_empty() { 1_024 } else { 1 }) } else { SLICE },
+             kept: crate::keep::on(),
+             preemptive: true,
+             ..Vm::over(TASK_LIBRARY.with(Rc::clone))
+@@ -1637,7 +1637,7 @@ impl Vm {
+                         }
+                         let source = &proto.loops[index as usize];
+                         let entering = self.entering.take();
+-                        if self.kept && entering.is_none() && !source.short() {
++                        if self.kept && entering.is_none() && (crate::keep::trying() == "slow" || !source.short()) {
+                             continue;
+                         }
+                         let from = entering.and_then(|(_, from)| from);
+@@ -1763,7 +1763,7 @@ impl Vm {
+ 
+     pub fn keep_running(&mut self, proto: Option<Rc<Proto>>) {
+         (self.preemptive, self.kept, self.enters) = (true, true, true);
+-        (self.slice, self.budget) = (KEPT_SLICE, KEPT_SLICE);
++        (self.slice, self.budget) = ((if crate::keep::trying().is_empty() { 1_024 } else { 1 }), (if crate::keep::trying().is_empty() { 1_024 } else { 1 }));
+         let globals = Rc::clone(&self.globals);
+         self.frames.extend(proto.map(|proto| Frame {
+             closure: Rc::new(Closure {
