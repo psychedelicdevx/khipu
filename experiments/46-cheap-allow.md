@@ -1,6 +1,6 @@
 # Experiment 46 — a limit on files that costs nothing
 
-**No.** The build made for this gave an answer that `main` refuses, and by the rule written down below one such answer ends the experiment. A server runs in `app` with `--allow file=data` and reads the relative path `data/name.txt`. Someone renames `app` to `app.old` and puts another folder in its place. The program still stands in `app.old`, so `main` refuses; the new build answered with the file in the new `app/data`. Nothing in `src/` was changed. [What ended it](#what-ended-it) has the details.
+**No.** The build made for this gave an answer that `main` refuses, and by the rule written down below one such answer ends the experiment. A server runs in `app` with `--allow file=data` and reads the relative path `data/name.txt`. Someone renames `app` to `app.old` and puts another folder in its place. The program still stands in `app.old`, so `main` refuses; the new build answered with the file in the new `app/data`. Nothing in `src/` was changed. [What ended it](#what-ended-it) has the details, and [a second design](#a-second-design) what is tried instead.
 
 ## Context
 
@@ -100,3 +100,18 @@ The runs stopped when this was found. There is no timing of this build, no count
 | `File.append` | 138 of 12,936 written outside | 38 of 12,606 |
 
 The reference says that someone who can change the links while the program runs can lead it elsewhere, so this is known and not new.
+
+## A second design
+
+Written before this build was tested or timed. It starts from zero: no run above counts for it. It is not on `main`, whatever comes out; it is on a branch of its own.
+
+A path is opened **as the program wrote it**, with links refused, so the system starts from the folder the program really stands in. Then the open file says where it lies. That has to be the whole path that the program meant when it started, letter for letter, and inside a given folder. If the folder was moved the two differ, and the old way decides. The `getattrlist` for a kept file asks the same way. A file with more than one name (a hard link) always goes the old way, since the system may answer with the other name. The rest is as in the first design.
+
+### What has to hold
+
+1. The generator, `moving.py` with `gate.c`, finds the fault of the first design by itself. Until it does, its silence about the second one means nothing.
+2. At least 10,000 generated trees, compared with `main`. In them the folder the program runs in, the folders above it, the given folder, folders and files inside it and links between them are renamed, replaced, exchanged and put back: before the start, between two requests, and during one. With hard links, files deleted and made again under the same name, names that differ only in case or in Unicode form, and files moved out while they are open.
+3. **Before the start and between two requests** the answer, the error and the tree have to be those of `main`. A refusal of `main` that the new build does not repeat ends the experiment for good, without a third design.
+4. **During a request** the change is made just before one of the calls to the system that the request makes, a different one each time. `main` is asked before the change and after it. If it refuses both times and the new build gives an answer, `main` is asked again with the same change made before every one of its own calls in turn, since it can give a file in the middle of a change that it refuses before and after: once in 1,000 trees when it was compared with itself. If it never gives that answer, that ends the experiment in the same way. So does an answer with the contents of a file that is outside the given folder before and after the change, and a write to one. An answer that is neither the one before nor the one after, but holds none of these, is counted and explained, next to the same count for `main`.
+5. 10,000 of the older trees (`trees.py`) as well, by the rule of 3, and `moved.py` without a difference.
+6. The times of the threshold above: at most 1.1× for `Response.file` and for `File.read` with a list, a path through a link and a missing file no slower than on `main`, nothing slower without a list.
