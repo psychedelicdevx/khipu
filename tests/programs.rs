@@ -191,6 +191,36 @@ fn a_program_with_a_mistake_is_not_built() {
 }
 
 #[test]
+fn a_project_cannot_choose_a_place_outside_the_folder_it_is_built_in() {
+    let here = Folder::new("named");
+    here.write("p/main.kp", "print(1)\n");
+    let absolute = here.0.join("absolute").display().to_string();
+    for name in ["../x", "/tmp/x", &absolute, "", ".", "..", "a/b", ".zshrc"] {
+        here.write("p/khipu.json", format!("{{ \"name\": {name:?} }}"));
+        assert_eq!(
+            run(KHIPU, &["build"], &here.0.join("p")),
+            (
+                1,
+                String::new(),
+                format!(
+                    "error: the name in khipu.json is {name:?}, which cannot name the file (use lowercase letters, digits, - and _); choose one with -o\n"
+                )
+            )
+        );
+    }
+    let mut left: Vec<_> = std::fs::read_dir(here.0.join("p"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["khipu.json", "main.kp"]);
+    assert_eq!(std::fs::read_dir(&here.0).unwrap().count(), 1);
+    let (code, _, err) = run(KHIPU, &["build", "-o", "../chosen"], &here.0.join("p"));
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(run(here.0.join("chosen"), &[], &here.0).1, "1\n");
+}
+
+#[test]
 fn a_watched_program_runs_again_and_a_mistake_keeps_the_old_server() {
     use std::io::{BufRead, BufReader};
     let here = Folder::new("watch");

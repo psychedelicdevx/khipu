@@ -113,6 +113,7 @@ fn unsigned(khipu: &mut Vec<u8>) -> Option<Linkedit> {
                 khipu.truncate(end);
             }
             SIGNATURE => return None,
+            _ if size < 8 => return None,
             _ => {}
         }
         at = at.checked_add(size as usize)?;
@@ -143,6 +144,15 @@ impl Linkedit {
     }
 }
 
+fn named_by(name: &serde_json::Value) -> Result<PathBuf, String> {
+    match name.as_str() {
+        Some(name) if package::valid_name(name) => Ok(PathBuf::from(name)),
+        _ => Err(format!(
+            "the name in {MANIFEST} is {name}, which cannot name the file (use lowercase letters, digits, - and _); choose one with -o"
+        )),
+    }
+}
+
 pub struct Plan {
     pub main: PathBuf,
     output: PathBuf,
@@ -169,9 +179,13 @@ impl Plan {
             None => {
                 let file = package::main_file(cwd)?;
                 let project = package::project(&file)?;
-                let name =
-                    project.and_then(|(_, manifest)| manifest["name"].as_str().map(PathBuf::from));
-                let name = name.or_else(|| stem(&file));
+                let name = match project
+                    .as_ref()
+                    .and_then(|(_, manifest)| manifest.get("name"))
+                {
+                    Some(name) if output.is_none() => Some(named_by(name)?),
+                    _ => stem(&file),
+                };
                 (file, name)
             }
         };
