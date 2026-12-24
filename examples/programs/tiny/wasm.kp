@@ -197,3 +197,68 @@ test "names and functions that are not there" {
         "3000000000 is too large, the largest number is 2147483647",
     ])
 }
+
+struct Module {
+    text: string
+    bytes: bytes
+    fault: string?
+}
+
+fn as_text(function: Function, writer: Writer) -> string {
+    let params = function.params.map(fn(name: string) -> string { return " (param $${name} i32)" }).join("")
+    let lines = ["  (func $${function.name} (export \"${function.name}\")${params} (result i32)"]
+    for name in writer.names.slice(function.params.len(), writer.names.len()) {
+        lines.push("    (local $${name} i32)")
+    }
+    let depth = 2
+    for step in writer.steps {
+        if ["end", "else"].contains(step.text) {
+            depth = depth - 1
+        }
+        lines.push("  ".repeat(depth) + step.text)
+        if ["if", "else", "block", "loop"].contains(step.text) {
+            depth = depth + 1
+        }
+    }
+    return lines.join("\n") + ")"
+}
+
+fn as_code(function: Function, writer: Writer) -> list<number> {
+    let locals = writer.names.len() - function.params.len()
+    let code = [1].concat(unsigned(locals)).concat([127])
+    for step in writer.steps {
+        code = code.concat(step.bytes)
+    }
+    code.push(11)
+    return unsigned(code.len()).concat(code)
+}
+
+fn compile(source: string) -> Module {
+    let reader = parser(source)
+    let functions = read_functions(reader)
+    let writers = functions.map(fn(function: Function) -> Writer { return write(function, functions) })
+    let fault = reader.fault ?? writers.find(fn(writer: Writer) -> bool { return writer.fault != none })?.fault
+    if fault != none {
+        return Module { text: "", bytes: bytes([]), fault: fault }
+    }
+    let each = range(functions.len())
+    let i32 = [127]
+    let types = each.map(fn(i: number) -> list<number> { return [96].concat(sized(functions[i].params.map(fn(_: string) -> list<number> { return i32 }))).concat(sized([i32])) })
+    let exports = each.map(fn(i: number) -> list<number> { return text_bytes(functions[i].name).concat([0]).concat(unsigned(i)) })
+    let code = each.map(fn(i: number) -> list<number> { return as_code(functions[i], writers[i]) })
+    let parts = [[0, 97, 115, 109, 1, 0, 0, 0], section(1, sized(types)), section(3, sized(each.map(unsigned))), section(7, sized(exports)), section(10, sized(code))]
+    let text = each.map(fn(i: number) -> string { return as_text(functions[i], writers[i]) }).join("\n")
+    return Module { text: "(module\n${text})", bytes: bytes(parts.reduce([], fn(all: list, part: list<number>) -> list { return all.concat(part) })) }
+}
+
+test "a whole module" {
+    let module = compile("fn one() { return 1 }")
+    assert_eq(module.text, "(module\n  (func $one (export \"one\") (result i32)\n    i32.const 1\n    return\n    i32.const 0))")
+    let wanted = bytes([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 111, 110, 101, 0, 0, 10, 11, 1, 9, 1, 0, 127, 65, 1, 15, 65, 0, 11])
+    assert_eq(module.bytes, wanted)
+}
+
+test "a program with a mistake has no module" {
+    assert_eq(compile("fn f() { return g() }"), Module { text: "", bytes: bytes([]), fault: "there is no function 'g'" })
+    assert_eq(compile("fn f( { }").fault, "line 1: expected a value, got '{'")
+}
