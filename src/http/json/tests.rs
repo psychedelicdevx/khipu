@@ -296,6 +296,20 @@ fn writing_says_what_cannot_be_written() {
     }
 }
 
+#[test]
+fn a_number_that_was_written_is_read_as_the_same_number() {
+    for top in 1..200 {
+        for bottom in 1..200 {
+            let number = f64::from(top) / f64::from(bottom);
+            let text = stringify(&[Value::Number(number)]).unwrap();
+            let Value::Number(back) = parse(&[text]).unwrap() else {
+                panic!("{top} / {bottom} is not read as a number");
+            };
+            assert_eq!(back.to_bits(), number.to_bits(), "{top} / {bottom}");
+        }
+    }
+}
+
 struct Rng(u64);
 
 impl Rng {

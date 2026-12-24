@@ -8,11 +8,9 @@ use crate::value::{List, Nesting, Record, Shape, Value, charge, expect_text};
 
 const MAX_DEPTH: usize = 127;
 const KNOWN: usize = 8;
-const ROOM: usize = 12;
 
-const POWERS: [f64; 20] = [
-    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17,
-    1e18, 1e19,
+const POWERS: [f64; 16] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
 ];
 
 type Layout = (Shape, Rc<[u32]>);
@@ -55,8 +53,9 @@ impl<'a> Reader<'a> {
     fn read(text: &'a str) -> Option<Value> {
         let mut reader = Reader {
             text,
-            names: Vec::with_capacity(ROOM),
-            values: Vec::with_capacity(ROOM),
+            names: Vec::with_capacity(12),
+            values: Vec::with_capacity(16),
+            layouts: Vec::with_capacity(2),
             ..Reader::default()
         };
         let value = reader.value()?;
