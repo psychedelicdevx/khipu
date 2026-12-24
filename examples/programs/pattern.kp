@@ -218,3 +218,115 @@ test "a pattern with a mistake" {
         "the pattern ends after \\",
     ])
 }
+
+fn is_between(mark: string, first: string, last: string) -> bool {
+    return [first, mark].sorted()[0] == first && [mark, last].sorted()[1] == last
+}
+
+fn takes(part: Part, mark: string) -> bool {
+    return match part {
+        Any => mark != "\n"
+        Letter(letter) => mark == letter
+        Set(ranges, wanted) => wanted == ranges.any(fn(pair: string) -> bool { return is_between(mark, pair[0], pair[1]) })
+        _ => false
+    }
+}
+
+fn follow(program: Program, first: number, at: number, length: number, ways: list<number>, seen: list<number>) {
+    let open = [first]
+    while !open.is_empty() {
+        let step = open.pop() ?? 0
+        if seen[step] == at {
+            continue
+        }
+        seen[step] = at
+        match program.steps[step] {
+            Jump(next) => open.push(next)
+            Split(one, other) => {
+                open.push(other)
+                open.push(one)
+            }
+            AtStart => {
+                if at == 0 {
+                    open.push(step + 1)
+                }
+            }
+            AtEnd => {
+                if at == length {
+                    open.push(step + 1)
+                }
+            }
+            _ => ways.push(step)
+        }
+    }
+}
+
+fn longest_from(program: Program, marks: list<string>, start: number) -> number? {
+    let seen = program.steps.map(fn(_: Step) -> number { return -1 })
+    let ways: list<number> = []
+    let end: number? = none
+    follow(program, 0, start, marks.len(), ways, seen)
+    for at in range(start, marks.len() + 1) {
+        let next: list<number> = []
+        for way in ways {
+            match program.steps[way] {
+                Found => {
+                    end = at
+                }
+                Take(part) => {
+                    if at < marks.len() && takes(part, marks[at]) {
+                        follow(program, way + 1, at + 1, marks.len(), next, seen)
+                    }
+                }
+                _ => {}
+            }
+        }
+        if next.is_empty() {
+            return end
+        }
+        ways = next
+    }
+    return end
+}
+
+struct Span {
+    start: number
+    end: number
+}
+
+fn spans(pattern: string, text: string) -> list<Span>
+    ensures result.all(fn(span: Span) -> bool { return span.start < span.end && span.end <= text.len() })
+{
+    let program = compile(pattern)
+    let marks = text.chars()
+    let found: list<Span> = []
+    let at = 0
+    while at <= marks.len() {
+        let end = longest_from(program, marks, at) ?? at
+        if end > at {
+            found.push(Span { start: at, end: end })
+            at = end
+        } else {
+            at = at + 1
+        }
+    }
+    return found
+}
+
+fn matches(pattern: string, text: string) -> list<string> {
+    return spans(pattern, text).map(fn(span: Span) -> string { return text.slice(span.start, span.end) })
+}
+
+test "words, numbers and choices" {
+    assert_eq(matches("\\d+", "7 of 12, 300"), ["7", "12", "300"])
+    assert_eq(matches("(cat|dog)s?", "cats and a dog"), ["cats", "dog"])
+    assert_eq(matches("[^ ,]+", "a, bc"), ["a", "bc"])
+    assert_eq(matches("^a.c$", "abc"), ["abc"])
+    assert_eq(matches("^a", "ba"), [])
+    assert_eq(matches("\\w+@\\w+\\.\\w+", "to ada@example.org or bo@"), ["ada@example.org"])
+}
+
+test "a pattern that stops other matchers for years" {
+    assert_eq(matches("(a*)*b", "a".repeat(200)), [])
+    assert_eq(matches("(a|aa)+$", "a".repeat(200)).len(), 1)
+}
