@@ -1,4 +1,5 @@
 use crate::regex::program::{Classes, Program, Step, holds};
+use crate::value::charge;
 
 pub const NOWHERE: usize = usize::MAX;
 
@@ -8,7 +9,7 @@ struct Threads {
     slots: Vec<usize>,
 }
 
-enum Todo {
+pub enum Todo {
     Step(u32),
     Restore(usize, usize),
 }
@@ -80,7 +81,7 @@ pub fn run(
     text: &str,
     start: usize,
     anchored: bool,
-) -> Option<Vec<usize>> {
+) -> (Option<Vec<usize>>, usize) {
     let width = program.slots;
     let mut machine = Machine {
         program,
@@ -89,6 +90,7 @@ pub fn run(
     };
     let (mut now, mut next) = (Threads::new(program), Threads::new(program));
     let mut found = None;
+    let mut work = 0;
     let mut at = start;
     let mut chars = text[start..].chars();
     let from = if anchored { 0 } else { program.search };
@@ -102,6 +104,7 @@ pub fn run(
         let before = class.map_or(0, |class| classes.kinds[class as usize]);
         let kinds = (before, classes.after(text, end));
         next.clear();
+        work += now.order.len();
         for &step in &now.order {
             let row = step as usize * width;
             let slots = &now.slots[row..row + width];
@@ -125,5 +128,6 @@ pub fn run(
         at = end;
         std::mem::swap(&mut now, &mut next);
     }
-    found
+    charge(work);
+    (found, at)
 }

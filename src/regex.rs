@@ -7,12 +7,14 @@ mod charset;
 mod parser;
 mod pike;
 mod program;
+mod sweep;
 
 use pike::NOWHERE;
 use program::Programs;
 
 const KEPT: usize = 32;
 const SHOWN: usize = 20;
+const PATIENCE: usize = 16;
 
 pub static NATIVES: [Native; 8] = [
     native("regex_check#", check_native),
@@ -62,11 +64,13 @@ impl Regex {
         })
     }
 
-    fn find(&self, text: &str, from: usize) -> Option<Slots> {
-        let Programs {
-            forward, classes, ..
-        } = &self.programs;
+    fn search(&self, text: &str, from: usize) -> (Option<Slots>, usize) {
+        let Programs { forward, classes } = &self.programs;
         pike::run(forward, classes, text, from, false)
+    }
+
+    fn find(&self, text: &str, from: usize) -> Option<Slots> {
+        self.search(text, from).0
     }
 
     fn each(
@@ -74,8 +78,17 @@ impl Regex {
         text: &str,
         mut see: impl FnMut(Slots) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.each_within(text, text.len().saturating_mul(PATIENCE), &mut see)
+    }
+
+    fn each_within(
+        &self,
+        text: &str,
+        mut patience: usize,
+        see: &mut dyn FnMut(Slots) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut from = 0;
-        while let Some(slots) = self.find(text, from) {
+        while let (Some(slots), read) = self.search(text, from) {
             let (start, end) = (slots[0], slots[1]);
             see(slots)?;
             from = end;
@@ -83,6 +96,13 @@ impl Regex {
                 match text[end..].chars().next() {
                     Some(c) => from += c.len_utf8(),
                     None => break,
+                }
+            }
+            match patience.checked_sub(read - end) {
+                Some(left) => patience = left,
+                None => {
+                    let Programs { forward, classes } = &self.programs;
+                    return sweep::each(forward, classes, text, from, see);
                 }
             }
         }
