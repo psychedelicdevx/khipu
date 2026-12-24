@@ -60,7 +60,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
       - run: find examples benchmarks -name '*.kp' -exec ./target/release/khipu fmt --check {} +
-      - run: ./target/release/khipu test examples/testing.kp
+      - run: find examples/testing.kp examples/programs -name '*.kp' -exec ./target/release/khipu test {} +
       - run: python3 scripts/check-docs.py
       - run: python3 scripts/check-grammar.py
       - name: build the documentation site and check its links
