@@ -20,13 +20,14 @@ KHIPU = ROOT / "target" / "release" / "khipu"
 PAGE = ROOT / "reference" / "11-grammar.md"
 KEYWORDS = set("break continue else enum false fn for from if import in let match none return struct true while".split())
 OPENED = {"arguments", "index", "list", "group", "record", "block", "arm", "receiver"}
-SYMBOL = re.compile(r"\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|[-+*/%<>!=?()\[\]{},:.]")
+SYMBOL = re.compile(r"\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|\.\.=|\.\.|[-+*/%<>!=?()\[\]{},:.|]")
 NAME = re.compile(r"[^\W\d]\w*")
-NUMBER = re.compile(r"[0-9][0-9.]*")
+NUMBER = re.compile(r"[0-9](?:[0-9]|\.(?!\.))*")
 RULE = re.compile(r'\(\*.*?\*\)|"([^"]+)"|([a-z]+)|([=;|(){}\[\]])', re.S)
 BEYOND = re.compile(
     r"can only be used|can only be written|listed twice|defined twice|start with a capital letter"
     r"|costs can only add|unknown effect|nested more than|cannot be a type"
+    r"|is missing on one side|taken apart here|nothing fits the range"
 )
 
 
@@ -169,6 +170,8 @@ def fits(words, start):
             return {at + 1} if at < len(words) and words[at][0] == rule else set()
         if rule == "string":
             return {at + 1} if at < len(words) and words[at][0] == "string" else set()
+        if rule == "shape" and (at >= len(words) or not words[at][1][0].isupper()):
+            return set()
         if rule == "literal" and (bare or at >= len(words) or not words[at][1][0].isupper()):
             return set()
         if rule == "primary" and at < len(words) and words[at][0] == "template":

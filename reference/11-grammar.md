@@ -28,13 +28,14 @@ block      = "{" [ statement ] { newline [ statement ] } "}" ;
 statement  = let | assignment | if | while | for | "break" | "continue" | return
            | function | struct | enum | import | test | select | expression ;
 
-let        = "let" name [ ":" type ] "=" expression ;
+let        = "let" ( name [ ":" type ] | apart ) "=" expression ;
 assignment = target "=" expression ;
 target     = name | postfix "." name | postfix index | "(" target ")" ;
 
-if         = "if" condition block [ "else" ( block | if ) ] ;
-while      = "while" condition block ;
-for        = "for" name "in" condition block ;
+if         = "if" ask block [ "else" ( block | if ) ] ;
+while      = "while" ask block ;
+ask        = condition | "let" pattern "=" condition ;
+for        = "for" ( name | apart ) "in" condition block ;
 return     = "return" [ expression ] ;
 
 import     = "import" ( name | "{" names "}" ) "from" string ;
@@ -124,12 +125,27 @@ condition  = expression ;     (* without a bare literal, see below *)
 
 ```ebnf
 match      = "match" condition "{" lines { arm lines [ "," ] lines } "}" ;
-arm        = pattern "=>" ( block | expression ) ;
-pattern    = [ "-" ] number | string | "true" | "false" | "none"
-           | name [ "." name ] [ "(" name { "," name } ")" ] ;
+arm        = pattern [ "if" expression ] "=>"
+             ( block | expression | return | "break" | "continue" ) ;
+
+pattern    = single { "|" lines single } ;
+single     = signed [ ( ".." | "..=" ) signed ]
+           | string | "true" | "false" | "none"
+           | name [ "." name ] [ "(" pattern { "," pattern } ")" ]
+           | apart ;
+signed     = [ "-" ] number ;
+
+apart      = shape | inner | row ;
+shape      = name inner ;
+inner      = "{" lines [ entry lines { "," lines entry lines } [ "," lines ] ] "}" ;
+entry      = name | ( name | string ) ":" pattern ;
+row        = "[" lines [ place lines { "," lines place lines } [ "," lines ] ] "]" ;
+place      = pattern | ".." [ name ] ;
 ```
 
-A name alone that starts with a small letter takes the value, `_` takes anything, and a name that starts with a capital letter is a variant. Only a variant can be followed by names in parentheses.
+A name alone that starts with a small letter takes the value, `_` takes anything, and a name that starts with a capital letter is a variant. Only a variant can be followed by patterns in parentheses, and only a name that starts with a capital letter by fields in `{ }`.
+
+The `apart` of a `let` or a `for` is made of names, `_`, fields and items only, at every depth: `let { a: 1 } = r` is an error. A list pattern has one `..` at most, both sides of a `|` bind the same names, and a range has to hold a number.
 
 ## Tokens
 
@@ -137,7 +153,7 @@ These are made of characters, with nothing between them.
 
 ```text
 name          = ( letter | "_" ) { letter | digit | "_" } ;    not one of the keywords
-number        = digit { digit | "." } ;                        with one "." at most
+number        = digit { digit | "." } ;                        with one "." at most, which ends before ".."
 string        = '"' { character | escape | interpolation } '"' ;
 escape        = "\" ( "n" | "t" | '"' | "\" | "$" ) ;
 interpolation = "${" expression "}" ;                          on one line
