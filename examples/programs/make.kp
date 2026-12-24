@@ -81,3 +81,42 @@ test "a circle and a task that is missing" {
     assert_eq(order_of(read_tasks("a: 1 b\nb: 1 c\nc: 1 b")).fault, "these wait for each other: b -> c -> b")
     assert_eq(order_of(read_tasks("a: 1 b")).fault, "nobody says how to do b, which a needs")
 }
+
+struct Slot {
+    name: string
+    start: number
+    end: number
+}
+
+fn earliest(tasks: list<Task>, names: list<string>) -> list<Slot> {
+    let slots: list<Slot> = []
+    for name in names {
+        for task in tasks {
+            if task.name == name {
+                let start = slots.filter(fn(slot: Slot) -> bool { return task.needs.contains(slot.name) }).map(fn(slot: Slot) -> number { return slot.end }).max() ?? 0
+                slots.push(Slot { name: name, start: start, end: start + task.seconds })
+            }
+        }
+    }
+    return slots
+}
+
+fn longest_chain(tasks: list<Task>, slots: list<Slot>) -> list<string> {
+    let chain: list<string> = []
+    let end = slots.map(fn(slot: Slot) -> number { return slot.end }).max()
+    let last = slots.find(fn(slot: Slot) -> bool { return slot.end == end })
+    while last != none {
+        let slot = last ?? Slot { name: "", start: 0, end: 0 }
+        chain.insert(0, slot.name)
+        let needs = tasks.find(fn(task: Task) -> bool { return task.name == slot.name })?.needs ?? []
+        last = slots.find(fn(other: Slot) -> bool { return needs.contains(other.name) && other.end == slot.start })
+    }
+    return chain
+}
+
+test "the longest chain" {
+    let tasks = read_tasks("eat: 2 cook table\ncook: 20 cut\ncut: 5\ntable: 3")
+    let slots = earliest(tasks, order_of(tasks).names)
+    assert_eq(slots.last(), Slot { name: "eat", start: 25, end: 27 })
+    assert_eq(longest_chain(tasks, slots), ["cut", "cook", "eat"])
+}
