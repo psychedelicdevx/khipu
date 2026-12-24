@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::compiler::Proto;
 use crate::gc::{self, Tracked};
 use crate::parser::Op;
+use crate::places;
 use crate::task::{self, Channel};
 
 thread_local! {
@@ -28,7 +29,11 @@ pub fn append_text(text: &mut Rc<String>, more: &str) {
         charge(text.len());
     }
     charge(more.len());
+    let known = places::take(text);
     Rc::make_mut(text).push_str(more);
+    if let Some(known) = known {
+        known.grown(text, more);
+    }
 }
 
 pub type NativeFn = fn(&[Value]) -> Result<Value, String>;
@@ -989,10 +994,7 @@ fn arguments<'a, const N: usize>(name: &str, args: &'a [Value]) -> Result<&'a [V
 fn len(args: &[Value]) -> Result<Value, String> {
     match arguments::<1>("len", args)? {
         [Value::List(items)] => Ok(Value::Number(items.borrow().len() as f64)),
-        [Value::Str(s)] => {
-            charge(s.len());
-            Ok(Value::Number(s.chars().count() as f64))
-        }
+        [Value::Str(s)] => Ok(Value::Number(places::count(s) as f64)),
         [Value::Bytes(bytes)] => Ok(Value::Number(bytes.len() as f64)),
         [Value::Record(fields)] => Ok(Value::Number(fields.borrow().len() as f64)),
         [other] => Err(format!(

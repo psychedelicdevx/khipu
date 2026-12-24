@@ -338,6 +338,42 @@ fn a_cost_that_holds_is_kept() {
     );
 }
 
+const SCAN: &str = "let n = 0\n    let i = 0\n    while i + 1 < len(text) && i < len(text) {\n        if text[i] == \"a\" || text[i] == text[i + 1] || text[len(text) - 1 - i] == \"b\" || text.slice(i, i + 2) == \"cd\" {\n            n = n + 1\n        }\n        i = i + 1\n    }\n    return n";
+
+fn on_text(costs: &str, body: &str) -> String {
+    let source = "fn f(text: string) -> any\n    costs COSTS\n{\n    BODY\n}";
+    costed(&source.replace("COSTS", costs).replace("BODY", body)).remove(0)
+}
+
+#[test]
+fn reading_a_text_by_index_costs_its_length_once() {
+    for (costs, body) in [
+        ("len(text)", SCAN),
+        ("len(text)", "return len(text)"),
+        ("len(text)", "return text[len(text) - 1]"),
+        ("1", "return text.slice(0, 1)"),
+        (
+            "len(text) * len(text)",
+            "let n = 0\n    for a in text {\n        let i = 0\n        while i < len(text) {\n            if text[i] == a {\n                n = n + 1\n            }\n            i = i + 1\n        }\n    }\n    return n",
+        ),
+    ] {
+        assert_eq!(on_text(costs, body), format!("f keeps {costs}"), "{body}");
+    }
+    for (costs, body, class) in [
+        ("1", "return len(text)", "like len(text)"),
+        ("1", "return text[len(text) - 1]", "like len(text)"),
+        ("1", "return text.slice(-2, -1)", "like len(text)"),
+        (
+            "len(text)",
+            "let n = 0\n    for a in text {\n        n = n + len(text + a)\n    }\n    return n",
+            "like len(text) * len(text)",
+        ),
+    ] {
+        let found = on_text(costs, body);
+        assert!(found.ends_with(class), "{body}\n{found}");
+    }
+}
+
 #[test]
 fn work_that_outgrows_its_cost_is_reported_with_its_class() {
     let line = |rest: &str| format!("2: f costs {rest}");

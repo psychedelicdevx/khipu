@@ -102,6 +102,7 @@ impl Interpreter {
     }
 
     pub fn work_of(&mut self, call: &Block, slices: usize) -> Result<u64, Error> {
+        crate::places::forget();
         let (left, charged) = (self.vm.turns_left(), crate::value::charged());
         self.slices = 0;
         self.run_with_budget(call, slices)?;
