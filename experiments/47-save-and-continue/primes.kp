@@ -1,0 +1,49 @@
+fn sieve(limit: number) -> list<number> {
+    let marked = range(limit + 1).map(fn(_: number) -> bool { return false })
+    let found: list<number> = []
+    for n in range(2, limit + 1) {
+        if !marked[n] {
+            push(found, n)
+            let at = n * n
+            while at <= limit {
+                marked[at] = true
+                at = at + n
+            }
+        }
+    }
+    return found
+}
+
+fn in_block(primes: list<number>, marked: list<bool>, first: number) -> number {
+    let size = len(marked)
+    for i in range(size) {
+        marked[i] = false
+    }
+    for p in primes {
+        let at = (p - first % p) % p
+        while at < size {
+            marked[at] = true
+            at = at + p
+        }
+    }
+    let count = 0
+    for i in range(size) {
+        if !marked[i] {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+let BLOCKS = 18000
+let SIZE = 1000000
+let primes = sieve(300000)
+let marked = range(SIZE).map(fn(_: number) -> bool { return false })
+let total = 0
+for block in range(1, BLOCKS + 1) {
+    total = total + in_block(primes, marked, block * SIZE)
+    if block % 1000 == 0 {
+        print(block, total)
+    }
+}
+print("primes", total)
