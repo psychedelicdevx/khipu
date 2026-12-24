@@ -9,7 +9,7 @@ Contract lines go between the signature and the opening brace of the body:
 ```js
 fn divide(a: number, b: number) -> number
     requires b != 0
-    ensures result * b == a
+    ensures Math.abs(result * b - a) < 0.001
     example divide(10, 2) == 5
 {
     return a / b
@@ -23,6 +23,8 @@ print(divide(10, 2))
 ```
 
 `requires` is checked on every call, before the body runs. `ensures` is checked on every return, and inside it `result` is the value being returned. A function can have several of each.
+
+`ensures result * b == a` would promise too much here. Numbers are rounded, so `1 / 161 * 161` is `0.9999999999999999`, and the program would stop at a division that is right.
 
 A broken `requires` blames the caller, and names the rule and the values:
 
