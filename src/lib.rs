@@ -23,6 +23,7 @@ pub mod api;
 pub mod auth;
 mod bigint;
 pub mod checker;
+pub mod cli;
 pub mod codes;
 pub mod compiler;
 pub mod cookie;
