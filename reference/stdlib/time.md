@@ -316,7 +316,7 @@ error[K402]: 'DD' has no meaning in a time pattern, which is made of yyyy yy MMM
  --> main.kp:1
   |
 1 | print(Time.at(0).format("DD.MM.yyyy"))
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                          ^^
 ```
 
 ## parse, parse_as
