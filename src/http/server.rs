@@ -582,6 +582,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
             (method.to_string(), Instant::now())
         });
         crate::log::enter(Some(Arc::clone(&id)));
+        let _answering = Answering::new(Arc::clone(&id));
         let more = keep_alive
             && upgrade.is_none()
             && conn.served + 1 < limits.max_requests
@@ -1049,7 +1050,14 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
     start_pool(tls, handler, Limits::default(), Vec::new(), port, "https")
 }
 
-const WORKER_STACK: usize = 16 * 1024 * 1024;
+thread_local! {
+    static SKIPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn skip_serving(skip: bool) {
+    SKIPPED.set(skip);
+}
+
 const WORKERS_PER_CORE: usize = 2;
 const MIN_WORKERS: usize = 4;
 const MAX_WORKERS: usize = 64;
@@ -1076,9 +1084,41 @@ pub fn begin_shutdown() {
     shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+static ANSWERING: Mutex<Vec<Arc<str>>> = Mutex::new(Vec::new());
+static EXITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(super) struct Answering(Arc<str>);
+
+impl Answering {
+    pub(super) fn new(id: Arc<str>) -> Self {
+        lock(&ANSWERING).push(Arc::clone(&id));
+        Answering(id)
+    }
+}
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        let mut answering = lock(&ANSWERING);
+        if let Some(at) = answering.iter().position(|id| Arc::ptr_eq(id, &self.0)) {
+            answering.swap_remove(at);
+        }
+    }
+}
+
 pub fn drain(max: Duration) {
+    wait_until(max, || 0);
+}
+
+pub fn drain_for_exit(max: Duration) {
+    let own = crate::log::current()
+        .is_some_and(|own| lock(&ANSWERING).iter().any(|id| Arc::ptr_eq(id, &own)));
+    EXITING.fetch_add(usize::from(own), std::sync::atomic::Ordering::SeqCst);
+    wait_until(max, || EXITING.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+fn wait_until(max: Duration, left: impl Fn() -> usize) {
     let start = Instant::now();
-    while ACTIVE.load(std::sync::atomic::Ordering::SeqCst) > 0 && start.elapsed() < max {
+    while ACTIVE.load(std::sync::atomic::Ordering::SeqCst) > left() && start.elapsed() < max {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -1093,6 +1133,10 @@ fn start_pool(
 ) -> Result<Value, String> {
     if crate::record::replaying() {
         return replay_pool(&handler, limits, port, scheme);
+    }
+    if SKIPPED.get() {
+        eprintln!("not serving {scheme} on port {port}: khipu test does not start servers");
+        return Ok(Value::None);
     }
     let opened = tls().and_then(|tls| {
         let listener = bind(port)?;
@@ -1129,7 +1173,7 @@ fn start_pool(
         let seat = Seat::reserve();
         std::thread::Builder::new()
             .name("khipu-http".to_string())
-            .stack_size(WORKER_STACK)
+            .stack_size(crate::STACK_SIZE)
             .spawn(move || http_worker(task, &seat, packed, jobs, hub))
             .expect("could not start a request worker");
     }
@@ -1153,7 +1197,7 @@ fn replay_pool(handler: &Value, limits: Limits, port: u16, scheme: &str) -> Resu
             let seat = Seat::reserve();
             std::thread::Builder::new()
                 .name("khipu-http".to_string())
-                .stack_size(WORKER_STACK)
+                .stack_size(crate::STACK_SIZE)
                 .spawn(move || replay_worker(task, &seat, packed, &hub))
                 .expect("could not start a request worker");
         }
