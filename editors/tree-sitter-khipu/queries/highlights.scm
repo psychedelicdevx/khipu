@@ -26,9 +26,11 @@
 (enum_variant name: (identifier) @constant)
 (variant_pattern enum: (identifier) @type)
 (variant_pattern variant: (identifier) @constant)
+(struct_pattern name: (identifier) @type)
 
 (field_declaration name: (identifier) @property)
 (record_field name: (identifier) @property)
+(field_pattern name: (identifier) @property)
 (field_expression field: (identifier) @property)
 
 (function_declaration name: (identifier) @function)
@@ -77,7 +79,7 @@
 (select_statement keyword: (identifier) @keyword.conditional)
 
 [
-  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>"
+  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>" "|" ".." "..="
 ] @operator
 
 ["." "?." "," ":" "?"] @punctuation.delimiter

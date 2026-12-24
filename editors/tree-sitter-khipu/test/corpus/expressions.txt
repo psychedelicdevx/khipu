@@ -138,3 +138,81 @@ print(?, b ?? ?)
         (binary_expression
           (identifier)
           (hole))))))
+
+================================================================================
+Patterns that look inside
+================================================================================
+
+let size = match value {
+    Some(Circle(r) | Rect(r, _)) if r > 1 => r,
+    1..=9 | -5..0 => return,
+    Point { x: 0, y } => y
+    { "a b": [first, ..rest], c } => first,
+    [] => { 2 }
+    _ => break
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (match_expression
+      (identifier)
+      (match_arm
+        (variant_pattern
+          (identifier)
+          (bindings
+            (or_pattern
+              (variant_pattern
+                (identifier)
+                (bindings
+                  (identifier)))
+              (variant_pattern
+                (identifier)
+                (bindings
+                  (identifier)
+                  (identifier))))))
+        (binary_expression
+          (identifier)
+          (number))
+        (identifier))
+      (match_arm
+        (or_pattern
+          (range_pattern
+            (number)
+            (number))
+          (range_pattern
+            (negative_number
+              (number))
+            (number)))
+        (return_statement))
+      (match_arm
+        (struct_pattern
+          (identifier)
+          (field_pattern
+            (identifier)
+            (number))
+          (field_pattern
+            (identifier)))
+        (identifier))
+      (match_arm
+        (record_pattern
+          (field_pattern
+            (string
+              (string_content))
+            (list_pattern
+              (identifier)
+              (rest_pattern
+                (identifier))))
+          (field_pattern
+            (identifier)))
+        (identifier))
+      (match_arm
+        (list_pattern)
+        (block
+          (expression_statement
+            (number))))
+      (match_arm
+        (identifier)
+        (break_statement)))))
