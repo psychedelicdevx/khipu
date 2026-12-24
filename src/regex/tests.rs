@@ -37,6 +37,27 @@ fn all(regex: &Regex, text: &str) -> Vec<Slots> {
     all
 }
 
+fn all_within(regex: &Regex, text: &str, patience: usize) -> Vec<Slots> {
+    let mut all = Vec::new();
+    let mut see = |slots| {
+        all.push(slots);
+        Ok(())
+    };
+    regex.each_within(text, patience, &mut see).unwrap();
+    all
+}
+
+fn swept(regex: &Regex, text: &str) -> Vec<Slots> {
+    let mut all = Vec::new();
+    let Programs { forward, classes } = &regex.programs;
+    let mut see = |slots| {
+        all.push(slots);
+        Ok(())
+    };
+    sweep::each(forward, classes, text, 0, &mut see).unwrap();
+    all
+}
+
 #[test]
 fn matches_follow_one_another() {
     let shown = |pattern: &str, text: &str| -> String {
@@ -211,4 +232,59 @@ fn a_struct_of_the_program_may_be_called_regex() {
         ),
         "("
     );
+}
+
+#[test]
+fn a_sweep_finds_what_one_search_after_another_finds() {
+    let mut several = 0;
+    for seed in 0..12_000 {
+        let mut dice = oracle::Dice::new(seed + 1_000_000);
+        let pattern = dice.pattern(4);
+        let regex = made(&pattern);
+        for longest in [6, 20, 200] {
+            let text = dice.text(longest);
+            let expected = all_within(&regex, &text, usize::MAX);
+            several += usize::from(expected.len() > 1);
+            assert_eq!(swept(&regex, &text), expected, "{pattern:?} on {text:?}");
+            let turned = all_within(&regex, &text, 0);
+            assert_eq!(turned, expected, "{pattern:?} on {text:?}");
+        }
+    }
+    assert!(several > 10_000, "only {several} had several matches");
+}
+
+#[test]
+fn finding_every_match_takes_steps_in_proportion_to_the_text() {
+    let steps = |pattern: &str, text: &str| {
+        let regex = made(pattern);
+        let before = crate::value::charged();
+        let found = all(&regex, text).len();
+        (crate::value::charged() - before, found)
+    };
+    for (pattern, unit) in [
+        ("a(.*z)?", "a"),
+        ("a(?:.*z)?", "a"),
+        ("a.*z|a", "a"),
+        ("(a+z)|a", "a"),
+        ("(?:[^z]*z)?", "a"),
+        ("(?:.*z|)", "ab"),
+        ("\\w(\\w*!)?", "é"),
+        ("\"(?:[^\"]*\"!)?", "\"a"),
+        ("(?s)<(?:.*>)?", "<a\n"),
+        ("(?:a.*?z)??a", "a"),
+        ("\\b\\w(?:.*\\bz)?", "a "),
+        ("(?m)^.(?s:.*z)?", "ab\n"),
+        ("a", "a"),
+    ] {
+        let sizes = [2_000, 4_000, 8_000, 16_000];
+        let counts = sizes.map(|size| steps(pattern, &unit.repeat(size / unit.chars().count())));
+        for pair in counts.windows(2) {
+            let ((fewer, some), (more, many)) = (pair[0], pair[1]);
+            assert!(
+                some > 100 && many >= some * 19 / 10,
+                "{pattern}: {counts:?}"
+            );
+            assert!(more < fewer * 21 / 10, "{pattern}: {counts:?}");
+        }
+    }
 }
