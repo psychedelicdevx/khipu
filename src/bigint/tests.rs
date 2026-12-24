@@ -96,3 +96,28 @@ fn a_program_adds_large_numbers() {
         "the result should be a number of at most 1000000 digits, got 1000003"
     );
 }
+
+#[test]
+fn multiplying_in_parts_is_multiplying() {
+    let numbers = numbers();
+    let one = whole("1");
+    for a in &numbers {
+        for b in &numbers {
+            let product = a.times(b);
+            assert_eq!(product, b.times(a));
+            assert_eq!(a.plus(&one).times(b), product.plus(b));
+        }
+    }
+    assert_eq!(
+        whole("-123456789012345678901234567890")
+            .times(&whole("987654321098765432109876543210"))
+            .to_string(),
+        "-121932631137021795226185032733622923332237463801111263526900"
+    );
+    assert_eq!(
+        whole(&"9".repeat(2000))
+            .times(&whole(&"9".repeat(2000)))
+            .to_string(),
+        format!("{}8{}1", "9".repeat(1999), "0".repeat(1999))
+    );
+}

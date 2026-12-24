@@ -28,15 +28,16 @@ BigInt { digits: "12" } true none
 | a number that is not whole | `BigInt.of needs a whole number, got 1.5` |
 | more than a million digits, here or in any result | `the result should be a number of at most 1000000 digits, got 1000003` |
 
-## add, subtract, negate
+## add, subtract, multiply, negate
 
 ```text
 fn BigInt.add(self, other: BigInt) -> BigInt
 fn BigInt.subtract(self, other: BigInt) -> BigInt
+fn BigInt.multiply(self, other: BigInt) -> BigInt
 fn BigInt.negate(self) -> BigInt
 ```
 
-The sum, the difference, and the number with its sign turned.
+The sum, the difference, the product, and the number with its sign turned.
 
 ```js
 let most = BigInt.of(Number.max_whole())
@@ -46,6 +47,15 @@ print(most.add(one).add(one).to_string(), one.subtract(most).to_string(), one.ne
 
 ```output
 9007199254740993 -9007199254740990 -1
+```
+
+```js
+let factorial = range(1, 31).reduce(BigInt.of(1), fn(product: BigInt, n: number) -> BigInt { return product.multiply(BigInt.of(n)) })
+print(factorial.to_string())
+```
+
+```output
+265252859812191058636308480000000
 ```
 
 ## compare

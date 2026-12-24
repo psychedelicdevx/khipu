@@ -1599,6 +1599,12 @@ struct BigInt {
         return BigInt { digits: big#("subtract", self.digits, other.digits) }
     }
 
+    fn multiply(self, other: BigInt) -> BigInt
+        example BigInt.of(2).multiply(BigInt.of(-3)) == BigInt.of(-6)
+    {
+        return BigInt { digits: big#("multiply", self.digits, other.digits) }
+    }
+
     fn negate(self) -> BigInt
         example BigInt.of(2).negate() == BigInt.of(-2)
     {

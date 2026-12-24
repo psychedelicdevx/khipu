@@ -63,6 +63,54 @@ fn take_away(from: &mut [u32], other: &[u32]) {
     }
 }
 
+const SHORT: usize = 40;
+
+fn add_at(out: &mut [u32], at: usize, more: &[u32]) {
+    let mut carry = 0;
+    for (place, limb) in out[at..].iter_mut().enumerate() {
+        if place >= more.len() && carry == 0 {
+            return;
+        }
+        let sum = *limb + more.get(place).copied().unwrap_or(0) + carry;
+        carry = u32::from(sum >= BASE);
+        *limb = sum - carry * BASE;
+    }
+}
+
+fn multiply(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let (long, short) = if a.len() < b.len() { (b, a) } else { (a, b) };
+    let mut out = vec![0; long.len() + short.len()];
+    if short.len() < SHORT {
+        for (at, x) in short.iter().enumerate() {
+            let mut carry = 0;
+            for (place, y) in out[at..].iter_mut().zip(long) {
+                let sum = u64::from(*place) + u64::from(*x) * u64::from(*y) + carry;
+                *place = (sum % u64::from(BASE)) as u32;
+                carry = sum / u64::from(BASE);
+            }
+            out[at + long.len()] = carry as u32;
+        }
+        return trimmed(out);
+    }
+    let half = long.len().div_ceil(2);
+    if short.len() <= half {
+        for (at, part) in long.chunks(short.len()).enumerate() {
+            add_at(&mut out, at * short.len(), &multiply(part, short));
+        }
+        return trimmed(out);
+    }
+    let ((a_low, a_high), (b_low, b_high)) = (long.split_at(half), short.split_at(half));
+    let low = multiply(a_low, b_low);
+    let high = multiply(a_high, b_high);
+    let mut middle = multiply(&add(a_low, a_high), &add(b_low, b_high));
+    take_away(&mut middle, &low);
+    take_away(&mut middle, &high);
+    add_at(&mut out, 0, &low);
+    add_at(&mut out, half, &trimmed(middle));
+    add_at(&mut out, 2 * half, &high);
+    trimmed(out)
+}
+
 impl Whole {
     pub fn new(negative: bool, limbs: Vec<u32>) -> Whole {
         let limbs = trimmed(limbs);
@@ -104,6 +152,13 @@ impl Whole {
         let mut limbs = large.limbs.clone();
         take_away(&mut limbs, &small.limbs);
         Whole::new(large.negative, limbs)
+    }
+
+    pub fn times(&self, other: &Whole) -> Whole {
+        Whole::new(
+            self.negative != other.negative,
+            multiply(&self.limbs, &other.limbs),
+        )
     }
 
     pub fn negated(&self) -> Whole {
@@ -154,6 +209,7 @@ fn big(args: &[Value]) -> Result<Value, String> {
     let found = match text(&args[0], "BigInt")? {
         "add" => a.plus(&b),
         "subtract" => a.plus(&b.negated()),
+        "multiply" => a.times(&b),
         _ => return Ok(Value::Number(f64::from(a.order(&b) as i8))),
     };
     written(&found)
