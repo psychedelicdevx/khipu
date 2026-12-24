@@ -234,30 +234,30 @@ print(total_2)
 
 ## Keywords
 
-These eighteen words are reserved. They are never names, so they cannot be used for a variable, a parameter, a field after `.`, or a key in a record literal written without quotes:
+These seventeen words are reserved. They are never names, so they cannot be used for a variable, a parameter, a field after `.`, or a key in a record literal written without quotes:
 
 ```
-break  continue  else  enum  false  fn  for  from  if
-import  in  let  match  none  return  struct  true  while
+break  continue  else  enum  false  fn  for  if  import
+in  let  match  none  return  struct  true  while
 ```
 
 ```js
-let from = 1
+let in = 1
 ```
 
 ```error
-error[K103]: expected a name, got 'from'
+error[K103]: expected a name, got 'in'
  --> main.kp:1
   |
-1 | let from = 1
-  |     ^^^^
+1 | let in = 1
+  |     ^^
 ```
 
 A record key can still be any of these words if it is written as a string, and then it is read with an index:
 
 ```js
-let options = { "from": 1, "two words": 2 }
-print(options["from"], options["two words"])
+let options = { "in": 1, "two words": 2 }
+print(options["in"], options["two words"])
 ```
 
 ```output
@@ -272,6 +272,7 @@ Some words mean something only where the parser looks for them and are ordinary 
 |---|---|---|
 | `test` | at the start of a statement, followed by a string | a test block |
 | `fails` | after the name of a test | [the error the test must stop with](05-functions-and-contracts.md#tests-that-must-fail) |
+| `from` | after the names of an `import` | the file they come from |
 | `select` | at the start of a statement, followed by `{` | waiting on several channels |
 | `receive` | at the start of a `select` arm | the channel an arm waits on |
 | `requires` `ensures` `example` | after a function's signature, before its body | contract clauses |

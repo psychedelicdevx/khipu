@@ -145,7 +145,7 @@ newline       = the end of a line ;
 comment       = "//" { character } ;                           up to the end of the line
 ```
 
-The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
+The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `from`, `test`, `select`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
 
 A `string` after `import`, `test` and `fails`, in a pattern and as the name of a field cannot have an `interpolation`.
 

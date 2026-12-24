@@ -571,7 +571,7 @@ impl Parser {
                     self.mention(Role::Module(String::new()));
                     Import::Module(name)
                 };
-                self.expect(Token::From)?;
+                self.expect(Token::Ident("from".to_string()))?;
                 match self.advance() {
                     Some(Token::Str(path)) => {
                         for mention in &mut self.index.mentions[noted..] {
