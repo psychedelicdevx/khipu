@@ -1,0 +1,22 @@
+let out = channel()
+
+fn work(seed: number) {
+    let total = 0
+    for round in range(60) {
+        let parts = []
+        for i in range(4000) {
+            push(parts, "${seed + round}:${i}".repeat(1 + (seed + i) % 40))
+        }
+        total = total + len(parts.join(",").split(":"))
+    }
+    send(out, total)
+}
+
+for i in range(16) {
+    spawn(work, i)
+}
+let sum = 0
+for _ in range(16) {
+    sum = sum + receive(out)
+}
+print(sum)

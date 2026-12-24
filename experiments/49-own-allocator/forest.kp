@@ -1,0 +1,20 @@
+fn build(depth: number) -> any {
+    if depth == 0 {
+        return none
+    }
+    return { left: build(depth - 1), right: build(depth - 1), value: depth }
+}
+
+fn walk(node: any) -> number {
+    if node == none {
+        return 0
+    }
+    return walk(node.left) + walk(node.right) + node.value
+}
+
+let total = 0
+for _ in range(6) {
+    let tree = build(18)
+    total = total + walk(tree) + walk(tree)
+}
+print(total)
