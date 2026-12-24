@@ -18,7 +18,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 11. Documentation | `██████████` 5 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
-| 14. Everyday language | `░░░░░░░░░░` 0 / 9 |
+| 14. Everyday language | `█░░░░░░░░░` 1 / 9 |
 | 15. A wider library | `░░░░░░░░░░` 0 / 12 |
 | 16. Tools | `███░░░░░░░` 3 / 11 |
 
