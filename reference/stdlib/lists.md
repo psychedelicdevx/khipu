@@ -197,6 +197,22 @@ print(items.concat([3]), items.reversed(), items)
 [1, 2, 3] [2, 1] [1, 2]
 ```
 
+## unique
+
+```text
+fn list.unique<T>(self: list<T>) -> list<T>
+```
+
+A new list with each item once, where it was first. Items are compared with `==`, each with all that are kept, so the time grows with the square of how many different ones there are.
+
+```js
+print([3, 1, 3, 2, 1].unique(), [{ x: 1 }, { x: 1 }].unique())
+```
+
+```output
+[3, 1, 2] [{x: 1}]
+```
+
 ## flat
 
 ```text

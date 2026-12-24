@@ -380,6 +380,19 @@ fn list#reversed<T>(self: list<T>) -> list<T>
     return reversed#(self)
 }
 
+fn list#unique<T>(self: list<T>) -> list<T>
+    costs len(self) * len(self)
+    example [3, 1, 3, 2, 1].unique() == [3, 1, 2]
+{
+    let out: list<T> = []
+    for item in self {
+        if !contains#(out, item) {
+            push(out, item)
+        }
+    }
+    return out
+}
+
 fn list#sorted<T>(self: list<T>) -> list<T>
     costs len(self) * log(len(self))
     example [2, 1].sorted()[0] == 1
