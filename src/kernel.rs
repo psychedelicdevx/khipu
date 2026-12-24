@@ -1592,6 +1592,14 @@ impl Lowering<'_> {
                     self.locals.push(Kind::Num);
                     return Ok(vec![Stmt::Text(slot, parts)]);
                 }
+                if annotation.is_none()
+                    && let Ast::Variable(list) = value
+                    && let Some((base, _)) = self.list_base(list)
+                {
+                    let scope = self.scopes.last_mut().expect("a scope is always open");
+                    scope.insert(name.clone(), base);
+                    return Ok(Vec::new());
+                }
                 let (value, kind) = self.expression(value)?;
                 if matches!(value, Expr::Struct(..)) {
                     return unsupported("copying a struct variable");

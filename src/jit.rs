@@ -2112,8 +2112,7 @@ mod tests {
         let sources = sources(program);
         let find = |name: &str| sources.iter().find(|s| s.name == name).cloned();
         for root in [
-            "created", "strings", "returned", "written", "copied", "outer", "again", "pushes",
-            "mixed",
+            "created", "strings", "returned", "written", "outer", "again", "pushes", "mixed",
         ] {
             assert!(
                 group(root, &find, &structs, crate::kernel::Builtins::ALL, &|_| {
@@ -2123,7 +2122,7 @@ mod tests {
                 "{root} must be rejected"
             );
         }
-        for root in ["inner", "looped"] {
+        for root in ["inner", "looped", "copied"] {
             assert!(
                 group(root, &find, &structs, crate::kernel::Builtins::ALL, &|_| {
                     None
