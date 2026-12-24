@@ -1346,6 +1346,12 @@ test "words" {
 
 ```error
 error[K506]: words had not ended after 100 times the work of any call that did
+ --> main.kp:6
+  |
+6 |     while at < text.len() {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^
+  = with count = 1004996, at = 0
+  = in words(text = " ")
 ```
 
 Right:
