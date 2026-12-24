@@ -5,23 +5,11 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
-
-env:
-  GH_TOKEN: ${{ github.token }}
+  contents: read
 
 jobs:
-  draft:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: the tag is the version in Cargo.toml
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
-      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes install.sh
-
   build:
     name: build (${{ matrix.target }})
-    needs: draft
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -35,9 +23,12 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown, ${{ matrix.target }}
+          persist-credentials: false
+      - name: the tag is the version in Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown --target "$TARGET"
+      - run: rustup default stable
       - run: scripts/build-playground.sh
       - run: cargo build --quiet --release --locked --target "$TARGET"
       - name: try the program that will be published
@@ -49,14 +40,37 @@ jobs:
           test "$(./primes)" = "$("$khipu" examples/primes.kp)"
       - name: pack it with its checksum
         run: |
-          name="khipu-$TARGET.tar.gz"
-          tar -czf "$name" -C "target/$TARGET/release" khipu -C "$PWD" LICENSE
-          shasum -a 256 "$name" > "$name.sha256"
-          gh release upload "$GITHUB_REF_NAME" "$name" "$name.sha256"
+          mkdir files
+          tar -czf "files/khipu-$TARGET.tar.gz" -C "target/$TARGET/release" khipu -C "$PWD" LICENSE
+          cd files
+          shasum -a 256 "khipu-$TARGET.tar.gz" > "khipu-$TARGET.tar.gz.sha256"
+      - name: add the install script once
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cp install.sh files/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: files-${{ matrix.target }}
+          path: files/
+          if-no-files-found: error
 
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v7
-      - run: gh release edit "$GITHUB_REF_NAME" --draft=false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: files-*
+          merge-multiple: true
+          path: files
+      - name: draft the release with its files
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes files/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: publish it
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -52,7 +52,7 @@ Measured on 2026-11-28 on an Apple M5 with 10 cores, macOS 27.2 arm64, rustc 1.1
 
 ## Releases
 
-Pushing a tag such as `v0.2.0`, equal to the version in `Cargo.toml`, starts `.github/workflows/release.yml`. It builds `khipu` with the web runtime for macOS and Linux, on ARM and x86-64, tries each one, and publishes them with their SHA-256 sums and `install.sh` as a GitHub release. The release stays a draft until all four are there. `install.sh` picks the file for the computer it runs on, compares the sum and puts `khipu` in `~/.local/bin`, or in `KHIPU_INSTALL`; `sh install.sh v0.2.0` takes that version instead of the latest.
+Pushing a tag such as `v0.2.0`, equal to the version in `Cargo.toml`, starts `.github/workflows/release.yml`. It builds `khipu` with the web runtime for macOS and Linux, on ARM and x86-64, tries each one, and publishes them with their SHA-256 sums and `install.sh` as a GitHub release. The builds can only read the repository; a last job that runs no code from it attaches the files to a draft and then publishes it. `install.sh` picks the file for the computer it runs on, compares the sum and puts `khipu` in `~/.local/bin`, or in `KHIPU_INSTALL`; `sh install.sh v0.2.0` takes that version instead of the latest.
 
 There is none for Windows, where Khipu does not compile yet. Found by reading the source, not by compiling it there, these are the places:
 
