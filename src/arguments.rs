@@ -31,7 +31,18 @@ pub fn literal(expr: &Expr) -> bool {
     }
 }
 
-fn value(default: &Expr) -> Value {
+#[must_use]
+pub fn written_out(expr: &Expr) -> bool {
+    match expr {
+        Expr::Line(_, inner) => written_out(inner),
+        Expr::List(items) => items.iter().all(written_out),
+        Expr::Record(fields) => fields.iter().all(|(_, value)| written_out(value)),
+        other => literal(other),
+    }
+}
+
+#[must_use]
+pub fn value(default: &Expr) -> Value {
     match default {
         Expr::Line(_, inner) => value(inner),
         Expr::Number(n) => Value::Number(*n),
@@ -42,6 +53,13 @@ fn value(default: &Expr) -> Value {
         Expr::Bool(b) => Value::Bool(*b),
         Expr::Str(text) => Value::str(text),
         Expr::None => Value::None,
+        Expr::List(items) => Value::list(items.iter().map(value).collect()),
+        Expr::Record(fields) => Value::record(
+            fields
+                .iter()
+                .map(|(name, field)| (Rc::from(name.as_str()), value(field)))
+                .collect(),
+        ),
         _ => Value::Native(&LEFT_OUT),
     }
 }

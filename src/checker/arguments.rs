@@ -1,7 +1,7 @@
-use super::Checker;
+use super::{Checker, placed};
 use crate::arguments::{literal, name, needed, no_names, places, wrong_count};
 use crate::error::Error;
-use crate::parser::Expr;
+use crate::parser::{Expr, StructDecl, Type};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Shape {
@@ -77,6 +77,25 @@ impl Checker {
             .collect())
     }
 
+    fn default(&mut self, name: &str, value: &Expr, expected: &Type) -> Result<(), Error> {
+        let actual = self.wanting(value, expected.clone())?;
+        self.expect(&actual, expected, || {
+            format!("'{name}' should be {expected}, got {actual}")
+        })
+        .map_err(|error| placed(value, error))
+    }
+
+    pub(super) fn field_defaults(&mut self, decl: &StructDecl) -> Result<(), Error> {
+        for (field, value) in &decl.defaults {
+            let ty = decl.fields.iter().find(|(name, _)| name == field);
+            if let Some((_, ty)) = ty {
+                let expected = self.resolve(ty)?;
+                self.default(&format!("{}.{field}", decl.name), value, &expected)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn defaults(&mut self, function: &Expr) -> Result<(), Error> {
         let Expr::Function {
             type_params,
@@ -99,16 +118,7 @@ impl Checker {
                         let Some(expected) = self.resolve_option(ty)? else {
                             return Ok(());
                         };
-                        let line = self.line;
-                        let actual = self.wanting(default, expected.clone())?;
-                        if let Expr::Line(at, _) = default {
-                            self.line = *at;
-                        }
-                        self.expect(&actual, &expected, || {
-                            format!("'{param}' should be {expected}, got {actual}")
-                        })?;
-                        self.line = line;
-                        Ok(())
+                        self.default(param, default, &expected)
                     }
                     _ => Ok(()),
                 });

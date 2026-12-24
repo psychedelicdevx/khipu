@@ -1537,7 +1537,7 @@ impl Vm {
                         let def = StructDef {
                             name: Rc::clone(&info.name),
                             fields: Rc::clone(&info.fields),
-                            optional: Rc::clone(&info.optional),
+                            defaults: Arc::clone(&info.defaults),
                             methods: info.methods.iter().cloned().zip(methods).collect(),
                         };
                         self.stack.push(Value::struct_def(def));
@@ -1566,8 +1566,18 @@ impl Vm {
                                 Some(at) => {
                                     fields.push(std::mem::replace(&mut given[at], Value::None));
                                 }
-                                None if def.optional.contains(field) => fields.push(Value::None),
-                                None => fail!(format!("{} is missing field '{field}'", def.name)),
+                                None => match def
+                                    .defaults
+                                    .iter()
+                                    .find(|(name, _)| **name == **field)
+                                {
+                                    Some((_, default)) => {
+                                        fields.push(crate::arguments::value(default));
+                                    }
+                                    None => {
+                                        fail!(format!("{} is missing field '{field}'", def.name))
+                                    }
+                                },
                             }
                         }
                         self.stack.push(Value::instance(Instance::new(def, fields)));

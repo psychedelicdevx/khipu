@@ -630,10 +630,15 @@ fn a_graph_counts_what_every_kind_of_node_holds() {
         Node::StructDef(
             String::new(),
             Vec::new(),
-            Vec::new(),
+            std::sync::Arc::from([]),
             vec![(String::new(), text())],
         ),
-        Node::StructDef(String::new(), vec![long()], Vec::new(), Vec::new()),
+        Node::StructDef(
+            String::new(),
+            vec![long()],
+            std::sync::Arc::from([]),
+            Vec::new(),
+        ),
         Node::Instance(0, vec![text()]),
         Node::EnumDef(PortableEnum {
             name: String::new(),

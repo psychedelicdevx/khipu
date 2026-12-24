@@ -8,7 +8,7 @@ use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::native::Tier;
 use crate::parser::{Arm, ArmBody, Block, Expr, Import, Op, Pattern, Stmt, Type};
 use crate::property::{Node, visit_expr};
-use crate::value::{EnumDef, FieldCache, Value};
+use crate::value::{Defaults, EnumDef, FieldCache, Value};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Check {
@@ -346,7 +346,7 @@ fn comparison(code: Code) -> Option<Op> {
 pub struct StructInfo {
     pub name: Rc<str>,
     pub fields: Rc<[Rc<str>]>,
-    pub optional: Rc<[Rc<str>]>,
+    pub defaults: Defaults,
     pub methods: Vec<Rc<str>>,
 }
 
@@ -1167,11 +1167,16 @@ impl Compiler<'_> {
                         .iter()
                         .map(|(field, _)| Rc::from(field.as_str()))
                         .collect(),
-                    optional: decl
-                        .fields
+                    defaults: decl
+                        .defaults
                         .iter()
-                        .filter(|(_, ty)| matches!(ty, Type::Optional(_)))
-                        .map(|(field, _)| Rc::from(field.as_str()))
+                        .cloned()
+                        .chain(
+                            decl.fields
+                                .iter()
+                                .filter(|(_, ty)| matches!(ty, Type::Optional(_)))
+                                .map(|(field, _)| (field.clone(), Expr::None)),
+                        )
                         .collect(),
                     methods: decl
                         .methods

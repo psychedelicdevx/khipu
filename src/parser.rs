@@ -112,6 +112,7 @@ pub enum Import {
 pub struct StructDecl {
     pub name: String,
     pub fields: Vec<(String, Type)>,
+    pub defaults: Vec<(String, Expr)>,
     pub methods: Vec<(String, Expr)>,
 }
 
@@ -1282,6 +1283,7 @@ impl Parser {
         }
         self.expect(Token::LeftBrace)?;
         let mut fields: Vec<(String, Type)> = Vec::new();
+        let mut defaults = Vec::new();
         let mut methods: Vec<(String, Expr)> = Vec::new();
         loop {
             self.skip_newlines();
@@ -1307,7 +1309,11 @@ impl Parser {
                         return Err(self.error(format!("field '{field}' is listed twice")));
                     }
                     self.expect(Token::Colon)?;
-                    fields.push((field, self.parse_type()?));
+                    let ty = self.parse_type()?;
+                    if let Some(default) = self.field_default(&field)? {
+                        defaults.push((field.clone(), default));
+                    }
+                    fields.push((field, ty));
                 }
                 Some(token) => {
                     let token = token.clone();
@@ -1323,6 +1329,7 @@ impl Parser {
         Ok(Stmt::Struct(Arc::new(StructDecl {
             name,
             fields,
+            defaults,
             methods,
         })))
     }

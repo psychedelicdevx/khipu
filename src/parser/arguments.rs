@@ -1,5 +1,5 @@
 use super::{Block, Expr, Parser, Role, Stmt};
-use crate::arguments::{MISSING, literal, name};
+use crate::arguments::{MISSING, literal, name, written_out};
 use crate::error::Error;
 use crate::lexer::Token;
 use crate::property::{Node, visit_expr};
@@ -54,6 +54,24 @@ impl Parser {
         self.pos += 1;
         let line = self.opened();
         let value = self.free_expression()?;
+        Ok(Some(Expr::Line(line, Box::new(value))))
+    }
+
+    pub(super) fn field_default(&mut self, field: &str) -> Result<Option<Expr>, Error> {
+        if self.peek() != Some(&Token::Equals) {
+            return Ok(None);
+        }
+        self.pos += 1;
+        let line = self.opened();
+        let value = self.free_expression()?;
+        if !written_out(&value) {
+            return Err(Error::new(
+                line,
+                format!(
+                    "the default of field '{field}' has to be written out, like 1, \"a\", [] or {{}}"
+                ),
+            ));
+        }
         Ok(Some(Expr::Line(line, Box::new(value))))
     }
 

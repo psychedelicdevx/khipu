@@ -10,8 +10,8 @@ use crate::compiler::{Capture, Code, Forward, PatternTest, Proto, StructInfo};
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::value::{
-    Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record, Shape,
-    StructDef, Value,
+    Cell, Closure, Defaults, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native,
+    Record, Shape, StructDef, Value,
 };
 
 pub struct Channel {
@@ -168,7 +168,7 @@ enum Node {
     Cell(Slot),
     Globals(Arc<Vec<String>>, Vec<(u32, Slot)>),
     Function(Arc<PortableProto>, Vec<usize>, usize),
-    StructDef(String, Vec<String>, Vec<String>, Vec<(String, Slot)>),
+    StructDef(String, Vec<String>, Defaults, Vec<(String, Slot)>),
     Instance(usize, Vec<Slot>),
     EnumDef(PortableEnum),
     Enum(usize, usize, Vec<Slot>),
@@ -216,9 +216,9 @@ impl Node {
             Node::Cell(slot) => slot.size(),
             Node::Globals(_, values) => values.iter().map(|(_, slot)| slot.size()).sum(),
             Node::Function(_, captured, _) => 16 * captured.len(),
-            Node::StructDef(name, fields, types, methods) => {
+            Node::StructDef(name, fields, defaults, methods) => {
                 let methods = methods.iter().map(|(name, slot)| name.len() + slot.size());
-                name.len() + names(fields) + names(types) + methods.sum::<usize>()
+                name.len() + names(fields) + 48 * defaults.len() + methods.sum::<usize>()
             }
             Node::EnumDef(def) => {
                 let variants = def.variants.iter().map(|(name, _)| 48 + name.len());
@@ -248,7 +248,7 @@ enum PortablePattern {
     Variant(u32, Option<String>, String, u32),
 }
 
-type PortableStruct = (String, Vec<String>, Vec<String>, Vec<String>);
+type PortableStruct = (String, Vec<String>, Vec<String>, Defaults);
 
 struct PortableLoop {
     owner: String,
@@ -376,7 +376,7 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
                     info.name.to_string(),
                     strings(&info.fields),
                     strings(&info.methods),
-                    strings(&info.optional),
+                    Arc::clone(&info.defaults),
                 )
             })
             .collect(),
@@ -460,10 +460,10 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
         structs: packed
             .structs
             .iter()
-            .map(|(name, fields, methods, optional)| StructInfo {
+            .map(|(name, fields, methods, defaults)| StructInfo {
                 name: Rc::from(name.as_str()),
                 fields: names(fields),
-                optional: names(optional),
+                defaults: Arc::clone(defaults),
                 methods: methods.iter().map(|m| Rc::from(m.as_str())).collect(),
             })
             .collect(),
@@ -640,7 +640,7 @@ impl Packer {
                 Node::StructDef(
                     def.name.to_string(),
                     strings(&def.fields),
-                    strings(&def.optional),
+                    Arc::clone(&def.defaults),
                     methods,
                 )
             }),
@@ -775,7 +775,7 @@ impl Unpacker<'_> {
                     globals,
                 })
             }
-            Node::StructDef(name, fields, optional, methods) => {
+            Node::StructDef(name, fields, defaults, methods) => {
                 let methods = methods
                     .iter()
                     .map(|(name, method)| (Rc::from(name.as_str()), self.value(method)))
@@ -783,7 +783,7 @@ impl Unpacker<'_> {
                 Value::struct_def(StructDef {
                     name: Rc::from(name.as_str()),
                     fields: names(fields),
-                    optional: names(optional),
+                    defaults: Arc::clone(defaults),
                     methods,
                 })
             }

@@ -41,6 +41,7 @@ struct Method {
 #[derive(Clone, Default, PartialEq)]
 struct StructInfo {
     fields: Vec<(String, Type)>,
+    defaults: HashSet<String>,
     methods: HashMap<String, Method>,
 }
 
@@ -60,6 +61,7 @@ impl StructInfo {
             fields: fields
                 .map(|(field, ty)| (field.clone(), ty.renamed(name)))
                 .collect(),
+            defaults: self.defaults.clone(),
             methods: methods.collect(),
         }
     }
@@ -804,6 +806,11 @@ impl Checker {
         for (field, ty) in &decl.fields {
             info.fields.push((field.clone(), self.resolve(ty)?));
         }
+        info.defaults = decl
+            .defaults
+            .iter()
+            .map(|(field, _)| field.clone())
+            .collect();
         for (method, function) in &decl.methods {
             let Expr::Function {
                 type_params,
@@ -1043,6 +1050,7 @@ impl Checker {
             Stmt::Struct(decl) => {
                 let name = Name::from(&*decl.name);
                 let self_type = Type::Struct(name.clone());
+                self.field_defaults(decl)?;
                 for (method, function) in &decl.methods {
                     if let Expr::Function {
                         type_params,
@@ -1888,7 +1896,10 @@ impl Checker {
             }
         }
         for (field, ty) in &info.fields {
-            if !matches!(ty, Type::Optional(_)) && !fields.iter().any(|(given, _)| given == field) {
+            if !matches!(ty, Type::Optional(_))
+                && !info.defaults.contains(field)
+                && !fields.iter().any(|(given, _)| given == field)
+            {
                 return self.fail(format!("{name} is missing field '{field}'"));
             }
         }

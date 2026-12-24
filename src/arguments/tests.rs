@@ -344,3 +344,57 @@ fn arguments_by_name_say_what_is_wrong() {
         );
     }
 }
+
+#[test]
+fn a_field_left_out_takes_its_default() {
+    let program = "struct Config {
+    host: string
+    port: number = 5432
+    low: number = -1
+    tags: list<string> = []
+    more: record = { a: [1] }
+    note: string?
+}
+";
+    assert_eq!(
+        string(&format!(
+            "{program}let a = Config {{ host: \"a\" }}
+let b = Config {{ port: 1, host: \"b\", tags: [\"x\"] }}
+push(a.tags, \"y\")
+let c = Config {{ host: \"c\" }}
+\"${{a}} ${{b.port}} ${{b.tags}} ${{c.tags}} ${{c.more.a[0] + c.low}} ${{c.note == none}}\""
+        )),
+        "Config { host: a, port: 5432, low: -1, tags: [\"y\"], more: { a: [1] }, note: none } 1 [\"x\"] [] 0 true"
+    );
+    assert_eq!(
+        number(&format!(
+            "{program}let out = channel()
+fn work(c: Config) {{
+    send(out, c.port + Config {{ host: \"t\" }}.port)
+}}
+spawn(work, Config {{ host: \"a\" }})
+receive(out)"
+        )),
+        10864.0
+    );
+    for (source, line, message) in [
+        ("Config { port: 1 }", 9, "Config is missing field 'host'"),
+        (
+            "struct S {\n    x: number = \"a\"\n}",
+            10,
+            "'S.x' should be number, got string",
+        ),
+        (
+            "struct S {\n    x: number = 1 + 1\n}",
+            10,
+            "the default of field 'x' has to be written out, like 1, \"a\", [] or {}",
+        ),
+    ] {
+        let found = error(&format!("{program}{source}"));
+        assert_eq!(
+            (found.line, found.message.as_str()),
+            (line, message),
+            "{source}"
+        );
+    }
+}
