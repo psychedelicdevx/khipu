@@ -139,8 +139,35 @@ pub enum Code {
     IndexLocal(u32),
     BinaryLocal(u32, Op),
     JumpUnlessLocal(u32, Op, u32),
+    PeekLocalField(u32, u32),
+    PeekLocalItem(u32, u32),
     ReturnBinary(Op),
     Loop(u32, u32),
+}
+
+pub enum Beside {
+    Local(u32),
+    Constant(u32),
+}
+
+impl Code {
+    #[inline(always)]
+    #[must_use]
+    pub fn judges(self) -> Option<(Op, Beside, u32)> {
+        let (op, constant, target) = match self {
+            Code::JumpUnlessLocal(slot, op, target) => {
+                return Some((op, Beside::Local(slot), target));
+            }
+            Code::JumpUnlessLessConst(c, target) => (Op::Less, c, target),
+            Code::JumpUnlessLessEqualConst(c, target) => (Op::LessEqual, c, target),
+            Code::JumpUnlessGreaterConst(c, target) => (Op::Greater, c, target),
+            Code::JumpUnlessGreaterEqualConst(c, target) => (Op::GreaterEqual, c, target),
+            Code::JumpUnlessEqualConst(c, target) => (Op::Equal, c, target),
+            Code::JumpUnlessNotEqualConst(c, target) => (Op::NotEqual, c, target),
+            _ => return None,
+        };
+        Some((op, Beside::Constant(constant), target))
+    }
 }
 
 pub(crate) fn text_parts(expr: &Expr) -> Option<Vec<&Expr>> {
@@ -678,6 +705,19 @@ impl Compiler<'_> {
     }
 
     fn jump_unless(&mut self, check: Check) -> usize {
+        let at = self.jump_unless_held(check);
+        let code = &mut self.current().proto.code;
+        if at > 0 && code[at].judges().is_some() {
+            code[at - 1] = match code[at - 1] {
+                Code::GetLocalField(slot, name) => Code::PeekLocalField(slot, name),
+                Code::IndexLocalConst(list, index) => Code::PeekLocalItem(list, index),
+                other => other,
+            };
+        }
+        at
+    }
+
+    fn jump_unless_held(&mut self, check: Check) -> usize {
         let state = self.current();
         let here = state.proto.code.len();
         if let [.., Code::GetLocal(slot), Code::Constant(c), compare] = state.proto.code[..]

@@ -86,6 +86,14 @@ impl Record {
 pub struct FieldCache(RefCell<Option<(Shape, u32)>>);
 
 impl FieldCache {
+    #[inline]
+    pub fn known(&self, shape: &Shape) -> Option<usize> {
+        match &*self.0.borrow() {
+            Some((cached, at)) if Rc::ptr_eq(cached, shape) => Some(*at as usize),
+            _ => None,
+        }
+    }
+
     pub fn constant(&self, shape: &Shape, name: &str) -> Option<usize> {
         if let Some((cached, at)) = &*self.0.borrow()
             && Rc::ptr_eq(cached, shape)
@@ -371,6 +379,11 @@ impl Instance {
     pub fn field(&self, at: usize) -> Option<Value> {
         self.fill(at);
         self.fields.borrow().get(at).cloned()
+    }
+
+    pub fn look(&self, at: usize) -> Option<std::cell::Ref<'_, Value>> {
+        self.fill(at);
+        std::cell::Ref::filter_map(self.fields.borrow(), |fields| fields.get(at)).ok()
     }
 
     pub fn set(&self, at: usize, value: Value) {
