@@ -10,6 +10,7 @@ impl Compiler<'_> {
     pub(super) fn pattern(&mut self, pattern: &Pattern, subject: u32) -> Option<usize> {
         let plain = |inner: &Pattern| matches!(inner, Pattern::Bind(_) | Pattern::Wildcard);
         let test = match pattern {
+            Pattern::Or(sides) if sides.len() == 1 => return self.pattern(&sides[0], subject),
             Pattern::Wildcard => return None,
             Pattern::Bind(name) => {
                 self.emit(Code::GetLocal(subject));

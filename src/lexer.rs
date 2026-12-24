@@ -61,6 +61,8 @@ pub enum Token {
     Comma,
     Colon,
     Dot,
+    DotDot,
+    DotDotEqual,
     Newline,
 }
 
@@ -119,6 +121,8 @@ impl std::fmt::Display for Token {
             Token::Comma => ",",
             Token::Colon => ":",
             Token::Dot => ".",
+            Token::DotDot => "..",
+            Token::DotDotEqual => "..=",
         };
         write!(f, "'{symbol}'")
     }
@@ -166,6 +170,12 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
             continue;
         }
 
+        if chars[pos..].starts_with(&['.', '.', '=']) {
+            tokens.push((Token::DotDotEqual, line));
+            pos += 3;
+            continue;
+        }
+
         let double = match (c, next) {
             ('=', Some('=')) => Some(Token::EqualEqual),
             ('=', Some('>')) => Some(Token::FatArrow),
@@ -177,6 +187,7 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
             ('?', Some('?')) => Some(Token::QuestionQuestion),
             ('?', Some('.')) => Some(Token::QuestionDot),
             ('-', Some('>')) => Some(Token::Arrow),
+            ('.', Some('.')) => Some(Token::DotDot),
             _ => None,
         };
         if let Some(token) = double {
@@ -227,7 +238,10 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
             }
             c if c.is_ascii_digit() => {
                 let start = pos;
-                while pos < chars.len() && (chars[pos].is_ascii_digit() || chars[pos] == '.') {
+                while pos < chars.len()
+                    && (chars[pos].is_ascii_digit()
+                        || chars[pos] == '.' && !chars[pos..].starts_with(&['.', '.']))
+                {
                     pos += 1;
                 }
                 let text: String = chars[start..pos].iter().collect();

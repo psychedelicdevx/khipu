@@ -18,11 +18,11 @@ fn shown(found: &str, arms: &str) -> String {
     ))
 }
 
-fn refused(arms: &str) -> (usize, String) {
+fn refused(arms: &str) -> (i64, String) {
     let error = error(&format!(
         "{SHAPES}fn f(found: Found) {{\n    match found {{\n{arms}\n    }}\n}}"
     ));
-    (error.line - 11, error.message)
+    (error.line as i64 - 13, error.message)
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn a_match_says_which_nested_values_are_missing() {
         ),
     ] {
         let (at, text) = refused(arms);
-        assert_eq!((at as i64, text.as_str()), (line, message), "{arms}");
+        assert_eq!((at, text.as_str()), (line, message), "{arms}");
     }
 }
 
@@ -215,7 +215,7 @@ fn an_alternative_that_takes_everything_stands_for_the_whole() {
 #[test]
 fn a_shape_travels_into_a_task() {
     let source = format!(
-        "{SHAPES}fn size(found: Found) -> number {{\n    return match found {{ Some(Circle(r) | Rect(r, _)) => r, _ => 0 }}\n}}\nlet done = channel()\nspawn(fn() {{\n    done.send(size(Found.Some(Shape.Rect(7, 1))))\n}})\ndone.receive()"
+        "{SHAPES}fn size(found: Found) -> number {{\n    return match found {{ Some(Circle(r) | Rect(r, _)) => r, _ => 0 }}\n}}\nlet done = channel()\nspawn(fn() {{\n    send(done, size(Found.Some(Shape.Rect(7, 1))))\n}})\nreceive(done)"
     );
     assert_eq!(number(&source), 7.0);
 }
@@ -254,10 +254,7 @@ Nothing => \"nothing\"";
 fn a_condition_does_not_cover_a_case_and_has_to_be_true_or_false() {
     assert_eq!(
         refused("Some(_) | Pair(_, _) => 1\nNothing if true => 2"),
-        (
-            usize::MAX,
-            "match on Found is missing Found.Nothing".to_string()
-        )
+        (-1, "match on Found is missing Found.Nothing".to_string())
     );
     assert_eq!(
         error("match 1 {\n    n if n => 1\n    _ => 2\n}").message,
@@ -265,7 +262,7 @@ fn a_condition_does_not_cover_a_case_and_has_to_be_true_or_false() {
     );
     assert_eq!(
         error("let v: any = 1\nmatch v {\n    n if n => 1\n    _ => 2\n}").message,
-        "if needs true or false, got 1"
+        "if needs true or false, got number"
     );
     assert_eq!(
         refused("_ => 1\nNothing if true => 2"),
@@ -307,4 +304,219 @@ total";
         error(ensured).message,
         "f ensures result > 0, but it returned 0"
     );
+}
+
+const POINT: &str = "struct Point {
+    x: number
+    y: number
+    on: bool
+}
+";
+
+fn refused_point(ty: &str, arms: &str) -> (i64, String) {
+    let error = error(&format!(
+        "{POINT}fn f(p: {ty}) {{\n    match p {{\n{arms}\n    }}\n}}"
+    ));
+    (error.line as i64 - 8, error.message)
+}
+
+#[test]
+fn a_pattern_looks_at_the_fields_of_a_struct() {
+    let source = format!(
+        "{POINT}fn f(p: Point?) -> string {{
+    return match p {{
+        none => \"none\"
+        Point {{ x: 0, y: 0 }} => \"origin\"
+        Point {{ x, y: 0 }} => \"x ${{x}}\"
+        {{ x: 0, y }} => \"y ${{y}}\"
+        {{ x: -1 | -2, on: true }} => \"left\"
+        Point {{ x, y, on }} if on => \"${{x + y}}\"
+        {{ x }} => \"off ${{x}}\"
+    }}
+}}
+let at = fn(x: number, y: number, on: bool) -> Point {{ return Point {{ x: x, y: y, on: on }} }}
+[f(none), f(at(0, 0, true)), f(at(3, 0, true)), f(at(0, 4, true)), f(at(-2, 1, true)), f(at(5, 6, true)), f(at(5, 6, false))].join(\", \")"
+    );
+    assert_eq!(string(&source), "none, origin, x 3, y 4, left, 11, off 5");
+}
+
+#[test]
+fn a_pattern_looks_at_the_fields_of_a_record() {
+    let source = "fn f(event: record) -> string {
+    return match event {
+        { kind: \"move\", to: { x, y } } => \"to ${x} ${y}\"
+        { kind: \"say\", \"text\": text } => \"say ${text}\"
+        { kind } => \"some ${kind}\"
+        {} => \"no kind\"
+    }
+}
+[f({ kind: \"move\", to: { x: 1, y: 2 } }), f({ text: \"hi\", kind: \"say\" }), f({ kind: \"move\" }), f({ a: 1 })].join(\", \")";
+    assert_eq!(string(source), "to 1 2, say hi, some move, no kind");
+}
+
+#[test]
+fn a_pattern_looks_at_the_items_of_a_list() {
+    let source = "fn f(xs: list<number>) -> string {
+    return match xs {
+        [] => \"empty\"
+        [one] => \"one ${one}\"
+        [0, ..rest] => \"zero and ${rest}\"
+        [first, .., 9] => \"${first} to nine\"
+        [first, ..middle, last] => \"${first} ${middle.len()} ${last}\"
+    }
+}
+[f([]), f([4]), f([0, 1, 2]), f([5, 9]), f([5, 6, 7, 8]), f(range(0, 1000)), f(range(3, 6))].map(fn(t) { return t.slice(0, 12) }).join(\", \")";
+    assert_eq!(
+        string(source),
+        "empty, one 4, zero and [1,, 5 to nine, 5 2 8, zero and [1,, 3 1 5"
+    );
+    let changed = "let xs = [1, 2, 3]\nmatch xs {\n    [first, ..rest] => {\n        rest.push(first)\n        xs.push(rest.len())\n    }\n    [] => print(0)\n}\n\"${xs}\"";
+    assert_eq!(string(changed), "[1, 2, 3, 3]");
+    let nested = "fn f(xs: list) -> number {\n    return match xs { [[a, _], { b }, \"x\"] => a + b, _ => 0 }\n}\nf([[1, 2], { b: 5 }, \"x\"]) + f([[1], { b: 5 }, \"x\"])";
+    assert_eq!(number(nested), 6.0);
+}
+
+#[test]
+fn a_pattern_takes_a_range_of_numbers() {
+    let source = "fn f(n: number) -> string {
+    return match n {
+        -10..0 => \"below\"
+        0 => \"zero\"
+        1..=9 | 1000 => \"digit\"
+        10..100 => \"tens\"
+        _ => \"more\"
+    }
+}
+[f(-10), f(-0.5), f(0), f(9), f(9.5), f(10), f(99.9), f(100), f(1000)].join(\" \")";
+    assert_eq!(
+        string(source),
+        "below below zero digit more tens tens more digit"
+    );
+}
+
+#[test]
+fn a_match_on_fields_items_and_ranges_covers_every_value() {
+    for (ty, arms, line, message) in [
+        (
+            "Point",
+            "{ on: true } => 1",
+            -1,
+            "match on Point is missing Point { on: false }",
+        ),
+        (
+            "Point",
+            "{ x: 1 } => 1",
+            -1,
+            "match on Point needs a '_' arm for the other values",
+        ),
+        (
+            "Point",
+            "{ on: true } => 1\nPoint { x, on: false } => 2\n{ on: true, y } => 3",
+            2,
+            "this arm can never be reached, the arms above it take every value it matches",
+        ),
+        (
+            "list<bool>",
+            "[] => 1\n[true, ..] => 2\n[_, _, ..] => 3",
+            -1,
+            "match on list<bool> is missing [false]",
+        ),
+        (
+            "list<bool>",
+            "[_] => 1\n[_, .., true] => 2",
+            -1,
+            "match on list<bool> is missing [], [_, .., false]",
+        ),
+        (
+            "list<number>",
+            "[a] => 1\n[a, ..] => 2\n[a, b] => 2\n_ => 1",
+            2,
+            "this arm can never be reached, the arms above it take every value it matches",
+        ),
+        (
+            "number",
+            "0..5 => 1\n5..=9 => 2\n3..=9 => 3\n_ => 4",
+            2,
+            "this arm can never be reached, the arms above it take every value it matches",
+        ),
+        (
+            "number",
+            "0..5 => 1\n5..9 => 2\n3..=9 => 3",
+            -1,
+            "match on number needs a '_' arm for the other values",
+        ),
+        (
+            "record",
+            "{ a: 1 } => 1\n{ a } => 2\n{ a, b } => 3\n_ => 4",
+            2,
+            "this arm can never be reached, the arms above it take every value it matches",
+        ),
+        (
+            "record",
+            "{ a } => 1",
+            -1,
+            "match on record needs a '_' arm for the other values",
+        ),
+        ("Point", "{ z } => 1\n_ => 4", 0, "Point has no field 'z'"),
+        (
+            "Point",
+            "[a] => 1\n_ => 4",
+            0,
+            "this match is on Point, but the pattern is a list",
+        ),
+        (
+            "number",
+            "{ a } => 1\n_ => 4",
+            0,
+            "this match is on number, but the pattern is a record",
+        ),
+        (
+            "number",
+            "Point { x } => 1\n_ => 4",
+            0,
+            "this match is on number, but the pattern is Point",
+        ),
+        (
+            "Point",
+            "{ on: 1..2 } => 1\n_ => 4",
+            0,
+            "the value here is bool, but the pattern is a range of numbers",
+        ),
+        ("any", "f { x } => 1\n_ => 4", 0, "expected '=>', got '{'"),
+        (
+            "any",
+            "Nowhere { x } => 1\n_ => 4",
+            0,
+            "'Nowhere' is not defined",
+        ),
+        (
+            "number",
+            "5..5 => 1\n_ => 4",
+            0,
+            "nothing fits the range 5..5 in a pattern",
+        ),
+        (
+            "number",
+            "5..a => 1\n_ => 4",
+            0,
+            "expected the last number of a range in a pattern",
+        ),
+        ("any", "[.., ..] => 1\n_ => 4", 0, "'..' is listed twice"),
+        (
+            "any",
+            "{ a, a: 1 } => 1\n_ => 4",
+            0,
+            "field 'a' is listed twice",
+        ),
+        ("any", "{ a b } => 1", 0, "expected ',' or '}', got 'b'"),
+        ("any", "[a b] => 1", 0, "expected ',' or ']', got 'b'"),
+        ("any", "{ 1 } => 1", 0, "expected a field name, got '1'"),
+    ] {
+        let (at, text) = refused_point(ty, arms);
+        assert_eq!((at, text.as_str()), (line, message), "{arms}");
+    }
+    let whole = format!(
+        "{POINT}fn f(xs: list<Point?>) -> number {{\n    return match xs {{ [] | [none, ..] => 0, [{{ on: true }}, ..] => 1, [Point {{ x, on: false }}, ..] => x }}\n}}\nf([Point {{ x: 7, y: 1, on: false }}])"
+    );
+    assert_eq!(number(&whole), 7.0);
 }

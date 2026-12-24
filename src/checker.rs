@@ -898,6 +898,11 @@ impl Checker {
                     Some(expected) => {
                         let expected = self.resolve(expected)?;
                         self.expect(&actual, &expected, || {
+                            if name.contains('#') {
+                                return format!(
+                                    "the value taken apart should be {expected}, got {actual}"
+                                );
+                            }
                             format!("'{name}' should be {expected}, got {actual}")
                         })?;
                         expected
@@ -1645,6 +1650,14 @@ impl Checker {
                     return Ok(returned);
                 }
             }
+        }
+
+        if matches!(callee, Expr::Variable(name) if name == "items#") {
+            return match self.expression(&args[0])? {
+                Type::Any | Type::Param(_) => Ok(Type::List(Box::new(Type::Any))),
+                Type::List(item) => Ok(Type::List(item)),
+                other => self.fail(format!("cannot take {other} apart as a list")),
+            };
         }
 
         let callee_type = match callee {

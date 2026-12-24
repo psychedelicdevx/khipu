@@ -460,7 +460,7 @@ impl<'a> World<'a> {
                     } else if !(self.structs.contains_key(name)
                         || self.enums.contains_key(name)
                         || PURE.contains(&name)
-                        || matches!(name, "contract#" | "show#" | "result#")
+                        || matches!(name, "contract#" | "show#" | "items#" | "result#")
                         || bound.contains(name) && !self.library.contains(name))
                     {
                         found.get_or_insert_with(|| format!("it uses {name}"));
@@ -597,6 +597,10 @@ impl Making<'_> {
         visit_expr(function, &mut |node| {
             let node = match node {
                 Node::Pattern(Pattern::Literal(value)) => Node::Expr(value),
+                Node::Pattern(Pattern::Range(from, to, _)) => {
+                    self.numbers.extend([*from, *to]);
+                    return false;
+                }
                 node => node,
             };
             match node {

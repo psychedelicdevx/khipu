@@ -222,10 +222,13 @@ fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {
                 | Expr::Match(..)
                 | Expr::Line(..) => {}
             },
-            Node::Pattern(Pattern::Variant {
-                enum_name: Some(name),
-                ..
-            }) => see(name),
+            Node::Pattern(
+                Pattern::Variant {
+                    enum_name: Some(name),
+                    ..
+                }
+                | Pattern::Fields(Some(name), _),
+            ) => see(name),
             Node::Pattern(_) => {}
         }
         true

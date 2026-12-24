@@ -1,5 +1,5 @@
 use crate::parser::{Expr, Pattern};
-use crate::value::Value;
+use crate::value::{Value, charge};
 
 #[derive(Debug)]
 pub enum Shape {
@@ -8,11 +8,18 @@ pub enum Shape {
     None,
     Bool(bool),
     Number(f64),
+    Range(f64, f64, bool),
     Text(String),
     Variant {
         enum_name: Option<String>,
         variant: String,
         inner: Vec<Shape>,
+    },
+    Fields(Option<String>, Vec<(String, Shape)>),
+    List {
+        first: Vec<Shape>,
+        rest: Option<Box<Shape>>,
+        last: Vec<Shape>,
     },
     Or(Vec<Shape>),
 }
@@ -41,6 +48,19 @@ impl Shape {
                 variant: variant.clone(),
                 inner: all(inner),
             },
+            Pattern::Range(from, to, closed) => Shape::Range(*from, *to, *closed),
+            Pattern::Fields(owner, fields) => Shape::Fields(
+                owner.clone(),
+                fields
+                    .iter()
+                    .map(|field| (field.name.clone(), Shape::of(&field.pattern, names)))
+                    .collect(),
+            ),
+            Pattern::List { first, rest, last } => Shape::List {
+                first: all(first),
+                rest: rest.as_ref().map(|rest| Box::new(Shape::of(rest, names))),
+                last: all(last),
+            },
             Pattern::Or(sides) => Shape::Or(all(sides)),
         }
     }
@@ -54,6 +74,9 @@ impl Shape {
             }
             (Shape::Bool(wanted), Value::Bool(given)) => wanted == given,
             (Shape::Number(wanted), Value::Number(given)) => wanted == given,
+            (Shape::Range(from, to, closed), Value::Number(given)) => {
+                from <= given && (given < to || *closed && given == to)
+            }
             (Shape::Text(wanted), Value::Str(given)) => *wanted == **given,
             (
                 Shape::Variant {
@@ -82,6 +105,55 @@ impl Shape {
                     if !shape.matches(value, found)? {
                         return Ok(false);
                     }
+                }
+                true
+            }
+            (Shape::Fields(None, fields), Value::Record(given)) => {
+                let given = given.borrow();
+                for (name, shape) in fields {
+                    let Some(at) = given.position(name) else {
+                        return Ok(false);
+                    };
+                    if !shape.matches(&given.values[at], found)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Shape::Fields(owner, fields), Value::Instance(given)) => {
+                if owner
+                    .as_ref()
+                    .is_some_and(|owner| **owner != *given.def.name)
+                {
+                    return Ok(false);
+                }
+                for (name, shape) in fields {
+                    let at = given.def.fields.iter().position(|field| **field == **name);
+                    let Some(value) = at.and_then(|at| given.look(at)) else {
+                        return Ok(false);
+                    };
+                    if !shape.matches(&value, found)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Shape::List { first, rest, last }, Value::List(given)) => {
+                let given = given.borrow();
+                let len = given.len();
+                let named = first.len() + last.len();
+                if len < named || rest.is_none() && len > named {
+                    return Ok(false);
+                }
+                let places = (0..first.len()).chain(len - last.len()..len);
+                for (shape, at) in first.iter().chain(last).zip(places) {
+                    if !shape.matches(&given.get(at).unwrap_or(Value::None), found)? {
+                        return Ok(false);
+                    }
+                }
+                if let Some(Shape::Bind(at)) = rest.as_deref() {
+                    charge(len - named);
+                    found[*at] = Value::from_list(given.part(first.len(), len - last.len()));
                 }
                 true
             }

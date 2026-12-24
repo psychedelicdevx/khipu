@@ -197,6 +197,18 @@ impl List {
         }
     }
 
+    #[must_use]
+    pub fn part(&self, start: usize, end: usize) -> List {
+        match self {
+            List::Values(items) => List::from_values(items[start..end].to_vec()),
+            List::Numbers(items) => List::Numbers(items[start..end].to_vec()),
+            List::Bools(items) => {
+                List::from_values(items[start..end].iter().map(|b| Value::Bool(*b)).collect())
+            }
+            List::Range(first, _) => List::Range(first + start as i64, first + end as i64),
+        }
+    }
+
     pub fn visit(&self, visit: &mut impl FnMut(&Value)) {
         if let List::Values(items) = self {
             items.iter().for_each(visit);

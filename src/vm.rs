@@ -532,7 +532,9 @@ impl Vm {
         let live: Vec<_> = proto
             .locals
             .iter()
-            .filter(|local| (local.from as usize..local.to as usize).contains(&at))
+            .filter(|local| {
+                !local.name.contains('#') && (local.from as usize..local.to as usize).contains(&at)
+            })
             .collect();
         live.iter()
             .enumerate()

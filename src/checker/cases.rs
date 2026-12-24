@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
+use super::StructInfo;
 use crate::parser::{Name, Type};
 
 const LIMIT: usize = 500_000;
@@ -22,9 +23,11 @@ pub enum Space {
     All,
     None,
     Bool(bool),
-    Number(Number),
+    Range(Number, Number, bool),
     Text(String),
     Variant(Option<Name>, String, Vec<Space>),
+    Record(Vec<(String, Space)>),
+    List(Vec<Space>, bool, Vec<Space>),
     Or(Vec<Space>),
 }
 
@@ -32,9 +35,12 @@ pub enum Space {
 enum Head<'a> {
     None,
     Bool(bool),
-    Number(Number),
+    Point(f64),
+    Between(f64, f64),
     Text(&'a str),
     Variant(Option<Name>, &'a str, usize),
+    Record(Vec<&'a str>),
+    List(usize, Option<usize>),
 }
 
 type Row<'a> = Vec<&'a Space>;
@@ -42,6 +48,7 @@ type Split<'a> = Vec<(&'a Space, Row<'a>)>;
 
 pub struct Cases<'a> {
     enums: &'a HashMap<Name, Vec<(String, Vec<Type>)>>,
+    structs: &'a HashMap<Name, StructInfo>,
     steps: &'a mut usize,
 }
 
@@ -76,6 +83,13 @@ impl Space {
         }
     }
 
+    fn lengths(&self) -> Option<(usize, bool, usize)> {
+        match self {
+            Space::List(first, open, last) => Some((first.len(), *open, last.len())),
+            _ => None,
+        }
+    }
+
     fn sides(&self) -> &[Space] {
         match self {
             Space::Or(sides) => sides,
@@ -85,21 +99,47 @@ impl Space {
 
     fn head(&self) -> Option<Head<'_>> {
         Some(match self {
-            Space::All | Space::Or(_) => return None,
             Space::None => Head::None,
             Space::Bool(value) => Head::Bool(*value),
-            Space::Number(n) => Head::Number(*n),
             Space::Text(text) => Head::Text(text),
             Space::Variant(owner, variant, inner) => {
                 Head::Variant(owner.clone(), variant, inner.len())
             }
+            _ => return None,
         })
     }
 
     fn inside<'a>(&'a self, head: &Head) -> Option<Row<'a>> {
-        match self {
-            Space::All => Some(vec![ALL; head.size()]),
-            Space::Variant(_, _, inner) if self.head().as_ref() == Some(head) => {
+        match (self, head) {
+            (Space::All, _) => Some(vec![ALL; head.size()]),
+            (Space::Range(from, to, closed), Head::Point(n)) => {
+                (from.0 <= *n && (*n < to.0 || *closed && *n == to.0)).then(Vec::new)
+            }
+            (Space::Range(from, to, _), Head::Between(low, high)) => {
+                (from.0 <= *low && *high <= to.0).then(Vec::new)
+            }
+            (Space::Record(fields), Head::Record(names)) => Some(
+                names
+                    .iter()
+                    .map(|name| {
+                        let field = fields.iter().find(|(field, _)| field == name);
+                        field.map_or(ALL, |(_, space)| space)
+                    })
+                    .collect(),
+            ),
+            (Space::List(first, open, last), Head::List(len, more)) => {
+                let named = first.len() + last.len();
+                let fits = if *open {
+                    named <= *len
+                } else {
+                    named == *len && more.is_none()
+                };
+                fits.then(|| {
+                    let gap = std::iter::repeat_n(ALL, len - named);
+                    first.iter().chain(gap).chain(last).collect()
+                })
+            }
+            (Space::Variant(_, _, inner), _) if self.head().as_ref() == Some(head) => {
                 Some(inner.iter().collect())
             }
             _ => (self.head().as_ref() == Some(head)).then(Vec::new),
@@ -110,33 +150,53 @@ impl Space {
 impl Head<'_> {
     fn size(&self) -> usize {
         match self {
-            Head::Variant(_, _, size) => *size,
+            Head::Variant(_, _, size) | Head::List(size, _) => *size,
+            Head::Record(names) => names.len(),
             _ => 0,
-        }
-    }
-
-    fn shown(&self, inner: &[String]) -> String {
-        match self {
-            Head::None => "none".to_string(),
-            Head::Bool(value) => value.to_string(),
-            Head::Number(_) | Head::Text(_) => "_".to_string(),
-            Head::Variant(owner, variant, _) => {
-                let owner = owner
-                    .as_ref()
-                    .map_or(String::new(), |name| format!("{name}."));
-                if inner.iter().all(|text| text == "_") {
-                    format!("{owner}{variant}")
-                } else {
-                    format!("{owner}{variant}({})", inner.join(", "))
-                }
-            }
         }
     }
 }
 
+fn numbers<'a>(rows: &Split, from: f64, to: f64) -> Vec<Head<'a>> {
+    let mut edges = vec![from, to];
+    for (space, _) in rows {
+        if let Space::Range(low, high, _) = space {
+            edges.extend([low.0, high.0].into_iter().filter(|n| from < *n && *n < to));
+        }
+    }
+    edges.sort_by(f64::total_cmp);
+    edges.dedup();
+    let between: Vec<Head> = edges
+        .windows(2)
+        .map(|pair| Head::Between(pair[0], pair[1]))
+        .collect();
+    edges.into_iter().map(Head::Point).chain(between).collect()
+}
+
+fn longest(spaces: impl Iterator<Item = (usize, bool, usize)>) -> (usize, usize) {
+    let (mut exact, mut first, mut last) = (0, 0, 0);
+    for (before, open, after) in spaces {
+        if open {
+            first = first.max(before);
+            last = last.max(after);
+        } else {
+            exact = exact.max(before + 1);
+        }
+    }
+    (exact.max(first + last), last)
+}
+
 impl<'a> Cases<'a> {
-    pub fn new(enums: &'a HashMap<Name, Vec<(String, Vec<Type>)>>, steps: &'a mut usize) -> Self {
-        Cases { enums, steps }
+    pub fn new(
+        enums: &'a HashMap<Name, Vec<(String, Vec<Type>)>>,
+        structs: &'a HashMap<Name, StructInfo>,
+        steps: &'a mut usize,
+    ) -> Self {
+        Cases {
+            enums,
+            structs,
+            steps,
+        }
     }
 
     pub fn too_many(&self) -> bool {
@@ -149,24 +209,61 @@ impl<'a> Cases<'a> {
     }
 
     pub fn reachable(&mut self, above: &[Space], arm: &Space) -> bool {
+        if above.is_empty() {
+            return true;
+        }
         let rows = self.rows(above);
         self.escapes(&rows, &[arm], &[Type::Any]).is_some() || self.too_many()
     }
 
     pub fn missing(&mut self, arms: &[Space], ty: &Type) -> Vec<String> {
         let rows = self.rows(arms);
-        let Some(heads) = self.heads(ty) else {
+        let split = self.split(&rows);
+        let Some(heads) = self.heads(ty, &split) else {
             let found = self.escapes(&rows, &[ALL], std::slice::from_ref(ty));
             return found.map_or(Vec::new(), |mut found| vec![found.remove(0)]);
         };
-        let split = self.split(&rows);
         let mut missing = Vec::new();
         for (head, inner) in heads {
             let rows = self.within(&split, &head);
             let found = self.escapes(&rows, &vec![ALL; inner.len()], &inner);
-            missing.extend(found.map(|found| head.shown(&found)));
+            missing.extend(found.map(|found| self.shown(&head, &found)));
         }
         missing
+    }
+
+    fn shown(&self, head: &Head, inner: &[String]) -> String {
+        let plain = inner.iter().all(|text| text == "_");
+        match head {
+            Head::None => "none".to_string(),
+            Head::Bool(value) => value.to_string(),
+            Head::Variant(Some(owner), "", _) if !plain => {
+                let info = self.structs.get(owner);
+                let named = info.iter().flat_map(|info| &info.fields).zip(inner);
+                let fields: Vec<String> = named
+                    .filter(|(_, text)| *text != "_")
+                    .map(|((field, _), text)| format!("{field}: {text}"))
+                    .collect();
+                format!("{owner} {{ {} }}", fields.join(", "))
+            }
+            Head::Variant(Some(owner), variant, _) if !variant.is_empty() => {
+                let inner = if plain {
+                    String::new()
+                } else {
+                    format!("({})", inner.join(", "))
+                };
+                format!("{owner}.{variant}{inner}")
+            }
+            Head::List(0, Some(_)) => "_".to_string(),
+            Head::List(len, more) => {
+                let mut items = inner.to_vec();
+                if let Some(last) = more {
+                    items.insert(len - last, "..".to_string());
+                }
+                format!("[{}]", items.join(", "))
+            }
+            _ => "_".to_string(),
+        }
     }
 
     fn rows<'s>(&mut self, spaces: &'s [Space]) -> Vec<Row<'s>> {
@@ -205,10 +302,28 @@ impl<'a> Cases<'a> {
         out
     }
 
-    fn heads(&mut self, ty: &Type) -> Option<Vec<(Head<'a>, Vec<Type>)>> {
+    fn lengths<'s>(
+        &mut self,
+        (longest, last): (usize, usize),
+        item: &Type,
+    ) -> Vec<(Head<'s>, Vec<Type>)> {
+        if !self.charge((longest + 1).saturating_mul(longest + 1)) {
+            return Vec::new();
+        }
+        (0..longest)
+            .map(|len| (len, None))
+            .chain([(longest, Some(last))])
+            .map(|(len, more)| (Head::List(len, more), vec![item.clone(); len]))
+            .collect()
+    }
+
+    fn heads<'s>(&mut self, ty: &Type, rows: &Split<'s>) -> Option<Vec<(Head<'s>, Vec<Type>)>>
+    where
+        'a: 's,
+    {
         match ty {
             Type::Optional(inner) => {
-                let mut heads = self.heads(inner)?;
+                let mut heads = self.heads(inner, rows)?;
                 heads.insert(0, (Head::None, Vec::new()));
                 Some(heads)
             }
@@ -229,7 +344,68 @@ impl<'a> Cases<'a> {
                 }
                 Some(heads)
             }
+            Type::Struct(owner) => {
+                let structs = self.structs;
+                let fields = &structs.get(owner)?.fields;
+                if !self.charge(fields.len()) {
+                    return None;
+                }
+                let types: Vec<Type> = fields.iter().map(|(_, ty)| ty.clone()).collect();
+                let head = Head::Variant(Some(owner.clone()), "", types.len());
+                Some(vec![(head, types)])
+            }
+            Type::Record => {
+                let head = self.names(ALL, rows)?;
+                let inner = vec![Type::Any; head.size()];
+                Some(vec![(head, inner)])
+            }
+            Type::List(item) => {
+                let longest = longest(rows.iter().filter_map(|(space, _)| space.lengths()));
+                Some(self.lengths(longest, item))
+            }
             _ => None,
+        }
+    }
+
+    fn names<'s>(&mut self, space: &'s Space, rows: &Split<'s>) -> Option<Head<'s>> {
+        let mut names = Vec::new();
+        let mut seen = HashSet::new();
+        for space in rows.iter().map(|(space, _)| *space).chain([space]) {
+            if let Space::Record(fields) = space {
+                let fields = fields.iter().map(|(name, _)| name.as_str());
+                names.extend(fields.filter(|name| seen.insert(*name)));
+            }
+        }
+        self.charge(names.len() * names.len() * (rows.len() + 1) / 16)
+            .then_some(Head::Record(names))
+    }
+
+    fn heads_of<'s>(&mut self, space: &'s Space, rows: &Split<'s>) -> Vec<(Head<'s>, Vec<Type>)> {
+        let any = |head: Head<'s>| {
+            let inner = vec![Type::Any; head.size()];
+            (head, inner)
+        };
+        match space {
+            Space::Range(from, to, _) if from == to => vec![any(Head::Point(from.0))],
+            Space::Range(from, to, closed) => {
+                if !self.charge(rows.len()) {
+                    return Vec::new();
+                }
+                numbers(rows, from.0, to.0)
+                    .into_iter()
+                    .filter(|head| *closed || *head != Head::Point(to.0))
+                    .map(any)
+                    .collect()
+            }
+            Space::Record(_) => self.names(space, rows).into_iter().map(any).collect(),
+            Space::List(..) => {
+                let all = rows.iter().map(|(space, _)| *space).chain([space]);
+                let longest = longest(all.filter_map(Space::lengths));
+                let mut heads = self.lengths(longest, &Type::Any);
+                heads.retain(|(head, _)| space.inside(head).is_some());
+                heads
+            }
+            _ => space.head().into_iter().map(any).collect(),
         }
     }
 
@@ -248,10 +424,10 @@ impl<'a> Cases<'a> {
         }
         let rows = self.split(rows);
         let known = rows.iter().any(|(first, _)| **first != Space::All);
-        let heads = match first.head() {
-            Some(head) => vec![(head.clone(), vec![Type::Any; head.size()])],
-            None if known => self.heads(&types[0]).unwrap_or_default(),
-            None => Vec::new(),
+        let heads = match first {
+            Space::All if known => self.heads(&types[0], &rows).unwrap_or_default(),
+            Space::All => Vec::new(),
+            space => self.heads_of(space, &rows),
         };
         if self.too_many() {
             return None;
@@ -274,7 +450,7 @@ impl<'a> Cases<'a> {
             let rows = self.within(&rows, &head);
             if let Some(mut found) = self.escapes(&rows, &arm, &inner) {
                 let after = found.split_off(size);
-                found = vec![head.shown(&found)];
+                found = vec![self.shown(&head, &found)];
                 found.extend(after);
                 return Some(found);
             }

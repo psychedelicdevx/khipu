@@ -9,7 +9,7 @@ use crate::value::{
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
-pub static NATIVES: [Native; 50] = [
+pub static NATIVES: [Native; 51] = [
     native("upper#", upper),
     native("lower#", lower),
     native("trim#", trim),
@@ -60,6 +60,7 @@ pub static NATIVES: [Native; 50] = [
     native("exit#", exit),
     native("contract#", contract),
     native("show#", show),
+    native("items#", taken_apart),
 ];
 
 static ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -241,10 +242,7 @@ fn slice(args: &[Value]) -> Result<Value, String> {
             let items = items(list, "slice")?;
             let (start, end) = bounds(items.len(), &args[1], &args[2])?;
             charge(end - start);
-            Ok(Value::from_list(match &*items {
-                List::Numbers(items) => List::Numbers(items[start..end].to_vec()),
-                items => List::from_values(items.values()[start..end].to_vec()),
-            }))
+            Ok(Value::from_list(items.part(start, end)))
         }
     }
 }
@@ -706,6 +704,27 @@ fn exit(args: &[Value]) -> Result<Value, String> {
 
 fn contract(args: &[Value]) -> Result<Value, String> {
     Err(text(&args[0], "contract")?.to_string())
+}
+
+fn taken_apart(args: &[Value]) -> Result<Value, String> {
+    let Value::List(items) = &args[0] else {
+        return Err(format!(
+            "cannot take {} apart as a list",
+            args[0].type_name()
+        ));
+    };
+    let (len, named) = (items.borrow().len(), number(&args[1], "let")? as usize);
+    let open = matches!(args[2], Value::Bool(true));
+    if len == named || open && len > named {
+        return Ok(args[0].clone());
+    }
+    let (more, plural) = (
+        if open { " or more" } else { "" },
+        if named == 1 && !open { "" } else { "s" },
+    );
+    Err(format!(
+        "the pattern takes {named}{more} item{plural} apart, but the list has {len}"
+    ))
 }
 
 fn show(args: &[Value]) -> Result<Value, String> {

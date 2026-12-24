@@ -1,3 +1,4 @@
+mod apart;
 mod patterns;
 
 use std::path::PathBuf;
@@ -125,13 +126,27 @@ pub enum Pattern {
     Wildcard,
     Bind(String),
     Literal(Expr),
+    Range(f64, f64, bool),
     Variant {
         enum_name: Option<String>,
         variant: String,
         inner: Vec<Pattern>,
         at: usize,
     },
+    Fields(Option<String>, Vec<PatternField>),
+    List {
+        first: Vec<Pattern>,
+        rest: Option<Box<Pattern>>,
+        last: Vec<Pattern>,
+    },
     Or(Vec<Pattern>),
+}
+
+#[derive(Debug, Clone)]
+pub struct PatternField {
+    pub name: String,
+    pub pattern: Pattern,
+    pub at: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -278,6 +293,7 @@ pub struct Parser {
     loop_depth: usize,
     no_struct: bool,
     examples: Block,
+    before: Vec<Stmt>,
     nesting: usize,
     height: usize,
 }
@@ -309,6 +325,7 @@ impl Parser {
             loop_depth: 0,
             no_struct: false,
             examples: Vec::new(),
+            before: Vec::new(),
             nesting: 0,
             height: 0,
         }
@@ -418,8 +435,7 @@ impl Parser {
 
             let line = self.tokens[self.pos].1;
             let start = self.pos;
-            let stmt = self.statement()?;
-            statements.push((line, stmt));
+            self.one_statement(line, &mut statements)?;
             if let (Some(&(start, _)), Some(&(_, end))) =
                 (self.spans.get(start), self.spans.get(self.pos - 1))
             {
@@ -443,6 +459,13 @@ impl Parser {
         Ok(statements)
     }
 
+    fn one_statement(&mut self, line: usize, block: &mut Block) -> Result<(), Error> {
+        let stmt = self.statement()?;
+        block.extend(self.before.drain(..).map(|stmt| (line, stmt)));
+        block.push((line, stmt));
+        Ok(())
+    }
+
     fn statement(&mut self) -> Result<Stmt, Error> {
         self.beside(Self::statement_inner)
     }
@@ -451,6 +474,9 @@ impl Parser {
         match self.peek() {
             Some(Token::Let) => {
                 self.pos += 1;
+                if self.takes_apart(self.pos) {
+                    return self.let_apart();
+                }
                 let name = self.identifier()?;
                 let noted = self.index.mentions.len();
                 self.mention(Role::Let);
@@ -529,12 +555,16 @@ impl Parser {
             }
             Some(Token::While) => {
                 self.pos += 1;
-                let condition = self.restricted_expression()?;
-                let body = self.inside(Scope::Loop, Self::loop_body)?;
-                Ok(Stmt::While(condition, body))
+                let line = self.tokens[self.pos - 1].1;
+                let mut test = self.test()?;
+                let body = self.tested(&mut test, Scope::Loop, Self::loop_body)?;
+                Ok(test.repeat(line, body))
             }
             Some(Token::For) => {
                 self.pos += 1;
+                if self.takes_apart(self.pos) {
+                    return self.for_apart();
+                }
                 let name = self.identifier()?;
                 let named = self.pos;
                 self.expect(Token::In)?;
@@ -702,7 +732,9 @@ impl Parser {
                     .tokens
                     .get(parser.pos)
                     .map_or(parser.line, |(_, line)| *line);
-                Ok(vec![(at, parser.statement()?)])
+                let mut body = Vec::new();
+                parser.one_statement(at, &mut body)?;
+                Ok(body)
             })?;
             arms.push((binding.map(|(name, _)| name), body));
             self.taller()?;
@@ -763,11 +795,11 @@ impl Parser {
     fn if_statement(&mut self) -> Result<Stmt, Error> {
         let mut branches = Vec::new();
         let mut otherwise = None;
-        let mut line = self.line;
+        let mut line = self.tokens[self.pos - 1].1;
         loop {
-            let condition = self.restricted_expression()?;
-            let block = self.inside(Scope::Block, Self::block)?;
-            branches.push((line, condition, block));
+            let mut test = self.test()?;
+            let block = self.tested(&mut test, Scope::Block, Self::block)?;
+            branches.push((line, test, block));
             if self.peek() != Some(&Token::Else) {
                 break;
             }
@@ -780,11 +812,11 @@ impl Parser {
             line = self.line;
             self.taller()?;
         }
-        let (_, condition, then) = branches.remove(0);
-        for (line, condition, then) in branches.into_iter().rev() {
-            otherwise = Some(vec![(line, Stmt::If(condition, then, otherwise))]);
+        let (line, test, then) = branches.remove(0);
+        for (line, test, then) in branches.into_iter().rev() {
+            otherwise = Some(vec![(line, test.choose(line, then, otherwise))]);
         }
-        Ok(Stmt::If(condition, then, otherwise))
+        Ok(test.choose(line, then, otherwise))
     }
 
     fn block(&mut self) -> Result<Block, Error> {

@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use super::cases::{Cases, Number, Space};
 use super::{Checker, always_returns, comparable, is_hole, strip};
 use crate::error::Error;
-use crate::parser::{Arm, ArmBody, Block, Expr, Name, Pattern, Stmt, Type};
+use crate::parser::{Arm, ArmBody, Block, Expr, Name, Pattern, PatternField, Stmt, Type};
+
+const ALWAYS: &str =
+    "this pattern takes every value, so there is nothing to test, use a plain 'let'";
 
 impl Checker {
     pub(super) fn match_expr(
@@ -23,10 +26,13 @@ impl Checker {
             self.line = arm.line;
             let mut scope = HashMap::new();
             let space = self.pattern(&arm.pattern, &left, &subject, true, &mut scope)?;
-            if !Cases::new(&self.enums, &mut steps).reachable(&above, &space) {
-                return self.fail(
-                    "this arm can never be reached, the arms above it take every value it matches",
-                );
+            if !Cases::new(&self.enums, &self.structs, &mut steps).reachable(&above, &space) {
+                return self.fail(match &arm.pattern {
+                    Pattern::Bind(name) if name == "else#" => ALWAYS,
+                    _ => {
+                        "this arm can never be reached, the arms above it take every value it matches"
+                    }
+                });
             }
             self.enter(scope);
             if let Some(guard) = &arm.guard {
@@ -70,7 +76,7 @@ impl Checker {
         if matches!(subject, Type::Any | Type::Param(_)) || arms.contains(&Space::All) {
             return Ok(());
         }
-        let mut cases = Cases::new(&self.enums, steps);
+        let mut cases = Cases::new(&self.enums, &self.structs, steps);
         let missing = cases.missing(arms, subject);
         if cases.too_many() {
             return self.fail(format!(
@@ -120,10 +126,51 @@ impl Checker {
                 }
                 match literal {
                     Expr::Bool(value) => Space::Bool(*value),
-                    Expr::Number(n) => Space::Number(Number(*n)),
+                    Expr::Number(n) => Space::Range(Number(*n), Number(*n), true),
                     Expr::Str(text) => Space::Text(text.clone()),
                     _ => Space::None,
                 }
+            }
+            Pattern::Range(from, to, closed) => {
+                if !comparable(ty, &Type::Number) {
+                    return self.fail(format!(
+                        "{place} {ty}, but the pattern is a range of numbers"
+                    ));
+                }
+                Space::Range(Number(*from), Number(*to), *closed)
+            }
+            Pattern::Fields(name, fields) => {
+                let owner = self.fields_owner(strip(ty), name.as_deref(), place)?;
+                self.fields(owner, name.as_deref(), fields, names)?
+            }
+            Pattern::List { first, rest, last } => {
+                let item = match strip(ty) {
+                    Type::List(item) => (**item).clone(),
+                    Type::Any | Type::Param(_) => Type::Any,
+                    other => {
+                        return self.fail(format!("{place} {other}, but the pattern is a list"));
+                    }
+                };
+                let mut inside = |parts: &[Pattern]| {
+                    parts
+                        .iter()
+                        .map(|part| self.pattern(part, &item, &item, false, names))
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                let (first, last) = (inside(first)?, inside(last)?);
+                if let Some(Pattern::Bind(name)) = rest.as_deref() {
+                    names.insert(name.clone(), Type::List(Box::new(item)));
+                }
+                Space::List(first, rest.is_some(), last)
+            }
+            Pattern::Or(sides)
+                if sides.len() == 1
+                    && !matches!(
+                        ty,
+                        Type::Any | Type::Param(_) | Type::None | Type::Optional(_)
+                    ) =>
+            {
+                return self.fail(ALWAYS);
             }
             Pattern::Or(sides) => {
                 let mut found: HashMap<String, Type> = HashMap::new();
@@ -169,6 +216,70 @@ impl Checker {
                 Space::Variant(owner, variant.clone(), spaces)
             }
         })
+    }
+
+    fn fields_owner(
+        &self,
+        ty: &Type,
+        name: Option<&str>,
+        place: &str,
+    ) -> Result<Option<Name>, Error> {
+        let named = match name {
+            Some(name) => match self.variable(name)? {
+                Type::StructDef(found) => Some(found),
+                Type::Any => None,
+                _ => return self.fail(format!("'{name}' is not a struct, so it has no fields")),
+            },
+            None => None,
+        };
+        match (ty, name) {
+            (Type::Struct(owner), None) => Ok(Some(owner.clone())),
+            (Type::Struct(owner), Some(_)) if named.as_ref().is_none_or(|found| found == owner) => {
+                Ok(Some(owner.clone()))
+            }
+            (Type::Any | Type::Param(_), _) => Ok(named),
+            (Type::Record, None) => Ok(None),
+            (_, None) => self.fail(format!("{place} {ty}, but the pattern is a record")),
+            (_, Some(name)) => {
+                let apart =
+                    named.map_or(String::new(), |named| self.apart(&Type::Struct(named), ty));
+                self.fail(format!("{place} {ty}, but the pattern is {name}{apart}"))
+            }
+        }
+    }
+
+    fn fields(
+        &mut self,
+        owner: Option<Name>,
+        name: Option<&str>,
+        fields: &[PatternField],
+        names: &mut HashMap<String, Type>,
+    ) -> Result<Space, Error> {
+        let ty = owner.map_or(Type::Any, Type::Struct);
+        let mut found = Vec::new();
+        for field in fields {
+            self.owned(field.at, &ty);
+            let field_type = self.field(&ty, &field.name)?;
+            let space = self.pattern(&field.pattern, &field_type, &field_type, false, names)?;
+            found.push((field.name.clone(), space));
+        }
+        if let Type::Struct(owner) = ty {
+            let known = self
+                .structs
+                .get(&owner)
+                .map_or(&[][..], |info| &info.fields);
+            let mut found: HashMap<String, Space> = found.into_iter().collect();
+            let spaces = known
+                .iter()
+                .map(|(field, _)| found.remove(field).unwrap_or(Space::All))
+                .collect();
+            return Ok(Space::Variant(Some(owner), String::new(), spaces));
+        }
+        if let Some(name) = name {
+            found.push((format!("{name}#"), Space::All));
+        }
+        let given = |(field, space)| (field, Space::Variant(None, "#".to_string(), vec![space]));
+        Ok(Space::Record(found.into_iter().map(given).collect()))
     }
 
     fn variant_owner(
