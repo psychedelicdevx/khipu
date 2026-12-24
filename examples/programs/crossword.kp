@@ -105,3 +105,65 @@ fn candidates(pattern: string, used: list<string>, words: list<string>) -> list<
 test "a used word is not taken again" {
     assert_eq(candidates("m.a.", ["meal"], words), ["mean", "moat"])
 }
+
+fn fill(grid: list<string>, open: list<Place>, used: list<string>, words: list<string>) -> list<string>? {
+    if open.is_empty() {
+        return grid
+    }
+    let best = open[0]
+    let options: list<string>? = none
+    for place in open {
+        let found = candidates(place.read(grid), used, words)
+        if options == none || found.len() < len(options ?? []) {
+            best = place
+            options = found
+        }
+        if found.is_empty() {
+            return none
+        }
+    }
+    let rest = open.filter(fn(place: Place) -> bool { return place != best })
+    for word in options ?? [] {
+        let next = grid.slice(0, grid.len())
+        for i in range(word.len()) {
+            next[best.cells[i]] = word[i]
+        }
+        let filled = fill(next, rest, used.concat([word]), words)
+        if filled != none {
+            return filled
+        }
+    }
+    return none
+}
+
+fn solve(rows: list<string>, words: list<string>) -> list<string>?
+    requires rows.len() > 0 && rows.all(fn(row: string) -> bool { return row.len() == rows[0].len() && row.len() > 0 })
+{
+    let width = rows[0].len()
+    let grid = rows.join("").chars()
+    let filled = fill(grid, places(grid, width), [], words)
+    if filled == none {
+        return none
+    }
+    return range(rows.len()).map(fn(y: number) -> string { return (filled ?? []).slice(y * width, (y + 1) * width).join("") })
+}
+
+fn read_words(rows: list<string>) -> list<string> {
+    let grid = rows.join("").chars()
+    return places(grid, rows[0].len()).map(fn(place: Place) -> string { return place.read(grid) })
+}
+
+test "every place holds a word, and none comes twice" {
+    let filled = solve(["...", "...", "..."], words) ?? [""]
+    let found = read_words(filled)
+    assert_eq(found.len(), 6)
+    for word in found {
+        assert(words.contains(word), "${word} is no word")
+        assert_eq(found.count(fn(other: string) -> bool { return other == word }), 1)
+    }
+}
+
+test "letters that are there stay" {
+    assert_eq((solve(["z...", ".###"], ["zero", "zone", "za"]) ?? [""])[1], "a###")
+    assert_eq(solve(["q...", "####"], words), none)
+}
