@@ -63,12 +63,12 @@ pub fn fetch(args: &[Value]) -> Result<Value, String> {
         request
     };
     let response = match method.as_str() {
-        "GET" => with_headers(agent.get(&url)).call(),
-        "DELETE" => with_headers(agent.delete(&url)).call(),
-        "HEAD" => with_headers(agent.head(&url)).call(),
-        "POST" => with_body_headers(agent.post(&url)).send(body.as_bytes()),
-        "PUT" => with_body_headers(agent.put(&url)).send(body.as_bytes()),
-        "PATCH" => with_body_headers(agent.patch(&url)).send(body.as_bytes()),
+        "GET" => with_headers(agent.get(url)).call(),
+        "DELETE" => with_headers(agent.delete(url)).call(),
+        "HEAD" => with_headers(agent.head(url)).call(),
+        "POST" => with_body_headers(agent.post(url)).send(body.as_bytes()),
+        "PUT" => with_body_headers(agent.put(url)).send(body.as_bytes()),
+        "PATCH" => with_body_headers(agent.patch(url)).send(body.as_bytes()),
         other => return Err(format!("unknown HTTP method '{other}'")),
     };
     let mut response = response.map_err(failed)?;

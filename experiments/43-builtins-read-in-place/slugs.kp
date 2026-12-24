@@ -1,0 +1,11 @@
+let titles = ["The Quick Brown Fox", "  Über die Brücke  ", "Data, Types & Lists", "A long title that goes on for a while, as they do"]
+let size = 0
+let found = 0
+for i in range(100000) {
+    let slug = titles[i % 4].trim().lower().replace(",", "").replace("&", "and").split(" ").join("-")
+    if slug.starts_with("the") || slug.ends_with("do") || slug.contains("types") {
+        found = found + 1
+    }
+    size = size + slug.len()
+}
+print(size, found)

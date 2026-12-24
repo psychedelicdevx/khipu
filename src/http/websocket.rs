@@ -56,7 +56,7 @@ pub fn websocket_protocols(args: &[Value]) -> Result<Value, String> {
 pub fn websocket_request(args: &[Value]) -> Result<Value, String> {
     let method = text(&args[0], "Request.is_websocket")?;
     Ok(Value::Bool(
-        upgrade_key(&method, &headers(&args[1])?).is_some(),
+        upgrade_key(method, &headers(&args[1])?).is_some(),
     ))
 }
 
@@ -556,7 +556,7 @@ pub(super) const PING_INTERVAL: Duration = Duration::from_secs(30);
 pub(super) const PING_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn websocket_connect(args: &[Value]) -> Result<Value, String> {
-    let url = text(&args[0], "Http.websocket")?;
+    let url = text(&args[0], "Http.websocket")?.to_string();
     let options = match args.get(1) {
         Some(Value::Record(record)) => Some(record.borrow()),
         _ => None,

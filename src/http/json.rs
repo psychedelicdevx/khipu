@@ -4,21 +4,20 @@ use std::rc::Rc;
 use serde_json::Deserializer;
 
 use super::{from_json, to_json};
-use crate::value::{List, Nesting, Record, Shape, Value, charge, expect_str};
+use crate::value::{List, Nesting, Record, Shape, Value, charge, expect_text};
 
 const MAX_DEPTH: usize = 127;
 const KNOWN: usize = 8;
 
 const POWERS: [f64; 20] = [
-    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
-    1e17, 1e18, 1e19,
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17,
+    1e18, 1e19,
 ];
 
 type Layout = (Shape, Rc<[u32]>);
 
 pub(super) fn parse(args: &[Value]) -> Result<Value, String> {
-    let source = expect_str(&args[0], "Json.parse")?;
-    charge(source.len());
+    let source = expect_text(&args[0], "Json.parse")?;
     read(source).map_err(|error| format!("invalid JSON: {error}"))
 }
 

@@ -152,7 +152,7 @@ mod sealed {
         let keys = items
             .borrow()
             .iter()
-            .map(|item| key(&text(&item, "Session.keys")?))
+            .map(|item| key(text(&item, "Session.keys")?))
             .collect::<Result<Vec<_>, _>>()?;
         if keys.is_empty() {
             return Err("Session.keys needs at least one key, got an empty list".to_string());
