@@ -135,6 +135,15 @@ fn an_update_reads_and_sets_its_name() {
 }
 
 #[test]
+fn a_part_keeps_its_text_over_several_lines_and_goes_above_a_block_comment() {
+    let source = "/* what f\n   does */\n// and more\nfn f(n: number) {\n    if n > 0 {\n        print(\"\"\"\n  a ${n}\n    \n\"\"\")\n    }\n}\n";
+    assert_eq!(
+        extracted(source, 6, 9).unwrap(),
+        "fn part(n: number) {\n    print(\"\"\"\n  a ${n}\n    \n\"\"\")\n}\n\n/* what f\n   does */\n// and more\nfn f(n: number) {\n    if n > 0 {\n        part(n)\n    }\n}\n"
+    );
+}
+
+#[test]
 fn a_part_says_what_it_uses_when_the_file_does() {
     let source = "fn f(path: string) -> string\n    uses File\n{\n    let text = File.read(path)\n    return text.trim()\n}\n";
     let after = extracted(source, 4, 4).unwrap();
