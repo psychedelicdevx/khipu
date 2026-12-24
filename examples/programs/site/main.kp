@@ -1,0 +1,46 @@
+import { inline, title_of, to_html } from "markdown.kp"
+
+struct Page {
+    name: string
+    text: string
+
+    fn title(self) -> string {
+        return title_of(self.text)
+    }
+
+    fn address(self) -> string {
+        return self.name.slice(0, self.name.len() - 3) + ".html"
+    }
+}
+
+let style = "body{max-width:42rem;margin:2rem auto;padding:0 1rem;font:1.05rem/1.6 system-ui}nav a{margin-right:1rem}pre{overflow:auto;padding:1rem;background:#8881}"
+
+fn frame(page: Page, pages: list<Page>) -> string {
+    let links = pages.map(fn(other: Page) -> string {
+        if other.name == page.name {
+            return "<a aria-current=\"page\">${inline(other.title())}</a>"
+        }
+        return "<a href=\"${Html.escape(other.address())}\">${inline(other.title())}</a>"
+    })
+    return [
+        "<!doctype html>",
+        "<html lang=\"en\">",
+        "<meta charset=\"utf-8\">",
+        "<meta name=\"viewport\" content=\"width=device-width\">",
+        "<title>${Html.escape(page.title())}</title>",
+        "<style>${style}</style>",
+        "<nav>${links.join("\n")}</nav>",
+        "<main>${to_html(page.text)}</main>",
+        "</html>",
+    ].join("\n")
+}
+
+test "a page links to the others and not to itself" {
+    let tea = Page { name: "tea.md", text: "# Tea & more\nboil" }
+    let cups = Page { name: "cups.md", text: "# Cups" }
+    let html = frame(tea, [tea, cups])
+    assert(html.contains("<title>Tea &amp; more</title>"))
+    assert(html.contains("<a href=\"cups.html\">Cups</a>"))
+    assert(!html.contains("tea.html"))
+    assert(html.contains("<main><h1>Tea &amp; more</h1>\n<p>boil</p></main>"))
+}
