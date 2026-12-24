@@ -270,4 +270,4 @@ Git runs with the `ext` protocol disabled and without any `GIT_` variables from 
 | `khipu install` | installs as described above |
 | `khipu run` | runs the `main` file of the project found from the current folder; `khipu run --allow <list>` with only [what is listed](09-errors.md#what-a-program-may-reach), `khipu run --record <file>` with [a recording](09-errors.md#recording-a-run) |
 
-Every failure prints `error: <message>` and exits with status 1. Wrong words after `init`, `add`, `remove` or `install` are the failure `error: usage: khipu init | khipu add <name> <git url[#tag] or path:folder> | khipu remove <name> | khipu install`, and `khipu add` with a name that is not a package name is `'<name>' is not a valid package name (use lowercase letters, digits, - and _)`.
+Every failure prints `error: <message>` and exits with status 1. Too few or too many words print the usage line and exit with status 2, and `khipu add` with a name that is not a package name is `'<name>' is not a valid package name (use lowercase letters, digits, - and _)`.

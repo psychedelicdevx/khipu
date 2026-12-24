@@ -131,6 +131,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/interpreter/` | Ties it together in `mod.rs`; the tests live beside the parser, checker, VM, tasks, native tier, HTTP, standard library and interpreter itself, with shared helpers in `src/testing.rs` |
 | `src/lib.rs` | The library the `khipu` command and the playground share |
 | `src/wasm.rs` | Browser entry points: run, check and format |
+| `src/cli.rs` | The table of commands with their options and words, from which help, usage lines, hints and completion scripts are made; a new command is an entry here and an arm in `src/main.rs` |
 | `src/main.rs` | The `khipu` command: run a file, `fmt`, `test`, `lsp`, or open the prompt |
 | `benchmarks/` | The same programs in Khipu, Python, JavaScript, C and Rust |
 | `book/` | The Khipu Book, a chapter-by-chapter tutorial whose examples `scripts/check-docs.py` runs |

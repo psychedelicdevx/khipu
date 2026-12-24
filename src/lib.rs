@@ -22,6 +22,7 @@ pub mod allow;
 pub mod api;
 pub mod auth;
 pub mod checker;
+pub mod cli;
 pub mod codes;
 pub mod compiler;
 pub mod cookie;
