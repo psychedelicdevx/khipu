@@ -101,3 +101,69 @@ test "all new and all gone" {
     assert_eq(compare([], ["a"]), [Edit.Added("a")])
     assert_eq(compare(["a"], []), [Edit.Removed("a")])
 }
+
+struct Hunk {
+    old_start: number
+    new_start: number
+    edits: list<Edit>
+
+    fn show(self) -> string {
+        let lines = self.edits.map(fn(edit: Edit) -> string {
+            return match edit {
+                Same(line) => " " + line
+                Added(line) => "+" + line
+                Removed(line) => "-" + line
+            }
+        })
+        let olds = old_side(self.edits).len()
+        let news = new_side(self.edits).len()
+        return "@@ -${self.old_start},${olds} +${self.new_start},${news} @@\n" + lines.join("\n")
+    }
+}
+
+fn is_same(edit: Edit) -> bool {
+    return match edit {
+        Same(_) => true
+        _ => false
+    }
+}
+
+fn hunks(edits: list<Edit>, around: number) -> list<Hunk>
+    requires around >= 0 && around % 1 == 0 && around <= 100
+{
+    let found: list<Hunk> = []
+    let changed = range(edits.len()).filter(fn(i: number) -> bool { return !is_same(edits[i]) })
+    let at = 0
+    let old_line = 1
+    let new_line = 1
+    let next = 0
+    while next < changed.len() {
+        let start = (changed[next] - around).max(0)
+        let last = changed[next]
+        while next < changed.len() && changed[next] - last <= 2 * around {
+            last = changed[next]
+            next = next + 1
+        }
+        let skipped = edits.slice(at, start)
+        old_line = old_line + old_side(skipped).len()
+        new_line = new_line + new_side(skipped).len()
+        at = (last + around + 1).min(edits.len())
+        let inside = edits.slice(start, at)
+        found.push(Hunk { old_start: old_line, new_start: new_line, edits: inside })
+        old_line = old_line + old_side(inside).len()
+        new_line = new_line + new_side(inside).len()
+    }
+    return found
+}
+
+test "changes far apart are shown apart" {
+    let old = range(1, 21).map(fn(n: number) -> string { return "line ${n}" })
+    let new = old.slice(0, 20)
+    new[1] = "second"
+    new.remove(17)
+    let shown = hunks(compare(old, new), 1).map(fn(hunk: Hunk) -> string { return hunk.show() })
+    assert_eq(shown, [
+        "@@ -1,3 +1,3 @@\n line 1\n-line 2\n+second\n line 3",
+        "@@ -17,3 +17,2 @@\n line 17\n-line 18\n line 19",
+    ])
+}
