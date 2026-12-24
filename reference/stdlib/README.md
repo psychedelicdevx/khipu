@@ -19,6 +19,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Base64 and Hex](encoding.md) | `Base64`, `Hex` |
 | [Url](url.md) | `Url` |
 | [Uuid](uuid.md) | `Uuid` |
+| [Csv](csv.md) | `Csv` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
 | [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite` |
 | [Redis](redis.md) | `Redis` |
