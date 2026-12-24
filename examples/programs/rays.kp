@@ -1,0 +1,38 @@
+struct Vec {
+    x: number
+    y: number
+    z: number
+
+    fn plus(self, other: Vec) -> Vec {
+        return Vec { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
+    }
+
+    fn minus(self, other: Vec) -> Vec {
+        return Vec { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z }
+    }
+
+    fn times(self, factor: number) -> Vec {
+        return Vec { x: self.x * factor, y: self.y * factor, z: self.z * factor }
+    }
+
+    fn dot(self, other: Vec) -> number {
+        return self.x * other.x + self.y * other.y + self.z * other.z
+    }
+
+    fn unit(self) -> Vec {
+        return self.times(1 / self.dot(self).sqrt())
+    }
+
+    fn reflected(self, normal: Vec) -> Vec {
+        return self.minus(normal.times(2 * self.dot(normal)))
+    }
+}
+
+fn vec(x: number, y: number, z: number) -> Vec {
+    return Vec { x: x, y: y, z: z }
+}
+
+test "a ray comes back from a floor" {
+    assert_eq(vec(1, -1, 0).reflected(vec(0, 1, 0)), vec(1, 1, 0))
+    assert_eq(vec(3, 0, 4).unit(), vec(0.6000000000000001, 0, 0.8))
+}
