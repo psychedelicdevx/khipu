@@ -76,7 +76,15 @@ Run a file:
 khipu examples/primes.kp
 ```
 
-Check it without running it, or see the standard library's signatures, contracts and examples:
+Start a project of your own, a program or a web server, each with its first test:
+
+```bash
+khipu new shop
+khipu new --server api
+cd api && khipu test main.kp && khipu run
+```
+
+Check a file without running it, or see the standard library's signatures, contracts and examples:
 
 ```bash
 khipu check examples/primes.kp

@@ -280,7 +280,7 @@ What a program in another language takes for granted and Khipu still lacks.
 
 ## Phase 16: Tools
 
-- [ ] `khipu --help`, `khipu --version`, `khipu new`, and suggestions for a mistyped command
+- [x] `khipu --help`, `khipu --version`, `khipu new`, and suggestions for a mistyped command
 - [ ] `khipu build`: one executable file with the program inside
 - [ ] `khipu watch`: run or test again when a file changes
 - [ ] A debugger: breakpoints, steps, calls and variables, in the terminal and in editors
