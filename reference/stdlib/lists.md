@@ -291,6 +291,22 @@ print([0].repeat(5), ["a", "b"].repeat(2))
 | a count that is not whole | `repeat needs a whole number, got 1.5` |
 | a result over 100 million items | `repeat would make a list of more than 100 million items` |
 
+## intersperse
+
+```text
+fn list.intersperse<T>(self: list<T>, between: T) -> list<T>
+```
+
+A new list with one more item between every two.
+
+```js
+print(["a", "b", "c"].intersperse("-"))
+```
+
+```output
+["a", "-", "b", "-", "c"]
+```
+
 ## sorted, sort_by, sorted_desc, sort_by_desc
 
 ```text
@@ -551,6 +567,22 @@ print([2, 3, 4].reduce(1, fn(product: number, n: number) -> number { return prod
 
 ```output
 24
+```
+
+## scan
+
+```text
+fn list.scan<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> list<A>
+```
+
+Like `reduce`, with the running value after each item in a list. The result is as long as the list, and its last item is what `reduce` gives.
+
+```js
+print([100, -30, 50].scan(0, fn(balance: number, change: number) -> number { return balance + change }))
+```
+
+```output
+[100, 70, 120]
 ```
 
 ## each

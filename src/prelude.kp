@@ -398,6 +398,20 @@ fn list#repeat<T>(self: list<T>, count: number) -> list<T>
     return repeat#(self, count)
 }
 
+fn list#intersperse<T>(self: list<T>, between: T) -> list<T>
+    costs len(self)
+    example [1, 2, 3].intersperse(0) == [1, 0, 2, 0, 3]
+{
+    let out: list<T> = []
+    for item in self {
+        if len(out) > 0 {
+            push(out, between)
+        }
+        push(out, item)
+    }
+    return out
+}
+
 fn list#reversed<T>(self: list<T>) -> list<T>
     costs len(self)
     example [1, 2].reversed()[0] == 2
@@ -678,6 +692,19 @@ fn list#reduce<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> A
         total = f(total, item)
     }
     return total
+}
+
+fn list#scan<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> list<A>
+    costs len(self)
+    example [1, 2, 3].scan(0, fn(total, v) { return total + v }) == [1, 3, 6]
+{
+    let out: list<A> = []
+    let total = start
+    for item in self {
+        total = f(total, item)
+        push(out, total)
+    }
+    return out
 }
 
 fn list#each<T>(self: list<T>, f: fn(T) -> any)
