@@ -75,3 +75,60 @@ test "whatever a way needs can be found" {
         }
     }
 }
+
+enum Command {
+    Look
+    Go(string)
+    Take(string)
+    Drop(string)
+    Examine(string)
+    Use(string)
+    Carry
+    Help
+    Quit
+    Unknown(string)
+}
+
+let short = { n: "north", s: "south", e: "east", w: "west", u: "up", d: "down" }
+let small_words = ["the", "a", "an", "to", "at", "up", "with"]
+
+fn understand(line: string) -> Command
+    example understand("Take the LAMP") == Command.Take("lamp")
+    example understand("n") == Command.Go("north")
+    example understand("go up") == Command.Go("up")
+    example understand("dance") == Command.Unknown("dance")
+{
+    let words = line.lower().trim().split(" ").filter(fn(word: string) -> bool { return word != "" })
+    let verb = words.first() ?? ""
+    let rest = words.slice(1, words.len())
+    if verb == "go" && rest.len() > 0 {
+        verb = rest[0]
+    }
+    if keys(short).contains(verb) {
+        verb = short[verb]
+    }
+    if ["north", "south", "east", "west", "up", "down"].contains(verb) {
+        return Command.Go(verb)
+    }
+    let object = rest.filter(fn(word: string) -> bool { return !small_words.contains(word) }).join(" ")
+    return match verb {
+        "" => Command.Look
+        "look" => match object {
+            "" => Command.Look
+            _ => Command.Examine(object)
+        }
+        "l" => Command.Look
+        "take" => Command.Take(object)
+        "get" => Command.Take(object)
+        "drop" => Command.Drop(object)
+        "examine" => Command.Examine(object)
+        "x" => Command.Examine(object)
+        "use" => Command.Use(object)
+        "light" => Command.Use("lamp")
+        "carry" => Command.Carry
+        "i" => Command.Carry
+        "help" => Command.Help
+        "quit" => Command.Quit
+        _ => Command.Unknown(line.trim())
+    }
+}
