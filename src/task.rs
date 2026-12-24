@@ -1619,30 +1619,33 @@ impl Desk {
     }
 
     fn meeting(&mut self) -> VecDeque<Box<Task>> {
-        let mut met = VecDeque::<Box<Task>>::with_capacity(4);
-        for task in std::mem::take(&mut self.waiting) {
-            let fits = match (
-                met.front().and_then(|first| first.vm.at_loop()),
-                task.vm.at_loop(),
-            ) {
-                (None, _) => true,
-                (Some((first, most)), Some((source, _))) => {
-                    met.len() < most && Rc::ptr_eq(first, source)
-                }
-                _ => false,
-            };
-            if fits {
-                met.push_back(task);
-            } else {
-                self.waiting.push_back(task);
+        let first = self.waiting.front().and_then(|task| task.vm.at_loop());
+        let first = first.map(|(source, most)| (Rc::clone(source), most));
+        let most = first.as_ref().map_or(1, |(_, most)| *most);
+        let (met, left) = together(std::mem::take(&mut self.waiting), most, |task| {
+            match (&first, task.vm.at_loop()) {
+                (Some((first, _)), Some((source, _))) => Rc::ptr_eq(first, source),
+                _ => first.is_none(),
             }
-        }
-        let copies = 1 << met.len().ilog2();
-        for task in met.drain(copies..).rev() {
-            self.waiting.push_front(task);
-        }
+        });
+        self.waiting = left;
         met
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn together<T>(
+    waiting: VecDeque<T>,
+    most: usize,
+    fits: impl Fn(&T) -> bool,
+) -> (VecDeque<T>, VecDeque<T>) {
+    let same = waiting.iter().filter(|task| fits(task)).count();
+    let mut copies = 1 << same.min(most).ilog2();
+    waiting.into_iter().partition(|task| {
+        let taken = copies > 0 && fits(task);
+        copies -= usize::from(taken);
+        taken
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
