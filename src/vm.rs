@@ -160,6 +160,12 @@ impl Vm {
         }
     }
 
+    pub fn keep_for_library(&mut self, kept: u32, own: u32) {
+        let mut globals = self.globals.borrow_mut();
+        Arc::make_mut(&mut globals.names)[kept as usize].insert(0, '#');
+        globals.values[own as usize] = globals.values[kept as usize].clone();
+    }
+
     pub fn run(&mut self, proto: Rc<Proto>) -> Result<Value, Error> {
         let closure = Rc::new(Closure {
             proto,
@@ -1198,6 +1204,10 @@ impl Vm {
                         else {
                             fail!("only a struct can be built with { ... }");
                         };
+                        if **names == *def.fields {
+                            self.stack.push(Value::instance(Instance::new(def, given)));
+                            continue;
+                        }
                         if let Some(extra) = names.iter().find(|name| !def.fields.contains(name)) {
                             fail!(format!("{} has no field '{extra}'", def.name));
                         }

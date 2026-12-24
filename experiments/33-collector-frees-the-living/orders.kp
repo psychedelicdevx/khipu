@@ -1,0 +1,48 @@
+struct Customer {
+    name: string,
+    spent: number,
+    orders: list<number>,
+}
+
+struct Order {
+    id: number,
+    customer: number,
+    amount: number,
+}
+
+let seed = 11
+fn next(limit: number) -> number {
+    seed = (seed * 16807) % 2147483647
+    return seed % limit
+}
+
+let customers: list<Customer> = []
+for i in range(200) {
+    customers.push(Customer { name: "customer-${i}", spent: 0, orders: [] })
+}
+
+fn invoice(order: Order, customer: Customer) -> string {
+    let tax = (order.amount * 18 / 100).round()
+    return "Invoice ${order.id} for ${customer.name}: ${order.amount} and ${tax} tax, ${order.amount + tax} to pay within thirty days"
+}
+
+let orders: list<Order> = []
+let invoices: list<string> = []
+for id in range(3000) {
+    let order = Order { id: id, customer: next(200), amount: next(9000) + 100 }
+    let customer = customers[order.customer]
+    customer.spent = customer.spent + order.amount
+    customer.orders.push(id)
+    orders.push(order)
+    invoices.push(invoice(order, customer))
+}
+
+let best = customers[0]
+for customer in customers {
+    if customer.spent > best.spent {
+        best = customer
+    }
+}
+for id in best.orders {
+    print(invoices[id])
+}

@@ -1,0 +1,23 @@
+struct Box {
+    size: number,
+    seen: number,
+}
+fn row(box: Box) -> list<number> {
+    let out: list<number> = []
+    for i in range(100) {
+        out.push(box.size * i)
+    }
+    return out
+}
+let boxes: list<Box> = []
+for i in range(100) {
+    boxes.push(Box { size: i, seen: 0 })
+}
+let kept: list<list<number>> = []
+for box in boxes {
+    kept.push(row(box))
+}
+for box in boxes {
+    box.seen = 1
+}
+print(kept.len())

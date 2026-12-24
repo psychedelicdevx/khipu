@@ -1,0 +1,11 @@
+let names: list<string> = []
+for i in range(400000) {
+    names.push("user-${i}")
+}
+let found = 0
+for name in names {
+    if name.ends_with("77") {
+        found = found + 1
+    }
+}
+print(names.len(), found, names[4321])

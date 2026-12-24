@@ -1,0 +1,9 @@
+let text = ""
+for i in range(1000000) {
+    text = text + "ab"
+}
+let lines = ""
+for i in range(200000) {
+    lines = lines + "row ${i}\n"
+}
+print(text.len(), lines.len())

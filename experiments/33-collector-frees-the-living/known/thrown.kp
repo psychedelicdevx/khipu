@@ -1,0 +1,21 @@
+fn row(n: number) -> list<number> {
+    let out: list<number> = []
+    for i in range(100) {
+        out.push(n * i)
+    }
+    return out
+}
+fn next(before: list<number>) -> list<number> {
+    let out: list<number> = []
+    for n in before {
+        out.push(n + 1)
+    }
+    return out
+}
+
+let last = row(1)
+for i in range(99) {
+    last = next(last)
+}
+let after = next(last)
+print(last.len(), after.len())

@@ -119,32 +119,46 @@ fn counted(closure: &Closure, count: u32, generation: u32) -> Option<Native> {
     native
 }
 
-fn builtins(globals: &crate::value::Globals) -> Builtins {
-    let is = |name: &str| {
-        globals
-            .names
-            .iter()
-            .position(|known| known == name)
-            .is_some_and(|slot| {
-                matches!(&globals.values[slot], Some(Value::Native(native)) if native.name == name)
-            })
-    };
-    Builtins {
-        range: is("range"),
-        len: is("len"),
-        push: is("push"),
-    }
+fn names_are_kept(globals: &crate::value::Globals) -> bool {
+    globals.names.iter().any(|name| name.starts_with('#'))
 }
 
 struct Lookup<'a> {
     store: &'a crate::value::GlobalStore,
     globals: std::cell::Ref<'a, crate::value::Globals>,
     protos: RefCell<HashMap<String, Rc<Proto>>>,
+    in_library: bool,
 }
 
-impl Lookup<'_> {
+impl<'a> Lookup<'a> {
+    fn new(closure: &'a Closure) -> Self {
+        Lookup {
+            store: &closure.globals,
+            globals: closure.globals.borrow(),
+            protos: RefCell::default(),
+            in_library: closure.proto.builtin,
+        }
+    }
+
+    fn slot(&self, name: &str) -> Option<usize> {
+        crate::library::slot(&self.globals.names, name, self.in_library)
+    }
+
+    fn builtins(&self) -> Builtins {
+        let is = |name: &str| {
+            self.slot(name).is_some_and(|slot| {
+                matches!(&self.globals.values[slot], Some(Value::Native(native)) if native.name == name)
+            })
+        };
+        Builtins {
+            range: is("range"),
+            len: is("len"),
+            push: is("push"),
+        }
+    }
+
     fn kind(&self, name: &str) -> Option<Kind> {
-        let slot = self.globals.names.iter().position(|n| n == name)?;
+        let slot = self.slot(name)?;
         match &self.globals.values[slot] {
             Some(Value::Number(_)) => Some(Kind::Num),
             Some(Value::Bool(_)) => Some(Kind::Bool),
@@ -159,7 +173,7 @@ impl Lookup<'_> {
                 .iter()
                 .map(|(slot, _)| match slot {
                     Slot::Global(name) => {
-                        let slot = self.globals.names.iter().position(|n| n == name)?;
+                        let slot = self.slot(name)?;
                         Some(slot as u32)
                     }
                     Slot::Captured(_, at) => Some(*at),
@@ -167,7 +181,7 @@ impl Lookup<'_> {
                 .collect::<Option<_>>()?;
             if let Kind::Struct(index) = kernel.signature.returns {
                 let name = &kernel.layouts[index as usize].0;
-                let slot = self.globals.names.iter().position(|n| n == name);
+                let slot = self.slot(name);
                 kernel.returned = slot.map(|slot| slot as u32);
             }
         }
@@ -175,14 +189,13 @@ impl Lookup<'_> {
     }
 
     fn bindings(&self, builtins: Builtins) -> Vec<Binding> {
-        let slot = |name: &str| self.globals.names.iter().position(|n| n == name);
         let mut bindings: Vec<Binding> = self
             .protos
             .borrow()
             .iter()
             .filter_map(|(name, proto)| {
                 Some(Binding {
-                    slot: slot(name)? as u32,
+                    slot: self.slot(name)? as u32,
                     name: name.clone(),
                     proto: Some(Rc::clone(proto)),
                 })
@@ -193,7 +206,7 @@ impl Lookup<'_> {
             ("len", builtins.len),
             ("push", builtins.push),
         ] {
-            if let Some(slot) = slot(name).filter(|_| used) {
+            if let Some(slot) = self.slot(name).filter(|_| used) {
                 bindings.push(Binding {
                     slot: slot as u32,
                     name: name.to_string(),
@@ -205,12 +218,13 @@ impl Lookup<'_> {
     }
 
     fn find(&self, name: &str) -> Option<Rc<Source>> {
-        let slot = self.globals.names.iter().position(|n| n == name)?;
+        let slot = self.slot(name)?;
         let Some(Value::Function(callee)) = &self.globals.values[slot] else {
             return None;
         };
         if !callee.captures.is_empty()
             || !callee.proto.top_level
+            || callee.proto.builtin != self.in_library && names_are_kept(&self.globals)
             || !Rc::ptr_eq(&callee.globals, self.store)
         {
             return None;
@@ -285,12 +299,8 @@ fn install(
 
 fn attempt(closure: &Closure, generation: u32) -> Option<Native> {
     let root = closure.proto.source.as_ref()?;
-    let lookup = Lookup {
-        store: &closure.globals,
-        globals: closure.globals.borrow(),
-        protos: RefCell::new(HashMap::new()),
-    };
-    let builtins = builtins(&lookup.globals);
+    let lookup = Lookup::new(closure);
+    let builtins = lookup.builtins();
     let mut kernels = kernel::group_of(
         root,
         &|name| lookup.find(name),
@@ -316,7 +326,10 @@ fn closure_var(
     let Value::Function(callee) = value else {
         return None;
     };
-    if !Rc::ptr_eq(&callee.globals, &closure.globals) {
+    if !Rc::ptr_eq(&callee.globals, &closure.globals)
+        || callee.proto.builtin != closure.proto.builtin
+            && names_are_kept(&closure.globals.borrow())
+    {
         return None;
     }
     let source = callee.proto.source.clone()?;
@@ -419,12 +432,8 @@ pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> O
         })
         .collect();
     let compile = |kinds: &[Kind]| {
-        let lookup = Lookup {
-            store: &closure.globals,
-            globals: closure.globals.borrow(),
-            protos: RefCell::new(HashMap::new()),
-        };
-        let builtins = builtins(&lookup.globals);
+        let lookup = Lookup::new(closure);
+        let builtins = lookup.builtins();
         let mut kernels = kernel::group_loop(
             source,
             kinds,
@@ -1056,6 +1065,9 @@ mod backend {
                 crate::vm::position(&Value::Number(context.index), context.length as usize)
                     .err()
                     .unwrap_or_default()
+            }
+            jit::BROKEN_CONTRACT => {
+                unreachable!("a contract is compiled only where nothing was written before it")
             }
             _ => format!(
                 "too much recursion: more than {} calls deep",

@@ -1,0 +1,15 @@
+struct Point {
+    x: number,
+    y: number,
+    name: string,
+}
+
+fn moved(point: Point, by: number) -> Point {
+    return Point { x: point.x + by, y: point.y - by, name: point.name }
+}
+
+let point = Point { x: 0, y: 0, name: "p" }
+for i in range(1000000) {
+    point = moved(point, i % 3)
+}
+print(point)

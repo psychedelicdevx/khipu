@@ -1,0 +1,14 @@
+let calls = 0
+fn row(n: number) -> list<number> {
+    calls = calls + 1
+    let out: list<number> = []
+    for i in range(100) {
+        out.push(n * i)
+    }
+    return out
+}
+let kept: list<list<number>> = []
+for i in range(100) {
+    kept.push(row(i))
+}
+print(kept.len())

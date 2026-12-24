@@ -276,13 +276,15 @@ Once there was no prune, and dead entries waited for the next collection. That w
 3. An object with more strong pointers than that, not counting the one in `live`, is held from outside:
 
 ```excerpt src/gc.rs
-    let mut pending: Vec<usize> = (0..live.len())
-        .filter(|&at| live[at].strong_count() - 1 > internal[at])
-        .collect();
+        if live[root].strong_count() - 1 > internal[root] as usize {
+            pending.push(root as u32);
+        }
 ```
 
-4. It marks those, and everything reachable from them.
+4. It marks each of those as it finds it, with everything reachable from it.
 5. What is left unmarked is held only by other unmarked objects, and is garbage. `Live::clear` empties it, and dropping `live` lets the counts do the rest.
+
+To get from a pointer to the object's place in `live`, `Places` keeps a table of `u32` that is at most half full, and compares addresses in `live` itself. Everything a collection sets aside is about 40 bytes for each object, as the list of weak pointers becomes `live` and then the list of survivors in the same memory. It was over 100 bytes with a `HashMap` and lists beside each other, more than many of the objects themselves: the peak of a program that keeps 300,000 records went from 86 to 66 MB, and its time from 49 to 34 ms.
 
 ```text
  let a = { next: none }                 r = { me: none }, r.me = r, r dropped

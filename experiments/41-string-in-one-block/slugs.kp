@@ -1,0 +1,12 @@
+let titles = ["The Quick Brown Fox", "  Über die Brücke  ", "Data, Types & Lists", "A long title that goes on for a while, as they do"]
+let size = 0
+for i in range(120000) {
+    let title = titles[i % 4]
+    let slug = title.trim().lower().replace(" ", "-").replace(",", "").replace("&", "and")
+    let head = slug.slice(0, 12)
+    if head.contains("quick") {
+        size = size + 1
+    }
+    size = size + slug.len() + head.len()
+}
+print(size)
