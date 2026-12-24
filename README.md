@@ -70,6 +70,8 @@ cd khipu
 cargo install --path .
 ```
 
+From the first release on there will be ready-made files for macOS and Linux, and `curl -fsSL https://github.com/psychedelicdevx/khipu/releases/latest/download/install.sh | sh` puts the right one in `~/.local/bin`.
+
 Run a file:
 
 ```bash

@@ -292,3 +292,44 @@ fn a_watched_program_runs_again_and_a_mistake_keeps_the_old_server() {
         "error: khipu watch takes a file, run, test or check, got 'fmt'\n"
     );
 }
+
+#[test]
+fn the_install_script_puts_a_checked_download_in_place() {
+    let here = Folder::new("install");
+    here.write("khipu", "#!/bin/sh\necho khipu 9.9.9\n");
+    let sh = |script: &str| {
+        let out = Command::new("sh")
+            .args(["-c", script])
+            .current_dir(&here.0)
+            .env("KHIPU_INSTALL", here.0.join("bin"))
+            .env("KHIPU_FROM", format!("file://{}", here.0.display()))
+            .output()
+            .unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.success(), text(&out.stdout) + &text(&out.stderr))
+    };
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/install.sh");
+    let (packed, said) = sh("chmod +x khipu
+        for system in apple-darwin unknown-linux-gnu; do
+            for processor in aarch64 x86_64; do
+                tar -czf khipu-$processor-$system.tar.gz khipu
+            done
+        done
+        for file in *.tar.gz; do
+            if command -v sha256sum >/dev/null; then sha256sum $file; else shasum -a 256 $file; fi > $file.sha256
+        done");
+    assert!(packed, "{said}");
+    let (installed, said) = sh(script);
+    assert!(installed, "{said}");
+    assert!(said.contains("installed khipu 9.9.9 as "), "{said}");
+    assert!(said.contains("add it to your PATH with: "), "{said}");
+    assert_eq!(
+        run(here.0.join("bin/khipu"), &[], &here.0).1,
+        "khipu 9.9.9\n"
+    );
+
+    assert!(sh("rm bin/khipu; for file in *.tar.gz; do echo more >> $file; done").0);
+    let (installed, said) = sh(script);
+    assert!(!installed && said.contains(" is damaged: "), "{said}");
+    assert!(!here.0.join("bin/khipu").exists());
+}

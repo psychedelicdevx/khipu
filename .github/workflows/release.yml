@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: the tag is the version in Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes install.sh
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: draft
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    env:
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, ${{ matrix.target }}
+      - run: scripts/build-playground.sh
+      - run: cargo build --quiet --release --locked --target "$TARGET"
+      - name: try the program that will be published
+        run: |
+          khipu="$PWD/target/$TARGET/release/khipu"
+          "$khipu" --version
+          "$khipu" test examples/testing.kp
+          "$khipu" build examples/primes.kp -o primes
+          test "$(./primes)" = "$("$khipu" examples/primes.kp)"
+      - name: pack it with its checksum
+        run: |
+          name="khipu-$TARGET.tar.gz"
+          tar -czf "$name" -C "target/$TARGET/release" khipu -C "$PWD" LICENSE
+          shasum -a 256 "$name" > "$name.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$name" "$name.sha256"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: gh release edit "$GITHUB_REF_NAME" --draft=false
