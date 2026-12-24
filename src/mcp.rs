@@ -77,8 +77,13 @@ fn tools() -> Json {
         tool(
             "test",
             "Run the tests, examples and contracts of files. One line of JSON for each, and the counts last. The top level of each file runs too.",
-            json!({ "files": texts("the .kp files"), "allow": allow, "seconds": seconds }),
-            &["files"],
+            json!({
+                "files": texts("the .kp files or folders; the whole project when left out"),
+                "only": text("run only the tests and functions with this in their name"),
+                "allow": allow,
+                "seconds": seconds,
+            }),
+            &[],
             runs.clone(),
         ),
         tool(
@@ -198,11 +203,23 @@ fn call_for(name: &str, args: &Json) -> Result<Call, String> {
     }
     let edits = matches!(name, "rename" | "move" | "extract");
     match name {
-        "check" | "test" => {
+        "check" => {
             words.push(name.to_string());
             for file in list("files") {
                 is_program(&file)?;
                 words.push(file);
+            }
+        }
+        "test" => {
+            words.push(name.to_string());
+            if let Some(only) = text("only") {
+                words.extend(["--only".to_string(), only]);
+            }
+            for place in list("files") {
+                if place.starts_with('-') {
+                    return Err(format!("'{place}' is not a .kp file or a folder"));
+                }
+                words.push(place);
             }
         }
         "run" => {

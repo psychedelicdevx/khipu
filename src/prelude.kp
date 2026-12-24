@@ -564,6 +564,12 @@ struct Math {
     }
 }
 
+fn assert_snapshot(name: string, value: any) uses File
+    example assert_snapshot != none
+{
+    snapshot#(name, value)
+}
+
 struct File {
     fn read(path: string) -> string uses File
         example File.read("src/prelude.kp").len() > 0

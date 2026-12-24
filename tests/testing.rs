@@ -117,7 +117,7 @@ fn only_the_tests_with_a_text_in_their_name_run() {
         (
             1,
             String::new(),
-            "no test has 'nothing' in its name\n".to_string()
+            "error: no test has 'nothing' in its name\n".to_string()
         )
     );
     let empty = Folder::new("empty", &[("main.kp", "print(1)\n")]);
@@ -126,7 +126,7 @@ fn only_the_tests_with_a_text_in_their_name_run() {
         (
             1,
             String::new(),
-            "there are no tests here; write one as test \"name\" { ... }\n".to_string()
+            "error: there are no tests here; write one as test \"name\" { ... }\n".to_string()
         )
     );
 }
@@ -208,4 +208,183 @@ fn the_tests_end_when_khipu_is_stopped() {
         !before.is_empty() && std::fs::read(&alive).unwrap() == before
     });
     assert!(stopped, "the tests went on after khipu was gone");
+}
+
+#[test]
+fn before_and_after_run_around_every_test() {
+    let folder = Folder::new(
+        "around",
+        &[(
+            "a.kp",
+            "let seen: list<string> = []\nfn twice(n: number) -> number\n    example twice(2) == 4\n{\n    return n * 2\n}\nbefore {\n    seen = [\"fresh\"]\n}\nafter {\n    print(seen.join(\" \"))\n}\ntest \"one\" {\n    push(seen, \"one\")\n    assert_eq(seen.len(), 2)\n}\ntest \"two\" {\n    push(seen, \"two\")\n    assert_eq(seen.len(), 3)\n}\ntest \"three\" fails \"out of range\" {\n    print(seen[1])\n}\n",
+        )],
+    );
+    let (code, out, err) = folder.khipu(&["test"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        out,
+        "a.kp\n  ✓ twice: twice(2) == 4\nfresh one\n  ✓ one\nfresh two\n  ✗ two\nfresh\n  ✓ three\n\n3 passed, 1 failed\n"
+    );
+    assert!(err.starts_with("error[K503]: expected 3, got 2\n"), "{err}");
+
+    folder.write(
+        "a.kp",
+        "let ready = false\nbefore {\n    assert(ready, \"not ready\")\n}\ntest \"one\" fails \"not ready\" {\n}\n",
+    );
+    let (code, _, err) = folder.khipu(&["test"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.starts_with("error[K503]: assertion failed: not ready\n --> a.kp:3\n"),
+        "{err}"
+    );
+
+    folder.write(
+        "a.kp",
+        "after {\n    assert(false, \"left open\")\n}\ntest \"one\" {\n}\n",
+    );
+    let (code, _, err) = folder.khipu(&["test"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("assertion failed: left open"), "{err}");
+
+    folder.write("a.kp", "fn f() {\n    before {\n    }\n}\n");
+    let (_, _, err) = folder.khipu(&["check", "a.kp"]);
+    assert!(
+        err.starts_with(
+            "error[K105]: 'before' can only be written at the top level\n --> a.kp:2\n"
+        ),
+        "{err}"
+    );
+    folder.write(
+        "a.kp",
+        "let before = [1]\nlet after = 2\npush(before, after)\nafter = before.len()\nprint(before, after)\n",
+    );
+    assert_eq!(
+        folder.khipu(&["a.kp"]),
+        (0, "[1, 2] 2\n".to_string(), String::new())
+    );
+}
+
+#[test]
+fn a_snapshot_is_written_when_asked_and_held_to_after() {
+    let page = "struct Card {\n    title: string\n    tags: list<string>\n}\nlet card = Card { title: \"one\", tags: [\"a\", \"b\"] }\ntest \"page\" {\n    assert_snapshot(\"page\", \"<h1>one</h1>\\n<p>two</p>\")\n    assert_snapshot(\"card\", card)\n    assert_snapshot(\"many\", { zoo: range(40), about: { b: 1, a: \"x\" } })\n}\n";
+    let folder = Folder::new("snapshots", &[("pages/a.kp", page)]);
+    let (code, _, err) = folder.khipu(&["test"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.starts_with("error[K508]: there is no snapshot 'page' yet; khipu test --update writes pages/snapshots/a/page.txt\n --> pages/a.kp:7\n"),
+        "{err}"
+    );
+    let written = "pages/a.kp\n  ✓ page\n  wrote pages/snapshots/a/page.txt\n  wrote pages/snapshots/a/card.txt\n  wrote pages/snapshots/a/many.txt\n\n1 passed, 0 failed\n";
+    assert_eq!(
+        folder.khipu(&["test", "--update"]),
+        (0, written.to_string(), String::new())
+    );
+    let passed = "pages/a.kp\n  ✓ page\n\n1 passed, 0 failed\n";
+    for words in [vec!["test"], vec!["test", "--update"]] {
+        assert_eq!(folder.khipu(&words), (0, passed.to_string(), String::new()));
+    }
+    let read = |name: &str| {
+        std::fs::read_to_string(folder.0.join("pages/snapshots/a").join(name)).unwrap()
+    };
+    assert_eq!(read("page.txt"), "<h1>one</h1>\n<p>two</p>\n");
+    assert_eq!(
+        read("card.txt"),
+        "Card {title: \"one\", tags: [\"a\", \"b\"]}\n"
+    );
+    let many = read("many.txt");
+    assert!(
+        many.starts_with("{\n    about: {a: \"x\", b: 1},\n    zoo: [\n        0,\n        1,\n"),
+        "{many}"
+    );
+
+    folder.write("pages/a.kp", &page.replace("two", "three"));
+    let (code, _, err) = folder.khipu(&["test"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.starts_with("error[K508]: snapshot 'page' differs: expected \"<p>two</p>\", got \"<p>three</p>\" on line 2 of the text\n    <h1>one</h1>\n  - <p>two</p>\n  + <p>three</p>\n"),
+        "{err}"
+    );
+    let (code, _, err) = folder.khipu(&["test", "--allow", "none"]);
+    assert_eq!(code, 1);
+    assert!(err.starts_with("error[K804]: "), "{err}");
+
+    for (call, message) in [
+        (
+            "assert_snapshot(\"../x\", 1)",
+            "error[K402]: 'name' should be up to 100 letters, digits, spaces, '-', '_' and '.', got \"../x\"\n",
+        ),
+        (
+            "assert_snapshot(\"x\", 1)\n    assert_snapshot(\"X\", 2)",
+            "error[K508]: snapshot 'X' is taken twice with different values\n",
+        ),
+    ] {
+        folder.write("pages/a.kp", &format!("test \"t\" {{\n    {call}\n}}\n"));
+        let (_, _, err) = folder.khipu(&["test", "--update"]);
+        assert!(err.starts_with(message), "{err}");
+    }
+    folder.write("pages/a.kp", "assert_snapshot(\"x\", 1)\n");
+    let (_, _, err) = folder.khipu(&["pages/a.kp"]);
+    assert!(
+        err.starts_with("error[K508]: assert_snapshot needs khipu test, which knows where snapshots are\n --> pages/a.kp:1\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_test_that_fails_is_recorded_and_can_be_replayed() {
+    let folder = Folder::new(
+        "recorded",
+        &[(
+            "a.kp",
+            "let start = Process.now()\nfn shout(out: channel, n: number) {\n    if n == 3 {\n        assert(false, \"n is ${n}\")\n    }\n    send(out, n)\n}\nbefore {\n    print(\"before\")\n}\ntest \"fine\" {\n}\ntest \"picks one\" {\n    let picked = Math.random_int(1, 1000000)\n    print(\"picked\", picked)\n    assert_eq(picked, 0)\n}\ntest \"in a task\" {\n    let out = channel()\n    for n in range(5) {\n        spawn(shout, out, n)\n    }\n    for _ in range(4) {\n        print(receive(out))\n    }\n    receive(out)\n}\n",
+        )],
+    );
+    let (code, out, _) = folder.khipu(&["test", "--record", "tapes"]);
+    assert_eq!(code, 1);
+    assert!(
+        out.contains(
+            "  recorded: khipu replay tapes/a-picks-one.tape\n  recorded: khipu replay tapes/a-in-a-task.tape\n\n1 passed, 2 failed\n"
+        ),
+        "{out}"
+    );
+    folder.write("a.kp", "print(\"changed\")\n");
+    let first = folder.khipu(&["replay", "tapes/a-picks-one.tape"]);
+    assert_eq!(first.0, 1);
+    assert!(
+        first.1.starts_with("a.kp\nbefore\npicked ")
+            && first.1.ends_with("\n  ✗ picks one\n\n0 passed, 1 failed\n"),
+        "{}",
+        first.1
+    );
+    let picked = first.1.split("picked ").nth(1).unwrap();
+    let picked = picked.lines().next().unwrap();
+    assert!(
+        first.2.starts_with(&format!(
+            "error[K503]: expected 0, got {picked}\n  --> a.kp:16\n"
+        )),
+        "{}",
+        first.2
+    );
+    assert_eq!(folder.khipu(&["replay", "tapes/a-picks-one.tape"]), first);
+    let second = folder.khipu(&["replay", "tapes/a-in-a-task.tape"]);
+    assert_eq!(second.0, 1);
+    assert!(
+        second.2.contains("assertion failed: n is 3"),
+        "{}",
+        second.2
+    );
+    for _ in 0..5 {
+        assert_eq!(folder.khipu(&["replay", "tapes/a-in-a-task.tape"]), second);
+    }
+
+    folder.write(
+        "a.kp",
+        "test \"once\" {\n    assert(File.exists(\"seen\"), \"first time\")\n}\nafter {\n    File.write(\"seen\", \"\")\n}\n",
+    );
+    let lines = folder.lines(&["test", "--json", "--record", "tapes"]);
+    assert_eq!(
+        lines[1],
+        json!({ "file": "a.kp", "test": "once", "recording": null, "runs": 20 })
+    );
+    assert!(!folder.0.join("tapes/a-once.tape").exists());
 }

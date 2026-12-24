@@ -946,6 +946,11 @@ pub fn keep_failures(first: u64) {
     lock(&program().world).failures = Some((first, Vec::new()));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn keeps_failures(program: &Program) -> bool {
+    lock(&program.world).failures.is_some()
+}
+
 #[must_use]
 pub fn failures() -> Vec<Error> {
     match &mut lock(&program().world).failures {
@@ -1809,7 +1814,11 @@ fn turn(index: usize) -> bool {
         Err(error) if error.message == MEETS => {
             DESK.with_borrow_mut(|desk| desk.waiting.push_back(task));
         }
-        Err(error) if task.done.is_none() && crate::record::failing(task.id, index).is_err() => {
+        Err(error)
+            if task.done.is_none()
+                && crate::record::failing(task.id, index, keeps_failures(&task.program))
+                    .is_err() =>
+        {
             task.failed = Some(error);
             park(task);
         }

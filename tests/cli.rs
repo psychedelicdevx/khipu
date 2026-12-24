@@ -26,7 +26,7 @@ fn the_command_line_names_what_went_wrong() {
         (vec!["fmt"], "usage: khipu fmt [--check] <file.kp>...\n"),
         (
             vec!["test", "--fast"],
-            "usage: khipu test [--only <text>] [--slowest] [--jobs <number>] [<file.kp> or <folder>]...\n",
+            "usage: khipu test [--only <text>] [--slowest] [--jobs <number>] [--update] [--record <folder>] [<file.kp> or <folder>]...\n",
         ),
         (vec!["check"], "usage: khipu check <file.kp>...\n"),
         (vec!["web"], "usage: khipu web <file.kp> [-o page.html]\n"),

@@ -112,18 +112,32 @@ fn main() {
     }
 }
 
+const NO_LIST: &str = "--allow needs a list, such as net=example.com,file=data";
+
 fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut lists = Vec::new();
     let mut record = None;
     for at in [1, 2] {
-        if at == 2 && !matches!(args.get(1).map(String::as_str), Some("run" | "test")) {
-            break;
+        match args.get(1).map(String::as_str) {
+            Some("test") if at == 2 => {
+                while let Some(found) = args.iter().position(|word| word == "--allow") {
+                    args.remove(found);
+                    if args.len() == found {
+                        return Err(NO_LIST.to_string());
+                    }
+                    lists.push(args.remove(found));
+                }
+                break;
+            }
+            Some("run") => {}
+            _ if at == 2 => break,
+            _ => {}
         }
         while let Some(flag @ ("--allow" | "--record")) = args.get(at).map(String::as_str) {
             let allow = flag == "--allow";
             if args.len() == at + 1 {
                 return Err(if allow {
-                    "--allow needs a list, such as net=example.com,file=data"
+                    NO_LIST
                 } else {
                     "--record needs a file to write, such as run.tape"
                 }
@@ -150,7 +164,9 @@ fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
             )
         )
     {
-        return Err("--record goes with a file to run, or with khipu run".to_string());
+        return Err(
+            "--record goes with a file to run, with khipu run, or after khipu test".to_string(),
+        );
     }
     Ok(record)
 }
@@ -214,18 +230,21 @@ fn replay(args: &[String]) {
         eprintln!("{}", error::plain("usage: khipu replay <recording>"));
         process::exit(2);
     };
-    match khipu::record::load(place) {
-        Ok((path, source)) => run_program(&path, &source),
-        Err(message) => {
-            complain(&message);
-            process::exit(1);
-        }
+    let recorded = khipu::record::load(place).unwrap_or_else(|message| {
+        complain(&message);
+        process::exit(1);
+    });
+    match recorded.test {
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(test) => process::exit(khipu::suite::replay(&recorded, test)),
+        _ => run_program(&recorded.path, &recorded.source),
     }
 }
 
 fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
     let source = read(path);
-    if let Some(Err(message)) = record.map(|place| khipu::record::start(place, path, &source)) {
+    if let Some(Err(message)) = record.map(|place| khipu::record::start(place, path, &source, None))
+    {
         complain(&message);
         process::exit(1);
     }

@@ -10,9 +10,10 @@ use crate::format::format;
 use crate::names::{File, Id, Meaning, Project, shown};
 use crate::parser::{Parser, Role, Type};
 
-const KEYWORDS: [&str; 20] = [
+const KEYWORDS: [&str; 22] = [
     "let", "fn", "return", "if", "else", "while", "for", "in", "break", "continue", "import",
-    "from", "struct", "enum", "match", "true", "false", "none", "test", "select",
+    "from", "struct", "enum", "match", "true", "false", "none", "test", "select", "before",
+    "after",
 ];
 
 struct Document {

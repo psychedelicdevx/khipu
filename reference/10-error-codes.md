@@ -111,7 +111,7 @@ let size = match n {
 
 ### K105: a statement where it cannot stand
 
-`return` belongs in a function, `break` and `continue` in a loop, and `test` and `example` at the top level.
+`return` belongs in a function, `break` and `continue` in a loop, and `test`, `before`, `after` and `example` at the top level.
 
 ```js
 let n = 3
@@ -1409,6 +1409,32 @@ fn withdraw(balance: number, amount: number) -> number
 
 test "nobody takes more than there is" fails "requires amount <= balance" {
     withdraw(50, 80)
+}
+```
+
+### K508: a snapshot that differs
+
+`assert_snapshot` compares a value with a file written by an earlier `khipu test --update`, and the two differ, or there is no such file yet. When the new value is the right one, `khipu test --update` keeps it. The same code stands for one name used for two different values, and for `assert_snapshot` in a program that `khipu test` did not start.
+
+```js
+test "the page" {
+    assert_snapshot("page", "<h1>Khipu</h1>")
+}
+```
+
+```error
+error[K508]: there is no snapshot 'page' yet; khipu test --update writes snapshots/main/page.txt
+ --> main.kp:2
+  |
+2 |     assert_snapshot("page", "<h1>Khipu</h1>")
+  |                      ^^^^
+```
+
+Right, for a text as short as this one:
+
+```js
+test "the page" {
+    assert_eq("<h1>" + "Khipu" + "</h1>", "<h1>Khipu</h1>")
 }
 ```
 

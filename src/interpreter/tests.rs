@@ -798,7 +798,7 @@ fn an_example_inside_a_string_is_a_test() {
             .unwrap()
             .into_iter()
             .filter_map(|(_, stmt)| match stmt {
-                crate::parser::Stmt::Test(title, ..) => Some(title),
+                crate::parser::Stmt::Test(test, ..) => Some(test.title().to_string()),
                 _ => None,
             })
             .collect()

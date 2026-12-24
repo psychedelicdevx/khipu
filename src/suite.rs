@@ -14,17 +14,18 @@ use serde_json::{Value as Json, json};
 use crate::checker::Files;
 use crate::error::{self, Error};
 use crate::interpreter::Interpreter;
-use crate::parser::{Block, Expr, Parser, Stmt};
+use crate::parser::{Block, Expr, Parser, Stmt, Test};
 use crate::property::{Cost, Measured, Outcome};
 use crate::{lexer, names, parser, property, task};
 
-pub const USAGE: &str =
-    "usage: khipu test [--only <text>] [--slowest] [--jobs <number>] [<file.kp> or <folder>]...";
+pub const USAGE: &str = "usage: khipu test [--only <text>] [--slowest] [--jobs <number>] [--update] [--record <folder>] [<file.kp> or <folder>]...";
 const AFTER_A_TEST: Duration = Duration::from_secs(1);
 const FOR_THE_KNOWN: Duration = Duration::from_millis(50);
 const FOR_THE_REST: Duration = Duration::from_secs(1);
 const LINES_AHEAD: usize = 10_000;
 const SLOWEST: usize = 10;
+const RUNS_TO_RECORD: usize = 20;
+const TIME_TO_RECORD: Duration = Duration::from_secs(10);
 const TO_ERRORS: char = '\u{1}';
 const TALLY: char = '\u{2}';
 
@@ -34,7 +35,11 @@ struct Options {
     only: Option<String>,
     slowest: bool,
     jobs: Option<usize>,
+    update: bool,
+    record: Option<String>,
     parent: Option<u32>,
+    tape: Option<String>,
+    nth: Option<usize>,
 }
 
 impl Options {
@@ -55,6 +60,10 @@ impl Options {
                     options.jobs =
                         Some(jobs.ok_or("--jobs needs a whole number from 1".to_string())?);
                 }
+                "--update" => options.update = true,
+                "--record" => options.record = Some(value("a folder, such as tapes")?),
+                "--tape" => options.tape = Some(value("a file")?),
+                "--nth" => options.nth = value("a number")?.parse().ok(),
                 "--part" => options.parent = value("a process")?.parse().ok(),
                 "--color" => error::set_color(true),
                 flag if flag.starts_with('-') => return Err(USAGE.to_string()),
@@ -84,6 +93,9 @@ impl Options {
         if let Some(only) = &self.only {
             words.extend(["--only".to_string(), only.clone()]);
         }
+        if self.update {
+            words.push("--update".to_string());
+        }
         Ok(words)
     }
 }
@@ -101,7 +113,7 @@ fn has_tests(source: &str, options: &Options) -> bool {
         return true;
     };
     let titles = program.iter().filter_map(|(_, stmt)| match stmt {
-        Stmt::Test(title, ..) => Some(title.as_str()),
+        Stmt::Test(test @ (Test::Block { .. } | Test::Example(_)), _) => Some(test.title()),
         _ => None,
     });
     titles.into_iter().any(|title| options.wants(title))
@@ -159,6 +171,7 @@ struct Tally {
     failed: usize,
     unimplemented: usize,
     times: Vec<(f64, String)>,
+    broken: Vec<(usize, String)>,
 }
 
 impl Tally {
@@ -168,18 +181,23 @@ impl Tally {
             "failed": self.failed,
             "unimplemented": self.unimplemented,
             "times": self.times,
+            "broken": self.broken,
         })
     }
 
     fn read(line: &Json) -> Option<Tally> {
         let count = |name: &str| line[name].as_u64().map(|count| count as usize);
         let times = line["times"].as_array()?.iter();
+        let broken = line["broken"].as_array()?.iter();
         Some(Tally {
             passed: count("passed")?,
             failed: count("failed")?,
             unimplemented: count("unimplemented")?,
             times: times
                 .map(|time| Some((time[0].as_f64()?, time[1].as_str()?.to_string())))
+                .collect::<Option<_>>()?,
+            broken: broken
+                .map(|test| Some((test[0].as_u64()? as usize, test[1].as_str()?.to_string())))
                 .collect::<Option<_>>()?,
         })
     }
@@ -204,18 +222,23 @@ pub fn run(words: &[String]) -> i32 {
     let options = match Options::read(words) {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("{}", error::plain(&message));
+            complain(&message);
             return 2;
         }
     };
     if options.parent.is_some() {
         return part(&options);
     }
+    if let Some(Err(reason)) = options.record.as_ref().map(std::fs::create_dir_all) {
+        let folder = options.record.unwrap_or_default();
+        complain(&format!("cannot write {folder}: {reason}"));
+        return 1;
+    }
     let started = files(&options).and_then(|files| Ok((files, options.passed_on()?)));
     let (files, words) = match started {
         Ok(started) => started,
         Err(message) => {
-            eprintln!("{}", error::plain(&message));
+            complain(&message);
             return 1;
         }
     };
@@ -232,6 +255,9 @@ pub fn run(words: &[String]) -> i32 {
                     && at < files.len()
                 {
                     let tally = test_apart(&words, &files[at], files.len() == 1, &senders[at]);
+                    if let Some(folder) = &options.record {
+                        record_again(&words, &files[at], folder, &tally.broken, &senders[at]);
+                    }
                     let _ = senders[at].send(Item::End(tally));
                 }
             });
@@ -251,6 +277,103 @@ pub fn run(words: &[String]) -> i32 {
     });
     summary(&all, &options);
     i32::from(all.failed > 0)
+}
+
+fn complain(message: &str) {
+    if error::json() || message.starts_with("usage: ") || message.starts_with("could not read ") {
+        eprintln!("{}", error::plain(message));
+    } else {
+        eprintln!("error: {message}");
+    }
+}
+
+pub fn replay(recorded: &crate::record::Recorded, test: usize) -> i32 {
+    let options = Options {
+        nth: Some(test),
+        ..Options::default()
+    };
+    let tally = Trial {
+        path: &recorded.path,
+        source: &recorded.source,
+        options: &options,
+    }
+    .run();
+    summary(&tally, &options);
+    i32::from(tally.failed > 0)
+}
+
+fn record_again(
+    words: &[String],
+    path: &str,
+    folder: &str,
+    broken: &[(usize, String)],
+    items: &SyncSender<Item>,
+) {
+    let slug = |text: &str| -> String {
+        let plain = |c: char| if c.is_alphanumeric() { c } else { '-' };
+        let text: String = text.chars().map(plain).take(60).collect();
+        text.trim_matches('-').to_string()
+    };
+    let mut names = HashSet::new();
+    for (nth, title) in broken {
+        let mut name = slug(&format!("{}-{title}", path.trim_end_matches(".kp")));
+        if !names.insert(name.clone()) {
+            name = format!("{name}-{nth}");
+        }
+        let place = Path::new(folder).join(format!("{name}.tape"));
+        let place = place.display().to_string();
+        let began = Instant::now();
+        let mut runs = 0;
+        let mut failed = false;
+        while !failed && runs < RUNS_TO_RECORD && began.elapsed() < TIME_TO_RECORD {
+            runs += 1;
+            failed = !passes_again(words, path, *nth, &place);
+        }
+        if !failed {
+            let _ = std::fs::remove_file(&place);
+        }
+        let _ = items.send(Item::Out(if error::json() {
+            let place = failed.then_some(place);
+            json!({ "file": path, "test": title, "recording": place, "runs": runs }).to_string()
+        } else if failed {
+            format!("  recorded: khipu replay {place}")
+        } else {
+            format!("  not recorded: '{title}' passed {runs} times when it was run again")
+        }));
+    }
+}
+
+fn passes_again(words: &[String], path: &str, nth: usize, place: &str) -> bool {
+    let Ok(khipu) = std::env::current_exe() else {
+        return true;
+    };
+    let nth = nth.to_string();
+    let child = Command::new(khipu)
+        .args(words)
+        .args(["--nth", &nth, "--tape", place, path])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return true;
+    };
+    let mut passed = false;
+    if let Some(printed) = child.stdout.take() {
+        lines(printed, |line| {
+            let Some((_, held)) = line.split_once(TALLY) else {
+                return true;
+            };
+            let tally = serde_json::from_str(held).ok();
+            passed = tally
+                .as_ref()
+                .and_then(Tally::read)
+                .is_some_and(|tally| tally.failed == 0);
+            false
+        });
+    }
+    let _ = child.wait();
+    passed
 }
 
 fn summary(all: &Tally, options: &Options) {
@@ -405,6 +528,13 @@ fn part(options: &Options) -> i32 {
             return 1;
         }
     };
+    if let Some(place) = &options.tape
+        && let Err(message) = crate::record::start(place, path, &source, options.nth)
+    {
+        complain(&message);
+        return 1;
+    }
+    crate::snapshot::beside(path, options.update);
     let tally = Trial {
         path,
         source: &source,
@@ -430,7 +560,11 @@ impl Trial<'_> {
 
     fn err(&self, text: &str) {
         crate::log::catch_up();
-        println!("{TO_ERRORS}{}", json!(text));
+        if self.options.parent.is_some() {
+            println!("{TO_ERRORS}{}", json!(text));
+        } else {
+            eprintln!("{text}");
+        }
     }
 
     fn run(&self) -> Tally {
@@ -465,7 +599,7 @@ impl Trial<'_> {
             self.out(path);
         }
         for (line, name) in unwritten {
-            if !self.options.wants(&name) {
+            if self.options.nth.is_some() || !self.options.wants(&name) {
                 continue;
             }
             tally.unimplemented += 1;
@@ -478,24 +612,50 @@ impl Trial<'_> {
             }
         }
         let mut endless = HashSet::new();
+        let mut around = Around::default();
+        let mut wanted = Vec::new();
         for (line, stmt) in tests {
-            let Stmt::Test(title, fails, body) = stmt else {
+            let Stmt::Test(test, body) = stmt else {
                 unreachable!()
             };
-            if !self.options.wants(&title) {
+            match test {
+                Test::Before => around
+                    .before
+                    .extend(called(line, "before".to_string(), body)),
+                Test::After => around.after.extend(called(line, "after".to_string(), body)),
+                Test::Example(title) => wanted.push((line, title, None, body, false)),
+                Test::Block { title, fails } => wanted.push((line, title, fails, body, true)),
+            }
+        }
+        for (at, (line, title, fails, body, block)) in wanted.into_iter().enumerate() {
+            if self.options.nth.is_some_and(|nth| nth != at) || !self.options.wants(&title) {
                 continue;
             }
             let began = Instant::now();
+            let failed = tally.failed;
             self.test(
                 &mut interpreter,
                 (line, &title, fails.as_deref(), body),
+                block.then_some(&around),
                 &mut endless,
                 &mut tally,
             );
             let took = began.elapsed().as_secs_f64() * 1000.0;
-            tally.times.push((took, title));
+            tally.times.push((took, title.clone()));
+            if tally.failed > failed {
+                tally.broken.push((at, title));
+            }
         }
-        self.contracts(&whole, &mut interpreter, &mut tally);
+        if self.options.nth.is_none() {
+            self.contracts(&whole, &mut interpreter, &mut tally);
+        }
+        for place in crate::snapshot::written() {
+            if json {
+                self.out(json!({ "file": path, "snapshot": place, "written": true }));
+            } else {
+                self.out(format!("  wrote {place}"));
+            }
+        }
         for error in task::failures() {
             tally.failed += 1;
             self.failed(None, &error, None);
@@ -507,17 +667,25 @@ impl Trial<'_> {
         &self,
         interpreter: &mut Interpreter,
         (line, title, fails, body): (usize, &str, Option<&str>, Block),
+        around: Option<&Around>,
         endless: &mut HashSet<Arc<str>>,
         tally: &mut Tally,
     ) {
         let (path, json) = (self.path, error::json());
         let first = task::next_id();
-        let ran = interpreter.run(&called(line, format!("test {title}"), body));
+        let prepared = around.map_or(Ok(None), |around| interpreter.run(&around.before));
+        let ready = prepared.is_ok();
+        let ran =
+            prepared.and_then(|_| interpreter.run(&called(line, format!("test {title}"), body)));
         let ended = ran.is_ok();
         let mut left = task::unfinished_since(first, FOR_THE_KNOWN, true);
         if left.running.iter().any(|name| !endless.contains(name)) {
             left = task::unfinished_since(first, AFTER_A_TEST - FOR_THE_KNOWN, true);
             endless.extend(left.running.iter().cloned());
+        }
+        let tidied = around.map_or(Ok(None), |around| interpreter.run(&around.after));
+        if crate::record::on() {
+            left = crate::record::ending(left);
         }
         let mut errors = task::failures();
         if let Err(error) = ran
@@ -526,7 +694,8 @@ impl Trial<'_> {
             errors.insert(0, error);
         }
         let any = !errors.is_empty();
-        let Some(error) = verdict(errors, fails, line) else {
+        let failed = verdict(errors, fails.filter(|_| ready), line).or(tidied.err());
+        let Some(error) = failed else {
             tally.passed += 1;
             if json {
                 self.out(json!({ "file": path, "test": title, "passed": true }));
@@ -687,6 +856,12 @@ impl Trial<'_> {
             }
         }
     }
+}
+
+#[derive(Default)]
+struct Around {
+    before: Block,
+    after: Block,
 }
 
 fn called(line: usize, name: String, body: Block) -> Block {
