@@ -82,3 +82,31 @@ test "a transfer to oneself changes nothing" {
     transfer(ada, ada, 500)
     assert_eq(ada.cents, 500)
 }
+
+fn interest(cents: number, percent: number) -> number
+    requires is_amount(cents)
+    requires percent >= 0 && percent <= 20
+    ensures result % 1 == 0 && result >= 0
+    ensures result <= cents
+    example interest(10000, 2.5) == 250
+    example interest(1, 20) == 0
+{
+    return (cents * percent / 100).floor()
+}
+
+fn shares(cents: number, people: number) -> list<number>
+    requires is_amount(cents)
+    requires people >= 1 && people <= 1000 && people % 1 == 0
+    ensures result.len() == people
+    ensures result.sum() == cents
+    example shares(100, 3) == [34, 33, 33]
+{
+    let each = (cents / people).floor()
+    let left = cents % people
+    return range(people).map(fn(i: number) -> number {
+        if i < left {
+            return each + 1
+        }
+        return each
+    })
+}
