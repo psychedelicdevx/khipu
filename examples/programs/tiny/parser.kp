@@ -162,3 +162,90 @@ test "a value that is missing" {
     broken.expression(0)
     assert_eq(broken.fault, "line 2: expected a value, got '*'")
 }
+
+fn read_block(parser: Parser) -> list<Stmt> {
+    let body: list<Stmt> = []
+    parser.expect("{")
+    while !["}", ""].contains(parser.peek()) {
+        body.push(read_statement(parser))
+    }
+    parser.expect("}")
+    return body
+}
+
+fn read_statement(parser: Parser) -> Stmt {
+    let word = parser.peek()
+    if word == "let" {
+        parser.take()
+        let name = parser.name()
+        parser.expect("=")
+        return Stmt.Let(name, parser.expression(0))
+    }
+    if word == "return" {
+        parser.take()
+        return Stmt.Return(parser.expression(0))
+    }
+    if word == "while" {
+        parser.take()
+        return Stmt.While(parser.expression(0), read_block(parser))
+    }
+    if word == "if" {
+        parser.take()
+        let condition = parser.expression(0)
+        let then = read_block(parser)
+        let other: list<Stmt> = []
+        if parser.peek() == "else" {
+            parser.take()
+            other = read_block(parser)
+        }
+        return Stmt.If(condition, then, other)
+    }
+    let value = parser.expression(0)
+    if parser.peek() == "=" {
+        parser.take()
+        match value {
+            Name(name) => {
+                return Stmt.Set(name, parser.expression(0))
+            }
+            _ => parser.fail("only a name can be set")
+        }
+    }
+    return Stmt.Run(value)
+}
+
+fn read_functions(parser: Parser) -> list<Function> {
+    let functions: list<Function> = []
+    while parser.fault == none && parser.peek() != "" {
+        parser.expect("fn")
+        let name = parser.name()
+        let params = parser.args().map(fn(param: Expr) -> string {
+            return match param {
+                Name(name) => name
+                _ => "?"
+            }
+        })
+        if params.contains("?") {
+            parser.fail("a parameter is a name")
+        }
+        functions.push(Function { name: name, params: params, body: read_block(parser) })
+    }
+    return functions
+}
+
+test "a function is read" {
+    assert_eq(read_functions(parser("fn f(a, b) { let c = a while c { c = c - b } return c }")), [Function {
+        name: "f",
+        params: ["a", "b"],
+        body: [
+            Stmt.Let("c", Expr.Name("a")),
+            Stmt.While(Expr.Name("c"), [Stmt.Set("c", Expr.Sign("-", Expr.Name("c"), Expr.Name("b")))]),
+            Stmt.Return(Expr.Name("c")),
+        ],
+    }])
+}
+
+test "a function that is not closed" {
+    let broken = parser("fn f() {\n return 1")
+    read_functions(broken)
+    assert_eq(broken.fault, "line 2: expected '}', got ''")
+}
