@@ -46,6 +46,29 @@ fn string#split(self: string, separator: string) -> list<string>
     return split#(self, separator)
 }
 
+fn string#split_limit(self: string, separator: string, limit: number) -> list<string>
+    example "a,b,c".split_limit(",", 2) == ["a", "b,c"]
+{
+    return split_limit#(self, separator, whole#("split_limit", limit, 1))
+}
+
+fn string#split_once(self: string, separator: string) -> list<string>?
+    example "key=a=b".split_once("=") == ["key", "a=b"]
+    example "key".split_once("=") == none
+{
+    let pieces = split_limit#(self, separator, 2)
+    if len(pieces) < 2 {
+        return none
+    }
+    return pieces
+}
+
+fn string#words(self: string) -> list<string>
+    example "  two\n words ".words() == ["two", "words"]
+{
+    return words#(self)
+}
+
 fn string#lines(self: string) -> list<string>
     example "a\nb".lines().len() == 2
 {

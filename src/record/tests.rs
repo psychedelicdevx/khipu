@@ -69,6 +69,8 @@ const FREE: &[&str] = &[
     "order#",
     "trim_start#",
     "trim_end#",
+    "split_limit#",
+    "words#",
 ];
 
 #[test]

@@ -72,6 +72,45 @@ print("a,,b".split(","), "".split(","), "abc".split(""))
 ["a", "", "b"] [""] ["a", "b", "c"]
 ```
 
+## split_once, split_limit
+
+```text
+fn string.split_once(self: string, separator: string) -> list<string>?
+fn string.split_limit(self: string, separator: string, limit: number) -> list<string>
+```
+
+`split_once` cuts at the first separator and gives the two sides, or `none` when it is not there. `split_limit` gives at most `limit` pieces, the last of which holds the rest with its separators.
+
+```js
+print("path=a=b".split_once("="), "path".split_once("="))
+print("a b c d".split_limit(" ", 3))
+```
+
+```output
+["path", "a=b"] none
+["a", "b", "c d"]
+```
+
+| Case | Error |
+|---|---|
+| a limit below 1 | `split_limit needs a whole number of 1 or more, got 0` |
+
+## words
+
+```text
+fn string.words(self: string) -> list<string>
+```
+
+The pieces between spaces, tabs and line ends, however many stand together. There is never an empty one, which is where this differs from `split(" ")`.
+
+```js
+print("  so  many\nspaces ".words(), "a  b".split(" "), "".words())
+```
+
+```output
+["so", "many", "spaces"] ["a", "", "b"] []
+```
+
 ## lines
 
 ```text

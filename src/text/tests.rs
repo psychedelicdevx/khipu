@@ -17,3 +17,17 @@ fn a_prefix_is_taken_off_once_and_counted_in_characters() {
     assert_eq!(string("\"a\".strip_suffix(\"\")"), "a");
     assert_eq!(string("\"ab\".strip_prefix(\"ab\")"), "");
 }
+
+#[test]
+fn splitting_with_a_limit() {
+    assert_eq!(shown("\"a,b\".split_limit(\",\", 1)"), "[\"a,b\"]");
+    assert_eq!(shown("\"a,b\".split_limit(\",\", 9)"), "[\"a\", \"b\"]");
+    assert_eq!(shown("\"a,\".split_limit(\",\", 2)"), "[\"a\", \"\"]");
+    assert_eq!(shown("\"äbc\".split_limit(\"\", 2)"), "[\"ä\", \"bc\"]");
+    assert_eq!(shown("\"\".split_once(\"\")"), "none");
+    assert_eq!(shown("\"\".words()"), "[]");
+    assert_eq!(
+        error("\"a\".split_limit(\",\", 0)").message,
+        "split_limit needs a whole number of 1 or more, got 0"
+    );
+}
