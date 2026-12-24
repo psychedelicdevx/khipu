@@ -1,8 +1,9 @@
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
+use super::listener::Listener;
 use super::socket::Socket;
 use super::wait::aside;
 use crate::task::{Channel, Endpoint};
@@ -155,6 +156,100 @@ pub fn problem(args: &[Value]) -> Result<Value, String> {
 }
 
 pub fn close(args: &[Value]) -> Result<Value, String> {
-    port::<Socket>(&args[0])?.close();
+    let channel = channel(&args[0])?;
+    if let Some(socket) = channel.port::<Socket>() {
+        socket.close();
+    } else {
+        port::<Listener>(&args[0])?.close();
+    }
+    Ok(Value::None)
+}
+
+fn stop_on_interrupt() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let flag = crate::http::shutdown_flag();
+        for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+            let _ = signal_hook::flag::register_conditional_shutdown(
+                signal,
+                128 + signal,
+                Arc::clone(&flag),
+            );
+            let _ = signal_hook::flag::register(signal, Arc::clone(&flag));
+        }
+    });
+}
+
+pub fn listen(args: &[Value]) -> Result<Value, String> {
+    let port = port_of(&args[0], "Net.listen", 0.0)?;
+    let tls = match &args[1..] {
+        [Value::Str(cert), Value::Str(key)] => Some(crate::http::tls::server_tls(cert, key)?),
+        _ => None,
+    };
+    crate::allow::serve(port)?;
+    let failed = |error: std::io::Error| format!("cannot listen on port {port}: {error}");
+    let door = TcpListener::bind(("127.0.0.1", port))
+        .or_else(|error| {
+            if crate::http::skipped() {
+                TcpListener::bind(("127.0.0.1", 0))
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(failed)?;
+    let listener = Listener::new(door, tls).map_err(failed)?;
+    stop_on_interrupt();
+    let port = if port == 0 { listener.port() } else { port };
+    Ok(Value::list(vec![
+        sealed(listener),
+        Value::Number(f64::from(port)),
+    ]))
+}
+
+pub fn accept(args: &[Value]) -> Result<Value, String> {
+    Ok(match port::<Listener>(&args[0])?.accept()? {
+        Some((socket, peer)) => Value::list(vec![sealed(socket), Value::text(peer)]),
+        None => Value::None,
+    })
+}
+
+pub fn serves(args: &[Value]) -> Result<Value, String> {
+    let listener = port::<Listener>(&args[0])?;
+    if crate::http::skipped() {
+        eprintln!(
+            "not serving on port {}: khipu test does not start servers",
+            args[1]
+        );
+        listener.close();
+        return Ok(Value::Bool(false));
+    }
+    Ok(Value::Bool(true))
+}
+
+pub fn handle(args: &[Value]) -> Result<Value, String> {
+    let [handler, connection, socket, listener] = args else {
+        return Err("internal error: a handler needs a connection".to_string());
+    };
+    let (socket, listener) = (Arc::clone(channel(socket)?), Arc::clone(channel(listener)?));
+    if let Some(listener) = listener.port::<Listener>() {
+        listener.handling();
+    }
+    let done = Box::new(move |_| {
+        if let Some(socket) = socket.port::<Socket>() {
+            socket.close();
+        }
+        if let Some(listener) = listener.port::<Listener>() {
+            listener.handled();
+        }
+    });
+    crate::record::ordered("net_handle#", |recorded| {
+        let task = crate::task::numbered(recorded);
+        crate::task::spawn_with(task, &[handler.clone(), connection.clone()], done);
+        (Ok(Value::None), task.into())
+    })
+}
+
+pub fn finish(args: &[Value]) -> Result<Value, String> {
+    port::<Listener>(&args[0])?.finish()?;
     Ok(Value::None)
 }

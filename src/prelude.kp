@@ -934,6 +934,41 @@ struct Connection {
     }
 }
 
+struct Listener {
+    handle: channel,
+    port: number,
+
+    fn accept(self) -> Connection? uses Net
+        example fn(l: Listener) -> Connection? { return l.accept() } != none
+    {
+        let found = net_accept#(self.handle)
+        if found == none {
+            return none
+        }
+        return Connection { handle: found[0], peer: found[1] }
+    }
+
+    fn serve(self, handler: fn(Connection)) uses Net
+        example fn(l: Listener) { l.serve(fn(c: Connection) uses Net { c.write("hello\n") }) } != none
+    {
+        if !net_serves#(self.handle, self.port) {
+            return
+        }
+        let connection: any = self.accept()
+        while connection != none {
+            net_handle#(handler, connection, connection.handle, self.handle)
+            connection = self.accept()
+        }
+        net_finish#(self.handle)
+    }
+
+    fn close(self) uses Net
+        example fn(l: Listener) { l.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
 struct Net {
     fn connect(host: string, port: number) -> Connection uses Net
         example Net.connect != none
@@ -954,6 +989,20 @@ struct Net {
         let connection = Net.connect(host, port)
         connection.start_tls(host, options)
         return connection
+    }
+
+    fn listen(port: number) -> Listener uses Net
+        example Net.listen != none
+    {
+        let made = net_listen#(port)
+        return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_tls(port: number, cert_path: string, key_path: string) -> Listener uses Net
+        example Net.listen_tls != none
+    {
+        let made = net_listen#(port, cert_path, key_path)
+        return Listener { handle: made[0], port: made[1] }
     }
 }
 

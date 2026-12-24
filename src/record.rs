@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 50] = [
+pub const TAKEN: [&str; 54] = [
     "accept#",
     "append_file#",
     "args#",
@@ -41,13 +41,17 @@ pub const TAKEN: [&str; 50] = [
     "list_dir#",
     "listen#",
     "metrics_render#",
+    "net_accept#",
     "net_close#",
     "net_connect#",
+    "net_finish#",
+    "net_listen#",
     "net_max_line#",
     "net_problem#",
     "net_read#",
     "net_read_exact#",
     "net_read_line#",
+    "net_serves#",
     "net_start_tls#",
     "net_timeout#",
     "net_write#",
@@ -68,9 +72,10 @@ pub const TAKEN: [&str; 50] = [
     "close",
     "send",
 ];
-pub const SHOWN: [&str; 6] = ["print", "log#", "close", "send"];
-pub const OWN: [&str; 6] = [
+pub const SHOWN: [&str; 7] = ["print", "log#", "close", "send"];
+pub const OWN: [&str; 7] = [
     "exit#",
+    "net_handle#",
     "receive",
     "select#",
     "serve#",

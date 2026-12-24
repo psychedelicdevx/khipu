@@ -4,7 +4,7 @@ const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, Stri
     Native { name, function }
 }
 
-pub static NATIVES: [Native; 10] = [
+pub static NATIVES: [Native; 15] = [
     native("net_connect#", connect),
     native("net_start_tls#", start_tls),
     native("net_read#", read),
@@ -15,6 +15,11 @@ pub static NATIVES: [Native; 10] = [
     native("net_max_line#", max_line),
     native("net_problem#", problem),
     native("net_close#", close),
+    native("net_listen#", listen),
+    native("net_accept#", accept),
+    native("net_serves#", serves),
+    native("net_handle#", handle),
+    native("net_finish#", finish),
 ];
 
 #[cfg(target_arch = "wasm32")]
@@ -26,8 +31,10 @@ macro_rules! unavailable {
     };
 }
 #[cfg(target_arch = "wasm32")]
-unavailable!(connect start_tls read read_exact read_line write timeout max_line problem close);
+unavailable!(connect start_tls read read_exact read_line write timeout max_line problem close listen accept serves handle finish);
 
+#[cfg(not(target_arch = "wasm32"))]
+mod listener;
 #[cfg(not(target_arch = "wasm32"))]
 mod natives;
 #[cfg(not(target_arch = "wasm32"))]
