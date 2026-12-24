@@ -1,0 +1,170 @@
+# 11. Grammar
+
+The whole grammar of Khipu on one page. The other chapters say what each part means; this one says only what may be written. `python3 scripts/check-grammar.py` reads the rules below and compares them with the parser, on every program in this repository and on damaged copies of them.
+
+## How to read it
+
+| Written | Means |
+|---|---|
+| `"let"` | exactly this text |
+| `a b` | `a`, then `b` |
+| `a \| b` | `a` or `b` |
+| `[ a ]` | `a` or nothing |
+| `{ a }` | `a` any number of times, or not at all |
+| `(* ... *)` | a remark |
+
+`name`, `number`, `string` and `newline` are tokens, described under [Tokens](#tokens). Spaces, tabs, carriage returns and comments may stand between any two tokens and mean nothing. The end of a line does mean something, so the rules name every place where one may stand: `newline` where there must be one, `lines` where there may be any number.
+
+```ebnf
+lines = { newline } ;
+```
+
+## Statements
+
+```ebnf
+program    = [ statement ] { newline [ statement ] } ;
+block      = "{" [ statement ] { newline [ statement ] } "}" ;
+
+statement  = let | assignment | if | while | for | "break" | "continue" | return
+           | function | struct | enum | import | test | select | expression ;
+
+let        = "let" name [ ":" type ] "=" expression ;
+assignment = target "=" expression ;
+target     = name | postfix "." name | postfix index | "(" target ")" ;
+
+if         = "if" condition block [ "else" ( block | if ) ] ;
+while      = "while" condition block ;
+for        = "for" name "in" condition block ;
+return     = "return" [ expression ] ;
+
+import     = "import" ( name | "{" names "}" ) "from" string ;
+names      = lines name lines { "," lines name lines } ;
+
+test       = "test" string [ "fails" string ] block ;
+
+select     = "select" "{" lines receiver { receiver } "}" ;
+receiver   = [ name "=" ] "receive" "(" expression ")" "=>" ( block | statement )
+             lines [ "," ] lines ;
+```
+
+## Functions
+
+```ebnf
+function   = "fn" name signature ( block | clauses [ lines block ] ) ;
+closure    = "fn" signature ( block | clauses lines block ) ;
+
+signature  = [ "<" name { "," name } ">" ] "(" [ parameters ] ")" [ "->" type ] ;
+parameters = parameter { "," parameter } ;
+parameter  = name [ ":" type ] ;
+
+clauses    = lines clause { lines clause } ;
+clause     = "requires" condition
+           | "ensures" condition
+           | "example" condition
+           | "costs" amount
+           | "uses" ( "none" | name { "," name } ) ;
+amount     = condition ;     (* starts with a number or a name *)
+```
+
+## Structs and enums
+
+```ebnf
+struct     = "struct" name "{" lines { member lines [ "," ] lines } "}" ;
+member     = name ":" type | function ;
+
+enum       = "enum" name "{" lines { variant lines [ "," ] lines } "}" ;
+variant    = name [ "(" type { "," type } ")" ] ;
+```
+
+## Types
+
+```ebnf
+type       = plain [ "?" ] ;
+plain      = name
+           | "list" "<" type ">"
+           | "none"
+           | "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
+```
+
+`number`, `bool`, `string`, `any`, `list`, `record`, `bytes` and `channel` are names here, not keywords.
+
+## Expressions
+
+From the operator that binds loosest to the one that binds tightest. Those between two values group to the left.
+
+```ebnf
+expression = or { "??" or } ;
+or         = and { "||" and } ;
+and        = equality { "&&" equality } ;
+equality   = comparison { ( "==" | "!=" ) comparison } ;
+comparison = sum { ( "<" | "<=" | ">" | ">=" ) sum } ;
+sum        = product { ( "+" | "-" ) product } ;
+product    = unary { ( "*" | "/" | "%" ) unary } ;
+unary      = { "-" | "!" } postfix ;
+postfix    = primary { arguments | index | "." name | "?." name } ;
+
+primary    = number | string | "true" | "false" | "none" | "?" | name
+           | list | record | literal | group | match | closure ;
+
+arguments  = "(" items ")" ;
+index      = "[" expression "]" ;
+list       = "[" items "]" ;
+items      = lines [ expression lines { "," lines expression lines } [ "," lines ] ] ;
+group      = "(" expression ")" ;
+
+record     = "{" lines [ field lines { "," lines field lines } [ "," lines ] ] "}" ;
+field      = ( name | string ) ":" expression ;
+literal    = name "{" lines [ part lines { "," lines part lines } [ "," lines ] ] "}" ;
+part       = name ":" expression ;
+
+condition  = expression ;     (* without a bare literal, see below *)
+```
+
+## Match
+
+```ebnf
+match      = "match" condition "{" lines { arm lines [ "," ] lines } "}" ;
+arm        = pattern "=>" ( block | expression ) ;
+pattern    = [ "-" ] number | string | "true" | "false" | "none"
+           | name [ "." name ] [ "(" name { "," name } ")" ] ;
+```
+
+A name alone that starts with a small letter takes the value, `_` takes anything, and a name that starts with a capital letter is a variant. Only a variant can be followed by names in parentheses.
+
+## Tokens
+
+These are made of characters, with nothing between them.
+
+```text
+name          = ( letter | "_" ) { letter | digit | "_" } ;    not one of the keywords
+number        = digit { digit | "." } ;                        with one "." at most
+string        = '"' { character | escape | interpolation } '"' ;
+escape        = "\" ( "n" | "t" | '"' | "\" | "$" ) ;
+interpolation = "${" expression "}" ;                          on one line
+newline       = the end of a line ;
+comment       = "//" { character } ;                           up to the end of the line
+```
+
+The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
+
+A `string` after `import`, `test` and `fails`, in a pattern and as the name of a field cannot have an `interpolation`.
+
+## What the rules do not say
+
+Five places where the rules allow two readings, and which one is taken:
+
+- **A `{` after a condition opens the block.** In a `condition`, `Point { x: 1 }` is not a struct literal unless it stands inside `(`, `[` or `{`. So `if p == Point { x: 1 } {` is an error and `if p == (Point { x: 1 }) {` is not.
+- **A `{` after `=>` opens a block,** never a record. Write `=> ({ a: 1 })` for a record.
+- **A `{` after the clauses of a function opens its body,** also on a later line.
+- **A line that starts with `uses`, `requires`, `ensures`, `example` or `costs` right after the clauses of a function is one more clause,** not a new statement after a function without a body.
+- **A name followed by `{` is a struct literal only if it starts with a capital letter.** A struct must have such a name.
+
+Some programs that follow the rules are still turned away while they are read:
+
+- `return` stands only in a function, `break` and `continue` only in a loop, and `test` only at the top level. `costs` and `example` belong to functions at the top level and to methods.
+- A function without a body stands at the top level or is a method.
+- `costs` takes only sums and products of numbers, parameters, `len(...)` and `log(...)`. `uses` takes only the [effects](05-functions-and-contracts.md#uses) there are.
+- A parameter, field, method, variant or effect is not listed twice, and neither is `uses` or `costs`.
+- Nesting ends at [200 levels](01-lexical-structure.md#line-numbers).
+
+What a program must fulfil after that, such as names that exist and types that fit, is in [Types](02-types.md).

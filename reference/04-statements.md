@@ -20,6 +20,8 @@ statement = "let" name [ ":" type ] "=" expression
 target    = name | postfix "[" expression "]" | postfix "." name ;
 ```
 
+The parts left out here, and the exact place of every line end, are in [Grammar](11-grammar.md).
+
 Each statement ends at the end of its line, at the `}` that closes its block, or at the end of the file; see [Lines](01-lexical-structure.md#lines). An expression on its own line is a statement: it is evaluated and its value is thrown away, so `{ a: 1 }` alone builds a record and `-2` alone negates a number.
 
 ## `let`

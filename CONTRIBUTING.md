@@ -81,6 +81,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 - It names the value that was wrong and the line it happened on.
 - A mismatch reads `expected X, got Y` when it is about the source, as the parser's are, and `'name' should be X, got Y` when it is about a value with a name, as the checker's are; a reason that is not a mismatch names what is missing in the same voice. A new message needs an error code: the test `every_message_in_the_source_has_a_code` fails for a text it can see until a pattern in `src/codes.rs` matches it, and a new code needs a section in `reference/10-error-codes.md`. A code never changes its meaning.
 - Every snippet in the README, `docs/`, `book/`, `reference/` and `internals/` is run by `scripts/check-docs.py`, so an example that stops working fails the commit. Write examples as complete programs. It also checks that `reference/stdlib/` has the signature of every library function, so a new or changed one needs its page changed in the same commit.
+- `reference/11-grammar.md` has the whole syntax, and `scripts/check-grammar.py` compares its rules with the parser on every program in the repository and on 200 damaged copies. Changing the syntax means changing that page too; `python3 scripts/check-grammar.py 30000 7` looks harder.
 - Benchmarks are rerun with `python3 scripts/bench.py`, which rewrites the tables in the README and docs/benchmarks.md. Do not edit those tables by hand.
 
 ## Project layout
