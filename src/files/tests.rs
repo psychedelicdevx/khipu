@@ -332,3 +332,16 @@ fn a_file_that_grows_is_followed_through_being_cut_and_replaced() {
         "a file that is followed cannot be sent values"
     );
 }
+
+#[test]
+fn a_task_hears_what_changes_in_a_folder() {
+    let folder = Folder::new("watch");
+    let got = folder.says(
+        "let changes = File.watch(at)\nFile.write(at + \"/one\", \"1\")\nlet first = receive(changes)\nFile.delete(at + \"/one\")\nlet second = receive(changes)\nclose(changes)\n\"${first.kind} ${first.path} ${second.kind} ${second.path}\"",
+    );
+    assert_eq!(got, "created AT/one deleted AT/one");
+    assert_eq!(
+        folder.fails("File.watch(at + \"/no\")"),
+        "cannot watch AT/no: it does not exist"
+    );
+}

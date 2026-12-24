@@ -849,6 +849,12 @@ struct File {
     {
         return follow_file#(path, start)
     }
+
+    fn watch(path: string) -> channel uses File
+        example File.watch != none
+    {
+        return watch_files#(path)
+    }
 }
 
 struct FileInfo {

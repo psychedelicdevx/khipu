@@ -378,3 +378,31 @@ started ready
 
 When the file is cut short or replaced by a new one, as logs are, reading goes on at its start. The channel does not end by itself: `close` it. The file is looked at ten times a second. A line longer than 1 MB comes in pieces, letters that are not valid UTF-8 are replaced, and reading waits while 4 MB are not received yet.
 
+## watch
+
+```text
+fn File.watch(path: string) -> channel uses File
+```
+
+A [channel](channels.md) of what changes in a folder and in the folders inside it, or in one file. Each change is a record: `path` is the path of the file or folder, beginning as the one given does, and `kind` is `"created"`, `"changed"` or `"deleted"`.
+
+```js
+File.make_folder("pages")
+let changes = File.watch("pages")
+File.write("pages/index.md", "# Home")
+let change = receive(changes)
+print(change.kind, change.path)
+close(changes)
+```
+
+```output
+created pages/index.md
+```
+
+A file that moves is deleted in one place and created in the other. A folder is not `changed` by what happens inside it. Several changes to one file within a few hundredths of a second come as one, and a file that is written slowly can be `changed` several times. The channel goes on until it is closed, also when the folder itself is deleted and made again.
+
+The system tells the program about a change at once, on Linux through inotify and on macOS through kqueue. macOS needs an open file for everything that is watched, so with more than 100 files and folders the rest is looked at four times a second, less often when looking takes long. The same is done where the system gives no notice, as for some network folders.
+
+| Case | Error |
+|---|---|
+| nothing at the path | `cannot watch pages: it does not exist` |
