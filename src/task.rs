@@ -1081,6 +1081,10 @@ struct Pool {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Pool {
+    fn extra(&self) -> bool {
+        self.jobs.len() > self.coming
+    }
+
     fn partner(&mut self, first: &Task, waiting: usize) -> Option<Job> {
         let (_, copies) = first.vm.at_loop()?;
         let spare = if waiting == 1 && !first.outlived {
@@ -1201,6 +1205,7 @@ pub fn spawn(_: &[Value]) -> Result<Value, String> {
 fn workers() -> &'static [Worker] {
     WORKERS.get_or_init(|| {
         let count = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        lock(&POOL).coming = count;
         for index in 0..count {
             std::thread::Builder::new()
                 .name(format!("khipu-worker-{index}"))
@@ -1478,6 +1483,7 @@ fn weave() {
 #[cfg(not(target_arch = "wasm32"))]
 fn run_worker(index: usize) {
     let me = &workers()[index];
+    lock(&POOL).coming -= 1;
     loop {
         if turn(index) {
             continue;
@@ -1517,10 +1523,10 @@ fn turn(index: usize) -> bool {
         let yielded = std::mem::take(&mut desk.yielded);
         let job = match desk.waiting.front() {
             Some(first) if desk.ready.is_empty() => lock(&POOL).partner(first, desk.waiting.len()),
-            _ if desk.ready.is_empty()
-                || yielded && desk.ready.len() + desk.waiting.len() < MOST_AT_ONCE =>
-            {
-                lock(&POOL).jobs.pop_front()
+            _ if desk.ready.is_empty() => lock(&POOL).jobs.pop_front(),
+            _ if yielded && desk.ready.len() + desk.waiting.len() < MOST_AT_ONCE => {
+                let mut pool = lock(&POOL);
+                pool.extra().then(|| pool.jobs.pop_front()).flatten()
             }
             _ => None,
         };
@@ -1607,7 +1613,7 @@ fn press(at_once: bool) -> bool {
         }
         *pressed = Some(now);
     }
-    let queued = !lock(&POOL).jobs.is_empty();
+    let queued = lock(&POOL).extra();
     let mut native = false;
     for worker in workers() {
         if worker.native.load(Ordering::SeqCst) {

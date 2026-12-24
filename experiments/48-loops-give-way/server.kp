@@ -78,6 +78,18 @@ fn calculate_for(reply: channel) {
     send(reply, calculate())
 }
 
+fn calculate_woven(reply: channel) {
+    let parts = channel()
+    for _ in range(3) {
+        spawn(fn() { send(parts, with_while(size)) })
+    }
+    let total = 0
+    for _ in range(3) {
+        total = total + (receive(parts) ?? 0)
+    }
+    send(reply, total)
+}
+
 fn small_for(reply: channel) {
     send(reply, 1)
 }
@@ -101,7 +113,11 @@ fn answer(request: Request) -> Response {
         return Response.text("${calculate()}")
     }
     if request.path == "/long-task" {
-        spawn(calculate_for, reply)
+        if kind == "woven" {
+            spawn(calculate_woven, reply)
+        } else {
+            spawn(calculate_for, reply)
+        }
         return Response.text("${receive(reply)}")
     }
     if request.path == "/small-new" {
