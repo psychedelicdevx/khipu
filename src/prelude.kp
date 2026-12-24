@@ -393,6 +393,31 @@ fn list#filter<T>(self: list<T>, keep: fn(T) -> bool) -> list<T>
     return out
 }
 
+fn list#take_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+    costs len(self)
+    example [1, 2, 9, 1].take_while(fn(v) { return v < 5 }) == [1, 2]
+{
+    let out: list<T> = []
+    for item in self {
+        if !test(item) {
+            return out
+        }
+        push(out, item)
+    }
+    return out
+}
+
+fn list#drop_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+    costs len(self)
+    example [1, 2, 9, 1].drop_while(fn(v) { return v < 5 }) == [9, 1]
+{
+    let at = 0
+    while at < len(self) && test(self[at]) {
+        at = at + 1
+    }
+    return slice#(self, at, len(self))
+}
+
 fn list#reduce<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> A
     costs len(self)
     example [1, 2, 3].reduce(0, fn(total, v) { return total + v }) == 6

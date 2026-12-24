@@ -261,6 +261,27 @@ print([5, 12, 8, 20].filter(fn(n: number) -> bool { return n > 7 }))
 [12, 8, 20]
 ```
 
+## take_while, drop_while
+
+```text
+fn list.take_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+fn list.drop_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+```
+
+The items before the first one for which the function gives `false`, and the items from that one on. Later items are not tested, so an item that would pass can be in the second list.
+
+```js
+fn small(n: number) -> bool {
+    return n < 5
+}
+
+print([1, 2, 9, 1].take_while(small), [1, 2, 9, 1].drop_while(small))
+```
+
+```output
+[1, 2] [9, 1]
+```
+
 ## reduce
 
 ```text
