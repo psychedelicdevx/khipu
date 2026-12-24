@@ -1,0 +1,24 @@
+let cities = ["Prishtina", "Lima", "Cusco", "Oslo", "Kyoto"]
+let rows: list<string> = []
+for i in range(20000) {
+    rows.push("${i}, ${cities[i % 5]} ,${i % 97}.5,${i % 13}")
+}
+let text = rows.join("\n")
+
+let total = 0
+let report = ""
+for _ in range(14) {
+    let sums = { Prishtina: 0, Lima: 0, Cusco: 0, Oslo: 0, Kyoto: 0 }
+    let units: list<number> = []
+    for line in text.lines() {
+        let cells = line.split(",")
+        let city = cells[1].trim()
+        let price = cells[2].to_number() ?? 0
+        let count = cells[3].to_number() ?? 0
+        sums[city] = sums[city] + price * count
+        units.push(count)
+    }
+    total = total + units.sum()
+    report = keys(sums).map(fn(name: string) -> string { return "${name}=${sums[name]}" }).join(";")
+}
+print(report, total)
