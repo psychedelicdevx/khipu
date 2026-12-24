@@ -610,6 +610,7 @@ fn test_waits_for_the_tasks_a_test_spawned() {
             "test \"as it should\" fails \"index 7 is out of range\" {\n    spawn(late, 5000000, 7)\n}\n",
             "test \"waiting\" {\n    spawn(stuck, channel())\n}\n",
             "test \"running\" {\n    spawn(busy)\n}\n",
+            "test \"both\" {\n    spawn(busy)\n    spawn(late, 30000000, 8)\n}\n",
             "test \"no tasks\" {\n}\n",
         ),
     )
@@ -618,7 +619,7 @@ fn test_waits_for_the_tasks_a_test_spawned() {
     assert_eq!(code, 1);
     assert_eq!(
         out,
-        "a.kp\n  ✗ after its end\n  ✗ while it waits\n  ✓ as it should\n  ✓ waiting\n  ✓ running\n  ✓ no tasks\n\n4 passed, 2 failed\n"
+        "a.kp\n  ✗ after its end\n  ✗ while it waits\n  ✓ as it should\n  ✓ waiting\n  ✓ running\n  ✗ both\n  ✓ no tasks\n\n4 passed, 3 failed\n"
     );
     let first =
         "error[K401]: in a spawned task: index 5 is out of range, the length is 1\n --> a.kp:6\n";
@@ -628,12 +629,14 @@ fn test_waits_for_the_tasks_a_test_spawned() {
         "{err}"
     );
     assert!(
-        err.ends_with(concat!(
-            "warning: the test 'waiting' ended while 1 task was still waiting on a channel: stuck\n",
+        err.contains(concat!(
+            "\nwarning: the test 'waiting' ended while 1 task was still waiting on a channel: stuck\n",
             "warning: the test 'running' ended while 1 task was still running: busy\n",
+            "error[K401]: in a spawned task: index 8 is out of range",
         )),
         "{err}"
     );
+    assert_eq!(err.matches("warning: ").count(), 2, "{err}");
     assert!(
         !err.contains("deadlock") && !err.contains("index 7"),
         "{err}"

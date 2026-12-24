@@ -695,4 +695,6 @@ warning: the test 'counts' ended while 1 task was still waiting on a channel: wo
 warning: the test 'loops' ended while 1 task was still running: work
 ```
 
-Such a task goes on until all files are tested, and if it fails later, the test of the same file that runs then fails with its error, or the file itself after its last test. A task that serves with `Http.serve` is neither waited for nor named. When the test has failed, the tasks it left are not named either.
+A function whose task was still running after a test's second is waited for only 50 milliseconds by the later tests of the file, unless they spawn another one too, so fifty tests with a task that never ends take about three and a half seconds and not fifty.
+
+Such a task goes on until all files are tested, and if it fails later, the test of the same file that runs then fails with its error, or the file itself after its last test. A failure after that, while another file is tested, is not shown, and what still runs at the end is stopped. A task that serves with `Http.serve` is neither waited for nor named. When the test has failed, the tasks it left are not named either.

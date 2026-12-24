@@ -537,6 +537,7 @@ fn cost_measured(path: &str, cost: &Cost, source: &str) {
 }
 
 const AFTER_A_TEST: std::time::Duration = std::time::Duration::from_secs(1);
+const FOR_THE_KNOWN: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn stopped_it(error: &Error) -> bool {
     error.stage.is_none() && error.needs().is_none()
@@ -609,6 +610,7 @@ fn test_files(paths: &[String]) {
                 println!("  ○ {name} is unimplemented");
             }
         }
+        let mut endless = std::collections::HashSet::new();
         for (line, stmt) in tests {
             let Stmt::Test(title, fails, body) = stmt else {
                 unreachable!()
@@ -629,7 +631,12 @@ fn test_files(paths: &[String]) {
             let first = khipu::task::next_id();
             let ran = interpreter.run(&vec![(line, Stmt::Expr(call))]);
             let ended = ran.is_ok();
-            let left = khipu::task::unfinished_since(first, AFTER_A_TEST, false);
+            let mut left = khipu::task::unfinished_since(first, FOR_THE_KNOWN, false);
+            if left.running.iter().any(|name| !endless.contains(name)) {
+                let rest = AFTER_A_TEST - FOR_THE_KNOWN;
+                left = khipu::task::unfinished_since(first, rest, false);
+                endless.extend(left.running.iter().cloned());
+            }
             let mut errors = khipu::task::failures();
             if let Err(error) = ran
                 && (errors.is_empty() || !error.message.starts_with("deadlock:"))
@@ -637,7 +644,9 @@ fn test_files(paths: &[String]) {
                 errors.insert(0, error);
             }
             let any = !errors.is_empty();
-            match verdict(errors, fails.as_deref(), line) {
+            let failure = verdict(errors, fails.as_deref(), line);
+            let ended = ended && failure.is_none();
+            match failure {
                 None if json => {
                     passed += 1;
                     println!("{}", json!({ "file": path, "test": title, "passed": true }));
