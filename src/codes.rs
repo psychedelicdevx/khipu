@@ -249,6 +249,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &[
             "cannot read random bytes *",
             "the clock reads before 1970, *",
+            "no time zone '*', this system has none *",
+            "the time zone file of '*' cannot be read",
+            "the environment variable TZ *",
         ],
     ),
     ("K804", ANY, &["the program was not given *"]),
@@ -424,6 +427,10 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "select can only receive *",
             "repeat would make *",
             "unknown HTTP method '*'",
+            "no time zone '*', the names are *",
+            "'*' has no meaning in a time pattern, *",
+            "a single quote is never closed in *",
+            "a time cannot be read by *",
         ],
     ),
 ];

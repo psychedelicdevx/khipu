@@ -652,6 +652,11 @@ fn input(prompt: string) -> string? uses Process
     return input#(prompt)
 }
 
+fn time#zoned(unix: number, zone: string) -> Time {
+    let parts = time_at#(unix, zone)
+    return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7], offset: parts[8], zone: parts[9] }
+}
+
 struct Time {
     unix: number,
     year: number,
@@ -661,6 +666,8 @@ struct Time {
     minute: number,
     second: number,
     millisecond: number,
+    offset: number,
+    zone: string,
 
     fn now() -> Time uses Time
         example Time.now().year > 2025
@@ -672,8 +679,218 @@ struct Time {
         example Time.at(0).year == 1970
         example Time.at(1798126200.5).hour == 15
     {
-        let parts = time_at#(unix)
-        return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7] }
+        return time#zoned(unix, "UTC")
+    }
+
+    fn date(year: number, month: number, day: number) -> Time
+        example Time.date(2026, 12, 24).unix == 1798070400
+    {
+        return Time.at(time_on#("Time.date", year, month, day, 0, 0, 0, 0, "UTC"))
+    }
+
+    fn with_time(self, hour: number, minute: number, second: number) -> Time
+        example Time.date(2026, 12, 24).with_time(15, 30, 0).iso() == "2026-12-24T15:30:00Z"
+    {
+        return time#zoned(time_on#("with_time", self.year, self.month, self.day, hour, minute, second, 0, self.zone), self.zone)
+    }
+
+    fn with_zone(self, zone: string) -> Time uses Time
+        example Time.date(2026, 12, 24).with_zone("+01:00").iso() == "2026-12-24T00:00:00+01:00"
+    {
+        return time#zoned(time_on#("with_zone", self.year, self.month, self.day, self.hour, self.minute, self.second, self.millisecond, zone), zone)
+    }
+
+    fn in_zone(self, zone: string) -> Time uses Time
+        example Time.at(0).in_zone("+02:00").hour == 2
+    {
+        return time#zoned(self.unix, zone)
+    }
+
+    fn local(self) -> Time uses Time
+        example Time.at(0).local().unix == 0
+    {
+        return self.in_zone("local")
+    }
+
+    fn utc(self) -> Time
+        example Time.at(0).in_zone("+02:00").utc().hour == 0
+    {
+        return Time.at(self.unix)
+    }
+
+    fn add(self, seconds: number) -> Time
+        example Time.at(0).add(90).minute == 1
+    {
+        return time#zoned(self.unix + seconds, self.zone)
+    }
+
+    fn add_days(self, days: number) -> Time
+        example Time.date(2026, 12, 24).add_days(8).day == 1
+    {
+        return time#zoned(time_move#(self.unix, self.offset, self.zone, "add_days", days), self.zone)
+    }
+
+    fn add_months(self, months: number) -> Time
+        example Time.date(2026, 1, 31).add_months(1).day == 28
+    {
+        return time#zoned(time_move#(self.unix, self.offset, self.zone, "add_months", months), self.zone)
+    }
+
+    fn add_years(self, years: number) -> Time
+        example Time.date(2024, 2, 29).add_years(1).day == 28
+    {
+        return time#zoned(time_move#(self.unix, self.offset, self.zone, "add_years", years), self.zone)
+    }
+
+    fn start_of_day(self) -> Time
+        example Time.at(1798126200).start_of_day().unix == 1798070400
+    {
+        return time#zoned(time_start#(self.unix, self.zone, "day"), self.zone)
+    }
+
+    fn start_of_week(self) -> Time
+        example Time.date(2026, 12, 24).start_of_week().day == 21
+    {
+        return time#zoned(time_start#(self.unix, self.zone, "week"), self.zone)
+    }
+
+    fn start_of_month(self) -> Time
+        example Time.date(2026, 12, 24).start_of_month().day == 1
+    {
+        return time#zoned(time_start#(self.unix, self.zone, "month"), self.zone)
+    }
+
+    fn start_of_year(self) -> Time
+        example Time.date(2026, 12, 24).start_of_year().month == 1
+    {
+        return time#zoned(time_start#(self.unix, self.zone, "year"), self.zone)
+    }
+
+    fn since(self, other: Time) -> number
+        example Time.at(90.5).since(Time.at(60)) == 30.5
+    {
+        return ((self.unix - other.unix) * 1000).round() / 1000
+    }
+
+    fn days_since(self, other: Time) -> number
+        example Time.date(2026, 12, 24).days_since(Time.date(2026, 1, 1)) == 357
+    {
+        return time_days#(self.year, self.month, self.day) - time_days#(other.year, other.month, other.day)
+    }
+
+    fn is_before(self, other: Time) -> bool
+        example Time.at(0).is_before(Time.at(1)) == true
+    {
+        return self.unix < other.unix
+    }
+
+    fn is_after(self, other: Time) -> bool
+        example Time.at(0).is_after(Time.at(1)) == false
+    {
+        return self.unix > other.unix
+    }
+
+    fn weekday(self) -> number
+        example Time.date(2026, 12, 24).weekday() == 4
+    {
+        let since_monday = time_days#(self.year, self.month, self.day) + 3
+        return since_monday - (since_monday / 7).floor() * 7 + 1
+    }
+
+    fn day_of_year(self) -> number
+        example Time.date(2026, 12, 24).day_of_year() == 358
+    {
+        return time_days#(self.year, self.month, self.day) - time_days#(self.year, 1, 1) + 1
+    }
+
+    fn week(self) -> number
+        example Time.date(2026, 12, 24).week() == 52
+        example Time.date(2027, 1, 1).week() == 53
+    {
+        let thursday = time_days#(self.year, self.month, self.day) - self.weekday() + 4
+        return ((thursday - time_days#(self.week_year(), 1, 1)) / 7).floor() + 1
+    }
+
+    fn week_year(self) -> number
+        example Time.date(2027, 1, 1).week_year() == 2026
+    {
+        let thursday = time_days#(self.year, self.month, self.day) - self.weekday() + 4
+        if thursday < time_days#(self.year, 1, 1) {
+            return self.year - 1
+        }
+        if thursday >= time_days#(self.year + 1, 1, 1) {
+            return self.year + 1
+        }
+        return self.year
+    }
+
+    fn is_leap_year(year: number) -> bool
+        example Time.is_leap_year(2000) == true
+        example Time.is_leap_year(1900) == false
+    {
+        return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    }
+
+    fn days_in_month(year: number, month: number) -> number
+        requires year >= 1 && year <= 9999
+        requires month >= 1 && month <= 12
+        example Time.days_in_month(2024, 2) == 29
+    {
+        return time_days#(year, month + 1, 1) - time_days#(year, month, 1)
+    }
+
+    fn iso(self) -> string
+        example Time.at(1798126200.25).iso() == "2026-12-24T15:30:00.250Z"
+    {
+        return time_text#(self.unix, self.zone, none)
+    }
+
+    fn http(self) -> string
+        example Time.at(1798126200).http() == "Thu, 24 Dec 2026 15:30:00 GMT"
+    {
+        return time_http#(self.unix)
+    }
+
+    fn format(self, pattern: string) -> string
+        example Time.at(1798126200).format("EEE d MMMM yyyy, HH:mm") == "Thu 24 December 2026, 15:30"
+    {
+        return time_text#(self.unix, self.zone, pattern)
+    }
+
+    fn parse(text: string) -> Time?
+        example Time.parse("2026-12-24T16:30:00+01:00")?.unix == 1798126200
+        example Time.parse("Thu, 24 Dec 2026 15:30:00 GMT")?.unix == 1798126200
+        example Time.parse("yesterday") == none
+    {
+        let read = time_parse#(text, none)
+        if read == none {
+            return none
+        }
+        return time#zoned(read[0], read[1])
+    }
+
+    fn parse_as(text: string, pattern: string) -> Time?
+        example Time.parse_as("24.12.2026", "dd.MM.yyyy")?.month == 12
+    {
+        let read = time_parse#(text, pattern)
+        if read == none {
+            return none
+        }
+        return time#zoned(read[0], read[1])
+    }
+
+    fn duration(seconds: number) -> string
+        example Time.duration(7500) == "2h 5m"
+        example Time.duration(0.0125) == "12.5ms"
+    {
+        return duration_text#(seconds)
+    }
+
+    fn parse_duration(text: string) -> number?
+        example Time.parse_duration("2h 5m") == 7500
+        example Time.parse_duration("soon") == none
+    {
+        return duration_parse#(text)
     }
 
     fn sleep(seconds: number) uses Time
