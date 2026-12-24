@@ -2,7 +2,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("print", "fn print(values: any...)"),
     (
         "len",
-        "fn len(value: string | list | record | bytes) -> number",
+        "fn len(value: string | list | map | set | record | bytes) -> number",
     ),
     ("push", "fn push(list: list<T>, item: T)"),
     (
