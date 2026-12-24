@@ -17,7 +17,7 @@ struct Bar {
 }
 
 fn spread(times: list<number>) -> list<Bar>
-    ensures result.map(fn(bar: Bar) -> number { return bar.count }).sum() == times.len()
+    ensures result.sum_by(fn(bar: Bar) -> number { return bar.count }) == times.len()
 {
     let sorted = times.sorted()
     let bars: list<Bar> = []
@@ -45,8 +45,7 @@ fn milliseconds(seconds: number) -> string
 fn chart(bars: list<Bar>) -> string {
     let most = bars.map(fn(bar: Bar) -> number { return bar.count }).max() ?? 1
     return bars.map(fn(bar: Bar) -> string {
-        let label = "up to ${milliseconds(bar.until)}"
-        return label + " ".repeat(Math.max(1, 18 - label.len())) + "#".repeat(Math.ceil(bar.count / most * 40)) + " ${bar.count}"
+        return "up to ${milliseconds(bar.until)}".pad_end(18, " ") + "#".repeat(Math.ceil(bar.count / most * 40)) + " ${bar.count}"
     }).join("\n")
 }
 
