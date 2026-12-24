@@ -221,3 +221,37 @@ Net.listen(0).serve(shout)
     );
     assert!(output.status.success());
 }
+
+fn example(name: &str) -> Program {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/net")
+        .join(name);
+    let source = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("8080", "PORT");
+    Program::start(name, &source, &[])
+}
+
+fn line(stream: &mut BufReader<TcpStream>) -> String {
+    let mut line = String::new();
+    stream.read_line(&mut line).unwrap();
+    line.trim_end().to_string()
+}
+
+#[test]
+fn the_store_keeps_values_for_every_connection() {
+    let server = example("store.kp");
+    let (mut one, mut two) = (server.connect(), server.connect());
+    assert_eq!(ask(&mut one, "SET color blue"), "ok\n");
+    assert_eq!(ask(&mut two, "GET color"), "= blue\n");
+    assert_eq!(ask(&mut two, "SET animal cat"), "ok\n");
+    assert_eq!(ask(&mut one, "KEYS"), "= animal color\n");
+    assert_eq!(ask(&mut one, "GET none"), "none\n");
+    assert_eq!(
+        ask(&mut one, ""),
+        "error: write GET key, SET key value or KEYS\n"
+    );
+    let dir = server.dir.clone();
+    assert!(server.stop().status.success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

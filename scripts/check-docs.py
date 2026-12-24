@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 KHIPU = ROOT / "target" / "release" / "khipu"
 README = ROOT / "README.md"
 TIMEOUT = 20
-SERVES = re.compile(r"Http\.serve(_with)?\(")
+SERVES = re.compile(r"Http\.serve(_with)?\(|Net\.listen\(\d+\)\.serve\(")
 
 
 def free_port():
