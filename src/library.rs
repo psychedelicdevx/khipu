@@ -9,7 +9,7 @@ use crate::lexer::lex_prelude;
 use crate::parser::{Block, Expr, Import, Parser, Pattern, Stmt, Type};
 use crate::property::{Node, visit_block};
 use crate::stdlib::PRELUDE;
-use crate::value::{GlobalStore, Globals, Native, Value};
+use crate::value::{Closure, GlobalStore, Globals, Native, Value};
 use crate::vm::Vm;
 
 const KINDS: [&str; 6] = ["list", "string", "number", "bool", "bytes", "channel"];
@@ -259,9 +259,27 @@ fn types<'a>(all: impl Iterator<Item = &'a Type>, see: &mut dyn FnMut(&str)) {
     }
 }
 
+type Recent = Option<(Rc<String>, usize, Rc<Closure>)>;
+
+const RECENT: usize = 64;
+
 pub struct Library {
     pub globals: GlobalStore,
     methods: RefCell<[HashMap<String, Value>; 6]>,
+    recent: RefCell<[Recent; RECENT]>,
+}
+
+#[must_use]
+pub fn kind(target: &Value) -> Option<usize> {
+    Some(match target {
+        Value::List(_) => 0,
+        Value::Str(_) => 1,
+        Value::Number(_) => 2,
+        Value::Bool(_) => 3,
+        Value::Bytes(_) => 4,
+        Value::Channel(_) => 5,
+        _ => return None,
+    })
 }
 
 impl Library {
@@ -284,6 +302,7 @@ impl Library {
         Rc::new(Library {
             globals,
             methods: RefCell::default(),
+            recent: RefCell::new([const { None }; RECENT]),
         })
     }
 
@@ -323,6 +342,22 @@ impl Library {
             self.define(&block, &mut names);
             self.defined(name)
         })
+    }
+
+    #[must_use]
+    pub fn called(self: &Rc<Self>, kind: usize, name: &Rc<String>) -> Option<Rc<Closure>> {
+        let place = (Rc::as_ptr(name) as usize / 16 + kind) % RECENT;
+        if let Some((known, of, method)) = &self.recent.borrow()[place]
+            && Rc::ptr_eq(known, name)
+            && *of == kind
+        {
+            return Some(Rc::clone(method));
+        }
+        let Some(Value::Function(method)) = self.method(kind, name) else {
+            return None;
+        };
+        self.recent.borrow_mut()[place] = Some((Rc::clone(name), kind, Rc::clone(&method)));
+        Some(method)
     }
 
     #[must_use]
