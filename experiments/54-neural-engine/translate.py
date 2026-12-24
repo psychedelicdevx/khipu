@@ -254,7 +254,12 @@ def simulate(loop, plan, tasks):
         state = [channel[task] / UNIT for channel in loop.channels]
         for _ in range(max(loop.turns)):
             for weights, bias in plan:
-                state = [min(1, max(0, sum(w * x for w, x in zip(row, state)) + b)) for row, b in zip(weights, bias)]
+                after = []
+                for row, b in zip(weights, bias):
+                    parts = [w * x for w, x in zip(row, state)] + [b]
+                    assert all(sum(max(0, sign * part) for part in parts) <= (UNIT if max(map(abs, [*row, b])) > 1 else 1) for sign in (1, -1))
+                    after.append(min(1, max(0, sum(parts))))
+                state = after
         values = dict(loop.starts[task])
         for _ in range(loop.turns[task]):
             values |= {v: evaluate(tree, values) for v, tree in loop.updates.items()}

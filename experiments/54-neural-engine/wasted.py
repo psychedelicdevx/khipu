@@ -1,6 +1,7 @@
 import random
 
 TASKS = 100000
+TILE = 20000
 
 
 def collatz(n):
@@ -20,21 +21,17 @@ def divisions(n):
     return d - 2
 
 
+def waste(turns, spent):
+    return f"{100 * (1 - sum(turns) / spent):.0f}%"
+
+
 def report(name, turns):
     print(f"{name}: {sum(turns) / len(turns):.1f} turns at the mean, {max(turns)} at most")
-    for tile in (TASKS, 20000):
-        for step in (max(turns), 100, 10):
-            for order in ("as spawned", "sorted"):
-                lengths = sorted(turns) if order == "sorted" else turns
-                spent = 0
-                for first in range(0, TASKS, tile):
-                    part = lengths[first:first + tile]
-                    spent += -(-max(part) // step) * step * len(part)
-                print(f"  tiles of {tile}, stop after every {step} turns, {order}: {100 * (1 - sum(turns) / spent):.0f}% of the turns wasted")
-            if step == max(turns):
-                continue
-            packed = sum(-(-one // step) * step for one in turns)
-            print(f"  packed together after every {step} turns: {100 * (1 - sum(turns) / packed):.0f}% wasted")
+    for step in (100, 10):
+        rounded = [-(-one // step) * step for one in turns]
+        tiles = lambda lengths: sum(max(lengths[first:first + TILE]) * TILE for first in range(0, TASKS, TILE))
+        print(f"  a look every {step} turns: {waste(turns, tiles(rounded))} of the turns wasted as spawned, "
+              f"{waste(turns, tiles(sorted(rounded)))} sorted by length, {waste(turns, sum(rounded))} packed again after every look")
 
 
 report("collatz, 1 to 100,000", [collatz(n) for n in range(1, TASKS + 1)])
