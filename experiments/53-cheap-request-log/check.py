@@ -6,6 +6,9 @@ PLAIN = """fn handle(request: Request) -> Response {
     if request.path == "/said" {
         Log.info("handled", { path: request.path })
     }
+    if request.path == "/exit" {
+        spawn(fn() { Process.exit(0) })
+    }
     return Response.text("hello")
 }
 Log.requests(true)
@@ -193,8 +196,38 @@ def lost(binary, count, stops):
     print(f"a pipe read slowly: {sum(answered)} requests, every line there once, whole and in order", flush=True)
 
 
+def ends(binary, turns):
+    for how in ("SIGTERM", "SIGINT", "exit", "SIGABRT", "SIGKILL"):
+        lost, total = [], 0
+        for turn in range(turns):
+            server = Server(binary)
+
+            def end():
+                time.sleep(random.Random(turn).uniform(0.05, 0.3))
+                if how == "exit":
+                    link = connect()
+                    link.sendall(b"GET /exit HTTP/1.1\r\nx-request-id: exit\r\n\r\n")
+                else:
+                    server.child.send_signal(getattr(signal, how))
+                server.child.wait(timeout=30)
+
+            answered = crowd(10**9, b"/", end)
+            seen = {}
+            for line in server.lines():
+                who, _, turned = json.loads(line)["request"][1:].partition("-")
+                if turned:
+                    seen.setdefault(int(who), []).append(int(turned))
+            for turns_seen in seen.values():
+                assert turns_seen == list(range(len(turns_seen))), "a line is lost in the middle"
+            lost.append(sum(max(0, count - len(seen.get(who, []))) for who, count in enumerate(answered)))
+            total += sum(answered)
+        print(f"{how:8} {turns} times, {total} answers: lines lost each time, median {sorted(lost)[turns // 2]}, most {max(lost)}", flush=True)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "same":
         same(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    elif sys.argv[1] == "ends":
+        ends(sys.argv[2], int(sys.argv[3]))
     else:
         lost(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
