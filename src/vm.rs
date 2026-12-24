@@ -587,9 +587,6 @@ impl Vm {
                 }
             }
         };
-        if matches!(outcome, Ok(None)) {
-            return Ok(None);
-        }
         self.store_loop(closure, base, source, values);
         outcome
     }
