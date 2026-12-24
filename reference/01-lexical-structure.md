@@ -34,6 +34,15 @@ print(greeting)
 // not a comment
 ```
 
+A first line that starts with `#!` is a comment too, so that a file can be started by its own name where the system knows such lines:
+
+```js
+#!/usr/bin/env khipu
+print("started by name")
+```
+
+After `chmod +x hello`, `./hello one two` runs the file `hello` with two arguments. Anywhere else `#` is the error `unexpected character '#'`.
+
 ## Tokens
 
 A token is one of: a number, a string, a name, a keyword, an operator or punctuation, or the end of a line. The lexer always takes the longest operator it can: `==` is one token, never two `=`.

@@ -1,7 +1,7 @@
 use super::{OWN, SHOWN, TAKEN, decode, encode};
 use crate::value::Value;
 
-const FREE: [&str; 68] = [
+const FREE: [&str; 69] = [
     "len",
     "push",
     "range",
@@ -70,6 +70,7 @@ const FREE: [&str; 68] = [
     "auth_equal#",
     "auth_bearer#",
     "limit_address#",
+    "time_at#",
 ];
 
 #[test]
@@ -87,6 +88,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::auth::NATIVES.iter())
         .chain(crate::jwt::NATIVES.iter())
         .chain(crate::limit::NATIVES.iter())
+        .chain(crate::time::NATIVES.iter())
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();
