@@ -34,6 +34,7 @@ pub mod format;
 pub mod gc;
 pub mod http;
 pub mod interpreter;
+pub mod interrupt;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jit;
 pub mod jwt;
