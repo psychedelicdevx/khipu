@@ -1,0 +1,365 @@
+enum Part {
+    Any
+    Letter(string)
+    Set(list<string>, bool)
+    Row(list<Part>)
+    Either(Part, Part)
+    Repeat(Part, number, bool)
+    Start
+    End
+    Bad(string)
+}
+
+struct Reader {
+    marks: list<string>
+    at: number
+
+    fn peek(self) -> string {
+        return self.marks.slice(self.at, self.at + 1).join("")
+    }
+
+    fn take(self) -> string {
+        let mark = self.peek()
+        self.at = self.at + 1
+        return mark
+    }
+
+    fn either(self) -> Part {
+        let left = self.row()
+        if self.peek() == "|" {
+            self.take()
+            return Part.Either(left, self.either())
+        }
+        return left
+    }
+
+    fn row(self) -> Part {
+        let parts: list<Part> = []
+        while !["", "|", ")"].contains(self.peek()) {
+            parts.push(self.repeated())
+        }
+        return Part.Row(parts)
+    }
+
+    fn repeated(self) -> Part {
+        let part = self.single()
+        while true {
+            part = match self.peek() {
+                "*" => Part.Repeat(part, 0, true)
+                "+" => Part.Repeat(part, 1, true)
+                "?" => Part.Repeat(part, 0, false)
+                _ => {
+                    return part
+                }
+            }
+            self.take()
+        }
+        return part
+    }
+
+    fn single(self) -> Part {
+        let mark = self.take()
+        if mark == "(" {
+            let inside = self.either()
+            if self.take() != ")" {
+                return Part.Bad("a ( is never closed")
+            }
+            return inside
+        }
+        return match mark {
+            "." => Part.Any
+            "^" => Part.Start
+            "$" => Part.End
+            "[" => self.set()
+            "\\" => self.escaped()
+            "*" => Part.Bad("nothing to repeat before *")
+            "+" => Part.Bad("nothing to repeat before +")
+            "?" => Part.Bad("nothing to repeat before ?")
+            _ => Part.Letter(mark)
+        }
+    }
+
+    fn escaped(self) -> Part {
+        let mark = self.take()
+        return match mark {
+            "" => Part.Bad("the pattern ends after \\")
+            "d" => Part.Set(["09"], true)
+            "w" => Part.Set(["az", "AZ", "09", "__"], true)
+            "s" => Part.Set(["  ", "\t\t", "\n\n"], true)
+            "D" => Part.Set(["09"], false)
+            _ => Part.Letter(mark)
+        }
+    }
+
+    fn set(self) -> Part {
+        let wanted = self.peek() != "^"
+        if !wanted {
+            self.take()
+        }
+        let ranges: list<string> = []
+        while self.peek() != "]" || ranges.is_empty() {
+            let first = self.take()
+            if first == "" {
+                return Part.Bad("a [ is never closed")
+            }
+            if first == "\\" {
+                first = self.take()
+            }
+            let last = first
+            if self.peek() == "-" && self.at + 1 < self.marks.len() && self.marks[self.at + 1] != "]" {
+                self.take()
+                last = self.take()
+            }
+            ranges.push(first + last)
+        }
+        self.take()
+        return Part.Set(ranges, wanted)
+    }
+}
+
+fn read(pattern: string) -> Part {
+    let reader = Reader { marks: pattern.chars(), at: 0 }
+    let part = reader.either()
+    if reader.peek() == ")" {
+        return Part.Bad("a ) without its (")
+    }
+    return part
+}
+
+test "a pattern is read into parts" {
+    assert_eq(read("ab*"), Part.Row([Part.Letter("a"), Part.Repeat(Part.Letter("b"), 0, true)]))
+    assert_eq(read("[a-f_]"), Part.Row([Part.Set(["af", "__"], true)]))
+    assert_eq(read("a|b"), Part.Either(Part.Row([Part.Letter("a")]), Part.Row([Part.Letter("b")])))
+    assert_eq(read("a)"), Part.Bad("a ) without its ("))
+}
+
+enum Step {
+    Take(Part)
+    Jump(number)
+    Split(number, number)
+    AtStart
+    AtEnd
+    Found
+}
+
+struct Program {
+    steps: list<Step>
+    fault: string?
+
+    fn add(self, step: Step) -> number {
+        self.steps.push(step)
+        return self.steps.len() - 1
+    }
+
+    fn compile(self, part: Part) {
+        match part {
+            Row(parts) => {
+                for part in parts {
+                    self.compile(part)
+                }
+            }
+            Either(left, right) => {
+                let split = self.add(Step.Found)
+                self.compile(left)
+                let jump = self.add(Step.Found)
+                self.steps[split] = Step.Split(split + 1, self.steps.len())
+                self.compile(right)
+                self.steps[jump] = Step.Jump(self.steps.len())
+            }
+            Repeat(part, least, again) => {
+                let first = self.steps.len()
+                if least == 1 {
+                    self.compile(part)
+                    self.add(Step.Split(first, self.steps.len() + 1))
+                } else {
+                    self.add(Step.Found)
+                    self.compile(part)
+                    if again {
+                        self.add(Step.Jump(first))
+                    }
+                    self.steps[first] = Step.Split(first + 1, self.steps.len())
+                }
+            }
+            Start => {
+                self.add(Step.AtStart)
+            }
+            End => {
+                self.add(Step.AtEnd)
+            }
+            Bad(reason) => {
+                self.fault = reason
+            }
+            _ => {
+                self.add(Step.Take(part))
+            }
+        }
+    }
+}
+
+fn compile(pattern: string) -> Program {
+    let program = Program { steps: [] }
+    program.compile(read(pattern))
+    program.add(Step.Found)
+    return program
+}
+
+test "steps of a pattern" {
+    let a = Step.Take(Part.Letter("a"))
+    assert_eq(compile("a+").steps, [a, Step.Split(0, 2), Step.Found])
+    assert_eq(compile("a*").steps, [Step.Split(1, 3), a, Step.Jump(0), Step.Found])
+    assert_eq(compile("a|a").steps, [Step.Split(1, 3), a, Step.Jump(4), a, Step.Found])
+}
+
+test "a pattern with a mistake" {
+    assert_eq(["(a", "[a", "*", "a\\"].map(fn(pattern: string) -> string? { return compile(pattern).fault }), [
+        "a ( is never closed",
+        "a [ is never closed",
+        "nothing to repeat before *",
+        "the pattern ends after \\",
+    ])
+}
+
+fn is_between(mark: string, first: string, last: string) -> bool {
+    return [first, mark].sorted()[0] == first && [mark, last].sorted()[1] == last
+}
+
+fn takes(part: Part, mark: string) -> bool {
+    return match part {
+        Any => mark != "\n"
+        Letter(letter) => mark == letter
+        Set(ranges, wanted) => wanted == ranges.any(fn(pair: string) -> bool { return is_between(mark, pair[0], pair[1]) })
+        _ => false
+    }
+}
+
+fn follow(program: Program, first: number, at: number, length: number, ways: list<number>, seen: list<number>) {
+    let open = [first]
+    while !open.is_empty() {
+        let step = open.pop() ?? 0
+        if seen[step] == at {
+            continue
+        }
+        seen[step] = at
+        match program.steps[step] {
+            Jump(next) => open.push(next)
+            Split(one, other) => {
+                open.push(other)
+                open.push(one)
+            }
+            AtStart => {
+                if at == 0 {
+                    open.push(step + 1)
+                }
+            }
+            AtEnd => {
+                if at == length {
+                    open.push(step + 1)
+                }
+            }
+            _ => ways.push(step)
+        }
+    }
+}
+
+fn longest_from(program: Program, marks: list<string>, start: number) -> number? {
+    let seen = program.steps.map(fn(_: Step) -> number { return -1 })
+    let ways: list<number> = []
+    let end: number? = none
+    follow(program, 0, start, marks.len(), ways, seen)
+    for at in range(start, marks.len() + 1) {
+        let next: list<number> = []
+        for way in ways {
+            match program.steps[way] {
+                Found => {
+                    end = at
+                }
+                Take(part) => {
+                    if at < marks.len() && takes(part, marks[at]) {
+                        follow(program, way + 1, at + 1, marks.len(), next, seen)
+                    }
+                }
+                _ => {}
+            }
+        }
+        if next.is_empty() {
+            return end
+        }
+        ways = next
+    }
+    return end
+}
+
+struct Span {
+    start: number
+    end: number
+}
+
+fn spans(pattern: string, text: string) -> list<Span>
+    ensures result.all(fn(span: Span) -> bool { return span.start < span.end && span.end <= text.len() })
+{
+    let program = compile(pattern)
+    let marks = text.chars()
+    let found: list<Span> = []
+    let at = 0
+    while at <= marks.len() {
+        let end = longest_from(program, marks, at) ?? at
+        if end > at {
+            found.push(Span { start: at, end: end })
+            at = end
+        } else {
+            at = at + 1
+        }
+    }
+    return found
+}
+
+fn matches(pattern: string, text: string) -> list<string> {
+    return spans(pattern, text).map(fn(span: Span) -> string { return text.slice(span.start, span.end) })
+}
+
+test "words, numbers and choices" {
+    assert_eq(matches("\\d+", "7 of 12, 300"), ["7", "12", "300"])
+    assert_eq(matches("(cat|dog)s?", "cats and a dog"), ["cats", "dog"])
+    assert_eq(matches("[^ ,]+", "a, bc"), ["a", "bc"])
+    assert_eq(matches("^a.c$", "abc"), ["abc"])
+    assert_eq(matches("^a", "ba"), [])
+    assert_eq(matches("\\w+@\\w+\\.\\w+", "to ada@example.org or bo@"), ["ada@example.org"])
+}
+
+test "a pattern that stops other matchers for years" {
+    assert_eq(matches("(a*)*b", "a".repeat(200)), [])
+    assert_eq(matches("(a|aa)+$", "a".repeat(200)).len(), 1)
+}
+
+fn mark_matches(pattern: string, line: string) -> string {
+    let shown = ""
+    let at = 0
+    for span in spans(pattern, line) {
+        shown = shown + line.slice(at, span.start) + "→" + line.slice(span.start, span.end) + "←"
+        at = span.end
+    }
+    return shown + line.slice(at, line.len())
+}
+
+test "matches are marked" {
+    assert_eq(mark_matches("\\d+", "a 12 b 3"), "a →12← b →3←")
+    assert_eq(mark_matches("a$", "aba"), "ab→a←")
+}
+
+let args = Process.args()
+let pattern = args.first() ?? "[A-Z]\\w+ing|\\d\\d:\\d\\d"
+let lines = ["the Morning train", "leaves at 07:45 and 08:15", "every day"]
+if args.len() > 1 {
+    lines = File.lines(args[1])
+}
+let fault = compile(pattern).fault
+if fault != none {
+    print("${pattern}: ${fault}")
+} else {
+    for line in lines {
+        let shown = mark_matches(pattern, line)
+        if shown != line {
+            print(shown)
+        }
+    }
+}
