@@ -232,3 +232,34 @@ b */
       (block_comment)
       (number)))
   (block_comment))
+
+==================
+Bit operations and types that close together
+==================
+
+x <<= a | b & ~c >> 1 == 2
+let t: list<list<number>> = 1
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (unary_expression
+              (identifier))
+            (number))))
+      (number)))
+  (let_statement
+    (identifier)
+    (generic_type
+      (type_identifier)
+      (generic_type
+        (type_identifier)
+        (type_identifier)))
+    (number)))

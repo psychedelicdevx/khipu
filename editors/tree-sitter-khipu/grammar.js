@@ -4,10 +4,14 @@ const PREC = {
   and: 3,
   equality: 4,
   comparison: 5,
-  term: 6,
-  factor: 7,
-  unary: 8,
-  call: 9,
+  bitor: 6,
+  bitxor: 7,
+  bitand: 8,
+  shift: 9,
+  term: 10,
+  factor: 11,
+  unary: 12,
+  call: 13,
 };
 
 const commaSep = (rule) => optional(seq(rule, repeat(seq(',', rule)), optional(',')));
@@ -178,7 +182,7 @@ module.exports = grammar({
       prec.right(
         seq(
           field('left', $._expression),
-          field('operator', choice('=', '+=', '-=', '*=', '/=', '%=')),
+          field('operator', choice('=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=')),
           field('right', $._expression),
         ),
       ),
@@ -223,6 +227,11 @@ module.exports = grammar({
           ['<=', PREC.comparison],
           ['>', PREC.comparison],
           ['>=', PREC.comparison],
+          ['|', PREC.bitor],
+          ['^', PREC.bitxor],
+          ['&', PREC.bitand],
+          ['<<', PREC.shift],
+          ['>>', PREC.shift],
           ['+', PREC.term],
           ['-', PREC.term],
           ['*', PREC.factor],
@@ -241,7 +250,7 @@ module.exports = grammar({
       ),
 
     unary_expression: ($) =>
-      prec(PREC.unary, seq(field('operator', choice('-', '!')), field('operand', $._expression))),
+      prec(PREC.unary, seq(field('operator', choice('-', '!', '~')), field('operand', $._expression))),
 
     call_expression: ($) =>
       prec(PREC.call, seq(field('function', $._expression), field('arguments', $.arguments))),
