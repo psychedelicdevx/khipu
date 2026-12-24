@@ -101,3 +101,36 @@ fn numbers_are_written_as_asked() {
         assert_eq!(error(&format!("(1).{call}")).message, message);
     }
 }
+
+#[test]
+fn bases_go_both_ways() {
+    for (text, base, n) in [
+        ("0", 2, "0"),
+        ("-FF", 16, "-255"),
+        ("+zz", 36, "1295"),
+        (" 777 ", 8, "511"),
+        ("1fffffffffffff", 16, "9007199254740991"),
+        ("20000000000000", 16, "none"),
+        ("", 10, "none"),
+        ("+-1", 10, "none"),
+        ("1_0", 10, "none"),
+        ("0x10", 16, "none"),
+    ] {
+        let call = format!("Number.parse(\"{text}\", {base})");
+        assert_eq!(shown(&call), n, "{call}");
+    }
+    assert_eq!(string("(0).to_base(2)"), "0");
+    assert_eq!(string("Number.max_whole().to_base(16)"), "1fffffffffffff");
+    assert_eq!(
+        error("(1).to_base(1)").message,
+        "to_base needs a base from 2 to 36, got 1"
+    );
+    assert_eq!(
+        error("Number.parse(\"1\", 37)").message,
+        "Number.parse needs a base from 2 to 36, got 37"
+    );
+    assert_eq!(
+        error("(0.5).to_base(2)").message,
+        "to_base needs a whole number of at most 9007199254740991, got 0.5"
+    );
+}

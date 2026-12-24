@@ -386,6 +386,13 @@ fn number#percent(self: number, places: number) -> string
     return format_number#(self * 100, { places: places }) + "%"
 }
 
+fn number#to_base(self: number, base: number) -> string
+    example (255).to_base(16) == "ff"
+    example (-5).to_base(2) == "-101"
+{
+    return to_base#(self, base)
+}
+
 fn number#sqrt(self: number) -> number
     example (4.0).sqrt() == 2
 {
@@ -1386,6 +1393,21 @@ struct Math {
         example Math.random_int(2, 2) == 2
     {
         return (random#() * (high - low + 1)).floor() + low
+    }
+}
+
+struct Number {
+    fn max_whole() -> number
+        example Number.max_whole() == (2).pow(53) - 1
+    {
+        return 9007199254740991
+    }
+
+    fn parse(text: string, base: number) -> number?
+        example Number.parse("ff", 16) == 255
+        example Number.parse("12", 2) == none
+    {
+        return parse_base#(text, base)
     }
 }
 

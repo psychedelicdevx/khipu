@@ -199,6 +199,47 @@ total: 1234567.89, up 25.6%
 | decimals below 0, above 100 or not whole | `'places' should be a whole number from 0 to 100, got -1` |
 | an option there is not | `'digits' should be one of places, group and point, the options of format_with` |
 
+## to_base, Number.parse
+
+```text
+fn number.to_base(self: number, base: number) -> string
+fn Number.parse(text: string, base: number) -> number?
+```
+
+A whole number written in a base from 2 to 36, with the letters from `a` for the digits past 9, and the way back. `Number.parse` takes capitals too, a sign and spaces around the number, and gives `none` for anything else and for a number past [`Number.max_whole`](#numbermax_whole). For base 10 with decimals there is [`string.to_number`](strings.md#to_number).
+
+```js
+print((255).to_base(16), (10).to_base(2).pad_start(8, "0"))
+print(Number.parse("ff", 16), Number.parse("0755", 8), Number.parse("12", 2))
+```
+
+```output
+ff 00001010
+255 493 none
+```
+
+| Case | Error |
+|---|---|
+| a base below 2, above 36 or not whole | `to_base needs a base from 2 to 36, got 1` |
+| a number that is not whole or past 2^53 | `to_base needs a whole number of at most 9007199254740991, got 0.5` |
+
+## Number.max_whole
+
+```text
+fn Number.max_whole() -> number
+```
+
+The largest whole number of which every smaller one is exact too, 2^53 - 1. Past it, neighbours fall together; [`BigInt`](bigint.md) has no such limit.
+
+```js
+let most = Number.max_whole()
+print(most, most + 1 == most + 2)
+```
+
+```output
+9007199254740991 true
+```
+
 ## pi, e
 
 ```text

@@ -1,9 +1,13 @@
-use crate::value::{Native, Value, expect_number as number};
+use crate::value::{Native, Value, expect_number as number, expect_text as text};
 
 pub static NATIVES: &[Native] = &[
     native("round_to#", round_to),
     native("format_number#", format_number),
+    native("to_base#", to_base),
+    native("parse_base#", parse_base),
 ];
+
+const MAX_WHOLE: f64 = 9_007_199_254_740_991.0;
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
     Native { name, function }
@@ -122,6 +126,49 @@ fn format_number(args: &[Value]) -> Result<Value, String> {
         None => x.to_string(),
     };
     Ok(Value::text(shape.write(&digits)))
+}
+
+fn base(value: &Value, what: &str) -> Result<u32, String> {
+    let base = number(value, what)?;
+    if base.fract() != 0.0 || !(2.0..=36.0).contains(&base) {
+        return Err(format!("{what} needs a base from 2 to 36, got {base}"));
+    }
+    Ok(base as u32)
+}
+
+fn to_base(args: &[Value]) -> Result<Value, String> {
+    let x = number(&args[0], "to_base")?;
+    let base = base(&args[1], "to_base")?;
+    if x.fract() != 0.0 || x.abs() > MAX_WHOLE {
+        return Err(format!(
+            "to_base needs a whole number of at most {MAX_WHOLE}, got {x}"
+        ));
+    }
+    let mut rest = x.abs() as u64;
+    let mut digits = Vec::new();
+    while rest > 0 || digits.is_empty() {
+        digits.extend(char::from_digit((rest % u64::from(base)) as u32, base));
+        rest /= u64::from(base);
+    }
+    if x < 0.0 {
+        digits.push('-');
+    }
+    Ok(Value::text(digits.iter().rev().collect()))
+}
+
+fn parse_base(args: &[Value]) -> Result<Value, String> {
+    let whole = text(&args[0], "Number.parse")?.trim();
+    let base = base(&args[1], "Number.parse")?;
+    let (sign, digits) = match whole.strip_prefix('-') {
+        Some(digits) => (-1.0, digits),
+        None => (1.0, whole.strip_prefix('+').unwrap_or(whole)),
+    };
+    let found = Some(digits)
+        .filter(|digits| digits.chars().all(|c| c.is_digit(base)))
+        .and_then(|digits| u64::from_str_radix(digits, base).ok())
+        .map(|n| n as f64)
+        .filter(|n| *n <= MAX_WHOLE);
+    Ok(found.map_or(Value::None, |n| Value::Number(sign * n)))
 }
 
 #[cfg(test)]

@@ -87,6 +87,8 @@ const FREE: &[&str] = &[
     "slug#",
     "round_to#",
     "format_number#",
+    "to_base#",
+    "parse_base#",
 ];
 
 #[test]
