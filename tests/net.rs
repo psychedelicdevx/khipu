@@ -239,6 +239,32 @@ fn line(stream: &mut BufReader<TcpStream>) -> String {
 }
 
 #[test]
+fn the_chat_passes_each_line_to_everybody_else() {
+    let server = example("chat.kp");
+    let join = |name: &str| {
+        let mut stream = server.connect();
+        assert_eq!(line(&mut stream), "your name?");
+        writeln!(stream.get_mut(), "{name}").unwrap();
+        stream
+    };
+    let mut ada = join("ada");
+    assert_eq!(line(&mut ada), "* here:");
+    let mut bob = join("bob");
+    assert_eq!(line(&mut bob), "* here: ada");
+    assert_eq!(line(&mut ada), "* bob joined");
+    assert_eq!(rest(join("ada")), "* the name ada is taken\n");
+    writeln!(ada.get_mut(), "hello").unwrap();
+    assert_eq!(line(&mut bob), "ada: hello");
+    writeln!(bob.get_mut(), "hi").unwrap();
+    assert_eq!(line(&mut ada), "bob: hi");
+    drop(bob);
+    assert_eq!(line(&mut ada), "* bob left");
+    let dir = server.dir.clone();
+    assert!(server.stop().status.success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_store_keeps_values_for_every_connection() {
     let server = example("store.kp");
     let (mut one, mut two) = (server.connect(), server.connect());
