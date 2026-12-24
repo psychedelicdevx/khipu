@@ -35,3 +35,130 @@ test "words, pairs of signs and remarks" {
     assert_eq(found.map(fn(token: Token) -> string { return token.text }), ["let", "a1", "=", "20", "a1", "<=", "b"])
     assert_eq(found.last(), Token { text: "b", line: 2 })
 }
+
+enum Expr {
+    Number(number)
+    Name(string)
+    Sign(string, Expr, Expr)
+    Call(string, list<Expr>)
+}
+
+enum Stmt {
+    Let(string, Expr)
+    Set(string, Expr)
+    If(Expr, list<Stmt>, list<Stmt>)
+    While(Expr, list<Stmt>)
+    Return(Expr)
+    Run(Expr)
+}
+
+struct Function {
+    name: string
+    params: list<string>
+    body: list<Stmt>
+}
+
+let levels = [["==", "!=", "<", "<=", ">", ">="], ["+", "-"], ["*", "/", "%"]]
+
+struct Parser {
+    tokens: list<Token>
+    at: number
+    fault: string?
+
+    fn peek(self) -> string {
+        if self.at < self.tokens.len() {
+            return self.tokens[self.at].text
+        }
+        return ""
+    }
+
+    fn take(self) -> string {
+        let text = self.peek()
+        self.at = self.at + 1
+        return text
+    }
+
+    fn fail(self, reason: string) {
+        if self.fault == none {
+            let line = self.tokens.slice(0, self.at.max(1)).last()?.line ?? 1
+            self.fault = "line ${line}: ${reason}"
+        }
+        self.at = self.tokens.len()
+    }
+
+    fn expect(self, text: string) {
+        let got = self.take()
+        if got != text {
+            self.fail("expected '${text}', got '${got}'")
+        }
+    }
+
+    fn name(self) -> string {
+        let text = self.take()
+        if text == "" || !letters.slice(0, 53).contains(text[0]) {
+            self.fail("expected a name, got '${text}'")
+        }
+        return text
+    }
+
+    fn expression(self, level: number) -> Expr {
+        if level == levels.len() {
+            return self.single()
+        }
+        let left = self.expression(level + 1)
+        while levels[level].contains(self.peek()) {
+            left = Expr.Sign(self.take(), left, self.expression(level + 1))
+        }
+        return left
+    }
+
+    fn single(self) -> Expr {
+        let text = self.take()
+        let number = text.to_number()
+        if number != none {
+            return Expr.Number(number ?? 0)
+        }
+        if text == "-" {
+            return Expr.Sign("-", Expr.Number(0), self.single())
+        }
+        if text == "(" {
+            let inside = self.expression(0)
+            self.expect(")")
+            return inside
+        }
+        if text == "" || !letters.contains(text[0]) {
+            self.fail("expected a value, got '${text}'")
+        } else if self.peek() == "(" {
+            return Expr.Call(text, self.args())
+        }
+        return Expr.Name(text)
+    }
+
+    fn args(self) -> list<Expr> {
+        let args: list<Expr> = []
+        self.expect("(")
+        while self.fault == none && self.peek() != ")" {
+            args.push(self.expression(0))
+            if self.peek() != ")" {
+                self.expect(",")
+            }
+        }
+        self.expect(")")
+        return args
+    }
+}
+
+fn parser(source: string) -> Parser {
+    return Parser { tokens: tokens(source), at: 0 }
+}
+
+test "products before sums before comparisons" {
+    let sum = Expr.Sign("+", Expr.Number(1), Expr.Sign("*", Expr.Number(2), Expr.Name("x")))
+    assert_eq(parser("1 + 2 * x < f(3)").expression(0), Expr.Sign("<", sum, Expr.Call("f", [Expr.Number(3)])))
+}
+
+test "a value that is missing" {
+    let broken = parser("1 +\n* 2")
+    broken.expression(0)
+    assert_eq(broken.fault, "line 2: expected a value, got '*'")
+}
