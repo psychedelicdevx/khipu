@@ -715,6 +715,36 @@ impl fmt::Debug for Value {
     }
 }
 
+struct Cut {
+    text: String,
+    left: usize,
+}
+
+impl fmt::Write for Cut {
+    fn write_str(&mut self, more: &str) -> fmt::Result {
+        for c in more.chars() {
+            if self.left == 0 {
+                return Err(fmt::Error);
+            }
+            self.left -= 1;
+            self.text.push(c);
+        }
+        Ok(())
+    }
+}
+
+#[must_use]
+pub fn brief(value: impl fmt::Display) -> String {
+    let mut cut = Cut {
+        text: String::new(),
+        left: 60,
+    };
+    if fmt::write(&mut cut, format_args!("{value}")).is_err() {
+        cut.text.push_str("...");
+    }
+    cut.text
+}
+
 pub fn write_number(out: &mut impl fmt::Write, n: f64) -> fmt::Result {
     if n.fract() != 0.0 || n.abs() >= 1e15 || (n == 0.0 && n.is_sign_negative()) {
         return write!(out, "{n}");

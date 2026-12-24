@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::places;
 use crate::value::{
-    List, Native, Value, charge, equal, expect_number as number, expect_text as text,
+    List, Native, Value, brief, charge, equal, expect_number as number, expect_text as text,
 };
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
@@ -671,7 +671,8 @@ fn bytes_from(args: &[Value]) -> Result<Value, String> {
             }
             other => {
                 return Err(format!(
-                    "bytes needs whole numbers from 0 to 255, got {other:?} at index {at}"
+                    "bytes needs whole numbers from 0 to 255, got {} at index {at}",
+                    brief(format_args!("{other:?}"))
                 ));
             }
         }
@@ -779,7 +780,7 @@ fn contract(args: &[Value]) -> Result<Value, String> {
 }
 
 fn show(args: &[Value]) -> Result<Value, String> {
-    let shown = format!("{:?}", args[0]);
+    let shown = brief(format_args!("{:?}", args[0]));
     charge(shown.len());
     Ok(Value::Str(shown.into()))
 }

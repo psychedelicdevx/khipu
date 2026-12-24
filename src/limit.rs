@@ -430,7 +430,8 @@ return { allowed, tostring(tokens), wait }
             Value::Number(n) if n.fract() == 0.0 && *n >= 1.0 => *n as usize,
             other => {
                 return Err(format!(
-                    "'redis' should be a client made by Redis.connect, got {other}"
+                    "'redis' should be a client made by Redis.connect, got {}",
+                    crate::value::brief(other)
                 ));
             }
         };
@@ -439,7 +440,10 @@ return { allowed, tostring(tokens), wait }
                 None | Some(Value::Bool(false)) => false,
                 Some(Value::Bool(true)) => true,
                 Some(other) => {
-                    return Err(format!("'fail_open' should be true or false, got {other}"));
+                    return Err(format!(
+                        "'fail_open' should be true or false, got {}",
+                        crate::value::brief(other)
+                    ));
                 }
             },
             other => {

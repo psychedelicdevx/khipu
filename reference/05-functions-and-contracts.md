@@ -129,7 +129,7 @@ Each `requires` is checked when the function is called, before its body runs, in
 <name> requires <condition> (<param> = <value>, ...)
 ```
 
-where `<name>` is the name after `fn` for a declared function or method, and `this function` for every other function, `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` shows it inside a list, so a string appears in quotes. The error points at the line of the call, not at the clause.
+where `<name>` is the name after `fn` for a declared function or method, and `this function` for every other function, `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` shows it inside a list, so a string appears in quotes. A value longer than 60 characters is cut there and ends in `...`. The error points at the line of the call, not at the clause.
 
 ```js
 fn divide(a: number, b: number) -> number

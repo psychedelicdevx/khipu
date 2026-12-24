@@ -35,7 +35,8 @@ pub fn respond(args: &[Value]) -> Result<Value, String> {
         Value::Number(n) if (100.0..=599.0).contains(n) => *n as u16,
         other => {
             return Err(format!(
-                "a response status must be from 100 to 599, got {other}"
+                "a response status must be from 100 to 599, got {}",
+                crate::value::brief(other)
             ));
         }
     };
