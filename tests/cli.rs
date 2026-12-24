@@ -60,6 +60,55 @@ fn the_command_line_names_what_went_wrong() {
 }
 
 #[test]
+fn a_loop_that_gave_way_fails_where_it_would_have() {
+    let dir = std::env::temp_dir().join(format!("khipu-gave-way-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    for (head, at) in [("range(3, 20000000)", 19999988), ("items", 19999992)] {
+        let program = format!(
+            "let out = channel()
+let few = [1, 2]
+fn busy() {{
+    let i = 0
+    while i < 100000000 {{
+        i = i + 1
+    }}
+    send(out, i)
+}}
+fn walk(items: list<number>) {{
+    let seen = 0
+    for i in {head} {{
+        seen = seen + 1
+        if i == 19999990 {{
+            seen = few[seen]
+        }}
+    }}
+    send(out, seen)
+}}
+let items = [1]
+for i in range(20000000) {{
+    push(items, i)
+}}
+for _ in range({workers} * 2) {{
+    spawn(busy)
+}}
+spawn(walk, items)
+for _ in range({workers} * 2 + 1) {{
+    receive(out)
+}}"
+        );
+        std::fs::write(dir.join("p.kp"), program).unwrap();
+        let (code, _, err) = khipu(&["p.kp"], &dir);
+        assert_eq!(code, 1);
+        let wanted = format!(
+            "error[K401]: in a spawned task: index {at} is out of range, the length is 2\n  --> p.kp:15"
+        );
+        assert!(err.contains(&wanted), "{err}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_kernel_fault_inside_a_spawned_task_is_the_task_error() {
     let dir = std::env::temp_dir().join(format!("khipu-task-fault-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -95,6 +144,55 @@ fn a_loop_without_an_end_leaves_the_other_tasks_their_turns() {
     let few = std::thread::available_parallelism().map_or(4, std::num::NonZero::get) / 2;
     let (code, out, err) = khipu(&["endless.kp", &few.to_string()], &dir);
     assert_eq!((code, out.as_str()), (0, "71500300\n"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn woven_loops_without_an_end_give_way_to_a_new_task_and_to_a_waiting_one() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-woven-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let program = format!(
+        "let out = channel()
+let questions = channel()
+fn forever(seed: number) {{
+    let total = seed
+    let i = 0
+    while i < 1 / 0 {{
+        total = (total + i * 7) % 1000003
+        i = i + 1
+    }}
+    send(out, \"never\")
+}}
+fn answer() {{
+    while true {{
+        send(receive(questions), \"a waiting task\")
+    }}
+}}
+for _ in range({workers} * 4) {{
+    spawn(answer)
+}}
+for seed in range({workers} * 3) {{
+    spawn(forever, seed)
+}}
+let count = 0
+for i in range(60000000) {{
+    count = count + i % 7
+}}
+spawn(fn() {{ send(out, \"a new task\") }})
+print(receive(out))
+let reply = channel()
+send(questions, reply)
+print(receive(reply))
+"
+    );
+    std::fs::write(dir.join("woven.kp"), program).unwrap();
+    let (code, out, err) = khipu(&["woven.kp"], &dir);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "a new task\na waiting task\n"),
+        "{err}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -973,6 +1071,43 @@ fn a_replay_runs_the_tasks_in_the_order_they_ran() {
     for _ in 0..10 {
         tape.twice(program);
     }
+}
+
+#[test]
+fn a_replay_runs_the_same_when_long_loops_gave_way() {
+    let tape = Recorded::new("replay-loops");
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let program = format!(
+        "let results = channel()
+fn fib(n: number) -> number {{
+    if n < 2 {{
+        return n
+    }}
+    return fib(n - 1) + fib(n - 2)
+}}
+fn work(id: number) {{
+    for step in range(3) {{
+        let total = Math.random()
+        if id % 2 == 0 {{
+            for i in range(10000000) {{
+                total = total + i % 3
+            }}
+        }} else {{
+            for _ in range(2) {{
+                total = total + fib(29)
+            }}
+        }}
+        send(results, [id, step, total])
+    }}
+}}
+for id in range({workers} * 2) {{
+    spawn(work, id)
+}}
+for _ in range({workers} * 6) {{
+    print(receive(results))
+}}"
+    );
+    assert_eq!(tape.twice(&program).0, 0);
 }
 
 #[cfg(unix)]

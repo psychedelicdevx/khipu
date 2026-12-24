@@ -25,7 +25,7 @@ Four structures hold the state.
 
 - A `Channel` is a mutex over a `ChannelState`: a queue of packed values, a queue of `Waiter`s, a `closed` flag and an optional `failure`. A channel made by `channel()` has no `port`; one made by `endpoint`, such as a websocket or a Redis subscription, carries one.
 - `POOL` is one static queue of `Job`s, tasks spawned and not yet started, with the list of workers that are idle.
-- Each `Worker` has an `inbox` (the tasks to wake, and a `poked` flag for new jobs) and a `signal` condvar. Everything else a worker owns, the VMs of its tasks and its `ready` and `parked` sets, lives on its own stack in `run_worker` and is touched by no other thread.
+- Each `Worker` has an `inbox` (the tasks to wake, and a `poked` flag for new jobs) and a `signal` condvar. Beside them are the flags of [a calculation that must give way](#loops-inside-tasks). Everything else a worker owns, its tasks with their VMs, in `ready` or in `parked`, is in the thread-local `DESK` and is touched by no other thread.
 - A `Program` is an `Arc<Bookkeeping>`: the `World` behind a mutex, and the `wake` condvar the top level sleeps on.
 
 ```excerpt src/task.rs
@@ -50,7 +50,7 @@ struct World {
 
 `live` goes up before the job can be seen by any worker, so no worker can finish a task whose start was never counted, and the top level cannot see `blocked >= live` while a job sits in the queue.
 
-The workers are started by `workers()` the first time `enqueue` runs: one per core that `std::thread::available_parallelism` reports, or 4 when it reports none, each named `khipu-worker-N` with a 16 MiB stack. They live as long as the process.
+The workers are started by `workers()` the first time `enqueue` runs: one per core that `std::thread::available_parallelism` reports, or 4 when it reports none, each named `khipu-worker-N` with a 256 MiB stack. With them starts one thread named `khipu-clock`, described under [Loops inside tasks](#loops-inside-tasks). They live as long as the process.
 
 ### What is copied
 
@@ -80,9 +80,15 @@ The compiler adds three globals that the bytecode of a function with a loop may 
 
 ### Where a task runs
 
-A worker loops in `run_worker`. Each time round it drains its inbox, moving every woken task that it has parked into `ready`. If `ready` is empty and no task waits at a loop to be woven (see [Loops woven together](#loops-woven-together)), it takes the next job from `POOL` and starts it, or, if there is none, puts itself on the idle list and sleeps on its `signal` until a task is woken or it is poked. Otherwise it resumes the first ready task.
+A worker loops in `run_worker`, and one step of the loop is `turn`. It drains the inbox, moving every woken task that is parked into `ready`. If `ready` is empty and no task waits at a loop to be woven (see [Loops woven together](#loops-woven-together)), it takes the next job from `POOL` and starts it. Then it resumes the first ready task. When there was nothing to do, the worker puts itself on the idle list and sleeps on its `signal` until a task is woken or it is poked.
 
-`start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks that it was given a closure and the number of arguments; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker only takes a new job when none of its own tasks is ready, unless it is a partner for a task at a loop.
+A task that has just given way can run again at once, so with this alone a new task would wait until every long one had ended. After a task gives way, `turn` therefore also asks `Pool::other` for a job, with three limits, since a task never leaves the worker that started it and one that is taken too early waits there while other workers are done:
+
+- The job must run another function than the tasks the worker has. The tasks of a batch run one function and are all long or all short, so a batch is shared out as if this rule did not exist: a worker takes the next one when it has finished one. `other` looks at the first 64 jobs (`LOOKS_AT`).
+- The worker must have fewer than `MOST_AT_ONCE`, 4, tasks that can run.
+- There must be more jobs than workers on their way to fetch one (`coming`), which counts the threads that are still starting.
+
+`start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks that it was given a closure and the number of arguments; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker that is busy takes no new one but in the cases just named, or as a partner for a task at a loop.
 
 Before resuming a task the worker sets two thread-locals, `CURRENT` to the worker and task numbers and `RUNNING` to the task's `Program`, and clears both afterwards. Everything a task does that touches the scheduler, `spawn`, `receive`, `select`, reads them, so a task spawned from a task belongs to the same program as its spawner.
 
@@ -298,14 +304,26 @@ Task numbers are recorded at `spawn` and used again, since they are what the lin
 A loop in a task's function compiles to a native kernel like a loop in the top level, which is what Experiment 4 ([experiments/4-kernels-inside-tasks.md](../experiments/4-kernels-inside-tasks.md)) changed. The `Loop` instruction in `src/vm.rs` asks two things before it gathers the loop's variables:
 
 ```excerpt src/vm.rs
-                            !self.budgeted && (self.meets || !crate::native::refused(source))
+                            let asks = self.meets || self.left.is_some();
+                            !self.budgeted && (asks || !crate::native::refused(source))
 ```
 
-`refused` is true for a loop native code has turned down, which it does for good, so such a loop costs nothing more each time it starts. A VM whose loops may be woven asks all the same, since a loop that is turned down alone can still be woven.
+`refused` is true for a loop native code has turned down, which it does for good, so such a loop costs nothing more each time it starts. A VM whose loops may be woven asks all the same, since a loop that is turned down alone can still be woven. So does a task that left the loop in the middle, since its position has to be taken up again.
 
 `budgeted` is set only by `run_with_budget`, the caller that must be able to stop a program that never ends. A task's VM is preemptive but not budgeted, so its loops compile, each worker compiling its own copy, since the unpacked `Proto` and its tiers belong to the worker's thread. Function kernels are still gated on `!self.preemptive`, so a task's functions run on the bytecode and a task recursing deep still yields in the middle, as `tasks_take_turns_inside_deep_recursion` in `src/interpreter/tests.rs` requires.
 
-A kernel does not count down `budget` and cannot yield. While a loop runs as a kernel its task holds the worker, and the worker's other ready tasks wait until the loop ends. The loop's variables are then written back to the task's locals and globals, the VM jumps past the loop, and the task takes turns again at its next call or backward jump on the bytecode. A loop that receives, sends or sleeps never becomes a kernel, since no kernel lowers those calls, so a task waiting inside a loop still parks and frees its worker. A loop with no exit at all does become one, and holds its worker for ever. Experiment 4 records that as a known cost rather than keeping such loops on the bytecode.
+A loop that receives, sends or sleeps never becomes a kernel, since no kernel lowers those calls, so a task waiting inside a loop still parks and frees its worker.
+
+A kernel does not count down `budget`. It gives way when it is asked to, which is what [Experiment 48](../experiments/48-loops-give-way.md) added. `press` in `src/task.rs` looks at the workers that run native code, which `calculate` tells it. When such a worker has something waiting, a job in the pool, another ready task or a woken one, it presses the worker's `Wish`:
+
+- **The first press asks the loop to leave.** The outermost loop of the kernel stops after its turn, its variables are written back, and the VM returns `YIELDED` with the instruction pointer at the `Loop`, so the next turn of the task enters the loop again. A `for` keeps its position in `Vm::left`. If the kernel then refuses, `Code::Loop` puts the rest of the range, or the list and the position, on the stack, as the start of the loop would have, and goes on at the loop's `ForNext`.
+- **The second press asks for a pause.** A loop inside the loop, or a function that it calls, cannot leave: what the outer ones are doing is in registers and on the stack. It calls `pause`, which runs each waiting task for one turn on top of the paused calculation and then returns to it.
+
+A paused calculation goes on only when what runs on top of it has returned, so nothing long may start there. `Vm::native_loop` asks `paused()`: a loop that can leave runs and is asked to leave like any other, and one that could only pause is put off until the worker is back at the bottom. So a task with such a loop still waits for the calculation it met, as every task did before. A second calculation on the same worker is the only thing that waits this way.
+
+Two threads call `press`. The one that spawns a task and finds no idle worker, or wakes a task whose worker is in native code, presses twice at once, but not if it was done less than a millisecond ago (`TICK`), or a program that sends a million small messages would do little else than enter loops. For everything else there is the thread `khipu-clock`, which presses once every `TICK` for as long as a worker runs native code. Nothing depends on it being on time: when every core is busy the system may wake it 10 ms late.
+
+`turn` clears the wish before each task, so a press meant for one task does not reach the next by more than chance, and a press too many costs one entry into the loop.
 
 ```js
 fn crunch(limit: number, out: channel) {
@@ -344,7 +362,7 @@ A loop that waits for its own last result in every turn leaves most of the core 
 3. `weave` takes the tasks in `waiting` that are at the same loop as the first, two or four of them or the first alone, and `Vm::weave` runs them. It reads each task's variables from its frame and writes them back afterwards. No task's code runs meanwhile, so nothing in `World` or on the tape of a recording changes. A task that is at its loop is live and not blocked.
 4. The kernel returns when one of the loops ends, or after a round of 100,000 turns. A task whose loop has ended goes on behind the loop. The others are at the head of their loop with their variables as they are, which is all the state such a loop has. They come to `Code::Loop` again and can be woven with somebody else.
 
-The rounds are why a loop that never ends does not hold the tasks it was woven with. A task that is the only one on its worker while the queue is empty has nobody to wait for, and after four rounds alone it runs its loop as an ordinary kernel to the end.
+The rounds are why a loop that never ends does not hold the tasks it was woven with. A task that is the only one on its worker while the queue is empty has nobody to wait for, and after four rounds alone it runs its loop as an ordinary kernel, which [gives way](#loops-inside-tasks) when somebody comes. It then leaves the loop with all its state in its variables, so it can be woven the next time.
 
 A task that is still at its loop when a partner's has ended is marked `outlived`: the tasks of this function are not equally long. If the last task to end is also the longest, sharing the core with others makes the program end later. Such a task gets another partner only when the queue is long and the loop is one of those that gain most.
 
@@ -361,7 +379,9 @@ A change to the scheduler is safe when every one of these still holds. Each come
 - **A wait on anything fed from outside the program is not counted.** A new kind of `endpoint` gets this for free through `port`; a new way of waiting that is not a channel has to make the same decision.
 - **State per program stays per program.** A new count or set belongs in `World`, reached through `program()` or the `Waiter`'s `Program`, not in a static. Issue #31 is what a process-wide count does to the test binary.
 - **A blocking built-in can run twice.** The VM re-runs the whole call after `BLOCKED`, so a built-in must not do anything before it blocks that it would do again on resume.
-- **Nothing new holds a worker without yielding.** A kernel, a long native call or a new loop gate decides how long a worker's other tasks wait. Experiment 4 is the record of the one such decision taken so far.
+- **Nothing new holds a worker without yielding.** A kernel, a long native call or a new loop gate decides how long a worker's other tasks wait. Native code gives way within about three ticks of the clock; a built-in that works for long does not.
+- **Nothing holds `DESK` or a lock while a task runs.** `pause` calls `turn` from inside a task's native code, so whatever the outer `turn` still held would be taken twice.
+- **A calculation runs on top of a paused one only if it can leave.** `Native::leaves` says so. A loop that pauses there would bury the one below it.
 - **Whatever reads a global is in `Proto::globals`.** A task has no other globals. An instruction gets its slot from `Compiler::global`, which sees to it. Code in Rust that looks a global up by name, as the HTTP server does for `Request`, must pack that value as a root of its own.
 - **A task in `waiting` is resumed soon.** It is live, so while it waits no deadlock is reported. `weave` runs as soon as nothing is ready, after a task that yields, and after `PATIENCE` tasks at the latest.
 - **`coming` is the number of workers taken off `idle` by `enqueue` that have not looked at the queue yet.** Each takes itself off again when it wakes.
