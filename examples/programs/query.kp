@@ -1,0 +1,102 @@
+enum Step {
+    Field(string)
+    Item(number)
+    Every
+    Where(list<Step>, string, any)
+    Call(string)
+    Wrong(string)
+}
+
+let signs = ["==", "!=", "<=", ">=", "<", ">"]
+
+fn split_outside(text: string, mark: string) -> list<string>
+    requires mark.len() == 1
+{
+    let parts: list<string> = []
+    let part = ""
+    let quoted = false
+    let depth = 0
+    for letter in text {
+        if letter == "\"" {
+            quoted = !quoted
+        } else if !quoted && letter == "(" {
+            depth = depth + 1
+        } else if !quoted && letter == ")" {
+            depth = depth - 1
+        }
+        if letter == mark && !quoted && depth == 0 {
+            parts.push(part)
+            part = ""
+        } else {
+            part = part + letter
+        }
+    }
+    parts.push(part)
+    return parts
+}
+
+fn read_value(text: string) -> any {
+    if text.len() >= 2 && text.starts_with("\"") && text.ends_with("\"") {
+        return text.slice(1, text.len() - 1)
+    }
+    return match text {
+        "true" => true
+        "false" => false
+        "none" => none
+        "null" => none
+        _ => text.to_number() ?? text
+    }
+}
+
+fn read_condition(text: string) -> Step {
+    for sign in signs {
+        let at = text.index_of(sign)
+        if at != none {
+            let left = text.slice(0, at ?? 0).trim()
+            let right = text.slice((at ?? 0) + sign.len(), text.len()).trim()
+            return Step.Where(read_path(left), sign, read_value(right))
+        }
+    }
+    return Step.Wrong("where needs a comparison, got ${text}")
+}
+
+fn read_path(text: string) -> list<Step> {
+    let steps: list<Step> = []
+    for piece in text.replace("[", ".[").split(".") {
+        if piece == "[]" {
+            steps.push(Step.Every)
+        } else if piece.starts_with("[") {
+            let index = piece.slice(1, piece.len() - 1).to_number()
+            if index == none || !piece.ends_with("]") {
+                steps.push(Step.Wrong("${piece} is not a place in a list"))
+            } else {
+                steps.push(Step.Item(index ?? 0))
+            }
+        } else if piece != "" {
+            steps.push(Step.Field(piece))
+        }
+    }
+    return steps
+}
+
+fn read_query(text: string) -> list<Step> {
+    let steps: list<Step> = []
+    for part in split_outside(text, "|") {
+        let part = part.trim()
+        if part.starts_with("where ") {
+            steps.push(read_condition(part.slice(6, part.len())))
+        } else if part.starts_with(".") {
+            steps = steps.concat(read_path(part))
+        } else {
+            steps.push(Step.Call(part))
+        }
+    }
+    return steps
+}
+
+test "a query is read" {
+    assert_eq(read_query(".users[0].name"), [Step.Field("users"), Step.Item(0), Step.Field("name")])
+    assert_eq(read_query(".[] | where .age >= 18 | count"), [Step.Every, Step.Where([Step.Field("age")], ">=", 18), Step.Call("count")])
+    assert_eq(read_query("where .name == \"a | b\""), [Step.Where([Step.Field("name")], "==", "a | b")])
+    assert_eq(read_query(".a[x]"), [Step.Field("a"), Step.Wrong("[x] is not a place in a list")])
+}
