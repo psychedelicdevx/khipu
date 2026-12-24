@@ -1602,7 +1602,7 @@ fn the_client_asks_again_on_the_connection_it_has() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        for connection in 1.. {
+        for connection in 1..=9 {
             let (stream, _) = listener.accept().unwrap();
             let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
             while let Some(Ok(line)) = lines.next() {
