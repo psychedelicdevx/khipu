@@ -405,6 +405,19 @@ fn list#reversed<T>(self: list<T>) -> list<T>
     return reversed#(self)
 }
 
+fn list#rotate<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].rotate(1) == [2, 3, 1]
+    example [1, 2, 3].rotate(-1) == [3, 1, 2]
+{
+    let size = len(self)
+    if size == 0 {
+        return []
+    }
+    let at = (count % size + size) % size
+    return concat#(slice#(self, at, size), slice#(self, 0, at))
+}
+
 fn list#unique<T>(self: list<T>) -> list<T>
     costs len(self) * len(self)
     example [3, 1, 3, 2, 1].unique() == [3, 1, 2]

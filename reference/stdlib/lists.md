@@ -221,6 +221,22 @@ print(items.concat([3]), items.reversed(), items)
 [1, 2, 3] [2, 1] [1, 2]
 ```
 
+## rotate
+
+```text
+fn list.rotate<T>(self: list<T>, count: number) -> list<T>
+```
+
+A new list with the first `count` items moved to the end. A negative count moves items from the end to the start, and a count past the length goes round again.
+
+```js
+print([1, 2, 3, 4].rotate(1), [1, 2, 3, 4].rotate(-1), [1, 2, 3, 4].rotate(6))
+```
+
+```output
+[2, 3, 4, 1] [4, 1, 2, 3] [3, 4, 1, 2]
+```
+
 ## unique
 
 ```text
