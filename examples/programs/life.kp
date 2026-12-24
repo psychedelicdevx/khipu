@@ -12,7 +12,7 @@ struct Board {
         return Board {
             width: width,
             height: height,
-            cells: range(width * height).map(fn(_: number) -> bool { return false }),
+            cells: [false].repeat(width * height),
         }
     }
 
@@ -35,9 +35,7 @@ struct Board {
             }
             return "."
         })
-        return range(self.height).map(fn(y: number) -> string {
-            return marks.slice(y * self.width, (y + 1) * self.width).join("")
-        }).join("\n")
+        return marks.chunks(self.width).map(fn(row: list<string>) -> string { return row.join("") }).join("\n")
     }
 }
 
@@ -52,9 +50,9 @@ fn neighbours(board: Board, x: number, y: number) -> number {
     let height = board.height
     let cells = board.cells
     let count = 0
-    for dy in range(-1, 2) {
+    for dy in -1..2 {
         let row = (y + dy + height) % height * width
-        for dx in range(-1, 2) {
+        for dx in -1..2 {
             if (dx != 0 || dy != 0) && cells[row + (x + dx + width) % width] {
                 count = count + 1
             }
@@ -65,8 +63,8 @@ fn neighbours(board: Board, x: number, y: number) -> number {
 
 fn step(board: Board) -> Board {
     let next: list<bool> = []
-    for y in range(board.height) {
-        for x in range(board.width) {
+    for y in 0..board.height {
+        for x in 0..board.width {
             let around = neighbours(board, x, y)
             next.push(around == 3 || around == 2 && board.cells[y * board.width + x])
         }
@@ -75,7 +73,7 @@ fn step(board: Board) -> Board {
 }
 
 fn after(board: Board, generations: number) -> Board {
-    for _ in range(generations) {
+    for _ in 0..generations {
         board = step(board)
     }
     return board
@@ -121,8 +119,9 @@ if args.len() > 1 {
 if keys(patterns).contains(name) {
     let board = Board.empty(48, 24)
     board.place(patterns[name], 2, 2)
-    for _ in range(generations) {
+    for _ in 0..generations {
         print(draw(board))
+        Time.sleep(0.04)
         board = step(board)
     }
 } else {

@@ -88,8 +88,8 @@ fn fits(word: string, pattern: string) -> bool
     if word.len() != pattern.len() {
         return false
     }
-    for i in range(word.len()) {
-        if pattern[i] != "." && pattern[i] != word[i] {
+    for i, letter in word {
+        if pattern[i] != "." && pattern[i] != letter {
             return false
         }
     }
@@ -124,9 +124,9 @@ fn fill(grid: list<string>, open: list<Place>, used: list<string>, words: list<s
     }
     let rest = open.filter(fn(place: Place) -> bool { return place != best })
     for word in options ?? [] {
-        let next = grid.slice(0, grid.len())
-        for i in range(word.len()) {
-            next[best.cells[i]] = word[i]
+        let next = grid[0..]
+        for i, letter in word {
+            next[best.cells[i]] = letter
         }
         let filled = fill(next, rest, used.concat([word]), words)
         if filled != none {
@@ -145,7 +145,7 @@ fn solve(rows: list<string>, words: list<string>) -> list<string>?
     if filled == none {
         return none
     }
-    return range(rows.len()).map(fn(y: number) -> string { return (filled ?? []).slice(y * width, (y + 1) * width).join("") })
+    return (filled ?? []).chunks(width).map(fn(row: list<string>) -> string { return row.join("") })
 }
 
 fn read_words(rows: list<string>) -> list<string> {

@@ -25,7 +25,7 @@ fn on_numbers(name: string, count: number, work: fn(list<number>) -> Value) -> V
 
 fn folded(name: string, step: fn(number, number) -> number) -> Value {
     return on_numbers(name, 1, fn(numbers: list<number>) -> Value {
-        return Value.Number(numbers.slice(1, numbers.len()).reduce(numbers[0], step))
+        return Value.Number(numbers[1..].reduce(numbers[0], step))
     })
 }
 
@@ -88,7 +88,7 @@ fn library() -> Scope {
         compared("<=", fn(a: number, b: number) -> bool { return a <= b }),
         compared(">", fn(a: number, b: number) -> bool { return a > b }),
         on_list("first", first),
-        on_list("rest", fn(items: list<Value>) -> Value { return Value.List(items.slice(1, items.len())) }),
+        on_list("rest", fn(items: list<Value>) -> Value { return Value.List(items[1..]) }),
         on_list("empty?", fn(items: list<Value>) -> Value { return Value.Bool(items.is_empty()) }),
         on_list("length", fn(items: list<Value>) -> Value { return Value.Number(items.len()) }),
         Value.Built("=", fn(args: list<Value>) -> Value { return Value.Bool(args.all(fn(arg: Value) -> bool { return show(arg) == show(args[0]) })) }),
