@@ -110,6 +110,21 @@ error[K201]: 'x' is not defined, use 'let x = ...' first
 
 (That is the error for `x = 5` without a `let`.) A variable keeps the type it started with: after `let count = 0`, writing `count = "zero"` is the error `'count' should be number, got string`.
 
+`count += 1` is short for `count = count + 1`, and `-=`, `*=`, `/=` and `%=` work the same way. `+=` also adds to a string:
+
+```js
+let price = 20
+price *= 3
+price -= 5
+let line = "total"
+line += ": ${price}"
+print(line)
+```
+
+```text
+total: 55
+```
+
 ## Block scope
 
 A variable lives until the end of the block it was declared in. Inside an `if` or loop body you can read and change outer variables, and declare new ones that disappear at the closing brace. An inner `let` with an existing name hides the outer one only inside the block:
