@@ -17,19 +17,23 @@ pub struct Config {
 
 impl Config {
     pub fn parse(url: &str) -> Result<Config, String> {
-        let Some(rest) = url
-            .strip_prefix("postgres://")
-            .or_else(|| url.strip_prefix("postgresql://"))
-        else {
-            return Err(match url.split_once("://") {
-                Some((scheme, _)) => {
-                    format!("a database URL should start with postgres://, got '{scheme}'")
-                }
-                None => {
-                    "the database URL has no scheme; it should start with postgres://".to_string()
-                }
-            });
-        };
+        let mut config = Config::read(url, ["postgres", "postgresql"], 5432)?;
+        if config.database.is_empty() {
+            config.database.clone_from(&config.user);
+        }
+        Ok(config)
+    }
+
+    pub fn read(url: &str, schemes: [&str; 2], port: u16) -> Result<Config, String> {
+        let wanted = schemes[0];
+        let (scheme, rest) = url.split_once("://").ok_or_else(|| {
+            format!("the database URL has no scheme; it should start with {wanted}://")
+        })?;
+        if !schemes.contains(&scheme) {
+            return Err(format!(
+                "a database URL should start with {wanted}://, got '{scheme}'"
+            ));
+        }
         let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
         let Some((userinfo, rest)) = rest.rsplit_once('@') else {
             return Err("the database URL has no user name".to_string());
@@ -41,19 +45,15 @@ impl Config {
             return Err("the database URL has no user name".to_string());
         }
         let (address, database) = rest.split_once('/').unwrap_or((rest, ""));
-        let (host, port) = host_port(address);
+        let (host, given) = host_port(address);
         if host.is_empty() {
             return Err("the database URL has no host".to_string());
         }
-        let port = port_or(port, 5432)?;
+        let port = port_or(given, port)?;
         let mut config = Config {
             host: host.to_string(),
             port,
-            database: if database.is_empty() {
-                user.clone()
-            } else {
-                decode(database)
-            },
+            database: decode(database),
             user,
             password,
             tls: true,
