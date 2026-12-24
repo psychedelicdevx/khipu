@@ -324,8 +324,13 @@ impl Command {
         out
     }
 
+    #[must_use]
+    pub fn passes_on(&self) -> bool {
+        matches!(self.name, "run" | "watch")
+    }
+
     pub fn check(&self, words: &[String]) -> Result<(), String> {
-        if self.name == "run" || self.name == "watch" && !words.is_empty() {
+        if self.passes_on() && words.len() >= self.words.0 {
             return Ok(());
         }
         let mut count = 0;

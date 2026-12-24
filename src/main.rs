@@ -152,7 +152,7 @@ fn run_packed(packed: &'static khipu::pack::Packed) {
 
 fn understand(args: &mut Vec<String>) {
     let command = args.get(1).and_then(|word| cli::find(word));
-    if command.is_some_and(|command| command.name != "run") {
+    if command.is_some_and(|command| !command.passes_on()) {
         let given = args.len();
         args.retain(|word| word != "--json");
         error::set_json(error::json() || args.len() < given);
@@ -164,7 +164,7 @@ fn understand(args: &mut Vec<String>) {
         "--version" | "-V" => println!("{}", cli::version()),
         _ => {
             if let Some(command) = command {
-                let own = if word == "run" {
+                let own = if command.passes_on() {
                     rest.len().min(1)
                 } else {
                     rest.len()
