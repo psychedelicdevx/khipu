@@ -147,11 +147,10 @@ fn columns_of(connection: &Connection, sql: &str) -> Result<Vec<(Rc<str>, bool)>
             if statement.is_null() {
                 return Err("sqlite error: the names of the columns are gone".to_string());
             }
-            if ffi::sqlite3_stmt_busy(statement) != 0
-                && sql
-                    .trim()
-                    .as_bytes()
-                    .starts_with(text(ffi::sqlite3_sql(statement)))
+            let own = text(ffi::sqlite3_sql(statement));
+            if !own.is_empty()
+                && ffi::sqlite3_stmt_busy(statement) != 0
+                && sql.trim().as_bytes().starts_with(own)
             {
                 break;
             }
