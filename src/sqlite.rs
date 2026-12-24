@@ -1,13 +1,20 @@
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rusqlite::Connection;
 use rusqlite::limits::Limit;
 use rusqlite::types::{Value as Sql, ValueRef};
+use rusqlite::{Connection, ffi};
 
 use crate::value::{Fields, Value};
 
 pub const MEMORY: &str = ":memory:";
+
+const REACHING_OUT: [&[u8]; 3] = [
+    b"temp_store_directory",
+    b"data_store_directory",
+    b"lock_proxy_file",
+];
 
 const BUSY: Duration = Duration::from_secs(5);
 
@@ -29,8 +36,40 @@ pub fn open(path: &str) -> Result<Connection, String> {
         connection
             .set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
             .map_err(failed)?;
+        // SAFETY: the connection is open, and `stay` is given no data that could be gone.
+        let set = unsafe {
+            ffi::sqlite3_set_authorizer(connection.handle(), Some(stay), std::ptr::null_mut())
+        };
+        if set != ffi::SQLITE_OK {
+            return Err(format!(
+                "sqlite error: could not limit the database at {path}"
+            ));
+        }
     }
     Ok(connection)
+}
+
+unsafe extern "C" fn stay(
+    _: *mut c_void,
+    action: c_int,
+    name: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+) -> c_int {
+    if action != ffi::SQLITE_PRAGMA || name.is_null() {
+        return ffi::SQLITE_OK;
+    }
+    // SAFETY: for a pragma SQLite gives its name, which ends with a zero and outlives this call.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    if REACHING_OUT
+        .iter()
+        .any(|one| name.eq_ignore_ascii_case(one))
+    {
+        ffi::SQLITE_DENY
+    } else {
+        ffi::SQLITE_OK
+    }
 }
 
 pub fn failed(error: rusqlite::Error) -> String {
