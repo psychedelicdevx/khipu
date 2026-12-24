@@ -12,12 +12,12 @@ use crate::interpreter::Interpreter;
 use crate::kernel::{LoopSource, Place};
 use crate::library::Library;
 use crate::native::{Fault, Turns};
-use crate::parser::Op;
+use crate::parser::{Block, Op};
 use crate::places;
 use crate::task;
 use crate::value::{
-    Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, List, Record, Shape,
-    StructDef, Value, append_text, binary, charge, equal, expected, holds, write_number,
+    Closure, EnumValue, FieldCache, GlobalStore, Globals, Instance, List, Record, Shape, StructDef,
+    Value, append_text, binary, charge, equal, expected, holds, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
@@ -53,6 +53,17 @@ pub struct Vm {
     pub library: Rc<Library>,
     spare: Option<Rc<String>>,
     left: Option<crate::native::Turns>,
+    module: Option<Box<Module>>,
+}
+
+struct Module {
+    file: PathBuf,
+    program: Block,
+    interpreter: Interpreter,
+}
+
+fn waits(error: &Error) -> bool {
+    [task::BLOCKED, task::MEETS, task::YIELDED].contains(&error.message.as_str())
 }
 
 fn reusable(value: &Value) -> bool {
@@ -92,6 +103,7 @@ impl Vm {
             library,
             spare: None,
             left: None,
+            module: None,
         }
     }
 
@@ -111,6 +123,7 @@ impl Vm {
             library,
             spare: None,
             left: None,
+            module: None,
         }
     }
 
@@ -277,11 +290,7 @@ impl Vm {
             return_to: bottom,
         });
         let result = self.execute();
-        if let Err(error) = &result
-            && error.message != task::YIELDED
-            && error.message != task::BLOCKED
-            && error.message != task::MEETS
-        {
+        if result.as_ref().is_err_and(|error| !waits(error)) {
             self.frames.clear();
             self.stack.truncate(bottom);
         }
@@ -425,11 +434,7 @@ impl Vm {
 
     pub fn resume(&mut self) -> Result<Value, Error> {
         let result = self.execute();
-        if let Err(error) = &result
-            && error.message != task::BLOCKED
-            && error.message != task::MEETS
-            && error.message != task::YIELDED
-        {
+        if result.as_ref().is_err_and(|error| !waits(error)) {
             self.frames.clear();
             self.stack.clear();
         }
@@ -1899,6 +1904,15 @@ impl Vm {
                         };
                         match self.load_module(path) {
                             Ok(module) => self.stack.push(Value::Record(module)),
+                            Err(error) if waits(&error) => {
+                                self.frames.push(Frame {
+                                    closure: Rc::clone(&closure),
+                                    ip: ip - 1,
+                                    base,
+                                    return_to,
+                                });
+                                return Err(error);
+                            }
                             Err(error) if error.file.is_some() => return Err(error),
                             Err(error) => fail!(error.message),
                         }
@@ -1926,6 +1940,10 @@ impl Vm {
     }
 
     fn load_module(&mut self, path: &str) -> Result<Rc<RefCell<Record>>, Error> {
+        if let Some(mut module) = self.module.take() {
+            let result = module.interpreter.resume();
+            return self.loaded(module, result);
+        }
         let failed = |message| Error::new(0, message);
         let (file, recorded) = self.files.find(path).map_err(failed)?;
 
@@ -1940,30 +1958,50 @@ impl Vm {
             Some(source) => source,
             None => self.files.read(&file, path).map_err(failed)?,
         };
-        self.loading.borrow_mut().push(file.clone());
-        let result = self.run_module(&file, &source);
-        self.loading.borrow_mut().pop();
-
-        let fields = result.map_err(|mut error| {
+        let program = self.files.program(&file, &source).map_err(|mut error| {
             error.file.get_or_insert(file.clone());
             error
         })?;
-        let Value::Record(module) = Value::record(fields) else {
+        let mut module = Box::new(Module {
+            interpreter: Interpreter::with_modules(
+                self.files.beside(&file),
+                Rc::clone(&self.modules),
+                Rc::clone(&self.loading),
+            ),
+            program,
+            file: file.clone(),
+        });
+        self.loading.borrow_mut().push(file);
+        let result = module.interpreter.run(&module.program);
+        self.loaded(module, result)
+    }
+
+    fn loaded(
+        &mut self,
+        module: Box<Module>,
+        result: Result<Option<Value>, Error>,
+    ) -> Result<Rc<RefCell<Record>>, Error> {
+        if let Err(error) = &result
+            && waits(error)
+        {
+            self.module = Some(module);
+            return Err(error.clone());
+        }
+        self.loading.borrow_mut().pop();
+        let Module {
+            file,
+            program,
+            interpreter,
+        } = *module;
+        result.map_err(|mut error| {
+            error.file.get_or_insert(file.clone());
+            error
+        })?;
+        let Value::Record(module) = Value::record(interpreter.exports(&program)) else {
             unreachable!("record makes a record")
         };
         self.modules.borrow_mut().insert(file, Rc::clone(&module));
         Ok(module)
-    }
-
-    fn run_module(&self, file: &Path, source: &str) -> Result<Fields, Error> {
-        let program = self.files.program(file, source)?;
-        let mut module = Interpreter::with_modules(
-            self.files.beside(file),
-            Rc::clone(&self.modules),
-            Rc::clone(&self.loading),
-        );
-        module.run(&program)?;
-        Ok(module.exports(&program))
     }
 }
 
