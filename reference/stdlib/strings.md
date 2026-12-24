@@ -471,6 +471,22 @@ if ready {
 |---|---|
 | a width below 1 | `wrap needs a whole number of 1 or more, got 0` |
 
+## slug
+
+```text
+fn string.slug(self: string) -> string
+```
+
+The string as a part of an address or a file name: in lower case, with the accents taken off Latin letters, apostrophes left out, and one `-` for everything else between letters and digits. Letters of other alphabets stay as they are. The result can be empty, and two titles can give the same one.
+
+```js
+print("Crème Brûlée, 2 ways!".slug(), "Don't panic".slug(), "Привет, мир".slug())
+```
+
+```output
+creme-brulee-2-ways dont-panic привет-мир
+```
+
 ## to_number
 
 ```text

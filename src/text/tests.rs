@@ -178,3 +178,17 @@ fn wrapping_and_taking_indentation_away() {
     assert_eq!(string("\"  a\\n\\tb\".dedent()"), "  a\n\tb");
     assert_eq!(string("\"\".dedent()"), "");
 }
+
+#[test]
+fn a_slug_keeps_letters_and_digits() {
+    for (text, slug) in [
+        ("  --Hello,   World--  ", "hello-world"),
+        ("Don't & won’t", "dont-wont"),
+        ("Straße ÆØÅ łódź Đặng", "strasse-aeoa-lodz-dang"),
+        ("e\u{301}te\u{301}", "ete"),
+        ("Привет, мир", "привет-мир"),
+        ("!?", ""),
+    ] {
+        assert_eq!(string(&format!("\"{text}\".slug()")), slug);
+    }
+}

@@ -307,6 +307,12 @@ fn string#dedent(self: string) -> string
     return dedent#(self)
 }
 
+fn string#slug(self: string) -> string
+    example "Crème Brûlée, 2 ways!".slug() == "creme-brulee-2-ways"
+{
+    return slug#(self)
+}
+
 fn string#to_number(self: string) -> number?
     example "12.5".to_number() == 12.5
 {

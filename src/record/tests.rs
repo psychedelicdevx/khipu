@@ -84,6 +84,7 @@ const FREE: &[&str] = &[
     "distance#",
     "wrap#",
     "dedent#",
+    "slug#",
 ];
 
 #[test]

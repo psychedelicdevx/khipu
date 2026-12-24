@@ -1,8 +1,11 @@
 mod graphemes;
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use crate::value::{List, Native, Value, charge, expect_number as number, expect_text as text};
 
-use graphemes::graphemes;
+use graphemes::{combining, graphemes};
 
 pub static NATIVES: &[Native] = &[
     native("trim_start#", trim_start),
@@ -22,6 +25,7 @@ pub static NATIVES: &[Native] = &[
     native("distance#", distance),
     native("wrap#", wrap),
     native("dedent#", dedent),
+    native("slug#", slug),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -253,6 +257,36 @@ fn dedent(args: &[Value]) -> Result<Value, String> {
         })
         .collect();
     Ok(Value::text(lines.join("\n")))
+}
+
+static PLAIN: LazyLock<HashMap<char, &str>> = LazyLock::new(|| {
+    include_str!("text/plain.txt")
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .flat_map(|(plain, letters)| letters.chars().map(move |c| (c, plain)))
+        .collect()
+});
+
+fn slug(args: &[Value]) -> Result<Value, String> {
+    let mut out = String::new();
+    let mut apart = false;
+    for c in text(&args[0], "slug")?.to_lowercase().chars() {
+        if combining(c) || matches!(c, '\'' | '’') {
+            continue;
+        }
+        if !c.is_alphanumeric() {
+            apart = true;
+            continue;
+        }
+        if std::mem::take(&mut apart) && !out.is_empty() {
+            out.push('-');
+        }
+        match PLAIN.get(&c) {
+            Some(plain) => out.push_str(plain),
+            None => out.push(c),
+        }
+    }
+    Ok(Value::text(out))
 }
 
 #[cfg(test)]
