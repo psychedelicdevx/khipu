@@ -109,7 +109,7 @@ print(find_discount("WELCOME"), find_discount("HELLO"))
 5 none
 ```
 
-The checker will not let you use a `number?` as a `number`. `find_discount("x") + 1` is an error: `cannot use '+' on number? and number`. You have two ways to deal with the `none`.
+The checker will not let you use a `number?` as a `number`. `find_discount("x") + 1` is an error: `cannot use '+' on number? and number`. You have three ways to deal with the `none`.
 
 `??` gives a fallback when the left side is `none`:
 
@@ -151,6 +151,33 @@ nobody
 ```
 
 Plain `find_user(2).name` is rejected before the program runs: `cannot read field 'name' of a value that might be none, use '?.name'`. This is the class of bug that crashes JavaScript programs at runtime.
+
+And you can check. After `if user == none { return ... }` the checker knows that `user` is there, for the rest of the function:
+
+```js
+fn find_discount(code: string) -> number? {
+    if code == "WELCOME" {
+        return 5
+    }
+    return none
+}
+
+fn price(full: number, code: string) -> number {
+    let discount = find_discount(code)
+    if discount == none {
+        return full
+    }
+    return full - discount
+}
+
+print(price(20, "WELCOME"), price(20, "HELLO"))
+```
+
+```text
+15 20
+```
+
+The same goes for the inside of `if discount != none { ... }`, for the right side of `discount != none && discount > 3`, and for `break` and `continue` in a loop. It works for variables; for a field, put the value in a variable first. A variable that another function changes stays optional, because that function could run in between. [The reference](../reference/02-types.md#after-a-check-for-none) has the exact rules.
 
 ## Generics
 
