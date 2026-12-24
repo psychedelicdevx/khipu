@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -138,14 +138,17 @@ impl Packed {
     }
 
     fn list(&self, folder: &str) -> Option<Vec<String>> {
-        let mut names: Vec<String> = self
+        let names: BTreeSet<&str> = self
             .data
             .keys()
-            .filter_map(|name| name.strip_prefix(folder)?.strip_prefix('/'))
-            .filter_map(|rest| rest.split('/').next().map(String::from))
+            .filter_map(|name| {
+                name.strip_prefix(folder)?
+                    .strip_prefix('/')?
+                    .split('/')
+                    .next()
+            })
             .collect();
-        names.dedup();
-        (!names.is_empty()).then_some(names)
+        (!names.is_empty()).then(|| names.into_iter().map(String::from).collect())
     }
 }
 
