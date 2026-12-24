@@ -11,7 +11,7 @@ struct Weighted {
 fn counts_of(data: bytes) -> list<number>
     ensures result.len() == 256 && result.sum() == data.len()
 {
-    let counts = range(256).map(fn(_: number) -> number { return 0 })
+    let counts = [0].repeat(256)
     for i in 0..data.len() {
         counts[data[i]] = counts[data[i]] + 1
     }
@@ -27,7 +27,7 @@ fn grow(counts: list<number>) -> Tree
             waiting.push(Weighted { weight: counts[byte], tree: Tree.Leaf(byte) })
         }
     }
-    waiting = waiting.sort_by(fn(one: Weighted) -> number { return one.weight }).reversed()
+    waiting = waiting.sort_by_desc(fn(one: Weighted) -> number { return one.weight })
     while waiting.len() > 1 {
         let one = waiting.remove(waiting.len() - 1)
         let other = waiting.remove(waiting.len() - 1)
@@ -59,7 +59,7 @@ fn add_codes(tree: Tree, code: string, codes: list<string>) {
 }
 
 fn codes_of(tree: Tree) -> list<string> {
-    let codes = range(256).map(fn(_: number) -> string { return "" })
+    let codes = [""].repeat(256)
     match tree {
         Leaf(byte) => {
             codes[byte] = "0"
@@ -130,7 +130,7 @@ fn pack(data: bytes) -> bytes
 
 fn unpack(packed: bytes) -> bytes {
     let length = read_number(packed, 0, 4)
-    let counts = range(256).map(fn(_: number) -> number { return 0 })
+    let counts = [0].repeat(256)
     let at = 6
     for _ in 0..read_number(packed, 4, 2) {
         counts[packed[at]] = read_number(packed, at + 1, 4)
