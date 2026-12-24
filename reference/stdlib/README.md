@@ -14,8 +14,10 @@ Every function the language comes with, a page for each part of the library. An 
 | [Files](file.md) | `File` |
 | [Process](process.md) | `Process` and `input` |
 | [Json](json.md) | `Json` |
+| [Hash](hash.md) | `Hash` |
 | [Base64 and Hex](encoding.md) | `Base64`, `Hex` |
 | [Url](url.md) | `Url` |
+| [Uuid](uuid.md) | `Uuid` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
 | [Databases](database.md) | `Database`, `Postgres`, `Sqlite` |
 | [Redis](redis.md) | `Redis` |
