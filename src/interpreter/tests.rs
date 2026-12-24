@@ -549,6 +549,90 @@ fn loops_with_while() {
 }
 
 #[test]
+fn updates_every_target_an_assignment_has() {
+    assert_eq!(
+        string(
+            "let n = 7\nn += 3\nn -= 1\nn *= 4\nn /= 6\nn %= 4\nlet word = \"a\"\nword += \"b\"\nword += \"${n}\" + word\n\"${n} ${word}\""
+        ),
+        "2 ab2ab"
+    );
+    assert_eq!(
+        string(
+            "struct P {\n    x: number,\n    fn grow(self, by: number) {\n        self.x *= by\n    }\n}\nlet p = P { x: 2 }\np.grow(5)\np.x -= 1\nlet r = { n: 1, at: [1, 2] }\nr.n += 1\nr[\"n\"] += 1\nr.at[1] += r.n\nlet rows = [[1], [2]]\nrows[1][0] *= 9\n(rows)[0][0] += 1\n\"${p.x} ${r} ${rows}\""
+        ),
+        "9 {n: 3, at: [1, 5]} [[2], [18]]"
+    );
+    assert_eq!(
+        number(
+            "fn counter() {\n    let n = 0\n    return fn() {\n        n += 2\n        return n\n    }\n}\nlet next = counter()\nnext()\nnext()"
+        ),
+        4.0
+    );
+    assert_eq!(number("let n = 10\nn -= 2 + 3\nn"), 5.0);
+}
+
+#[test]
+fn an_update_works_its_target_out_once_and_first() {
+    let calls = "let said = []\nlet xs = [10, 20]\nlet p = { n: 1, at: [5] }\nfn say(word: string, value: any) -> any {\n    push(said, word)\n    return value\n}\n";
+    let after = |update: &str| string(&format!("{calls}{update}\n\"${{said}} ${{xs}} ${{p}}\""));
+    assert_eq!(
+        after("xs[say(\"at\", 1)] += say(\"value\", 1)"),
+        "[\"at\", \"value\"] [10, 21] {n: 1, at: [5]}"
+    );
+    assert_eq!(
+        after("say(\"made\", p).n -= say(\"value\", 3)"),
+        "[\"made\", \"value\"] [10, 20] {n: -2, at: [5]}"
+    );
+    assert_eq!(
+        after("say(\"made\", p).at[say(\"at\", 0)] *= say(\"value\", 2)"),
+        "[\"made\", \"at\", \"value\"] [10, 20] {n: 1, at: [10]}"
+    );
+    assert_eq!(
+        string(
+            "let xs = [1]\nlet old = xs\nfn swap() -> number {\n    xs = [100]\n    return 0\n}\nxs[swap()] += 1\n\"${old} ${xs}\""
+        ),
+        "[2] [100]"
+    );
+}
+
+#[test]
+fn an_update_fails_like_the_operator_in_it() {
+    let failed = |source: &str| {
+        let error = error(source);
+        format!("{}: {}", error.line, error.message)
+    };
+    assert_eq!(
+        failed("let n = 1\nn += \"a\""),
+        "2: cannot use '+' on number and string, use \"${...}\" to put values inside a string"
+    );
+    assert_eq!(
+        failed("let xs = [1]\nxs[1] += 1"),
+        "2: index 1 is out of range, the length is 1"
+    );
+    assert_eq!(
+        failed("n += 1"),
+        "1: 'n' is not defined, use 'let n = ...' first"
+    );
+    assert_eq!(
+        failed("let n = 1\nn + 1 += 2"),
+        "2: only a name, a list item or a field can be assigned to"
+    );
+    assert_eq!(
+        failed("let p = none\np?.n += 1"),
+        "2: only a name, a list item or a field can be assigned to"
+    );
+    assert_eq!(failed("let n = 1\nn +="), "2: unexpected end of input");
+    assert_eq!(failed("+= 1"), "1: unexpected '+='");
+    assert_eq!(failed("let n += 1"), "1: expected '=', got '+='");
+    assert_eq!(
+        failed(
+            "struct P {\n    x: number,\n}\nfn make() -> P {\n    return P { x: 1 }\n}\nmake().x += true"
+        ),
+        "7: cannot use '+' on number and bool"
+    );
+}
+
+#[test]
 fn keeps_block_variables_inside_the_block() {
     assert_eq!(number("let x = 1\nif true {\n  let x = 2\n}\nx"), 1.0);
     assert_eq!(error("if true { let y = 2 }\ny").line, 2);

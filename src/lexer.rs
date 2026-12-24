@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::parser::{MAX_NESTING, too_deep};
+use crate::parser::{MAX_NESTING, Op, too_deep};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StringPart {
@@ -33,6 +33,7 @@ pub enum Token {
     False,
     NoneKeyword,
     Equals,
+    Update(Op),
     EqualEqual,
     BangEqual,
     Less,
@@ -70,6 +71,7 @@ impl std::fmt::Display for Token {
             Token::Str(_) | Token::Template(_) => return write!(f, "string"),
             Token::Ident(name) => return write!(f, "'{name}'"),
             Token::Newline => return write!(f, "end of line"),
+            Token::Update(op) => return write!(f, "'{}='", crate::value::symbol(*op)),
             Token::Let => "let",
             Token::Fn => "fn",
             Token::Return => "return",
@@ -175,6 +177,11 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
             ('?', Some('?')) => Some(Token::QuestionQuestion),
             ('?', Some('.')) => Some(Token::QuestionDot),
             ('-', Some('>')) => Some(Token::Arrow),
+            ('+', Some('=')) => Some(Token::Update(Op::Add)),
+            ('-', Some('=')) => Some(Token::Update(Op::Sub)),
+            ('*', Some('=')) => Some(Token::Update(Op::Mul)),
+            ('/', Some('=')) => Some(Token::Update(Op::Div)),
+            ('%', Some('=')) => Some(Token::Update(Op::Rem)),
             _ => None,
         };
         if let Some(token) = double {
@@ -425,6 +432,21 @@ mod tests {
                 Token::Ident("f".to_string()),
                 Token::GreaterEqual,
                 Token::Ident("g".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_operator_with_an_equals_sign_is_one_token() {
+        assert_eq!(
+            tokens("a += -b /= c // d"),
+            vec![
+                Token::Ident("a".to_string()),
+                Token::Update(Op::Add),
+                Token::Minus,
+                Token::Ident("b".to_string()),
+                Token::Update(Op::Div),
+                Token::Ident("c".to_string()),
             ]
         );
     }

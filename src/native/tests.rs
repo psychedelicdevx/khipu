@@ -826,6 +826,24 @@ fn native_and_interpreted(name: &str, before: &str, body: &str, after: &str) -> 
 }
 
 #[test]
+fn a_second_name_for_a_list_is_the_same_list_in_native_code() {
+    let before = "let xs = [1, 2, 3]\nlet ys = [0]";
+    let body = "for i in range(n) {\n        KEEP\n        let same = ys\n        push(same, i)\n        same[0] = len(ys)\n        total = total + ys[i] + same[i + 1]\n    }";
+    let answers = native_and_interpreted("second_name", before, body, "\"${seen} ${ys}\"");
+    assert_eq!(answers[0], "27 [7, 0, 1, 2, 3, 4, 5]");
+    assert_eq!(answers[0], answers[1]);
+}
+
+#[test]
+fn updates_in_native_loops_give_what_the_interpreter_gives() {
+    let before = "let xs = [3, 1, 4, 1, 5, 9]\nlet ys = [0, 0, 0]\nfn place(n: number) -> number {\n    return n % 3\n}";
+    let body = "for i in range(n) {\n        KEEP\n        ys[place(xs[i])] += 1\n        ys[i % 3] *= 2\n        total += xs[i]\n        total -= 1\n    }";
+    let answers = native_and_interpreted("updates", before, body, "\"${seen} ${ys}\"");
+    assert_eq!(answers[0], "17 [5, 8, 2]");
+    assert_eq!(answers[0], answers[1]);
+}
+
+#[test]
 fn conditions_in_native_loops_stop_where_the_interpreter_does() {
     let before = "let xs = [3, 1, 4, 1, 5, 9]\nlet ys = [2, 7, 1, 8, 2, 8]";
     let after = "\"${seen} ${xs}\"";

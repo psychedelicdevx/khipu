@@ -196,7 +196,7 @@ pub enum Expr {
     Line(usize, Box<Expr>),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Op {
     Add,
     Sub,
@@ -235,6 +235,7 @@ pub enum Role {
     Result,
     Use,
     Assign,
+    Update,
     OwnMember(usize),
     Member(Option<usize>),
     Return,
@@ -605,28 +606,39 @@ impl Parser {
             }
             _ => {
                 let noted = self.index.mentions.len();
+                let line = self
+                    .tokens
+                    .get(self.pos)
+                    .map_or(self.line, |(_, line)| *line);
                 let target = self.expression()?;
-                if self.peek() != Some(&Token::Equals) {
-                    if self.function_depth > 0 && matches!(target, Expr::Hole(..)) {
+                let op = match self.peek() {
+                    Some(Token::Equals) => None,
+                    Some(Token::Update(op)) => Some(*op),
+                    _ if self.function_depth > 0 && matches!(target, Expr::Hole(..)) => {
                         return Ok(Stmt::Return(Some(target)));
                     }
-                    return Ok(Stmt::Expr(target));
-                }
+                    _ => return Ok(Stmt::Expr(target)),
+                };
                 self.pos += 1;
                 let value = self.expression()?;
-                match target {
-                    Expr::Variable(name) => {
-                        if let Some(mention) = self.index.mentions.get_mut(noted) {
-                            mention.role = Role::Assign;
-                        }
-                        Ok(Stmt::Assign(name, value))
-                    }
-                    Expr::Index(list, index) => Ok(Stmt::SetIndex(*list, *index, value)),
-                    Expr::Field(record, name, at) => Ok(Stmt::SetField(*record, name, value, at)),
-                    _ => Err(self.error(
-                        "only a name, a list item or a field can be assigned to".to_string(),
-                    )),
+                if matches!(target, Expr::Variable(_))
+                    && let Some(mention) = self.index.mentions.get_mut(noted)
+                {
+                    mention.role = match op {
+                        Some(_) => Role::Update,
+                        None => Role::Assign,
+                    };
                 }
+                let stmt = match op {
+                    Some(op) => {
+                        self.taller()?;
+                        updated(target, op, value, line, self.pos)
+                    }
+                    None => assigned(target, value),
+                };
+                stmt.ok_or_else(|| {
+                    self.error("only a name, a list item or a field can be assigned to".to_string())
+                })
             }
         }
     }
@@ -1741,6 +1753,73 @@ impl Parser {
         self.line = line;
         self.pos += 1;
         Some(token)
+    }
+}
+
+fn assigned(target: Expr, value: Expr) -> Option<Stmt> {
+    match target {
+        Expr::Variable(name) => Some(Stmt::Assign(name, value)),
+        Expr::Index(list, index) => Some(Stmt::SetIndex(*list, *index, value)),
+        Expr::Field(record, name, at) => Some(Stmt::SetField(*record, name, value, at)),
+        _ => None,
+    }
+}
+
+fn updated(target: Expr, op: Op, value: Expr, line: usize, id: usize) -> Option<Stmt> {
+    let mut held = Vec::new();
+    let mut hold = |part: &mut Expr| {
+        let name = format!("update{}#{id}", held.len());
+        let part = std::mem::replace(part, Expr::Variable(name.clone()));
+        held.push((line, Stmt::Let(name, None, part)));
+    };
+    let mut target = target;
+    match &mut target {
+        Expr::Index(list, index) if !(repeatable(list) && repeatable(index)) => {
+            hold(list);
+            hold(index);
+        }
+        Expr::Field(record, ..) if !repeatable(record) => hold(record),
+        _ => {}
+    }
+    let value = combined(target.clone(), op, value);
+    let stmt = assigned(target, value)?;
+    if held.is_empty() {
+        return Some(stmt);
+    }
+    held.push((line, stmt));
+    Some(Stmt::If(Expr::Bool(true), held, None))
+}
+
+fn repeatable(expr: &Expr) -> bool {
+    match expr {
+        Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None | Expr::Variable(_) => true,
+        Expr::Index(a, b) | Expr::Binary(a, _, b) => repeatable(a) && repeatable(b),
+        Expr::Field(inner, ..) | Expr::Negate(inner) | Expr::Line(_, inner) => repeatable(inner),
+        _ => false,
+    }
+}
+
+fn combined(old: Expr, op: Op, value: Expr) -> Expr {
+    if op == Op::Add && joins_text(&value) {
+        return joined(old, value);
+    }
+    Expr::Binary(Box::new(old), op, Box::new(value))
+}
+
+fn joins_text(value: &Expr) -> bool {
+    match value {
+        Expr::Str(_) | Expr::Template(_) => true,
+        Expr::Binary(left, Op::Add, right) => joins_text(right) || joins_text(left),
+        _ => false,
+    }
+}
+
+fn joined(old: Expr, value: Expr) -> Expr {
+    match value {
+        Expr::Binary(left, Op::Add, right) => {
+            Expr::Binary(Box::new(joined(old, *left)), Op::Add, right)
+        }
+        value => Expr::Binary(Box::new(old), Op::Add, Box::new(value)),
     }
 }
 

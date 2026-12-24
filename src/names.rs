@@ -118,7 +118,7 @@ impl File {
                     Target::Nothing
                 }
                 Role::Return | Role::Jump => Target::Nothing,
-                Role::Use | Role::Assign => {
+                Role::Use | Role::Assign | Role::Update => {
                     let outside = scopes.iter().rposition(|(_, outside)| *outside);
                     scopes[outside.unwrap_or(0)..]
                         .iter()

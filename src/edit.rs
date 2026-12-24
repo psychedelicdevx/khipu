@@ -778,7 +778,7 @@ pub fn relocate(project: &mut Project, names: &[String], to: &str) -> Result<Pla
         let Some(symbol) = source.symbol(index).filter(|&at| source.symbols[at].top) else {
             continue;
         };
-        if mention.role == Role::Assign {
+        if matches!(mention.role, Role::Assign | Role::Update) {
             assigned.insert(symbol);
         }
         let here = inside(mention.at);
@@ -1233,8 +1233,8 @@ pub fn extract(
                 .iter()
                 .any(|(role, at, _)| inside(*at) == within && wanted(role))
         };
-        let uses = |role: &Role| matches!(role, Role::Use);
-        let sets = |role: &Role| *role == Role::Assign;
+        let uses = |role: &Role| matches!(role, Role::Use | Role::Update);
+        let sets = |role: &Role| matches!(role, Role::Assign | Role::Update);
         let declared_here = here(&declares, true);
         let used_here = here(&uses, true) || here(&sets, true);
         if !declared_here && !used_here {
