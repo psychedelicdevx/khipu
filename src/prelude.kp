@@ -1004,6 +1004,12 @@ struct Net {
         let made = net_listen#(port, cert_path, key_path)
         return Listener { handle: made[0], port: made[1] }
     }
+
+    fn resolve(host: string) -> list<string> uses Net
+        example Net.resolve != none
+    {
+        return net_resolve#(host)
+    }
 }
 
 struct Log {

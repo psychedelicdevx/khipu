@@ -393,3 +393,17 @@ fn wrong_arguments_are_errors_that_name_them() {
         assert!(error.code().is_some(), "{message}");
     }
 }
+
+#[test]
+fn a_host_gives_its_addresses_and_an_unknown_one_none() {
+    assert!(boolean(
+        "Net.resolve(\"localhost\").contains(\"127.0.0.1\")"
+    ));
+    assert_eq!(
+        string(
+            "let far = channel()\nspawn(fn() { send(far, Net.resolve(\"127.0.0.1\")) })\n\"${receive(far)}\""
+        ),
+        "[\"127.0.0.1\"]"
+    );
+    assert!(boolean("Net.resolve(\"no such host\").is_empty()"));
+}

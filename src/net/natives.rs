@@ -1,4 +1,4 @@
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::rc::Rc;
 use std::sync::{Arc, Once};
 use std::time::Duration;
@@ -66,6 +66,28 @@ pub fn connect(args: &[Value]) -> Result<Value, String> {
     };
     let socket = Socket::new(dialed, peer.clone(), None, None).map_err(unreachable)?;
     Ok(Value::list(vec![sealed(socket), Value::text(peer)]))
+}
+
+fn addresses(host: &str) -> Vec<IpAddr> {
+    let mut found = Vec::new();
+    for address in (host, 0).to_socket_addrs().into_iter().flatten() {
+        if !found.contains(&address.ip()) {
+            found.push(address.ip());
+        }
+    }
+    found
+}
+
+pub fn resolve(args: &[Value]) -> Result<Value, String> {
+    let host = expect_text(&args[0], "Net.resolve")?.to_string();
+    crate::allow::host(&host)?;
+    let found = aside(move || addresses(&host))?;
+    Ok(Value::list(
+        found
+            .iter()
+            .map(|address| Value::text(address.to_string()))
+            .collect(),
+    ))
 }
 
 pub fn start_tls(args: &[Value]) -> Result<Value, String> {
