@@ -60,3 +60,36 @@ Which calls count, and what stops them today:
 | `handler` | several for each request, most of them functions of the prelude around one built-in | most of those are entered without a frame since experiment 55, and the three handlers are called through a value |
 
 So the calls that count are of two kinds, in two places: between two native functions, and between two functions on the bytecode.
+
+## What was built
+
+Two parts that touch different files, so that each can land alone.
+
+**Native to native** (`src/jit.rs`, `src/kernel.rs`, 175 lines added and 51 taken out). A kernel with fewer than 48 statements and expressions, no loop and no text, everything it calls counted in, is lowered in place wherever another kernel calls it. It has its own variables and its own two ways out, for a return and for a failure. A loop that calls nothing after that holds the globals and captured variables of its group in registers and stores them when it ends, however it ends. Without the second half `closures` gave anything between 1× and 2.5× from one run to the next, because the counter went through the same place in memory on every turn.
+
+**Bytecode to bytecode** (a new `src/inline.rs` with 221 lines, and `src/compiler.rs`, `src/vm.rs`, `src/task.rs`; 417 added and 73 taken out). After a script is compiled, the code of a small function is copied behind the code of each function that calls it, with its variables moved to where the arguments already are. The first instruction of the call becomes `Enter`, which goes to the copy if the global still holds that function, and to the ordinary call if not. Arguments that are plain variables, and that the function does not write to, are read where they are.
+
+A forward, which experiment 55 built for functions of the prelude, was looked at first. It covers a body that is one call of a built-in and has no instructions of its own to run, so it cannot be widened to `sell`. `temps` of the compiler gives the place on the stack where a call's arguments begin, and is used for that.
+
+## What stays the same, and what is left out
+
+| | native | bytecode |
+|---|---|---|
+| line and calls below an error | the fault notes the line of the inlined body; the list comes from running again on the bytecode, as before | the frame and the variables are put back before the error is made |
+| recursion limit | compared with the caller's depth plus the calls inlined at that place | `Enter` makes the ordinary call when no frame is left |
+| `requires`, `ensures` | statements of the body like any other | the same |
+| turns charged | native code charges none for a call | `Enter` charges the one that the call would |
+| a function given a new value | decided when the group of kernels is entered, as before | `Enter` compares the function at every call |
+| giving way to other tasks | the rules of experiment 48 ask about the group, whose size does not change | no loop is inlined |
+
+There is no debugger, and no profiler that reads the VM's frames, to keep names for.
+
+To keep the list of calls and the recursion limit exact, the bytecode part takes only functions that call no other Khipu function, have no loop, no closure and at most 24 instructions. Of the top-level functions in the programs of this repository:
+
+| | put inline | over 24 instructions | calls another function | has a loop | another instruction, such as a method or a closure |
+|---|---|---|---|---|---|
+| the eight programs of experiment 55 | 1 | 3 | 2 | 0 | 4 |
+| `examples/` | 7 | 3 | 3 | 3 | 4 |
+| all programs in `experiments/` | 160 | 135 | 72 | 30 | 163 |
+
+So the rule about calls costs 72 of 560 functions. `build` and `walk` of `tree` are two of them, and `tree` gains nothing for that reason.
