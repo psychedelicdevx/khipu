@@ -339,3 +339,59 @@ test "blocks, texts and empty cells" {
     assert_eq(sheet_of([["a", "=A1+1"]]).get("B1"), Result.Wrong("+ needs two numbers"))
     assert_eq(sheet_of([["=1/0"]]).get("A1"), Result.Wrong("division by zero"))
 }
+
+fn show(result: Result) -> string {
+    return match result {
+        Empty => ""
+        Number(n) => "${(n * 100).round() / 100}"
+        Text(text) => text
+        Wrong(reason) => "#${reason}"
+    }
+}
+
+fn pad(text: string, width: number) -> string
+    requires width >= 0 && width < 1000 && width % 1 == 0
+    ensures result.len() >= width
+{
+    return text + " ".repeat((width - text.len()).max(0))
+}
+
+fn table(rows: list<list<string>>) -> string {
+    let sheet = sheet_of(rows)
+    let shown = range(rows.len()).map(fn(row: number) -> list<string> {
+        return range(rows[row].len()).map(fn(column: number) -> string { return show(sheet.get(cell_name(column, row + 1))) })
+    })
+    let columns = shown.map(fn(row: list<string>) -> number { return row.len() }).max() ?? 0
+    let widths = range(columns).map(fn(column: number) -> number {
+        return shown.map(fn(row: list<string>) -> number { return row.slice(column, column + 1).join("").len() }).max() ?? 0
+    })
+    return shown.map(fn(row: list<string>) -> string {
+        return range(row.len()).map(fn(column: number) -> string { return pad(row[column], widths[column]) }).join("  ").trim()
+    }).join("\n")
+}
+
+fn read_rows(text: string) -> list<list<string>> {
+    return text.trim().lines().map(fn(line: string) -> list<string> {
+        return line.split(";").map(fn(cell: string) -> string { return cell.trim() })
+    })
+}
+
+test "a table lines up" {
+    assert_eq(table(read_rows("tea; 2\ncoffee; =B1*2")), "tea     2\ncoffee  4")
+}
+
+let sample = [
+    "item;    price; count; total",
+    "tea;     3.5;   12;    =B2*C2",
+    "coffee;  4.25;  8;     =B3*C3",
+    "cups;    11;    2;     =B4*C4",
+    "all;     ;      =SUM(C2:C4); =SUM(D2:D4)",
+    "average; ;      ;      =D5/C5",
+]
+
+let file = Process.args().first()
+if file == none {
+    print(table(read_rows(sample.join("\n"))))
+} else {
+    print(table(read_rows(File.read(file ?? ""))))
+}
