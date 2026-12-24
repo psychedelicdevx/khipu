@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -754,10 +755,22 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
                 return Some(true);
             }
             let (x, y) = (x.borrow(), y.borrow());
+            let mut places = None;
             Some(
                 x.len() == y.len()
-                    && x.iter().all(|(name, a)| {
-                        y.get(name).is_some_and(|b| equal(a, &b).unwrap_or(false))
+                    && x.iter().enumerate().all(|(at, (name, a))| {
+                        let at = if y.shape[at] == *name {
+                            Some(at)
+                        } else {
+                            places
+                                .get_or_insert_with(|| {
+                                    let names = y.shape.iter().map(|name| &**name);
+                                    names.zip(0..).collect::<HashMap<&str, usize>>()
+                                })
+                                .get(&**name)
+                                .copied()
+                        };
+                        at.is_some_and(|at| equal(a, &y.values[at]).unwrap_or(false))
                     }),
             )
         }
