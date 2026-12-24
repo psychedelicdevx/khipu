@@ -289,6 +289,32 @@ Port 0 means any free port. When `greet` returns its connection closes, so the t
 
 Two programs in the repository are worth reading here. `examples/net/store.kp` keeps values by key: one task owns the record, and the connections ask it over a channel. `examples/net/chat.kp` is a chat: every line a member types goes to all the others. Start it with `khipu examples/net/chat.kp` and join from two other terminals with `nc localhost 8080`.
 
+## Mail
+
+A `Mail` is a message, and `Smtp` a server that sends it:
+
+```js
+let mail = Mail {
+    sender: "Shop <shop@example.com>",
+    to: ["ada@example.com"],
+    subject: "Your order",
+    text: "It is on its way.",
+    html: "<p>It is <b>on its way</b>.</p>",
+    attachments: [Attachment { name: "bill.txt", data: "Total: 12", kind: "text/plain" }],
+}
+
+let url = Process.env("SMTP_URL")
+if url != none {
+    for delivery in Smtp.connect(url ?? "").send(mail) {
+        print(delivery.address, delivery.accepted, delivery.answer)
+    }
+}
+```
+
+The URL looks like `smtp://user:password@smtp.example.com`. The connection is encrypted before the password goes out, and a server that cannot do that is an error. `send` gives one answer for each address, since a server may take the message for one person and refuse another. `mail.source()` gives the message as it is sent, which is what a test can look at.
+
+A line break in a subject or an address stops the program, so nobody can add a recipient by typing one into a form.
+
 ## Postgres
 
 `Postgres.connect(url)` gives a `Database` for a URL like `postgres://user:password@host:5432/name`. A `Database` has four calls: `query(sql, params)` gives a list of rows, each a record keyed by column name; `execute(sql, params)` gives the number of rows the statement touched; `one(sql, params)` gives the single row and stops the program if there are none or several; and `transaction(body)` runs a function inside a transaction. Values go in as `$1`, `$2` and so on, never spliced into the SQL text, so a name with a quote in it is only a name:
