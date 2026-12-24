@@ -228,3 +228,36 @@ A function that is only slow grows from one argument to the next. Doubling with 
 1. At least 10 of the 13 faults that never end are reported as failures.
 2. No honest function is reported: every contract in the examples, the book, the reference, the documentation and the experiments; every function with a contract in the library; the fourteen right pairs with 100 seeds each; and the twelve slow functions in `45-round-trip/slow.kp`, written for this and before the rule was built, which double, multiply or loop up to a large argument, and all end. A function that is reported and really does not end is a find.
 3. `khipu test` over all those programs takes at most 1.1 times as long as before.
+
+### What came out
+
+**The first form of the rule failed.** It found 11 of the 13, and called `is_prime(770583929)` in `slow.kp` endless. That number is prime, so trial division takes 770 million turns, while every smaller neighbour has a divisor and ends at once. A loop up to a number does not grow from one argument to the next. It also took four times as long on the slow functions, since most of the time went into shrinking calls that take 200,000 turns each.
+
+Two things were changed. The threshold was not.
+
+- **Small arguments only.** A call is reported only if its numbers, letters and items add up to at most 1000 when it is as small as it gets. Otherwise the function is listed as not tested.
+- **Shrinking stops each call after 10,000 turns instead of 200,000.** The last run gets at least 2,000,000 turns, 100 times what any neighbour was allowed, and more if a random call that ended took more.
+
+Also new is a bound on what built-in functions copy, 200 MB for a call. Without it a broken writer that appends to its text for ever took 11 s for ten calls. It takes 1 s now.
+
+| Asked | Result |
+|---|---|
+| At least 10 of the 13 faults | 11, each with the loop it is in |
+| No honest function reported | none: the 42 other programs with contracts in the examples, the book, the reference, the documentation and the experiments; the fourteen right pairs with 100 seeds each; the twelve functions of `slow.kp` |
+| At most 1.1 times as long | TIMES |
+
+The two that are not reported are in `library_query`: the loop hangs only on a `+`, which the writer never writes and no changed text happened to contain. No call ran too long, so no rule could have seen it.
+
+Since `slow.kp` had shaped the rule, eleven more slow functions were written for `slow-held-out.kp` and run once the rule was fixed: sums of two primes, perfect numbers, mirrored texts, a knapsack, partitions, edit distance, subtraction instead of division, powers of a number, a nested recursion, the longest walk to one, and a root in steps of 0.001. None is reported. The contract of one of them was wrong, broke with a hundred calls as well, and was mended.
+
+15 of those 23 slow functions were `✓` before and are now listed as `calls run too long to test`. No function outside the two files changed its answer. The library has no `requires` or `ensures`, only `costs`, which are measured in another way, so it says nothing here.
+
+The faults of this experiment are now found in 543 of 633 cases, 86%, counting the 11 on top of the 532; the other 620 were not run again.
+
+**Still wrong by design:** a function that does little for most small arguments and more than 2,000,000 turns for one of them is reported, although it ends. The message says what was seen, that the call had not ended after 100 times the work of any call that did, and not that it never will.
+
+```sh
+python3 endless.py <khipu>
+python3 others.py <khipu before> <khipu after>
+python3 others.py <khipu before> <khipu after> 5
+```
