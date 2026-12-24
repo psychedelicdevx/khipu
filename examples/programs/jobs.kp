@@ -70,3 +70,80 @@ test "a job that fails waits longer each time and is given up in the end" {
     }
     assert_eq([count(db, "waiting"), count(db, "failed")], [0, 1])
 }
+
+enum Outcome {
+    Done(any)
+    Failed(string)
+}
+
+fn run(job: Job) -> Outcome {
+    return match job.kind {
+        "primes" => Outcome.Done(primes_below(job.input))
+        "shout" => Outcome.Done(job.input.upper())
+        "broken" => Outcome.Failed("this job never works")
+        _ => Outcome.Failed("nobody knows how to do ${job.kind}")
+    }
+}
+
+fn primes_below(limit: number) -> number
+    example primes_below(100) == 25
+{
+    let count = 0
+    for n in range(2, limit) {
+        let d = 2
+        while d * d <= n && n % d != 0 {
+            d = d + 1
+        }
+        if d * d > n {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+fn work(jobs: channel, results: channel) {
+    let job = receive(jobs)
+    while job != none {
+        send(results, { job: job, outcome: run(job) })
+        job = receive(jobs)
+    }
+}
+
+fn drain(db: Database, workers: number, now: number) -> number uses Database {
+    let jobs = channel()
+    let results = channel()
+    let taken = 0
+    let job = take(db, now)
+    while job != none {
+        send(jobs, job)
+        taken = taken + 1
+        job = take(db, now)
+    }
+    close(jobs)
+    for _ in range(workers) {
+        spawn(work, jobs, results)
+    }
+    for _ in range(taken) {
+        let result = receive(results)
+        match result.outcome {
+            Outcome.Done(answer) => finish(db, result.job, answer)
+            Outcome.Failed(reason) => give_back(db, result.job, reason, now)
+        }
+    }
+    return taken
+}
+
+test "workers finish what can be finished" {
+    let db = open_queue(":memory:")
+    for limit in range(10, 40) {
+        add(db, "primes", limit)
+    }
+    add(db, "broken", none)
+    add(db, "fly", none)
+    assert_eq(drain(db, 4, 0), 32)
+    assert_eq([count(db, "done"), count(db, "waiting")], [30, 2])
+    assert_eq(db.one("select answer from jobs where id = 21", []).answer, "10")
+    drain(db, 4, 10)
+    drain(db, 4, 100)
+    assert_eq([count(db, "done"), count(db, "failed")], [30, 2])
+}
