@@ -12,6 +12,7 @@ pub use crate::value::Value;
 use crate::vm::{Loading, Modules, Vm};
 
 pub const OUT_OF_TIME: &str = "out of time";
+const CHARGED_A_SLICE: u64 = 10_000_000;
 
 pub struct Interpreter {
     pub checker: Checker,
@@ -74,10 +75,13 @@ impl Interpreter {
     ) -> Result<Option<Value>, Error> {
         self.vm.preemptive = true;
         self.vm.budgeted = true;
+        let most = crate::value::charged() + slices as u64 * CHARGED_A_SLICE;
         let mut result = self.execute(program, true);
         for _ in 0..slices {
             match &result {
-                Err(error) if error.message == crate::task::YIELDED => {
+                Err(error)
+                    if error.message == crate::task::YIELDED && crate::value::charged() < most =>
+                {
                     self.slices += 1;
                     result = self.vm.resume().map(Some);
                 }
@@ -87,8 +91,7 @@ impl Interpreter {
         self.vm.preemptive = false;
         self.vm.budgeted = false;
         if matches!(&result, Err(error) if error.message == crate::task::YIELDED) {
-            self.vm.resume_abandon();
-            return Err(Error::new(0, OUT_OF_TIME));
+            return Err(self.vm.abandon(OUT_OF_TIME));
         }
         result
     }
