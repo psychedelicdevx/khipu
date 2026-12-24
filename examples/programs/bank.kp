@@ -26,3 +26,16 @@ test "nobody starts with a debt" fails "requires is_amount(cents)" {
 test "there is no half a cent" fails "requires is_amount(cents)" {
     open("ada", 0.5)
 }
+
+fn money(cents: number) -> string
+    requires is_amount(cents)
+    ensures result.contains(".")
+    example money(5) == "0.05"
+    example money(123450) == "1234.50"
+{
+    let rest = "${cents % 100}"
+    if rest.len() == 1 {
+        rest = "0" + rest
+    }
+    return "${(cents / 100).floor()}.${rest}"
+}
