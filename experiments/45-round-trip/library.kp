@@ -1,0 +1,90 @@
+enum Data {
+    Null
+    Bool(bool)
+    Number(number)
+    Text(string)
+    Items(list<Data>)
+    Record(Data, Data)
+}
+
+fn both(a: any, b: any) -> record {
+    return { a: a, b: b }
+}
+
+fn plain(value: Data) -> any {
+    return match value {
+        Data.Null => none
+        Data.Bool(b) => b
+        Data.Number(n) => n
+        Data.Text(text) => text
+        Data.Items(items) => items.map(plain)
+        Data.Record(a, b) => both(plain(a), plain(b))
+    }
+}
+
+fn json_comes_back(value: Data) -> bool
+    ensures result
+{
+    return Json.parse(Json.stringify(plain(value))) == plain(value)
+}
+
+fn number_comes_back(n: number) -> bool
+    ensures result
+{
+    return n.to_string().to_number() == n
+}
+
+fn string_comes_back(text: string) -> bool
+    ensures result
+{
+    return text.to_bytes().to_string() == text
+}
+
+fn bytes_come_back(data: bytes) -> bool
+    ensures result
+{
+    let text = data.to_string()
+    return text == none || (text ?? "").to_bytes() == data
+}
+
+fn split_comes_back(text: string, by: string) -> bool
+    requires by != ""
+    ensures result
+{
+    return text.split(by).join(by) == text
+}
+
+fn join_comes_back(items: list<string>, by: string) -> bool
+    requires by.len() == 1 && items.len() > 0
+    requires !items.any(fn(item: string) -> bool { return item.contains(by) })
+    ensures result
+{
+    return items.join(by).split(by) == items
+}
+
+fn chars_come_back(text: string) -> bool
+    ensures result
+{
+    return text.chars().join("") == text
+}
+
+fn text_settles(text: string) -> bool
+    ensures result
+{
+    let n = text.to_number()
+    return n == none || (n ?? 0).to_string().to_number() == n
+}
+
+fn a_fraction_comes_back_from_json(a: number, b: number) -> bool
+    requires b != 0
+    ensures result
+{
+    return Json.parse(Json.stringify(a / b)) == a / b
+}
+
+fn a_fraction_comes_back_from_text(a: number, b: number) -> bool
+    requires b != 0
+    ensures result
+{
+    return (a / b).to_string().to_number() == a / b
+}

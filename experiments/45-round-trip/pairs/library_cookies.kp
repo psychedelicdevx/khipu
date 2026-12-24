@@ -1,0 +1,51 @@
+struct Pair {
+    name: string
+    value: string
+}
+
+let name_marks = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+
+fn is_name(text: string) -> bool {
+    return text != "" && text.chars().all(fn(c: string) -> bool { return name_marks.contains(c) })
+}
+
+fn is_cookie_value(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool {
+        let code = c.to_bytes()[0]
+        return code > 32 && code < 127 && !";,\"\\".contains(c)
+    })
+}
+
+fn distinct(pairs: list<Pair>) -> bool {
+    let names = pairs.map(fn(p: Pair) -> string { return p.name })
+    return range(names.len()).all(fn(i: number) -> bool { return names.index_of(names[i]) == i })
+}
+
+fn write_cookies(cookies: list<Pair>) -> string
+    requires distinct(cookies)
+    requires cookies.all(fn(c: Pair) -> bool { return is_name(c.name) && is_cookie_value(c.value) })
+{
+    return cookies.map(fn(c: Pair) -> string { return "${c.name}=${c.value}" }).join("; ")
+}
+
+fn without_quotes(value: string) -> string {
+    if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
+        return value.slice(1, value.len() - 1)
+    }
+    return value
+}
+
+fn cookie_parse(header: string) -> list<Pair>? {
+    let found: list<Pair> = []
+    for part in header.split(";") {
+        let sign = part.index_of("=")
+        if sign != none {
+            let name = part.slice(0, sign ?? 0).trim()
+            let value = without_quotes(part.slice((sign ?? 0) + 1, part.len()).trim())
+            if is_name(name) && is_cookie_value(value) && !found.any(fn(p: Pair) -> bool { return p.name == name }) {
+                push(found, Pair { name: name, value: value })
+            }
+        }
+    }
+    return found
+}

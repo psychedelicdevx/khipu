@@ -9,7 +9,7 @@ Contract lines go between the signature and the opening brace of the body:
 ```js
 fn divide(a: number, b: number) -> number
     requires b != 0
-    ensures result * b == a
+    ensures Math.abs(result * b - a) < 0.001
     example divide(10, 2) == 5
 {
     return a / b
@@ -23,6 +23,8 @@ print(divide(10, 2))
 ```
 
 `requires` is checked on every call, before the body runs. `ensures` is checked on every return, and inside it `result` is the value being returned. A function can have several of each.
+
+`ensures result * b == a` would promise too much here. Numbers are rounded, so `1 / 161 * 161` is `0.9999999999999999`, and the program would stop at a division that is right.
 
 A broken `requires` blames the caller, and names the rule and the values:
 
@@ -120,7 +122,7 @@ The program above prints `22`, since that call never reaches the hole. One that 
 
 ## Random calls
 
-Examples check the inputs you thought of. For a function with `requires` or `ensures`, `khipu test` also makes up a hundred inputs of the right types and checks that the contract holds:
+Examples check the inputs you thought of. For a function with `requires` or `ensures`, `khipu test` also makes up a thousand inputs of the right types and checks that the contract holds:
 
 ```js
 fn largest(numbers: list<number>) -> number
@@ -149,6 +151,94 @@ error[K502]: largest ensures numbers.contains(result), but it returned 0
 `best` should start at `numbers[0]`, not at 0. Paste the call into an `example` to keep it checked: `example largest([-1]) == -1`.
 
 A function that writes files, uses the network, prints or changes a global is never called this way. It is listed with the reason, as in `- save: no random calls, it uses File`.
+
+## Two functions that undo each other
+
+A program that stores or sends something has a pair of functions: one writes a text, the other reads it. Nothing makes the two agree, but two small functions with a contract let `khipu test` look for a value on which they do not:
+
+```js
+fn two(n: number) -> string {
+    if n < 10 {
+        return "0${n}"
+    }
+    return "${n}"
+}
+
+fn write_time(minutes: number) -> string
+    requires minutes >= 0 && minutes < 1440 && minutes == minutes.floor()
+{
+    return two((minutes / 60).floor()) + ":" + two(minutes % 60)
+}
+
+fn read_time(text: string) -> number?
+    example read_time("07:05") == 425
+{
+    let parts = text.split(":")
+    if parts.len() != 2 {
+        return none
+    }
+    let hours = parts[0].to_number()
+    let minutes = parts[1].to_number()
+    if hours == none || minutes == none {
+        return none
+    }
+    return (hours ?? 0) * 60 + (minutes ?? 0)
+}
+
+fn comes_back(minutes: number) -> bool
+    requires minutes >= 0 && minutes < 1440 && minutes == minutes.floor()
+    ensures result
+{
+    return read_time(write_time(minutes)) == minutes
+}
+
+fn changed(text: string, at: number, cut: bool, put: string) -> string {
+    let start = at.abs().floor() % (text.len() + 1)
+    let end = start
+    if cut {
+        end = start + 1
+    }
+    return text.slice(0, start) + put + text.slice(end, text.len())
+}
+
+fn settles(minutes: number, at: number, cut: bool, put: string) -> bool
+    requires minutes >= 0 && minutes < 1440 && minutes == minutes.floor()
+    ensures result
+{
+    let text = changed(write_time(minutes), at, cut, put)
+    let back = read_time(text)
+    return back == none || read_time(write_time(back ?? minutes)) == back
+}
+```
+
+```error
+error[K501]: write_time requires minutes >= 0 && minutes < 1440 && minutes == minutes.floor() (minutes = 42000)
+  --> main.kp:51
+   |
+51 |     return back == none || read_time(write_time(back ?? minutes)) == back
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = with text = "700:00", back = 42000
+   = in settles(minutes = 0, at = 0, cut = false, put = "7")
+```
+
+`comes_back` says that a time that was written is read as the same time. It has the `requires` of the writer, since only those times are meant to be written. It could be an `ensures read_time(result) == minutes` on `write_time` itself, but then the program would read every time it ever writes.
+
+`settles` is about texts the writer did not make, such as a file that somebody edited. `changed` takes a written time and puts something in at one place, or takes a letter out, and `khipu test` makes up the place and the letters. The reader may refuse the result with `none`. If it gives a time, that must be one that the writer accepts and that comes back. Here it is not:
+
+```text
+  ✓ comes_back: 1000 random calls
+  ✗ settles: settles(0, 0, false, "7")
+```
+
+A `7` in front of `00:00` makes `700:00`, and `read_time` says that this is minute 42000. It never asks whether there is such an hour. `7:05` for `07:05` is no failure: the reader takes another spelling of the same time, and it should be free to.
+
+Some formats have only one way to write each value. For those, ask for more, and let the last line of `settles` be `return back == none || write_time(back ?? minutes) == text`. Then `7:05` is a failure too.
+
+Three things to know:
+
+- Both functions have to be in the file you test, since `khipu test` does not call a function that uses an import.
+- The reader has to refuse with `none`. One that stops with an error, as `Json.parse` does, fails `settles` at the first text it cannot read.
+- What both sides get wrong in the same way still comes back. Keep an `example` or two with the text written out.
 
 ## What a function costs
 
