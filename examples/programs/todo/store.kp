@@ -1,0 +1,33 @@
+let db = Sqlite.connect(Process.env("TODO_DB") ?? ":memory:")
+db.execute("create table if not exists people (id integer primary key, name text unique not null, hash text not null)", [])
+db.execute("create table if not exists todos (id integer primary key, person integer not null references people (id), text text not null, done boolean not null default false)", [])
+
+let nobody = Auth.hash(Auth.token(16))
+
+fn sign_up(name: string, password: string) -> number? uses Database
+    requires name.len() >= 1 && name.len() <= 40
+    requires password.len() >= 8 && password.len() <= 200
+{
+    let made = db.query("insert into people (name, hash) values ($1, $2) on conflict (name) do nothing returning id", [name, Auth.hash(password)])
+    return made.first()?.id
+}
+
+fn sign_in(name: string, password: string) -> number? uses Database {
+    let person = db.query("select id, hash from people where name = $1", [name]).first()
+    if Auth.verify(password, person?.hash ?? nobody) {
+        return person?.id
+    }
+    return none
+}
+
+test "a name can be taken once" {
+    assert(sign_up("ada", "a good password") != none)
+    assert_eq(sign_up("ada", "another password"), none)
+}
+
+test "only the right password opens the door" {
+    let id = sign_up("bo", "bo's password")
+    assert_eq(sign_in("bo", "bo's password"), id)
+    assert_eq(sign_in("bo", "Bo's password"), none)
+    assert_eq(sign_in("eve", "whatever"), none)
+}
