@@ -207,3 +207,24 @@ python3 check.py <khipu> time ensures+changed known held
 python3 library.py <khipu>
 python3 others.py <khipu before> <khipu after>
 ```
+
+## Follow-up: calls that do not end
+
+The parts up to "What came out" were committed before anything was measured.
+
+13 of the 101 missed faults make a loop that never ends. `khipu test` stops a call after 200,000 turns, tries nine more such calls, gives up, and lists the function as passed. That line is wrong whatever the reason: nothing is known about the calls that were stopped.
+
+Whether a call ends cannot be decided, so the question is how much evidence is asked for before a function is called wrong. The rule to test:
+
+1. The smallest call that was stopped is made smaller, as a failure is, for as long as it is still stopped after 200,000 turns.
+2. What is left is a call whose every smaller neighbour ends. It is run again and may do 100 times the work of the largest call that ended, those neighbours among them. Work is turns, calls and what built-in functions go through, the measure `costs` uses.
+3. If it still has not ended, it is reported as a failure, at the line where it was. If it ends, it was slow, and the function held in the calls that ended.
+4. If no call ended at all, or if step 1 runs out of tries, or if `khipu test` gave up after ten such calls, the function is listed as not tested, with the call, and counts neither as passed nor as failed.
+
+A function that is only slow grows from one argument to the next. Doubling with every step, like a naive `fib`, it is at most twice the neighbour's work, and the rule asks for 100 times. **What the rule gets wrong by design:** a function that does nothing for one argument and more than 100 times a small piece of work for the next, for example `if deep { ...a million turns... }`. If one is met in the repository, the rule fails.
+
+### Threshold
+
+1. At least 10 of the 13 faults that never end are reported as failures.
+2. No honest function is reported: every contract in the examples, the book, the reference, the documentation and the experiments; every function with a contract in the library; the fourteen right pairs with 100 seeds each; and the twelve slow functions in `45-round-trip/slow.kp`, written for this and before the rule was built, which double, multiply or loop up to a large argument, and all end. A function that is reported and really does not end is a find.
+3. `khipu test` over all those programs takes at most 1.1 times as long as before.
