@@ -16,6 +16,9 @@ const SLICES: usize = 20;
 const SLICES_IN_ALL: u64 = 200;
 const TOO_LONG: usize = 10;
 const SHRINKS: usize = 1000;
+const SLICES_TO_SHRINK: u64 = 100;
+const PATIENCE: usize = 100;
+const LARGEST_ENDLESS: f64 = 1000.0;
 const DEEPEST: usize = 4;
 const LARGEST_CONSTANT: f64 = 1e6;
 const LONGEST_CONSTANT: usize = 40;
@@ -42,6 +45,7 @@ pub enum Outcome {
     Broke { call: String, error: Error },
     Needs(String),
     Skipped(String),
+    TooLong(String),
 }
 
 pub fn check_contracts(program: &Block, interpreter: &mut Interpreter) -> Vec<(String, Outcome)> {
@@ -213,6 +217,7 @@ impl<'a> World<'a> {
 
         let wanted = if types.is_empty() { 1 } else { CALLS };
         let (mut held, mut slow, mut refused) = (0, 0, false);
+        let (mut most, mut stopped): (u64, Option<Vec<Expr>>) = (0, None);
         let begun = interpreter.slices();
         for attempt in 0..ATTEMPTS {
             let long = interpreter.slices() - begun > SLICES_IN_ALL;
@@ -227,9 +232,11 @@ impl<'a> World<'a> {
             else {
                 continue;
             };
+            let before = interpreter.slices();
             match target.call(&args, interpreter) {
                 Called::Held => {
                     held += 1;
+                    most = most.max(interpreter.slices() - before);
                     if refused {
                         for (ty, arg) in types.iter().zip(&args) {
                             making.keep(ty, arg);
@@ -237,55 +244,128 @@ impl<'a> World<'a> {
                     }
                 }
                 Called::NotAllowed => refused = true,
-                Called::TooLong => slow += 1,
+                Called::TooLong(_) => {
+                    slow += 1;
+                    if stopped.as_ref().is_none_or(|smallest| {
+                        target.shown(&args).len() < target.shown(smallest).len()
+                    }) {
+                        stopped = Some(args);
+                    }
+                }
                 Called::Untyped(message) => return Outcome::Skipped(message),
                 Called::Broke(error) => {
-                    if let Some(needed) = error.needs() {
-                        return Outcome::Needs(needed);
-                    }
-                    let (args, error) = self.shrink(target, &types, args, error, interpreter);
-                    return Outcome::Broke {
-                        call: target.shown(&args),
-                        error,
-                    };
+                    return self.broke(target, &types, args, error, interpreter);
                 }
             }
         }
-        match (held, slow) {
-            (0, 0) => Outcome::Skipped("no random input met its 'requires'".to_string()),
+        match (held, stopped) {
+            (0, None) => Outcome::Skipped("no random input met its 'requires'".to_string()),
             (0, _) => Outcome::Skipped("every random call ran too long".to_string()),
-            _ => Outcome::Held(held),
+            (_, None) => Outcome::Held(held),
+            (_, Some(args)) => {
+                let call = target.shown(&args);
+                match self.stopped(target, &types, args, most, interpreter) {
+                    Ok(true) if slow < TOO_LONG => Outcome::Held(held),
+                    Ok(_) => Outcome::TooLong(call),
+                    Err(outcome) => outcome,
+                }
+            }
+        }
+    }
+
+    fn broke(
+        &self,
+        target: &Target,
+        types: &[&Type],
+        args: Vec<Expr>,
+        mut error: Error,
+        interpreter: &mut Interpreter,
+    ) -> Outcome {
+        if let Some(needed) = error.needs() {
+            return Outcome::Needs(needed);
+        }
+        let args = self.shrink(types, args, |tried| {
+            let found = match target.call(tried, interpreter) {
+                Called::Broke(found) if found.line == error.line => found,
+                _ => return false,
+            };
+            let same = found.needs().is_none();
+            if same {
+                error = found;
+            }
+            same
+        });
+        Outcome::Broke {
+            call: target.shown(&args),
+            error,
+        }
+    }
+
+    fn stopped(
+        &self,
+        target: &Target,
+        types: &[&Type],
+        args: Vec<Expr>,
+        most: u64,
+        interpreter: &mut Interpreter,
+    ) -> Result<bool, Outcome> {
+        let last = interpreter.slices() + SLICES_TO_SHRINK;
+        let mut broken = None;
+        let args = self.shrink(types, args, |tried| {
+            if broken.is_some() || interpreter.slices() > last {
+                return false;
+            }
+            match target.call_within(tried, 1, interpreter) {
+                Called::TooLong(_) => return true,
+                Called::Broke(error) => broken = Some((tried.to_vec(), error)),
+                _ => {}
+            }
+            false
+        });
+        if let Some((args, error)) = broken {
+            return Err(self.broke(target, types, args, error, interpreter));
+        }
+        let call = target.shown(&args);
+        if interpreter.slices() > last || args.iter().map(size).sum::<f64>() > LARGEST_ENDLESS {
+            return Ok(false);
+        }
+        let enough = PATIENCE * (most as usize + 2);
+        match target.call_within(&args, enough, interpreter) {
+            Called::TooLong(mut error) => {
+                error.message = format!(
+                    "{} had not ended after {PATIENCE} times the work of any call that did",
+                    target.name
+                );
+                Err(Outcome::Broke { call, error })
+            }
+            Called::Broke(error) => Err(self.broke(target, types, args, error, interpreter)),
+            _ => Ok(true),
         }
     }
 
     fn shrink(
         &self,
-        target: &Target,
         types: &[&Type],
         mut args: Vec<Expr>,
-        mut error: Error,
-        interpreter: &mut Interpreter,
-    ) -> (Vec<Expr>, Error) {
+        mut still: impl FnMut(&[Expr]) -> bool,
+    ) -> Vec<Expr> {
         let mut left = SHRINKS;
         'smaller: loop {
             for (index, ty) in types.iter().enumerate() {
                 for simpler in self.simpler(ty, &args[index]) {
                     if left == 0 {
-                        return (args, error);
+                        return args;
                     }
                     left -= 1;
                     let mut tried = args.clone();
                     tried[index] = simpler;
-                    if let Called::Broke(found) = target.call(&tried, interpreter)
-                        && found.line == error.line
-                        && found.needs().is_none()
-                    {
-                        (args, error) = (tried, found);
+                    if still(&tried) {
+                        args = tried;
                         continue 'smaller;
                     }
                 }
             }
-            return (args, error);
+            return args;
         }
     }
 
@@ -416,7 +496,7 @@ impl<'a> World<'a> {
 enum Called {
     Held,
     NotAllowed,
-    TooLong,
+    TooLong(Error),
     Untyped(String),
     Broke(Error),
 }
@@ -445,11 +525,17 @@ impl Target<'_> {
     }
 
     fn call(&self, args: &[Expr], interpreter: &mut Interpreter) -> Called {
+        self.call_within(args, SLICES, interpreter)
+    }
+
+    fn call_within(&self, args: &[Expr], slices: usize, interpreter: &mut Interpreter) -> Called {
         let call = vec![(0, Stmt::Expr(self.call_of(args)))];
-        match interpreter.run_with_budget(&call, SLICES) {
+        match interpreter.run_with_budget(&call, slices) {
             Ok(_) => Called::Held,
             Err(error) if error.stage.is_some() => Called::Untyped(error.message),
-            Err(error) if error.message == crate::interpreter::OUT_OF_TIME => Called::TooLong,
+            Err(error) if error.message == crate::interpreter::OUT_OF_TIME => {
+                Called::TooLong(error)
+            }
             Err(error)
                 if error
                     .calls
@@ -714,6 +800,19 @@ fn variant_of(name: &str, variant: &str) -> Expr {
         variant.to_string(),
         0,
     )
+}
+
+fn size(value: &Expr) -> f64 {
+    let mut size = 0.0;
+    visit_expr(value, &mut |node| {
+        size += match node {
+            Node::Expr(Expr::Number(n)) => 1.0 + n,
+            Node::Expr(Expr::Str(text)) => 1.0 + text.len() as f64,
+            _ => 1.0,
+        };
+        true
+    });
+    size
 }
 
 fn simpler_numbers(value: &Expr) -> Vec<Expr> {

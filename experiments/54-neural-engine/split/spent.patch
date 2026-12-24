@@ -1,0 +1,317 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index b85f5ac..02411ae 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -64,6 +64,7 @@ pub mod session;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod sqlite;
+ pub mod stdlib;
++pub mod spent;
+ pub mod task;
+ #[cfg(test)]
+ mod testing;
+diff --git a/src/main.rs b/src/main.rs
+index 8c67b9c..b739b55 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -237,6 +237,7 @@ fn run_program(path: &str, source: &str) {
+         eprintln!("{}", error.report(path, source));
+         process::exit(1);
+     }
++    khipu::spent::report();
+     let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
+     let left = khipu::record::ending(left);
+     for (names, doing) in [
+diff --git a/src/spent.rs b/src/spent.rs
+new file mode 100644
+index 0000000..78d9b50
+--- /dev/null
++++ b/src/spent.rs
+@@ -0,0 +1,81 @@
++use std::cell::Cell;
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++
++unsafe extern "C" {
++    fn thread_selfcounts(kind: u32, into: *mut u64, size: usize) -> i32;
++    fn mach_continuous_time() -> u64;
++}
++
++pub const NAMES: [&str; 14] = [
++    "main: program", "main: pack", "main: enqueue", "main: receive", "worker: take a job", "worker: unpack and machine",
++    "worker: asleep", "worker: resume", "worker: woven loop", "worker: send", "worker: finish", "main: between", "mark", "main: wake a worker",
++];
++static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++static SPENT: [[AtomicU64; 7]; 14] = [const { [const { AtomicU64::new(0) }; 7] }; 14];
++
++thread_local! {
++    static LAST: Cell<[u64; 6]> = const { Cell::new([0; 6]) };
++}
++
++fn now() -> [u64; 6] {
++    let mut counts = [0u64; 6];
++    unsafe {
++        thread_selfcounts(5, counts.as_mut_ptr(), 40);
++        counts[5] = mach_continuous_time();
++    }
++    counts
++}
++
++pub fn on() -> bool {
++    *ON.get_or_init(|| std::env::var("KHIPU_SPENT").is_ok())
++}
++
++pub fn mark(section: usize) {
++    if !on() {
++        return;
++    }
++    let (last, here) = (LAST.get(), now());
++    if last[5] != 0 {
++        for at in 0..6 {
++            SPENT[section][at].fetch_add(here[at] - last[at], Relaxed);
++        }
++        SPENT[section][6].fetch_add(1, Relaxed);
++    }
++    LAST.set(here);
++}
++
++pub fn workers(cores: usize) -> usize {
++    std::env::var("KHIPU_WORKERS").ok().and_then(|text| text.parse().ok()).unwrap_or(cores)
++}
++
++pub fn report() {
++    if !on() {
++        return;
++    }
++    LAST.set(now());
++    for _ in 0..1000 {
++        mark(12);
++    }
++    for (name, row) in NAMES.iter().zip(&SPENT) {
++        let row: Vec<u64> = row.iter().map(|cell| cell.load(Relaxed)).collect();
++        let ms = |ticks: u64| ticks as f64 / 24_000.0;
++        eprintln!(
++            "{name};{};{:.0};{:.0};{:.3};{:.3};{:.3};{:.3}",
++            row[6], row[0], row[1], ms(row[2]), ms(row[3]), row[4] as f64 / 1e6, ms(row[5])
++        );
++    }
++}
++
++fn number(name: &str) -> usize {
++    std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(0)
++}
++
++pub fn batch() -> usize {
++    static BATCH: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
++    *BATCH.get_or_init(|| number("KHIPU_BATCH"))
++}
++
++pub fn wide() -> bool {
++    static WIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *WIDE.get_or_init(|| number("KHIPU_LANES") == 32)
++}
+diff --git a/src/task.rs b/src/task.rs
+index 2dffc64..a108adf 100644
+--- a/src/task.rs
++++ b/src/task.rs
+@@ -987,8 +987,11 @@ pub fn send(args: &[Value]) -> Result<Value, String> {
+             _ => Err(format!("send expects 2 arguments, got {}", args.len())),
+         };
+     };
++    let inside = CURRENT.get().is_some();
++    if inside { crate::spent::mark(7); }
+     push(channel, pack(std::slice::from_ref(value)))
+         .map_err(|()| "cannot send on a closed channel".to_string())?;
++    if inside { crate::spent::mark(9); }
+     Ok(Value::None)
+ }
+ 
+@@ -1101,7 +1104,13 @@ pub fn close(args: &[Value]) -> Result<Value, String> {
+ 
+ pub fn receive(args: &[Value]) -> Result<Value, String> {
+     match args {
+-        [Value::Channel(channel)] => wait_for(std::slice::from_ref(channel)).map(|(_, v)| v),
++        [Value::Channel(channel)] => {
++            let main = CURRENT.get().is_none();
++            if main { crate::spent::mark(0); }
++            let got = wait_for(std::slice::from_ref(channel)).map(|(_, v)| v);
++            if main { crate::spent::mark(3); }
++            got
++        }
+         [other] => Err(format!(
+             "receive needs a channel, got {}",
+             other.type_name()
+@@ -1199,7 +1208,7 @@ pub fn spawn(_: &[Value]) -> Result<Value, String> {
+ #[cfg(not(target_arch = "wasm32"))]
+ fn workers() -> &'static [Worker] {
+     WORKERS.get_or_init(|| {
+-        let count = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
++        let count = crate::spent::workers(std::thread::available_parallelism().map_or(4, std::num::NonZero::get));
+         for index in 0..count {
+             std::thread::Builder::new()
+                 .name(format!("khipu-worker-{index}"))
+@@ -1231,7 +1240,12 @@ pub fn spawn(args: &[Value]) -> Result<Value, String> {
+     let name = Arc::from(closure.proto.label());
+     crate::record::ordered("spawn", |recorded| {
+         let task = numbered(recorded);
+-        enqueue(task, pack(args), None, Some(name));
++        let main = CURRENT.get().is_none();
++        if main { crate::spent::mark(0); }
++        let packed = pack(args);
++        if main { crate::spent::mark(1); }
++        enqueue(task, packed, None, Some(name));
++        if main { crate::spent::mark(2); }
+         (Ok(Value::None), task.into())
+     })
+ }
+@@ -1274,8 +1288,11 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
+         idle
+     };
+     if let Some(index) = idle {
++        let main = CURRENT.get().is_none();
++        if main { crate::spent::mark(2); }
+         lock(&workers[index].inbox).poked = true;
+         workers[index].signal.notify_one();
++        if main { crate::spent::mark(13); }
+     }
+ }
+ 
+@@ -1424,6 +1441,68 @@ fn weave(tasks: &mut Running, waiting: &mut VecDeque<u64>, ready: &mut VecDeque<
+     tasks.extend(met);
+ }
+ 
++fn lanes<const N: usize>(seeds: &[f64], totals: &mut Vec<f64>) {
++    for part in seeds.chunks(N) {
++        let mut seed = [0.0; N];
++        seed[..part.len()].copy_from_slice(part);
++        let mut total = [0.0; N];
++        for i in 0..1000 {
++            for lane in 0..N {
++                let next: f64 = total[lane] + f64::from(i) * seed[lane];
++                total[lane] = next - (next / 1_000_003.0).floor() * 1_000_003.0;
++            }
++        }
++        totals.extend_from_slice(&total[..part.len()]);
++    }
++}
++
++fn together(jobs: Vec<Job>) {
++    let seeds: Vec<f64> = jobs
++        .iter()
++        .map(|job| match job.values.roots[1] {
++            Slot::Number(seed) => seed,
++            _ => unreachable!(),
++        })
++        .collect();
++    let mut totals = Vec::with_capacity(seeds.len());
++    if crate::spent::wide() {
++        lanes::<32>(&seeds, &mut totals);
++    } else {
++        lanes::<4>(&seeds, &mut totals);
++    }
++    let channel = jobs[0]
++        .values
++        .nodes
++        .iter()
++        .find_map(|node| match node {
++            Node::Globals(_, slots) => slots.iter().find_map(|(_, slot)| match slot {
++                Slot::Channel(channel) => Some(Arc::clone(channel)),
++                _ => None,
++            }),
++            _ => None,
++        })
++        .unwrap();
++    let results: Vec<Graph> = totals
++        .iter()
++        .map(|total| Graph { nodes: Vec::new(), roots: vec![Slot::Number(*total)] })
++        .collect();
++    lock(&channel.state).queue.extend(results);
++    while let Some(waiter) = next_waiter(&channel) {
++        if waiter.woken() {
++            break;
++        }
++    }
++    let program = Arc::clone(&jobs[0].program);
++    {
++        let mut world = lock(&program.world);
++        world.live -= jobs.len();
++        for job in &jobs {
++            world.names.remove(&job.task);
++        }
++    }
++    program.wake.notify_all();
++}
++
+ #[cfg(not(target_arch = "wasm32"))]
+ fn run_worker(index: usize) {
+     let me = &workers()[index];
+@@ -1444,6 +1523,15 @@ fn run_worker(index: usize) {
+             }
+             if ready.is_empty() {
+                 let mut pool = lock(&POOL);
++                let batch = crate::spent::batch();
++                if batch > 0 && !pool.jobs.is_empty() {
++                    let size = batch.min(pool.jobs.len());
++                    let jobs: Vec<Job> = pool.jobs.drain(..size).collect();
++                    drop(pool);
++                    drop(inbox);
++                    together(jobs);
++                    continue;
++                }
+                 let job = match waiting.front() {
+                     None => pool.jobs.pop_front(),
+                     Some(first) => pool.partner(&tasks[first], waiting.len()),
+@@ -1451,18 +1539,22 @@ fn run_worker(index: usize) {
+                 if let Some(job) = job {
+                     drop(pool);
+                     drop(inbox);
++                    crate::spent::mark(4);
+                     start(job, &mut tasks, &mut ready);
++                    crate::spent::mark(5);
+                     continue;
+                 }
+                 if waiting.is_empty() {
+                     pool.idle.push(index);
+                     drop(pool);
++                    crate::spent::mark(4);
+                     while inbox.woken.is_empty() && !inbox.poked {
+                         inbox = me
+                             .signal
+                             .wait(inbox)
+                             .unwrap_or_else(std::sync::PoisonError::into_inner);
+                     }
++                    crate::spent::mark(6);
+                     let mut pool = lock(&POOL);
+                     let before = pool.idle.len();
+                     pool.idle.retain(|worker| *worker != index);
+@@ -1473,7 +1565,9 @@ fn run_worker(index: usize) {
+         }
+         if !waiting.is_empty() && (ready.is_empty() || resumed >= PATIENCE) {
+             resumed = 0;
++            crate::spent::mark(4);
+             weave(&mut tasks, &mut waiting, &mut ready);
++            crate::spent::mark(8);
+             continue;
+         }
+         let Some(task) = ready.pop_front() else {
+@@ -1499,7 +1593,12 @@ fn run_worker(index: usize) {
+         crate::log::enter(request.clone());
+         let result = match failed.remove(&task) {
+             Some(error) => Err(error),
+-            None => vm.resume(),
++            None => {
++                crate::spent::mark(4);
++                let result = vm.resume();
++                crate::spent::mark(7);
++                result
++            }
+         };
+         crate::log::enter(None);
+         RUNNING.with(|running| *running.borrow_mut() = None);
+@@ -1527,6 +1626,7 @@ fn run_worker(index: usize) {
+                 };
+                 if let Some(Task { done, program, .. }) = tasks.remove(&task) {
+                     finish(result.map(drop), done, &program, task);
++                    crate::spent::mark(10);
+                 }
+             }
+         }

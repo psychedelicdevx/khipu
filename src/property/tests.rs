@@ -231,6 +231,34 @@ fn a_function_that_cannot_be_tried_says_why() {
 }
 
 #[test]
+fn a_call_that_does_not_end_is_a_failure_and_a_slow_one_is_not() {
+    let Outcome::Broke { call, error } = only(
+        "fn count(text: string) -> number\n    ensures result >= 0\n{\n    let at = 0\n    while at < text.len() {\n        if text[at] != \"+\" {\n            at = at + 1\n        }\n    }\n    return at\n}",
+    ) else {
+        panic!("an endless loop held");
+    };
+    assert_eq!(
+        (call.as_str(), error.line, error.message.as_str()),
+        (
+            "count(\"+\")",
+            5,
+            "count had not ended after 100 times the work of any call that did"
+        )
+    );
+    assert!(matches!(
+        only(&format!("{SLOW} && n < 5000\n{SLOW_BODY}")),
+        Outcome::TooLong(call) if call.starts_with("squares(")
+    ));
+    assert!(matches!(
+        only(&format!("{SLOW} && n < 30\n{SLOW_BODY}")),
+        Outcome::Held(1000)
+    ));
+}
+
+const SLOW: &str = "fn squares(n: number) -> number\n    requires n >= 0 && n == n.floor()";
+const SLOW_BODY: &str = "    ensures result >= n\n{\n    let count = 0\n    for a in range(n) {\n        for b in range(n) {\n            count = count + 1\n        }\n    }\n    return count\n}";
+
+#[test]
 fn a_variable_named_like_a_type_is_a_variable() {
     let source = "fn f(n: number) -> number\n    ensures result == n\n{\n    let number = n\n    return number\n}";
     assert!(matches!(only(source), Outcome::Held(1000)));

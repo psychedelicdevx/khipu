@@ -1,0 +1,42 @@
+let ROUNDS = 26
+let WORKERS = 8
+let work = channel()
+let done = channel()
+
+fn serve(name: number) {
+    let mine = 0
+    while true {
+        let job = receive(work)
+        if job == none {
+            send(done, [0 - 1, mine])
+            return
+        }
+        let x = job[0]
+        for _ in range(job[1]) {
+            x = (x * 16807 + 11) % 2147483647
+        }
+        mine = mine + 1
+        send(done, [job[0], x])
+    }
+}
+
+for name in range(WORKERS) {
+    spawn(serve, name)
+}
+for round in range(1, ROUNDS + 1) {
+    for id in range(400) {
+        send(work, [round * 1000 + id, 5000000])
+    }
+    let sum = 0
+    for _ in range(400) {
+        let answer = receive(done)
+        sum = (sum + answer[1]) % 1000000007
+    }
+    print("round", round, sum)
+}
+close(work)
+let served = 0
+for _ in range(WORKERS) {
+    served = served + receive(done)[1]
+}
+print("served", served)

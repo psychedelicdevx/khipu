@@ -808,6 +808,26 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
     }
 }
 
+pub fn holds(op: Op, a: &Value, b: &Value) -> Result<bool, String> {
+    let same = match (op, a, b) {
+        (Op::Equal | Op::NotEqual, Value::Str(x), Value::Str(y)) => {
+            if x.len() == y.len() {
+                charge(x.len());
+            }
+            x == y
+        }
+        (Op::Equal | Op::NotEqual, Value::None, other)
+        | (Op::Equal | Op::NotEqual, other, Value::None) => matches!(other, Value::None),
+        _ => {
+            return match binary(op, a.clone(), b.clone())? {
+                Value::Bool(holds) => Ok(holds),
+                _ => Err("internal error: comparison did not give true or false".to_string()),
+            };
+        }
+    };
+    Ok(same == matches!(op, Op::Equal))
+}
+
 pub fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     use Value::{Bool, Number, Str};
 
