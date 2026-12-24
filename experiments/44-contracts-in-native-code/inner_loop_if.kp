@@ -1,0 +1,26 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+
+fn divisor(a: number, b: number) -> number {
+    if !(a > 0 && b > 0) {
+        return 0
+    }
+    let x = a
+    let y = b
+    while y != 0 {
+        let rest = x % y
+        x = y
+        y = rest
+    }
+    let result = x
+    if !(a % result == 0 && b % result == 0) {
+        return 0
+    }
+    return result
+}
+
+let total = 0
+for i in range(ROUNDS) {
+    total = total + divisor(i % 1000 + 1, 360)
+}
+print(total)

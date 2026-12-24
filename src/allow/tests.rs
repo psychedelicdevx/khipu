@@ -1,3 +1,8 @@
+#[cfg(unix)]
+use std::fs::Permissions;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use super::{Given, plain};
 
 fn given(text: &str) -> Given {
@@ -112,6 +117,33 @@ fn a_path_cannot_leave_its_folder() {
         assert!(some.file(&at(path)).is_err(), "{path}");
     }
     assert!(some.file("").is_err());
+
+    std::os::unix::fs::symlink(".", base.join("data/self")).unwrap();
+    let many = "self/".repeat(100);
+    std::fs::create_dir_all(base.join("data/locked/deep")).unwrap();
+    std::fs::set_permissions(base.join("data/locked"), Permissions::from_mode(0o0)).unwrap();
+    for path in ["data/in/", "data/new/", "data/in/below", "data/a/b/c/d"] {
+        assert!(some.file(&at(path)).is_ok(), "{path}");
+    }
+    for path in [
+        "data/link/",
+        "data/dangling/",
+        "data/dangling//",
+        "data/dangling/.",
+        "data/dangling/below",
+        &format!("data/{many}link"),
+        &format!("data/{many}in"),
+        &format!("data/{many}gone"),
+        &format!("data/{}", "x".repeat(300)),
+    ] {
+        assert!(some.file(&at(path)).is_err(), "{path}");
+    }
+    if std::fs::read_dir(base.join("data/locked")).is_err() {
+        assert!(some.file(&at("data/locked/deep")).is_err());
+        assert!(some.file(&at("data/locked/new")).is_err());
+    }
+    std::fs::set_permissions(base.join("data/locked"), Permissions::from_mode(0o700)).unwrap();
+
     let one = given(&format!("file={}", at("data/later")));
     assert!(one.file(&at("data/later")).is_ok());
     assert!(one.file(&at("data/in")).is_err());

@@ -1,0 +1,22 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+
+fn fib(n: number) -> number {
+    if n < 0 {
+        return 0
+    }
+    if n < 2 {
+        let result = n
+        if result < 0 {
+            return 0
+        }
+        return result
+    }
+    let result = fib(n - 1) + fib(n - 2)
+    if result < 0 {
+        return 0
+    }
+    return result
+}
+
+print(fib(ROUNDS))

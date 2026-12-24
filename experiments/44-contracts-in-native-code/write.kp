@@ -1,0 +1,22 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+
+fn capped(value: number, most: number) -> number
+    requires most >= 0
+    ensures result <= most
+{
+    if value > most {
+        return most
+    }
+    return value
+}
+
+let xs = []
+for i in range(1000) {
+    push(xs, i)
+}
+for i in range(ROUNDS) {
+    let at = i % 1000
+    xs[at] = capped(xs[at] + 1, 500)
+}
+print(xs[0], xs[999])
