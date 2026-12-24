@@ -1,0 +1,264 @@
+import { Expr, Function, Stmt, parser, read_functions } from "parser.kp"
+
+fn unsigned(value: number) -> list<number>
+    requires value >= 0 && value % 1 == 0 && value < 4294967296
+    ensures result.len() <= 5 && result.all(fn(byte: number) -> bool { return byte < 256 })
+    example unsigned(5) == [5]
+    example unsigned(300) == [172, 2]
+{
+    let found: list<number> = []
+    while value >= 128 {
+        found.push(value % 128 + 128)
+        value = (value / 128).floor()
+    }
+    found.push(value)
+    return found
+}
+
+fn signed(value: number) -> list<number>
+    requires value % 1 == 0 && value.abs() <= 2147483648
+    ensures result.len() <= 5 && result.all(fn(byte: number) -> bool { return byte >= 0 && byte < 256 })
+    example signed(-1) == [127]
+    example signed(64) == [192, 0]
+{
+    let found: list<number> = []
+    while value < -64 || value >= 64 {
+        let low = (value % 128 + 128) % 128
+        found.push(low + 128)
+        value = (value - low) / 128
+    }
+    found.push((value + 128) % 128)
+    return found
+}
+
+fn sized(items: list<list<number>>) -> list<number> {
+    return items.reduce(unsigned(items.len()), fn(all: list<number>, item: list<number>) -> list<number> { return all.concat(item) })
+}
+
+fn section(id: number, content: list<number>) -> list<number> {
+    return [id].concat(unsigned(content.len())).concat(content)
+}
+
+fn text_bytes(text: string) -> list<number> {
+    let data = text.to_bytes()
+    return unsigned(data.len()).concat(range(data.len()).map(fn(i: number) -> number { return data[i] }))
+}
+
+test "a list starts with its length" {
+    assert_eq(sized([[1, 2], [3]]), [2, 1, 2, 3])
+    assert_eq(section(7, text_bytes("ab")), [7, 3, 2, 97, 98])
+}
+
+struct Step {
+    text: string
+    bytes: list<number>
+}
+
+let signs = {
+    "+": Step { text: "i32.add", bytes: [106] },
+    "-": Step { text: "i32.sub", bytes: [107] },
+    "*": Step { text: "i32.mul", bytes: [108] },
+    "/": Step { text: "i32.div_s", bytes: [109] },
+    "%": Step { text: "i32.rem_s", bytes: [111] },
+    "==": Step { text: "i32.eq", bytes: [70] },
+    "!=": Step { text: "i32.ne", bytes: [71] },
+    "<": Step { text: "i32.lt_s", bytes: [72] },
+    ">": Step { text: "i32.gt_s", bytes: [74] },
+    "<=": Step { text: "i32.le_s", bytes: [76] },
+    ">=": Step { text: "i32.ge_s", bytes: [78] },
+}
+
+struct Writer {
+    functions: list<Function>
+    names: list<string>
+    steps: list<Step>
+    fault: string?
+
+    fn step(self, text: string, bytes: list<number>) {
+        self.steps.push(Step { text: text, bytes: bytes })
+    }
+
+    fn local(self, name: string) -> number {
+        let index = self.names.index_of(name)
+        if index == none {
+            self.fault = "'${name}' has no value yet, use let"
+        }
+        return index ?? 0
+    }
+
+    fn value(self, expr: Expr) {
+        match expr {
+            Number(n) => {
+                if n > 2147483647 {
+                    self.fault = "${n} is too large, the largest number is 2147483647"
+                    return
+                }
+                self.step("i32.const ${n}", [65].concat(signed(n)))
+            }
+            Name(name) => self.step("local.get $${name}", [32].concat(unsigned(self.local(name))))
+            Sign(sign, left, right) => {
+                self.value(left)
+                self.value(right)
+                self.steps.push(signs[sign])
+            }
+            Call(name, args) => {
+                let index = range(self.functions.len()).find(fn(i: number) -> bool { return self.functions[i].name == name })
+                if index == none {
+                    self.fault = "there is no function '${name}'"
+                    return
+                }
+                let wanted = self.functions[index ?? 0].params.len()
+                if wanted != args.len() {
+                    self.fault = "${name} takes ${wanted} values, got ${args.len()}"
+                }
+                for arg in args {
+                    self.value(arg)
+                }
+                self.step("call $${name}", [16].concat(unsigned(index ?? 0)))
+            }
+        }
+    }
+
+    fn run(self, body: list<Stmt>) {
+        for stmt in body {
+            self.statement(stmt)
+        }
+    }
+
+    fn statement(self, stmt: Stmt) {
+        match stmt {
+            Let(name, value) => {
+                self.value(value)
+                if !self.names.contains(name) {
+                    self.names.push(name)
+                }
+                self.step("local.set $${name}", [33].concat(unsigned(self.local(name))))
+            }
+            Set(name, value) => {
+                self.value(value)
+                self.step("local.set $${name}", [33].concat(unsigned(self.local(name))))
+            }
+            If(condition, then, other) => {
+                self.value(condition)
+                self.step("if", [4, 64])
+                self.run(then)
+                if !other.is_empty() {
+                    self.step("else", [5])
+                    self.run(other)
+                }
+                self.step("end", [11])
+            }
+            While(condition, body) => {
+                self.step("block", [2, 64])
+                self.step("loop", [3, 64])
+                self.value(condition)
+                self.step("i32.eqz", [69])
+                self.step("br_if 1", [13, 1])
+                self.run(body)
+                self.step("br 0", [12, 0])
+                self.step("end", [11])
+                self.step("end", [11])
+            }
+            Return(value) => {
+                self.value(value)
+                self.step("return", [15])
+            }
+            Run(value) => {
+                self.value(value)
+                self.step("drop", [26])
+            }
+        }
+    }
+}
+
+fn write(function: Function, functions: list<Function>) -> Writer {
+    let writer = Writer { functions: functions, names: function.params.slice(0, function.params.len()), steps: [] }
+    writer.run(function.body)
+    writer.step("i32.const 0", [65, 0])
+    return writer
+}
+
+fn texts(source: string) -> list<string> {
+    let functions = read_functions(parser(source))
+    return write(functions[0], functions).steps.map(fn(step: Step) -> string { return step.text })
+}
+
+test "steps of a function" {
+    assert_eq(texts("fn f(a) { return a * 2 }"), ["local.get $a", "i32.const 2", "i32.mul", "return", "i32.const 0"])
+    assert_eq(texts("fn f(a) { if a { f(1) } }"), ["local.get $a", "if", "i32.const 1", "call $f", "drop", "end", "i32.const 0"])
+}
+
+test "names and functions that are not there" {
+    let functions = read_functions(parser("fn f(a) { b = 1 } fn g() { return h() } fn i() { return f() } fn j() { return 3000000000 }"))
+    assert_eq(functions.map(fn(function: Function) -> string? { return write(function, functions).fault }), [
+        "'b' has no value yet, use let",
+        "there is no function 'h'",
+        "f takes 1 values, got 0",
+        "3000000000 is too large, the largest number is 2147483647",
+    ])
+}
+
+struct Module {
+    text: string
+    bytes: bytes
+    fault: string?
+}
+
+fn as_text(function: Function, writer: Writer) -> string {
+    let params = function.params.map(fn(name: string) -> string { return " (param $${name} i32)" }).join("")
+    let lines = ["  (func $${function.name} (export \"${function.name}\")${params} (result i32)"]
+    for name in writer.names.slice(function.params.len(), writer.names.len()) {
+        lines.push("    (local $${name} i32)")
+    }
+    let depth = 2
+    for step in writer.steps {
+        if ["end", "else"].contains(step.text) {
+            depth = depth - 1
+        }
+        lines.push("  ".repeat(depth) + step.text)
+        if ["if", "else", "block", "loop"].contains(step.text) {
+            depth = depth + 1
+        }
+    }
+    return lines.join("\n") + ")"
+}
+
+fn as_code(function: Function, writer: Writer) -> list<number> {
+    let locals = writer.names.len() - function.params.len()
+    let code = [1].concat(unsigned(locals)).concat([127])
+    for step in writer.steps {
+        code = code.concat(step.bytes)
+    }
+    code.push(11)
+    return unsigned(code.len()).concat(code)
+}
+
+fn compile(source: string) -> Module {
+    let reader = parser(source)
+    let functions = read_functions(reader)
+    let writers = functions.map(fn(function: Function) -> Writer { return write(function, functions) })
+    let fault = reader.fault ?? writers.find(fn(writer: Writer) -> bool { return writer.fault != none })?.fault
+    if fault != none {
+        return Module { text: "", bytes: bytes([]), fault: fault }
+    }
+    let each = range(functions.len())
+    let i32 = [127]
+    let types = each.map(fn(i: number) -> list<number> { return [96].concat(sized(functions[i].params.map(fn(_: string) -> list<number> { return i32 }))).concat(sized([i32])) })
+    let exports = each.map(fn(i: number) -> list<number> { return text_bytes(functions[i].name).concat([0]).concat(unsigned(i)) })
+    let code = each.map(fn(i: number) -> list<number> { return as_code(functions[i], writers[i]) })
+    let parts = [[0, 97, 115, 109, 1, 0, 0, 0], section(1, sized(types)), section(3, sized(each.map(unsigned))), section(7, sized(exports)), section(10, sized(code))]
+    let text = each.map(fn(i: number) -> string { return as_text(functions[i], writers[i]) }).join("\n")
+    return Module { text: "(module\n${text})", bytes: bytes(parts.reduce([], fn(all: list, part: list<number>) -> list { return all.concat(part) })) }
+}
+
+test "a whole module" {
+    let module = compile("fn one() { return 1 }")
+    assert_eq(module.text, "(module\n  (func $one (export \"one\") (result i32)\n    i32.const 1\n    return\n    i32.const 0))")
+    let wanted = bytes([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 111, 110, 101, 0, 0, 10, 11, 1, 9, 1, 0, 127, 65, 1, 15, 65, 0, 11])
+    assert_eq(module.bytes, wanted)
+}
+
+test "a program with a mistake has no module" {
+    assert_eq(compile("fn f() { return g() }"), Module { text: "", bytes: bytes([]), fault: "there is no function 'g'" })
+    assert_eq(compile("fn f( { }").fault, "line 1: expected a value, got '{'")
+}

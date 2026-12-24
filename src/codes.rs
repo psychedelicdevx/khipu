@@ -369,6 +369,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "postgres error *",
+            "mysql error *",
             "sqlite error: *",
             "redis error*",
             "the query has *",
@@ -377,6 +378,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "column '*",
             "one expected exactly one row, *",
             "list nested too deeply",
+            "number that is not finite",
             "* should be a Redis command, *",
         ],
     ),
@@ -434,6 +436,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "the server *",
             "the server's *",
             "cannot make a random nonce *",
+            "the password is too long to send *",
             "khipu signs in only with *",
             "the limit script answered *",
             "* is not a valid host name",

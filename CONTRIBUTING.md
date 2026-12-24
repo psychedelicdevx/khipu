@@ -71,6 +71,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `serde_json` | JSON parsing and serialising for `Http` and `Json` |
 | `rustls` | TLS for the HTTP server and client, with its default provider, `aws-lc-rs`, for the cryptography and the post-quantum key exchange |
 | `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
+| `aws-lc-rs` | RSA encryption of the password when `Mysql` signs in without TLS, which `ring` cannot do; it comes with `rustls`, so naming it adds no crate |
 | `signal-hook` | Graceful shutdown on SIGINT/SIGTERM |
 | `cranelift-codegen` | Native code generation |
 | `cranelift-frontend` | Cranelift IR builder |
@@ -123,6 +124,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
 | `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
 | `src/postgres.rs`, `src/postgres/` | Protocol messages (`messages.rs`), the URL, TLS, SCRAM sign-in and queries (`connection.rs`), the type mapping (`types.rs`), and their tests |
+| `src/mysql.rs`, `src/mysql/` | Packets (`messages.rs`), signing in, prepared statements and the state of a transaction (`connection.rs`), `$1` turned into `?` and the type mapping (`types.rs`) for `Mysql`, and their tests, which run against a real server when `KHIPU_MYSQL_URL` or `KHIPU_MARIADB_URL` is set |
 | `src/sqlite.rs`, `src/sqlite/` | Opening a file or memory database, `$1` parameters bound by number, the type mapping and transactions for `Sqlite`, and their tests |
 | `src/redis.rs`, `src/redis/` | The URL, RESP encoding and decoding, signing in and choosing a database, the reply mapping and the subscriber thread for `Redis`, and their tests |
 | `src/log.rs`, `src/log/` | `Log`: one JSON object per line on stderr, the levels, the request id the server mints or takes from `x-request-id` and the thread-local that carries it into handlers and their tasks, and their tests |
