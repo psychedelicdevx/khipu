@@ -1,0 +1,28 @@
+struct Account {
+    owner: string
+    cents: number
+}
+
+fn is_amount(cents: number) -> bool {
+    return cents >= 0 && cents % 1 == 0 && cents < 1000000000000
+}
+
+fn open(owner: string, cents: number) -> Account
+    requires !owner.is_empty()
+    requires is_amount(cents)
+    ensures result.cents == cents
+{
+    return Account { owner: owner, cents: cents }
+}
+
+test "an account starts with what is paid in" {
+    assert_eq(open("ada", 500), Account { owner: "ada", cents: 500 })
+}
+
+test "nobody starts with a debt" fails "requires is_amount(cents)" {
+    open("ada", -1)
+}
+
+test "there is no half a cent" fails "requires is_amount(cents)" {
+    open("ada", 0.5)
+}
