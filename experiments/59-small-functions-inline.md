@@ -65,7 +65,7 @@ So the calls that count are of two kinds, in two places: between two native func
 
 Two parts that touch different files, so that each can land alone.
 
-**Native to native** (`src/jit.rs`, `src/kernel.rs`, 175 lines added and 51 taken out). A kernel with fewer than 48 statements and expressions, no loop and no text, everything it calls counted in, is lowered in place wherever another kernel calls it. It has its own variables and its own two ways out, for a return and for a failure. A loop that calls nothing after that holds the globals and captured variables of its group in registers and stores them when it ends, however it ends. Without the second half `closures` gave anything between 1× and 2.5× from one run to the next, because the counter went through the same place in memory on every turn.
+**Native to native** (`src/jit.rs`, `src/kernel.rs`, 175 lines added and 51 taken out). A kernel with fewer than 48 statements and expressions, no loop and no text, everything it calls counted in, is lowered in place wherever another kernel calls it. It has its own variables and its own two ways out, for a return and for a failure. A loop that calls nothing after that holds the globals and captured variables of its group in registers and stores them when it ends, however it ends. Without the second half `closures` gave anything between 1× and 2.5× from one run to the next in cycles, because the counter went through the same place in memory on every turn.
 
 **Bytecode to bytecode** (a new `src/inline.rs` with 221 lines, and `src/compiler.rs`, `src/vm.rs`, `src/task.rs`; 417 added and 73 taken out). After a script is compiled, the code of a small function is copied behind the code of each function that calls it, with its variables moved to where the arguments already are. The first instruction of the call becomes `Enter`, which goes to the copy if the global still holds that function, and to the ordinary call if not. Arguments that are plain variables, and that the function does not write to, are read where they are.
 
@@ -93,3 +93,64 @@ To keep the list of calls and the recursion limit exact, the bytecode part takes
 | all programs in `experiments/` | 160 | 135 | 72 | 30 | 163 |
 
 So the rule about calls costs 72 of 560 functions. `build` and `walk` of `tree` are two of them, and `tree` gains nothing for that reason.
+
+## Results
+
+Milliseconds for the whole process, medians of eleven interleaved runs with the range, on main at 7fad918. "Once more" is a copy of main's own binary.
+
+| | main | once more | native part | ceiling |
+|---|---|---|---|---|
+| `calls` | 34.4 (27.7 to 41.1) | 31.4 | 19.0 (18.3 to 21.7), **1.81×** | 1.67× |
+| `closures` | 155.7 (142.5 to 156.6) | 156.0 | 36.5 (35.8 to 37.1), **4.27×** | 4.14× |
+| `inventory` | 184.4 (181.7 to 188.3) | 185.0 | 185.7 (182.5 to 191.6), 0.99× | 1.39× |
+| `tree` | 187.1 (185.2 to 189.9) | 186.9 | 187.5 (184.5 to 193.0), 1.00× | 1.19× |
+| `words` | 173.7 (171.8 to 177.9) | 175.5 | 177.4 (175.7 to 179.6), 0.98× | 1.01× |
+| `handler` | 102.9 (99.8 to 104.1) | 103.3 | 102.2 (101.2 to 105.0), 1.01× | 1.05× |
+
+| | main | bytecode part alone | main | both parts |
+|---|---|---|---|---|
+| `calls` | 37.3 (29.2 to 43.2) | 32.1 (27.8 to 41.8), inside the spread | 35.4 (28.8 to 43.1) | 19.2 (17.1 to 20.7), 1.84× |
+| `closures` | 153.8 (152.6 to 157.3) | 153.8 (112.0 to 156.4), 1.00× | 153.7 (153.4 to 154.7) | 36.2 (36.1 to 36.4), 4.25× |
+| `inventory` | 185.3 (181.8 to 189.1) | 147.4 (140.8 to 154.4), 1.26× | 185.0 (180.5 to 190.8) | 144.2 (140.2 to 147.7), 1.28× |
+| `tree` | 186.8 (183.5 to 189.3) | 190.0 (187.0 to 192.7), 0.98× | 184.9 (184.2 to 189.0) | 189.2 (188.0 to 202.0), 0.98× |
+| `words` | 173.8 (172.0 to 176.3) | 178.5 (175.8 to 185.0), 0.97× | 173.6 (171.4 to 177.7) | 178.6 (176.1 to 183.1), 0.97× |
+| `handler` | 102.1 (100.1 to 103.2) | 101.3 (99.4 to 105.1), 1.01× | 102.3 (100.5 to 105.0) | 102.9 (101.5 to 103.6), 0.99× |
+| median | | 1.00× | | 1.14× |
+
+`calls` varies a lot on main, where the call goes through memory, and hardly any more once it is inline.
+
+**The suite.** With the native part `closures` is 2.74×, `globals` 1.25× and `calls` 1.14× faster, `globals` because its loop now holds the global in a register. The other seventeen are between 0.98× and 1.05×, as the copy of main is between 0.91× and 1.02×. The bytecode part changes nothing in the suite.
+
+**The eight programs of experiment 55.** The first run of the native part, seven runs each, had `table` at 0.95× and `json` at 0.97×, with wide ranges. Neither runs any code that changed, and main's copy had `json` at 0.97× too, so all eight were measured again with twenty-one runs: `page` 1.02×, `slugs` 0.98×, `table` 1.01×, `words` 0.99×, `json` 1.00×, `inventory` 0.99×, `tree` 1.00×, `handler` 1.00×. With the bytecode part, nine runs: `inventory` 1.28×, `words` 0.98×, `tree` 0.97×, the others within 1%.
+
+**Compiling.** A program that is nearly all compiling, a hundred loops that each call four small functions, takes 38.9 ms on main and 41.2 ms with the native part. Of its instructions those that compile grow from 749 to 812 million, 1.08×. Ten thousand functions that call small ones and never run take 95.3 ms on main and 105.0 ms with the bytecode part, 1.10×, reading and checking the source included; the native part does not change it.
+
+**The same answers.** `generated.py` writes programs of nested small functions with wrong types, contracts, functions given new values, recursion up to the limit and tasks; every second one is only numbers in long loops, to become native code. 2,600 programs with the native part and 2,600 others with both parts gave main's output, error text, lines, lists of calls and exit code. About a quarter ran to the end, and the errors were of eleven kinds. The program of experiment 48 that mixes 600 tasks gave its one right answer 25 times of 25. A `costs` contract that holds and one that does not are reported word for word the same.
+
+Two new tests in `src/native/tests.rs` hold the parts of the native half that could go wrong without anyone seeing it. The one for the recursion limit fails when the comparison with the depth is wrong, and the one for globals after a failed loop fails when they are not stored at the exit.
+
+## Decision
+
+Against the thresholds:
+
+| | native part | bytecode part | both |
+|---|---|---|---|
+| 1.3× on three of six | no, two | no, none | no, two and one at 1.28× |
+| median of the six 1.1× | no, 1.00× | no, 1.00× | yes, 1.14× |
+| nothing slower than 1.02× | yes, once measured again | no, `words` and `tree` by 2 to 3% | no |
+| compiling at most 1.2× | yes, 1.08× | yes, 1.10× | yes |
+| the same answers | yes | yes | yes |
+| under 500 lines | 175 | 417 | 592 added, 468 more than before |
+
+**The hypothesis is wrong as it was written.** Putting small functions inline does not make programs of small functions 1.3× faster in general; it does so where the functions are numbers in native code.
+
+**The bytecode part is a no.** It costs 344 lines net, a list of instructions that has to be kept complete, two new instructions, code that puts a frame back together when something fails, and six things that must stay true at a call that is no longer there. It brings one program 1.26×, and 1.39× was the most it could have. The way to `inventory` is native code that can hold a record with a string in it, which takes the same call and the field reads around it.
+
+**The native part misses the first two thresholds and passes the others.** The two programs it is for get all of their ceiling, it costs nothing elsewhere, and it is 124 lines net. It is offered on its own.
+
+## What was not looked at
+
+- Loops over numbers inside a task check whether to give way at every turn when they call a small function, as before. With the function inline they could run in pieces as loops without a call do.
+- A function put into itself once. By hand it made `tree` slower, and the native part leaves such functions out.
+- `LARGE`, 48, was chosen once and not tuned.
+- Other machines than an Apple M5, and WebAssembly, whose kernels still make the call.
