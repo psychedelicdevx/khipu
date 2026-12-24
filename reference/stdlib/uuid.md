@@ -14,7 +14,7 @@ fn Uuid.v7() -> string uses Process
 ```js
 let first = Uuid.v7()
 let second = Uuid.v7()
-print(first.len(), first < second, Uuid.v4() == Uuid.v4())
+print(first.len(), [second, first].sorted()[0] == first, Uuid.v4() == Uuid.v4())
 ```
 
 ```output

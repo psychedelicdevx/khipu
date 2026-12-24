@@ -2,13 +2,13 @@
 
 A URL in its parts. All parts are kept as they are written in the URL, with escapes such as `%20` still in them, because a decoded path could no longer tell the `/` between two names from one inside a name. Decode a part with `Url.decode` once it is on its own.
 
-| Field | In `https://ada:pw@khipu.dev:8080/docs?page=2#top` |
+| Field | In `https://ada:pw@khipu.dev:4000/docs?page=2#top` |
 |---|---|
 | `scheme: string` | `https`, in lowercase |
 | `user: string?` | `ada` |
 | `password: string?` | `pw` |
 | `host: string` | `khipu.dev`, in lowercase; empty when there is none, as in `mailto:` |
-| `port: number?` | `8080`; `none` when the URL does not say it |
+| `port: number?` | `4000`; `none` when the URL does not say it |
 | `path: string` | `/docs` |
 | `query: string?` | `page=2` |
 | `fragment: string?` | `top` |
@@ -22,13 +22,13 @@ fn Url.parse(text: string) -> Url?
 The parts of a whole URL, or `none` when the text is not one: it has no scheme, a port that is not a number up to 65535, a space, a control character or a `\`. Browsers read some of those as something else, which has let a check of the host be tricked.
 
 ```js
-let url = Url.parse("https://khipu.dev:8080/docs?page=2")
+let url = Url.parse("https://khipu.dev:4000/docs?page=2")
 print(url?.host, url?.port, url?.path, url?.fragment)
 print(Url.parse("/docs"), Url.parse("http://khipu.dev:http/"))
 ```
 
 ```output
-khipu.dev 8080 /docs none
+khipu.dev 4000 /docs none
 none none
 ```
 
