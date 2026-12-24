@@ -1,0 +1,14 @@
+let results = channel()
+
+fn reply(seed: number) {
+    send(results, seed)
+}
+
+for seed in range(1, 100001) {
+    spawn(reply, seed)
+}
+let sum = 0
+for _ in range(100000) {
+    sum = sum + receive(results)
+}
+print(sum)
