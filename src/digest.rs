@@ -156,7 +156,7 @@ mod native {
             .as_mut()
             .and_then(|hashers| hashers.get_mut(&id))
             .map(run)
-            .ok_or_else(|| "'hash' should be made by Hash.start".to_string())
+            .ok_or_else(|| "this Hash should be made by Hash.start".to_string())
     }
 
     pub fn add_native(args: &[Value]) -> Result<Value, String> {

@@ -91,7 +91,7 @@ fn what_cannot_be_hashed_is_named() {
         ),
         (
             "Hash { id: 0, owner: channel() }.finish()",
-            "'hash' should be made by Hash.start",
+            "this Hash should be made by Hash.start",
         ),
     ] {
         let error = error(&format!("\n{source}"));

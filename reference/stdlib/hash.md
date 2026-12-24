@@ -115,4 +115,4 @@ true
 
 | Case | Error |
 |---|---|
-| a `Hash` the program built itself | `'hash' should be made by Hash.start` |
+| a `Hash` the program built itself | `this Hash should be made by Hash.start` |
