@@ -23,6 +23,7 @@ pub struct Files {
     pub(super) home: Option<Arc<PathBuf>>,
     drafts: Rc<HashMap<PathBuf, String>>,
     outlines: Rc<RefCell<HashMap<PathBuf, Option<Rc<Outline>>>>>,
+    parsed: Rc<RefCell<HashMap<PathBuf, (String, Block)>>>,
 }
 
 impl Files {
@@ -47,6 +48,7 @@ impl Files {
             home: Some(home.into()),
             drafts: Rc::new(drafts),
             outlines: Rc::clone(&self.outlines),
+            parsed: Rc::clone(&self.parsed),
         }
     }
 
@@ -61,6 +63,14 @@ impl Files {
 
     pub fn forget(&self) {
         self.outlines.borrow_mut().clear();
+        self.parsed.borrow_mut().clear();
+    }
+
+    pub fn program(&self, file: &Path, source: &str) -> Result<Block, Error> {
+        match self.parsed.borrow_mut().remove(file) {
+            Some((text, program)) if text == source => Ok(program),
+            _ => Parser::parse(source),
+        }
     }
 
     fn locate(&self, path: &str) -> Result<PathBuf, String> {
@@ -104,27 +114,27 @@ impl Files {
         }
         let source = source.map_or_else(|| self.read(&file, path), Ok)?;
         self.outlines.borrow_mut().insert(file.clone(), None);
-        let outline = Rc::new(self.beside(&file).outlined(&file, &source));
+        let outline = Rc::new(self.beside(&file).outlined(&file, source));
         self.outlines
             .borrow_mut()
             .insert(file, Some(Rc::clone(&outline)));
         Ok(outline)
     }
 
-    fn outlined(self, file: &Path, source: &str) -> Outline {
+    fn outlined(self, file: &Path, source: String) -> Outline {
         let mut outline = Outline::default();
         let here = |mut error: Error| {
             error.file.get_or_insert_with(|| file.to_path_buf());
             error
         };
-        let mut program = match Parser::parse(source) {
+        let whole = match Parser::parse(&source) {
             Ok(program) => program,
             Err(error) => {
                 outline.broken = Some(here(error));
                 return outline;
             }
         };
-        let types: HashMap<String, bool> = program
+        let types: HashMap<String, bool> = whole
             .iter()
             .flat_map(|(_, stmt)| {
                 let own = matches!(stmt, Stmt::Struct(_) | Stmt::Enum(_));
@@ -134,12 +144,19 @@ impl Files {
                     .map(move |name| (name.to_string(), own || import))
             })
             .collect();
-        program.retain(|(_, stmt)| {
-            matches!(
-                stmt,
-                Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Import(_, Import::Names(_))
-            )
-        });
+        let program: Block = whole
+            .iter()
+            .filter(|(_, stmt)| {
+                matches!(
+                    stmt,
+                    Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Import(_, Import::Names(_))
+                )
+            })
+            .cloned()
+            .collect();
+        self.parsed
+            .borrow_mut()
+            .insert(file.to_path_buf(), (source, whole));
         let mut checker = Checker::beside(self);
         let library = checker.loaded.needed(&program);
         checker.learn(library);

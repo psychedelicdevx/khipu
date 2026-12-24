@@ -12,7 +12,7 @@ use crate::interpreter::Interpreter;
 use crate::kernel::{LoopSource, Place};
 use crate::library::Library;
 use crate::native::{Fault, Turns};
-use crate::parser::{Op, Parser};
+use crate::parser::Op;
 use crate::task;
 use crate::value::{
     Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, List, Record, Shape,
@@ -1956,7 +1956,7 @@ impl Vm {
     }
 
     fn run_module(&self, file: &Path, source: &str) -> Result<Fields, Error> {
-        let program = Parser::parse(source)?;
+        let program = self.files.program(file, source)?;
         let mut module = Interpreter::with_modules(
             self.files.beside(file),
             Rc::clone(&self.modules),
