@@ -5,7 +5,7 @@ An expression computes a value. This chapter gives the grammar the parser accept
 ## Grammar and precedence
 
 ```ebnf
-expression = coalesce ;
+expression = coalesce [ ( ".." | "..=" ) coalesce [ "by" coalesce ] ] ;
 coalesce   = or { "??" or } ;
 or         = and { "||" and } ;
 and        = equality { "&&" equality } ;
@@ -14,7 +14,7 @@ comparison = term { ( "<" | "<=" | ">" | ">=" ) term } ;
 term       = factor { ( "+" | "-" ) factor } ;
 factor     = unary { ( "*" | "/" | "%" ) unary } ;
 unary      = ( "-" | "!" ) unary | postfix ;
-postfix    = primary { "(" [ arguments ] ")" | "[" expression "]" | "." name | "?." name } ;
+postfix    = primary { "(" [ arguments ] ")" | "[" ( expression | slice ) "]" | "." name | "?." name } ;
 primary    = number | string | "true" | "false" | "none" | name
            | "[" [ items ] "]" | "{" [ fields ] "}" | Name "{" [ fields ] "}"
            | "fn" function | "match" match | "(" expression ")" ;
@@ -24,17 +24,18 @@ From loosest to tightest:
 
 | Level | Operators | Grouping |
 |---|---|---|
-| 1 | `??` | left |
-| 2 | `\|\|` | left |
-| 3 | `&&` | left |
-| 4 | `==` `!=` | left |
-| 5 | `<` `<=` `>` `>=` | left |
-| 6 | `+` `-` | left |
-| 7 | `*` `/` `%` | left |
-| 8 | unary `-` `!` | right |
-| 9 | call `()`, index `[]`, field `.`, optional field `?.` | left |
+| 1 | `..` `..=` | none |
+| 2 | `??` | left |
+| 3 | `\|\|` | left |
+| 4 | `&&` | left |
+| 5 | `==` `!=` | left |
+| 6 | `<` `<=` `>` `>=` | left |
+| 7 | `+` `-` | left |
+| 8 | `*` `/` `%` | left |
+| 9 | unary `-` `!` | right |
+| 10 | call `()`, index `[]`, field `.`, optional field `?.` | left |
 
-Every binary operator groups to the left, so `10 - 4 - 3` is `3`. `??` is the loosest, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
+Every binary operator groups to the left, so `10 - 4 - 3` is `3`. A range is the loosest, so `0..n + 1` ends at `n + 1`. `??` comes next, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
 
 ```js
 print(2 + 3 * 4, (2 + 3) * 4, 10 - 4 - 3, 2 * -3, !true == false, none ?? 1 + 2)
@@ -227,6 +228,32 @@ print(1 ?? loud(), false ?? true, none ?? none ?? 3)
 1 false 3
 ```
 
+## Ranges
+
+`a..b` is the list of the whole numbers from `a` up to but not including `b`, and `a..=b` the one that includes `b`. It is empty when `b` comes before `a`. `by` gives another step, which may be negative to count down:
+
+```js
+print(0..5, 0..=5, 0..10 by 3, 5..0 by -1, 5..0)
+let week = 1..=7
+print(week.contains(3), week.len(), week.map(fn(n: number) -> number {
+    return n * n
+}))
+```
+
+```output
+[0, 1, 2, 3, 4] [0, 1, 2, 3, 4, 5] [0, 3, 6, 9] [5, 4, 3, 2, 1] []
+true 7 [1, 4, 9, 16, 25, 36, 49]
+```
+
+`a..b` is what `range(a, b)` gives, and takes no more memory than its two ends until something changes it. A range with `by` outside a `for` is a list with all its numbers. In a [`for`](04-statements.md#for), neither is built. `by` is a name everywhere else.
+
+| Case | Error |
+|---|---|
+| an end or a step that is not a number | `a range needs numbers, got string` |
+| one with a fraction | `range needs whole numbers` |
+| a step of 0 | `a range cannot go by 0` |
+| more than 134,217,728 numbers with `by`, outside a `for` | `a range with 'by' would make a list larger than 1 GB` |
+
 ## Calls
 
 `f(a, b)` evaluates `f`, then the arguments left to right, and calls the result. Calling something that is not a function is the error `<kind> is not a function`. The number of arguments must equal the number of parameters exactly; there are no default, optional or rest parameters. A wrong count is `<name> expects <n> argument(s), got <m>`, from the checker when the function's type is known and when the call runs otherwise.
@@ -311,7 +338,7 @@ error[K304]: list.len expects 0 arguments, got 1
 | bytes | a whole number from `0` to length − 1 | the byte, as a number from 0 to 255 |
 | record | a string | the field with that name |
 
-There are no negative indices and no slices with `[]`. The errors:
+There are no negative indices. The errors:
 
 | Case | Error |
 |---|---|
@@ -356,6 +383,21 @@ error[K308]: index must be a whole number, got 1.5
   |
 2 | print(items[1.5])
   | ^^^^^^^^^^^^^^^^^
+```
+
+### Slices
+
+`target[start..end]` is the part of a list, a string or bytes from `start` up to but not including `end`, the same as `target.slice(start, end)`. `target[start..=end]` includes the item at `end`. Without a start it begins at the first item, and `start..` goes to the last one. As in [`slice`](stdlib/lists.md#slice), a negative position counts from the end, and one out of range stops there. A slice is a copy and cannot be assigned to.
+
+```js
+let items = [10, 20, 30, 40]
+print(items[1..3], items[1..=3], items[2..], items[..2], items[-2..])
+print("héllo"[1..3])
+```
+
+```output
+[20, 30] [20, 30, 40] [30, 40] [10, 20] [30, 40]
+él
 ```
 
 ## Fields

@@ -55,6 +55,7 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `?.` | read a field or call a method unless the value is `none` |
 | `->` | the return type of a function |
 | `=>` | an arm of `match` or `select` |
+| `..` | a [range](03-expressions.md#ranges) without its end; `..=`, three characters, is one with it |
 
 | One character | Meaning |
 |---|---|
@@ -71,11 +72,11 @@ A single `&` or `|` is not an operator; it is an unexpected character.
 ## Numbers
 
 ```ebnf
-number = digit { digit | "." } ;
+number = digit { digit | "." } ;     (* a "." followed by another one is not part of it *)
 digit  = "0" … "9" ;
 ```
 
-A number literal starts with an ASCII digit and takes every digit and dot that follows. The text is then read as a 64-bit floating point number, and if it is not one (two dots, for example) the program is rejected with `'<text>' is not a valid number`. Every number in Khipu is a 64-bit float; there is no separate integer literal.
+A number literal starts with an ASCII digit and takes every digit and dot that follows, up to the `..` of a [range](03-expressions.md#ranges). The text is then read as a 64-bit floating point number, and if it is not one (two dots, for example) the program is rejected with `'<text>' is not a valid number`. Every number in Khipu is a 64-bit float; there is no separate integer literal.
 
 - Leading zeros are allowed: `007` is `7`.
 - A trailing dot is allowed: `1.` is `1`.

@@ -134,6 +134,7 @@ enum Role {
     GenericOpen,
     GenericClose,
     Hole,
+    Word,
 }
 
 fn roles(tokens: &[Token], spans: &[(usize, usize)]) -> Vec<Role> {
@@ -143,6 +144,14 @@ fn roles(tokens: &[Token], spans: &[(usize, usize)]) -> Vec<Role> {
         let prev = index.checked_sub(1).map(|at| &tokens[at]);
         let tight = index > 0 && spans[index - 1].1 == spans[index].0;
         roles[index] = match token {
+            Token::Ident(word) if word == "by" && prev.is_some_and(is_value_end) => Role::Word,
+            Token::Minus
+                if index
+                    .checked_sub(1)
+                    .is_some_and(|at| roles[at] == Role::Word) =>
+            {
+                Role::Unary
+            }
             Token::Minus | Token::Bang if !prev.is_some_and(is_value_end) => Role::Unary,
             Token::Bang => Role::Unary,
             Token::Less if tight && matches!(prev, Some(Token::Ident(_))) => {
@@ -218,8 +227,8 @@ fn join(tokens: &[Token], spans: &[(usize, usize)], chars: &[char]) -> String {
 
 fn spaced(prev: &Token, prev_role: Role, next: &Token, next_role: Role) -> bool {
     use Token::{
-        Colon, Comma, Dot, Fn, Ident, LeftBrace, LeftBracket, LeftParen, Question, QuestionDot,
-        RightBrace, RightBracket, RightParen, Str,
+        Colon, Comma, Dot, DotDot, DotDotEqual, Fn, Ident, LeftBrace, LeftBracket, LeftParen,
+        Question, QuestionDot, RightBrace, RightBracket, RightParen, Str,
     };
     if matches!(prev_role, Role::Unary | Role::GenericOpen)
         || matches!(next_role, Role::GenericOpen | Role::GenericClose)
@@ -233,6 +242,12 @@ fn spaced(prev: &Token, prev_role: Role, next: &Token, next_role: Role) -> bool 
         || matches!(prev, LeftParen | LeftBracket | Dot | QuestionDot)
     {
         return false;
+    }
+    if matches!(prev, DotDot | DotDotEqual) || matches!(next, DotDot | DotDotEqual) {
+        return false;
+    }
+    if prev_role == Role::Word {
+        return true;
     }
     if matches!((prev, next), (LeftBrace, RightBrace)) {
         return false;
@@ -282,6 +297,14 @@ mod tests {
         assert_eq!(
             format("fn f(a:string ?,b:list<T> ?)->T ?\nrequires  ?\n{\nlet x=?\nlet y=a>?&&f(?,[ ? ],{a:?})??  ?\nreturn  ?\n}\n").unwrap(),
             "fn f(a: string?, b: list<T>?) -> T?\n    requires ?\n{\n    let x = ?\n    let y = a > ? && f(?, [?], { a: ? }) ?? ?\n    return ?\n}\n"
+        );
+    }
+
+    #[test]
+    fn ranges_are_tight_and_their_step_is_a_word() {
+        assert_eq!(
+            format("for i in 0 .. 10 by  2{\n}\nfor i in 10 ..= -1 by-1 {\n}\nlet r=(0)..n+1 by(2)\nxs[ 1 .. ]\nxs[ ..=2 ]\nlet by = 1 - by - 1\nfor i , x in xs {\n}\n").unwrap(),
+            "for i in 0..10 by 2 {\n}\nfor i in 10..=-1 by -1 {\n}\nlet r = (0)..n + 1 by (2)\nxs[1..]\nxs[..=2]\nlet by = 1 - by - 1\nfor i, x in xs {\n}\n"
         );
     }
 
