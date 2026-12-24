@@ -29,3 +29,25 @@ test "a puzzle is read row by row" {
     assert_eq(grid.count(fn(cell: number) -> bool { return cell > 0 }), 30)
     assert(show(grid).starts_with("5 3 . . 7"))
 }
+
+fn peers_of(cell: number) -> list<number>
+    requires cell >= 0 && cell < 81 && cell % 1 == 0
+    ensures result.len() == 20
+{
+    let row = (cell / size).floor()
+    let column = cell % size
+    let box = (row / 3).floor() * 3 + (column / 3).floor()
+    return range(81).filter(fn(other: number) -> bool {
+        let r = (other / size).floor()
+        let c = other % size
+        let b = (r / 3).floor() * 3 + (c / 3).floor()
+        return other != cell && (r == row || c == column || b == box)
+    })
+}
+
+let peers = range(81).map(peers_of)
+
+test "a cell sees its row, its column and its box" {
+    assert_eq(peers[0].slice(0, 9), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    assert(peers[40].contains(30) && peers[40].contains(50) && !peers[40].contains(0))
+}
