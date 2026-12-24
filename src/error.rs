@@ -6,6 +6,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::json;
 
 static JSON: AtomicBool = AtomicBool::new(false);
+static COLOR: AtomicBool = AtomicBool::new(false);
+
+pub fn set_color(on: bool) {
+    COLOR.store(on, Ordering::Relaxed);
+}
+
+#[must_use]
+pub fn color() -> bool {
+    COLOR.load(Ordering::Relaxed) || std::io::stderr().is_terminal()
+}
 
 pub fn set_json(on: bool) {
     JSON.store(on, Ordering::Relaxed);
@@ -269,7 +279,7 @@ impl Error {
 
     fn render_place(&self, path: &str, source: &str) -> String {
         let (path, source) = self.source_of(path, source);
-        let color = std::io::stderr().is_terminal();
+        let color = color();
         let paint = |code: &str, text: &str| {
             if color {
                 format!("\x1b[{code}m{text}\x1b[0m")

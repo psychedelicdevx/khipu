@@ -1550,6 +1550,32 @@ pub struct Unfinished {
     pub running: Vec<Arc<str>>,
 }
 
+impl Unfinished {
+    #[must_use]
+    pub fn warnings(&self, what: &str) -> Vec<String> {
+        [
+            (&self.waiting, "waiting on a channel"),
+            (&self.running, "running"),
+        ]
+        .into_iter()
+        .filter(|(names, _)| !names.is_empty())
+        .map(|(names, doing)| {
+            let tasks = match names.len() {
+                1 => "1 task was".to_string(),
+                count => format!("{count} tasks were"),
+            };
+            let names = names.join(", ");
+            let message = format!("{what} ended while {tasks} still {doing}: {names}");
+            if crate::error::json() {
+                serde_json::json!({ "kind": "warning", "message": message }).to_string()
+            } else {
+                format!("warning: {message}")
+            }
+        })
+        .collect()
+    }
+}
+
 const FOR_AN_ANSWER: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[must_use]
