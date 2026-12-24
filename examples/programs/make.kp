@@ -11,7 +11,7 @@ fn read_tasks(text: string) -> list<Task> {
         return Task {
             name: sides[0].trim(),
             seconds: (words.first() ?? "0").to_number() ?? 0,
-            needs: words.slice(1, words.len()),
+            needs: words[1..],
         }
     })
 }
@@ -48,7 +48,7 @@ fn visit(name: string, tasks: list<Task>, path: list<string>, order: Order) {
         return
     }
     if path.contains(name) {
-        let circle = path.slice(path.index_of(name) ?? 0, path.len()).concat([name])
+        let circle = path[path.index_of(name) ?? 0..].concat([name])
         order.fault = "these wait for each other: ${circle.join(" -> ")}"
         return
     }
@@ -135,10 +135,10 @@ fn run(tasks: list<Task>, workers: number) -> list<string>
 {
     let names = channel()
     let done = channel()
-    for _ in range(workers) {
+    for _ in 0..workers {
         spawn(perform, names, done)
     }
-    let waiting = tasks.slice(0, tasks.len())
+    let waiting = tasks[0..]
     let finished: list<string> = []
     while finished.len() < tasks.len() {
         let ready = waiting.filter(fn(task: Task) -> bool { return task.needs.all(fn(need: string) -> bool { return finished.contains(need) }) })
