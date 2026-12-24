@@ -36,14 +36,6 @@ fn main() {
     }
 
     let mut args: Vec<String> = std::env::args().collect();
-    let first_file = args
-        .iter()
-        .position(|arg| arg.ends_with(".kp"))
-        .unwrap_or(args.len());
-    if let Some(at) = args[..first_file].iter().position(|arg| arg == "--json") {
-        args.remove(at);
-        error::set_json(true);
-    }
     let record = take_started(&mut args).unwrap_or_else(|message| misused(&message));
     understand(&mut args);
 
@@ -221,7 +213,14 @@ fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
         {
             break;
         }
-        while let Some(flag @ ("--allow" | "--record")) = args.get(at).map(String::as_str) {
+        while let Some(flag @ ("--allow" | "--record" | "--json")) =
+            args.get(at).map(String::as_str)
+        {
+            if flag == "--json" {
+                args.remove(at);
+                error::set_json(true);
+                continue;
+            }
             let allow = flag == "--allow";
             if args.len() == at + 1 {
                 return Err(if allow {
