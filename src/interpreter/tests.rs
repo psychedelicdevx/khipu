@@ -1376,6 +1376,34 @@ fn a_variable_added_to_itself_and_more_is_read_first() {
                 "let x: any = \"s\"\nlet f = fn(n: any) -> any { return n }\nx = x + f(\"a\") + f(\"b\") + f(\"c\")",
                 "sabc",
             ),
+            (
+                "let x: any = 1\nlet f = fn() -> any {\nx = 10\nreturn 5\n}\nx = x + f()",
+                "6",
+            ),
+            (
+                "let x: any = 1\nlet f = fn() -> any {\nx = 10\nreturn 5\n}\nx = x - f()",
+                "-4",
+            ),
+            (
+                "let x: any = \"s\"\nlet f = fn() -> any {\nx = \"z\"\nreturn \"b\"\n}\nx = x + f()",
+                "sb",
+            ),
+            (
+                "let x: any = 1\nlet f = fn() -> any {\nx = 10\nreturn 5\n}\nx = x + match f() {\n5 => 100\n_ => 200\n}",
+                "101",
+            ),
+            (
+                "let x: any = 1\nlet f = fn() -> any {\nx = 10\nreturn 5\n}\nx = x + match f() {\nn => n * 2\n}",
+                "11",
+            ),
+            (
+                "enum E {\nA(number)\nB\n}\nlet x: any = 1\nlet f = fn() -> any {\nx = 10\nreturn E.A(7)\n}\nx = x + match f() {\nE.A(n) => n\nE.B => 50\n}",
+                "8",
+            ),
+            (
+                "let x: any = 1\nx = x + [match 1 { _ => { x = 10 } }].len()",
+                "2",
+            ),
         ] {
             assert_eq!(given(body), expected, "{kind}: {body}");
         }
@@ -1428,4 +1456,13 @@ fn appending_several_parts_stays_in_place() {
         let (once, twice) = (work(body, 2000), work(body, 4000));
         assert!(twice < once * 5 / 2, "{body}: {once} and {twice}");
     }
+}
+
+#[test]
+fn text_appended_with_a_call_on_the_right_grows_in_place() {
+    let program = "fn id(x: string) -> string {\n    return x\n}\nlet global = \"\"\nfn run() -> number {\n    let local = \"\"\n    for i in range(2000) {\n        local = local + id(\"ab\")\n        global = global + id(\"ab\")\n    }\n    return local.len()\n}\nrun() + global.len()";
+    let before = crate::value::charged();
+    assert_eq!(number(program), 8000.0);
+    let work = crate::value::charged() - before;
+    assert!(work < 100_000, "{work}");
 }
