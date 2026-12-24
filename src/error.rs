@@ -213,10 +213,11 @@ impl Error {
     }
 
     fn source_of(&self, path: &str, source: &str) -> (String, std::borrow::Cow<'_, str>) {
-        let module = self
-            .file
-            .as_ref()
-            .and_then(|file| Some((display(file), std::fs::read_to_string(file).ok()?)));
+        let module = self.file.as_ref().and_then(|file| {
+            let packed = crate::pack::source(file).map(String::from);
+            let source = packed.or_else(|| std::fs::read_to_string(file).ok())?;
+            Some((display(file), source))
+        });
         match module {
             Some((path, source)) => (path, source.into()),
             None => (path.to_string(), source.to_string().into()),
@@ -307,7 +308,8 @@ impl Error {
     }
 }
 
-fn display(file: &std::path::Path) -> String {
+#[must_use]
+pub fn display(file: &std::path::Path) -> String {
     let here = std::env::current_dir().ok();
     let relative = here.as_ref().and_then(|dir| file.strip_prefix(dir).ok());
     relative.unwrap_or(file).display().to_string()

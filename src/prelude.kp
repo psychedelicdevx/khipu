@@ -652,6 +652,63 @@ fn input(prompt: string) -> string? uses Process
     return input#(prompt)
 }
 
+struct Time {
+    unix: number,
+    year: number,
+    month: number,
+    day: number,
+    hour: number,
+    minute: number,
+    second: number,
+    millisecond: number,
+
+    fn now() -> Time uses Time
+        example Time.now().year > 2025
+    {
+        return Time.at(time_wall#())
+    }
+
+    fn at(unix: number) -> Time
+        example Time.at(0).year == 1970
+        example Time.at(1798126200.5).hour == 15
+    {
+        let parts = time_at#(unix)
+        return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7] }
+    }
+
+    fn sleep(seconds: number) uses Time
+        example Time.sleep(0) == none
+    {
+        receive(timer#("Time.sleep", seconds, false))
+    }
+
+    fn after(seconds: number) -> channel uses Time
+        example receive(Time.after(0)) == 1
+    {
+        return timer#("Time.after", seconds, false)
+    }
+
+    fn every(seconds: number) -> channel uses Time
+        example receive(Time.every(0.001)) == 1
+    {
+        return timer#("Time.every", seconds, true)
+    }
+
+    fn clock() -> number uses Time
+        example Time.clock() >= 0
+    {
+        return time_steady#()
+    }
+
+    fn measure(work: fn() -> any) -> number uses Time
+        example Time.measure(fn() -> number { return 1 + 1 }) >= 0
+    {
+        let started = time_steady#()
+        work()
+        return time_steady#() - started
+    }
+}
+
 struct Json {
     fn parse(text: string) -> any
         example Json.parse("{\"a\": 1}").a == 1

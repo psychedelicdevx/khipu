@@ -1,0 +1,9 @@
+fn greeting(name: string) -> string {
+    return "hello from ${name}"
+}
+
+print(greeting("PROJECT"))
+
+test "a greeting says who it is from" {
+    assert_eq(greeting("here"), "hello from here")
+}

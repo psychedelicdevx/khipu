@@ -123,6 +123,32 @@ none
 
 (With the terminal closed, as in the checker that runs this book, the list is empty: `[]`.) A program that wants to stop early does it with `Process.exit(1)`, and the number is the exit code your shell sees.
 
+## Time
+
+`Time.now()` is the present moment, in UTC, with a field for everything a calendar and a clock show, from `year` to `millisecond`, and `unix`, the seconds since 1970. `Time.at(seconds)` makes the same from such a number:
+
+```js
+let t = Time.at(1798126200)
+print("${t.day}.${t.month}.${t.year}, ${t.hour}:${t.minute}")
+```
+
+```text
+24.12.2026, 15:30
+```
+
+`Time.sleep(seconds)` waits, `Time.after` and `Time.every` are timers for a `select` (chapter 10), and `Time.measure` says how many seconds a function took:
+
+```js
+let took = Time.measure(fn() -> number {
+    return range(1000000).sum()
+})
+print(took < 5)
+```
+
+```text
+true
+```
+
 ## Json
 
 `Json.parse` turns text into lists, records, numbers, strings, bools and `none` (for `null`). Its result has type `any`, so its fields can be read directly. `Json.stringify` goes the other way, writing fields in alphabetical order:
