@@ -54,12 +54,24 @@ const CODES: &[(&str, &str, &[&str])] = &[
         SYNTAX,
         &["* can only be used *", "* can only be written *"],
     ),
+    (
+        "K111",
+        SYNTAX,
+        &[
+            "'*' needs a default, *",
+            "the default of *",
+            "the argument after '*' needs a name too",
+        ],
+    ),
     ("K106", SYNTAX, &["* is listed twice", "* is defined twice"]),
     ("K107", SYNTAX, &["only * can be assigned to"]),
     (
         "K108",
         SYNTAX,
-        &["struct names start with a capital letter, *"],
+        &[
+            "struct names start with a capital letter, *",
+            "type names start with a capital letter, *",
+        ],
     ),
     ("K109", SYNTAX, &["the code is nested more than *"]),
     (
@@ -90,6 +102,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "unknown type '*'",
             "unknown type '*', since *",
             "'*' cannot be a type, *",
+            "'*' is a type, not a value",
+            "the type '*' is made of itself",
+            "the type '*' is too large",
         ],
     ),
     ("K204", ANY, &["* has both a field and a method called '*'"]),
@@ -99,6 +114,16 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &["* has no field '*'", "* has no field '*', *"],
     ),
     ("K206", ANY, &["* has no method '*'"]),
+    (
+        "K214",
+        ANY,
+        &[
+            "* has no parameter '*'",
+            "* gets '*' twice",
+            "* is missing '*'",
+            "* takes no arguments by name",
+        ],
+    ),
     ("K207", ANY, &["* has no variant '*'"]),
     (
         "K208",
