@@ -81,12 +81,13 @@ variant    = name [ "(" type { "," type } ")" ] ;
 ```ebnf
 type       = plain [ "?" ] ;
 plain      = name
-           | "list" "<" type ">"
+           | ( "list" | "set" ) "<" type ">"
+           | "map" "<" type "," type ">"
            | "none"
            | "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
 ```
 
-`number`, `bool`, `string`, `any`, `list`, `record`, `bytes` and `channel` are names here, not keywords.
+`number`, `bool`, `string`, `any`, `list`, `map`, `set`, `record`, `bytes` and `channel` are names here, not keywords.
 
 ## Expressions
 
@@ -104,11 +105,14 @@ unary      = { "-" | "!" } postfix ;
 postfix    = primary { arguments | index | "." name | "?." name } ;
 
 primary    = number | string | "true" | "false" | "none" | "?" | name
-           | list | record | literal | group | match | closure ;
+           | list | map | record | literal | group | match | closure ;
 
 arguments  = "(" items ")" ;
 index      = "[" expression "]" ;
 list       = "[" items "]" ;
+map        = "[" ":" "]"
+           | "[" lines entry lines { "," lines entry lines } [ "," lines ] "]" ;
+entry      = expression ":" expression ;
 items      = lines [ expression lines { "," lines expression lines } [ "," lines ] ] ;
 group      = "(" expression ")" ;
 
@@ -164,7 +168,7 @@ Some programs that follow the rules are still turned away while they are read:
 - `return` stands only in a function, `break` and `continue` only in a loop, and `test` only at the top level. `costs` and `example` belong to functions at the top level and to methods.
 - A function without a body stands at the top level or is a method.
 - `costs` takes only sums and products of numbers, parameters, `len(...)` and `log(...)`. `uses` takes only the [effects](05-functions-and-contracts.md#uses) there are.
-- A parameter, field, method, variant or effect is not listed twice, and neither is `uses` or `costs`.
+- A parameter, field, method, variant, effect or plain key of a map is not listed twice, and neither is `uses` or `costs`.
 - Nesting ends at [200 levels](01-lexical-structure.md#line-numbers).
 
 What a program must fulfil after that, such as names that exist and types that fit, is in [Types](02-types.md).

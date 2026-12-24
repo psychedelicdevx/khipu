@@ -1091,7 +1091,11 @@ fn written(ty: &Type) -> Option<String> {
         Type::Any | Type::None | Type::Param(_) | Type::Named(_) => false,
         Type::StructDef(_) | Type::EnumDef(_) => false,
         Type::Struct(name) | Type::Enum(name) => name.home.is_none(),
-        Type::List(inner) => **inner == Type::Any || written(inner).is_some(),
+        Type::List(inner) | Type::Set(inner) => **inner == Type::Any || written(inner).is_some(),
+        Type::Map(key, value) => {
+            let any = |ty: &Type| *ty == Type::Any || written(ty).is_some();
+            any(key) && any(value)
+        }
         Type::Optional(inner) => written(inner).is_some(),
         Type::Function(params, returns) => params
             .iter()

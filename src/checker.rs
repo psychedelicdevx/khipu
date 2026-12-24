@@ -11,7 +11,7 @@ use crate::cost::{Amount, Costs};
 use crate::error::{Error, Stage};
 use crate::library::{Loaded, broken};
 use crate::parser::{
-    Arm, ArmBody, Block, EnumDecl, Expr, Import, Name, Op, Pattern, Stmt, StructDecl, Type,
+    Arm, ArmBody, Block, EnumDecl, Expr, Import, MAP_OF, Name, Op, Pattern, Stmt, StructDecl, Type,
     contract_text, requirements,
 };
 use crate::property::{Node, visit_block};
@@ -438,9 +438,16 @@ impl Checker {
                     })
                     .collect()
             }),
-            Type::List(_) | Type::Str | Type::Number | Type::Bool => {
+            Type::List(_)
+            | Type::Map(..)
+            | Type::Set(_)
+            | Type::Str
+            | Type::Number
+            | Type::Bool => {
                 let prefix = match ty {
                     Type::List(_) => "list#",
+                    Type::Map(..) => "map#",
+                    Type::Set(_) => "set#",
                     Type::Str => "string#",
                     Type::Number => "number#",
                     _ => "bool#",
@@ -506,6 +513,11 @@ impl Checker {
                 }
             }
             Type::List(inner) => Type::List(Box::new(self.resolve(inner)?)),
+            Type::Set(inner) => self.keyed(Type::Set(Box::new(self.resolve(inner)?)))?,
+            Type::Map(key, value) => self.keyed(Type::Map(
+                Box::new(self.resolve(key)?),
+                Box::new(self.resolve(value)?),
+            ))?,
             Type::Optional(inner) => Type::Optional(Box::new(self.resolve(inner)?)),
             Type::Function(params, returns) => Type::Function(
                 params
@@ -516,6 +528,15 @@ impl Checker {
             ),
             other => other.clone(),
         })
+    }
+
+    fn keyed(&self, ty: Type) -> Result<Type, Error> {
+        match no_key(&ty) {
+            Some(key) => self.fail(format!(
+                "a key must be a number, a string, a bool or an enum variant, got {key}"
+            )),
+            None => Ok(ty),
+        }
     }
 
     fn named(&self, name: &str) -> Option<Type> {
@@ -641,6 +662,10 @@ impl Checker {
                 Type::Any
             }
             Type::List(inner) => Type::List(Box::new(self.erase(inner))),
+            Type::Set(inner) => Type::Set(Box::new(self.erase(inner))),
+            Type::Map(key, value) => {
+                Type::Map(Box::new(self.erase(key)), Box::new(self.erase(value)))
+            }
             Type::Optional(inner) => Type::Optional(Box::new(self.erase(inner))),
             Type::Function(params, returns) => Type::Function(
                 params.iter().map(|p| self.erase(p)).collect(),
@@ -920,13 +945,14 @@ impl Checker {
             }
             Stmt::SetIndex(target, index, value) => {
                 let target = self.expression(target)?;
-                self.wanting(index, index_type(&target))?;
+                let index = self.wanting(index, index_type(&target))?;
+                self.key_fits(&target, &index)?;
                 self.wanted = match &target {
-                    Type::List(item) => Some((**item).clone()),
+                    Type::List(item) | Type::Map(_, item) => Some((**item).clone()),
                     _ => None,
                 };
                 let value = self.expression(value)?;
-                if let Type::List(item) = &target {
+                if let Type::List(item) | Type::Map(_, item) = &target {
                     self.expect(&value, item, || format!("cannot put {value} into {target}"))?;
                 }
             }
@@ -968,7 +994,7 @@ impl Checker {
             }
             Stmt::For(name, iterable, body) => {
                 let item = match self.wanting(iterable, Type::List(Box::new(Type::Any)))? {
-                    Type::List(item) => *item,
+                    Type::List(item) | Type::Set(item) | Type::Map(item, _) => *item,
                     Type::Any | Type::Param(_) => Type::Any,
                     Type::Str => Type::Str,
                     Type::Record => {
@@ -1225,7 +1251,8 @@ impl Checker {
             match (&ty, length) {
                 (Type::Any, _)
                 | (Type::Number, false)
-                | (Type::List(_) | Type::Str | Type::Bytes, true) => {}
+                | (Type::List(_) | Type::Map(..) | Type::Set(_) | Type::Str | Type::Bytes, true) => {
+                }
                 (_, false) => return self.fail(format!("costs needs a number, got {ty}")),
                 (_, true) => {
                     return self.fail(format!("costs needs a list or a string in len, got {ty}"));
@@ -1290,6 +1317,7 @@ impl Checker {
         match expr {
             Expr::Index(..) | Expr::Field(..) | Expr::OptionalField(..) => self.member(expr),
             Expr::Negate(_) | Expr::Not(_) | Expr::Binary(..) => self.operation(expr, wanted),
+            Expr::Call(callee, args) if is_map(callee) => self.map_literal(args, wanted),
             Expr::Call(callee, args) => self.call(callee, args),
             _ => self.other(expr, wanted),
         }
@@ -1301,6 +1329,7 @@ impl Checker {
             Expr::Index(target, index) => {
                 let target = self.expression(target)?;
                 let index = self.wanting(index, index_type(&target))?;
+                self.key_fits(&target, &index)?;
                 let index_ok = matches!(index, Type::Number | Type::Any | Type::Param(_));
                 match &target {
                     Type::List(item) if index_ok => (**item).clone(),
@@ -1312,6 +1341,7 @@ impl Checker {
                     Type::Record if index == Type::Number => {
                         return self.fail("record fields are named with strings, got number");
                     }
+                    Type::Map(_, value) => (**value).clone(),
                     Type::Record | Type::Any | Type::Param(_) => Type::Any,
                     Type::Optional(_) => {
                         return self.fail("cannot index into a value that might be none");
@@ -1566,6 +1596,45 @@ impl Checker {
         }
     }
 
+    fn map_literal(&mut self, entries: &[Expr], wanted: Option<Type>) -> Result<Type, Error> {
+        let known = |ty: &Type| (*ty != Type::Any).then(|| ty.clone());
+        let mut wanted = match wanted.as_ref().map(strip) {
+            Some(Type::Map(key, value)) => [known(key), known(value)],
+            _ => [None, None],
+        };
+        let mut seen: [Option<Type>; 2] = [None, None];
+        for (at, entry) in entries.iter().enumerate() {
+            let side = at % 2;
+            self.wanted = wanted[side].clone().or_else(|| seen[side].clone());
+            let ty = self.expression(entry)?;
+            if is_hole(entry) {
+                continue;
+            }
+            if wanted[side].as_ref().is_some_and(|w| !assignable(&ty, w)) {
+                wanted[side] = None;
+            }
+            seen[side] = Some(match seen[side].take() {
+                Some(known) if known != ty => Type::Any,
+                _ => ty,
+            });
+        }
+        let [key, value] = [0, 1].map(|side| {
+            let found = || widen(seen[side].clone().unwrap_or(Type::Any));
+            Box::new(wanted[side].clone().unwrap_or_else(found))
+        });
+        self.keyed(Type::Map(key, value))
+    }
+
+    fn key_fits(&self, target: &Type, index: &Type) -> Result<(), Error> {
+        match target {
+            Type::Map(key, _) if !assignable(index, key) => self.fail(format!(
+                "a key of this map must be {key}, got {index}{}",
+                self.apart(index, key)
+            )),
+            _ => Ok(()),
+        }
+    }
+
     #[inline(never)]
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Type, Error> {
         if let Expr::Field(target, method, at) = callee {
@@ -1598,6 +1667,8 @@ impl Checker {
                     return Ok(Type::Enum(owner.clone()));
                 }
                 Type::List(_)
+                | Type::Map(..)
+                | Type::Set(_)
                 | Type::Str
                 | Type::Number
                 | Type::Bool
@@ -1605,6 +1676,8 @@ impl Checker {
                 | Type::Channel => {
                     let kind = match &target_type {
                         Type::List(_) => "list",
+                        Type::Map(..) => "map",
+                        Type::Set(_) => "set",
                         Type::Str => "string",
                         Type::Number => "number",
                         Type::Bool => "bool",
@@ -1768,7 +1841,7 @@ impl Checker {
                 return self.fail(message).map_err(|error| placed(arg, error));
             }
         }
-        Ok(substitute(returns, &bindings))
+        self.keyed(substitute(returns, &bindings))
     }
 
     fn struct_literal(&mut self, name: &str, fields: &[(String, Expr)]) -> Result<Type, Error> {
@@ -2026,7 +2099,8 @@ fn homes(ty: &Type) -> Vec<Option<&PathBuf>> {
         Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
             vec![name.home.as_deref()]
         }
-        Type::List(inner) | Type::Optional(inner) => homes(inner),
+        Type::List(inner) | Type::Optional(inner) | Type::Set(inner) => homes(inner),
+        Type::Map(key, value) => [&**key, &**value].into_iter().flat_map(homes).collect(),
         Type::Function(params, returns) => {
             params.iter().chain([&**returns]).flat_map(homes).collect()
         }
@@ -2053,11 +2127,31 @@ fn is_hole(expr: &Expr) -> bool {
     hole_at(expr).is_some()
 }
 
+fn is_map(callee: &Expr) -> bool {
+    matches!(callee, Expr::Variable(name) if name == MAP_OF)
+}
+
 fn index_type(target: &Type) -> Type {
     match target {
         Type::List(_) | Type::Str | Type::Bytes => Type::Number,
         Type::Record => Type::Str,
+        Type::Map(key, _) => (**key).clone(),
         _ => Type::Any,
+    }
+}
+
+fn no_key(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Set(key) | Type::Map(key, _)
+            if !matches!(
+                **key,
+                Type::Number | Type::Str | Type::Bool | Type::Enum(_) | Type::Any | Type::Param(_)
+            ) =>
+        {
+            Some(key)
+        }
+        Type::List(inner) | Type::Optional(inner) | Type::Map(_, inner) => no_key(inner),
+        _ => None,
     }
 }
 
@@ -2122,7 +2216,9 @@ fn comparable(left: &Type, right: &Type) -> bool {
     }
     match (strip(left), strip(right)) {
         (Type::Function(..), Type::Function(..)) => false,
-        (Type::List(_), Type::List(_)) => true,
+        (Type::List(_), Type::List(_))
+        | (Type::Map(..), Type::Map(..))
+        | (Type::Set(_), Type::Set(_)) => true,
         (left, right) => left == right,
     }
 }
@@ -2136,6 +2232,16 @@ pub fn assignable(actual: &Type, expected: &Type) -> bool {
         (actual, Type::Optional(expected)) => assignable(actual, expected),
         (Type::List(actual), Type::List(expected)) => {
             assignable(actual, expected) && assignable(expected, actual)
+        }
+        (Type::Set(actual), Type::Set(expected)) => {
+            assignable(actual, expected) && assignable(expected, actual)
+        }
+        (Type::Map(actual_key, actual), Type::Map(key, value)) => {
+            [(actual_key, key), (actual, value)]
+                .into_iter()
+                .all(|(actual, expected)| {
+                    assignable(actual, expected) && assignable(expected, actual)
+                })
         }
         (Type::Function(actual_params, actual_returns), Type::Function(params, returns)) => {
             actual_params.len() == params.len()
@@ -2160,7 +2266,12 @@ fn unify(param: &Type, actual: &Type, bindings: &mut HashMap<String, Type>) -> b
                 true
             }
         }
-        (Type::List(param), Type::List(actual)) => unify(param, actual, bindings),
+        (Type::List(param), Type::List(actual)) | (Type::Set(param), Type::Set(actual)) => {
+            unify(param, actual, bindings)
+        }
+        (Type::Map(key, value), Type::Map(actual_key, actual)) => {
+            unify(key, actual_key, bindings) && unify(value, actual, bindings)
+        }
         (Type::Optional(_), Type::None) => true,
         (Type::Optional(param), Type::Optional(actual)) => unify(param, actual, bindings),
         (Type::Optional(param), actual) => unify(param, actual, bindings),
@@ -2180,6 +2291,11 @@ fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
     match ty {
         Type::Param(name) => bindings.get(name).cloned().unwrap_or(Type::Any),
         Type::List(inner) => Type::List(Box::new(substitute(inner, bindings))),
+        Type::Set(inner) => Type::Set(Box::new(substitute(inner, bindings))),
+        Type::Map(key, value) => Type::Map(
+            Box::new(substitute(key, bindings)),
+            Box::new(substitute(value, bindings)),
+        ),
         Type::Optional(inner) => Type::Optional(Box::new(substitute(inner, bindings))),
         Type::Function(params, returns) => Type::Function(
             params.iter().map(|p| substitute(p, bindings)).collect(),

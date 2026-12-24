@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 KHIPU = ROOT / "target" / "release" / "khipu"
 PAGE = ROOT / "reference" / "11-grammar.md"
 KEYWORDS = set("break continue else enum false fn for if import in let match none return struct true while".split())
-OPENED = {"arguments", "index", "list", "group", "record", "block", "arm", "receiver"}
+OPENED = {"arguments", "index", "list", "map", "group", "record", "block", "arm", "receiver"}
 SYMBOL = re.compile(r"\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|[-+*/%<>!=?()\[\]{},:.]")
 NAME = re.compile(r"[^\W\d]\w*")
 NUMBER = re.compile(r"[0-9][0-9.]*")

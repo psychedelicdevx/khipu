@@ -280,7 +280,7 @@ Some words mean something only where the parser looks for them and are ordinary 
 | `uses` | in the same place | [what the function uses](05-functions-and-contracts.md#uses) |
 | `self` | as the first parameter of a method | the value the method was called on |
 | `_` | as a `match` pattern | matches anything, binds nothing |
-| `number` `bool` `string` `any` `list` `record` `bytes` `channel` | in a type | the built-in types |
+| `number` `bool` `string` `any` `list` `record` `bytes` `channel` `map` `set` | in a type | the built-in types |
 
 ```js
 let test = 1

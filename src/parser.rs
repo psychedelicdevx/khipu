@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -48,6 +49,8 @@ pub enum Type {
     Enum(Name),
     EnumDef(Name),
     Channel,
+    Map(Box<Type>, Box<Type>),
+    Set(Box<Type>),
 }
 
 impl Type {
@@ -60,6 +63,10 @@ impl Type {
             Type::Enum(found) => named(found, Type::Enum),
             Type::EnumDef(found) => named(found, Type::EnumDef),
             Type::List(inner) => Type::List(Box::new(inner.renamed(name))),
+            Type::Set(inner) => Type::Set(Box::new(inner.renamed(name))),
+            Type::Map(key, value) => {
+                Type::Map(Box::new(key.renamed(name)), Box::new(value.renamed(name)))
+            }
             Type::Optional(inner) => match inner.renamed(name) {
                 Type::Any => Type::Any,
                 inner => Type::Optional(Box::new(inner)),
@@ -86,6 +93,12 @@ impl std::fmt::Display for Type {
             Type::Record => write!(f, "record"),
             Type::Bytes => write!(f, "bytes"),
             Type::Channel => write!(f, "channel"),
+            Type::Map(key, value) if (&**key, &**value) == (&Type::Any, &Type::Any) => {
+                write!(f, "map")
+            }
+            Type::Map(key, value) => write!(f, "map<{key}, {value}>"),
+            Type::Set(inner) if **inner == Type::Any => write!(f, "set"),
+            Type::Set(inner) => write!(f, "set<{inner}>"),
             Type::Function(params, returns) => {
                 let params: Vec<String> = params.iter().map(Type::to_string).collect();
                 write!(f, "fn({}) -> {returns}", params.join(", "))
@@ -1019,6 +1032,54 @@ impl Parser {
         }
     }
 
+    fn list_or_map(&mut self) -> Result<Expr, Error> {
+        let opened = self.opened();
+        if (self.peek(), self.peek_next()) == (Some(&Token::Colon), Some(&Token::RightBracket)) {
+            self.pos += 2;
+            return Ok(map_of(Vec::new()));
+        }
+        let mut items = Vec::new();
+        let mut known = HashSet::new();
+        let mut is_map = false;
+        loop {
+            self.skip_newlines();
+            if self.peek() == Some(&Token::RightBracket) {
+                self.pos += 1;
+                break;
+            }
+            let item = self.element(opened)?;
+            if items.is_empty() {
+                is_map = self.peek() == Some(&Token::Colon);
+            }
+            if is_map {
+                if let Some(key) = constant(&item)
+                    && let Some(key) = known.replace(key)
+                {
+                    return Err(self.error(format!("key {key} is listed twice")));
+                }
+                self.expect(Token::Colon)?;
+                items.push(item);
+                items.push(self.element(opened)?);
+            } else {
+                items.push(item);
+            }
+            self.skip_newlines();
+            match self.advance() {
+                Some(Token::Comma) => {}
+                Some(Token::RightBracket) => break,
+                Some(token) => {
+                    return Err(self.error(format!("expected ',' or ']', got {token}")));
+                }
+                None => return Err(self.error("expected ']', got end of input".to_string())),
+            }
+        }
+        Ok(if is_map {
+            map_of(items)
+        } else {
+            Expr::List(items)
+        })
+    }
+
     fn function(&mut self, name: String) -> Result<Expr, Error> {
         self.inside(Scope::Function, |parser| parser.function_inner(name))
     }
@@ -1468,6 +1529,16 @@ impl Parser {
         found
     }
 
+    fn held_type(&mut self) -> Result<Type, Error> {
+        if self.peek() != Some(&Token::Less) {
+            return Ok(Type::Any);
+        }
+        self.pos += 1;
+        let held = self.parse_type()?;
+        self.expect(Token::Greater)?;
+        Ok(held)
+    }
+
     fn parse_type_inner(&mut self) -> Result<Type, Error> {
         let base = match self.advance() {
             Some(Token::Ident(name)) => match name.as_str() {
@@ -1475,19 +1546,20 @@ impl Parser {
                 "bool" => Type::Bool,
                 "string" => Type::Str,
                 "any" => Type::Any,
-                "list" => {
-                    if self.peek() == Some(&Token::Less) {
-                        self.pos += 1;
-                        let inner = self.parse_type()?;
-                        self.expect(Token::Greater)?;
-                        Type::List(Box::new(inner))
-                    } else {
-                        Type::List(Box::new(Type::Any))
-                    }
-                }
+                "list" => Type::List(Box::new(self.held_type()?)),
                 "record" => Type::Record,
                 "bytes" => Type::Bytes,
                 "channel" => Type::Channel,
+                "set" => Type::Set(Box::new(self.held_type()?)),
+                "map" if self.peek() == Some(&Token::Less) => {
+                    self.pos += 1;
+                    let key = self.parse_type()?;
+                    self.expect(Token::Comma)?;
+                    let value = self.parse_type()?;
+                    self.expect(Token::Greater)?;
+                    Type::Map(Box::new(key), Box::new(value))
+                }
+                "map" => Type::Map(Box::new(Type::Any), Box::new(Type::Any)),
                 _ => {
                     self.mention(Role::Use);
                     if let (Some(Token::Dot), Some(Token::Ident(inner))) =
@@ -1562,7 +1634,7 @@ impl Parser {
             }
             Some(Token::Match) => self.match_expr(),
             Some(Token::Fn) => self.function(String::new()),
-            Some(Token::LeftBracket) => Ok(Expr::List(self.items(Token::RightBracket)?)),
+            Some(Token::LeftBracket) => self.list_or_map(),
             Some(Token::LeftBrace) => self.record(),
             Some(Token::LeftParen) => {
                 let expr = self.free_expression()?;
@@ -1741,6 +1813,22 @@ impl Parser {
         self.line = line;
         self.pos += 1;
         Some(token)
+    }
+}
+
+pub const MAP_OF: &str = "map_of#";
+
+pub fn map_of(entries: Vec<Expr>) -> Expr {
+    Expr::Call(Box::new(Expr::Variable(MAP_OF.to_string())), entries)
+}
+
+fn constant(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Line(_, inner) => constant(inner),
+        Expr::Str(text) => Some(format!("{text:?}")),
+        Expr::Number(n) => Some(n.to_string()),
+        Expr::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
 }
 
