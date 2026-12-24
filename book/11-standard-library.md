@@ -99,28 +99,93 @@ none
 
 ## Time
 
-`Time.now()` is the present moment, in UTC, with a field for everything a calendar and a clock show, from `year` to `millisecond`, and `unix`, the seconds since 1970. `Time.at(seconds)` makes the same from such a number:
+`Time.now()` is the present moment in UTC, with a field for everything a calendar and a clock show, from `year` to `millisecond`, and `unix`, the seconds since 1970. `Time.date(year, month, day)` is the start of a day, and the methods go on from there:
 
 ```js
-let t = Time.at(1798126200)
-print("${t.day}.${t.month}.${t.year}, ${t.hour}:${t.minute}")
+let party = Time.date(2026, 12, 24).with_time(18, 30, 0)
+print(party.format("EEEE, d MMMM yyyy 'at' HH:mm"))
+print(party.add_days(7).format("d.M.yyyy"), party.start_of_week().format("d.M.yyyy"))
+print(party.days_since(Time.date(2026, 1, 1)), "days into the year, week", party.week())
 ```
 
 ```text
-24.12.2026, 15:30
+Thursday, 24 December 2026 at 18:30
+31.12.2026 21.12.2026
+357 days into the year, week 52
 ```
 
-`Time.sleep(seconds)` waits, `Time.after` and `Time.every` are timers for a `select` (chapter 10), and `Time.measure` says how many seconds a function took:
+The letters of a pattern are in the [reference](../reference/stdlib/time.md#format). Letters that are only text go between single quotes, and a letter without a meaning is an error, so a `YYYY` or `DD` from another language is found at once.
+
+A month after the 31st of January is the last day of February, since there is no 31st. Every method that adds months or years does that, so count from the first date and not from the last result:
+
+```js
+let first = Time.date(2026, 1, 31)
+for n in range(4) {
+    print("rent is due on", first.add_months(n).format("d MMMM"))
+}
+```
+
+```text
+rent is due on 31 January
+rent is due on 28 February
+rent is due on 31 March
+rent is due on 30 April
+```
+
+### Time zones
+
+Keep times in UTC and turn them into somebody's own only to show them. `in_zone` shows the same moment on another clock, `local()` on the one of the computer the program runs on. `with_zone` is for the other direction: it takes what the clock shows as being the time there.
+
+```js
+let call = Time.date(2026, 7, 1).with_time(18, 30, 0).with_zone("Asia/Tokyo")
+print(call.iso())
+print("in Zurich it is", call.in_zone("Europe/Zurich").format("HH:mm z"))
+```
+
+```text
+2026-07-01T18:30:00+09:00
+in Zurich it is 11:30 CEST
+```
+
+`add_days(1)` is the same time tomorrow even when the clocks are changed in between, and `add(24 * 3600)` is exactly 24 hours later. In that night the two differ by an hour.
+
+### Reading times
+
+`Time.parse` reads the forms programs exchange, those that `iso()` and `http()` write, and `Time.parse_as` reads a pattern. What a person types may be wrong, so both give `none` for text that is no time, and the checker makes you say what happens then:
+
+```js
+fn days_left(text: string) -> string {
+    let due = Time.parse_as(text, "d.M.yyyy")
+    if due != none {
+        return "${due.days_since(Time.date(2026, 12, 20))} days left"
+    }
+    return "'${text}' is not a date"
+}
+
+print(days_left("24.12.2026"))
+print(days_left("30.2.2026"))
+```
+
+```text
+4 days left
+'30.2.2026' is not a date
+```
+
+### How long something takes
+
+`Time.sleep(seconds)` waits, and `Time.after` and `Time.every` are timers for a `select` (chapter 10). `Time.measure` says how many seconds a function took, and `Time.duration` writes such a number for people:
 
 ```js
 let took = Time.measure(fn() -> number {
     return range(1000000).sum()
 })
 print(took < 5)
+print(Time.duration(7500), Time.duration(0.0125), Time.parse_duration("1h 30m"))
 ```
 
 ```text
 true
+2h 5m 12.5ms 5400
 ```
 
 ## Json
