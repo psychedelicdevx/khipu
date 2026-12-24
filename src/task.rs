@@ -529,6 +529,7 @@ impl Packer {
             Value::Cell(cell) => self.cell(cell),
             Value::List(items) => self.node(address(items), |packer| match &*items.borrow() {
                 List::Range(start, end) => Node::Range(*start, *end),
+                List::Values(items) => Node::List(items.iter().map(|v| packer.slot(v)).collect()),
                 items => Node::List(items.iter().map(|v| packer.slot(&v)).collect()),
             }),
             Value::Record(record) => {
