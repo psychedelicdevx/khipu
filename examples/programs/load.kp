@@ -1,0 +1,12 @@
+fn at_share(sorted: list<number>, share: number) -> number
+    requires sorted.len() > 0 && share >= 0 && share <= 1
+    ensures sorted.contains(result)
+{
+    return sorted[Math.max(0, Math.ceil(sorted.len() * share) - 1)]
+}
+
+test "half of the answers, nine of ten, and all" {
+    let times = range(1, 11)
+    assert_eq([at_share(times, 0.5), at_share(times, 0.9), at_share(times, 1)], [5, 9, 10])
+    assert_eq(at_share([7], 0), 7)
+}
