@@ -22,6 +22,7 @@ pub const MORE_RESULTS: u16 = 0x8;
 pub const NO_BACKSLASH: u16 = 0x200;
 
 pub const QUERY: u8 = 0x03;
+pub const PING: u8 = 0x0e;
 pub const PREPARE: u8 = 0x16;
 pub const EXECUTE: u8 = 0x17;
 pub const CLOSE: u8 = 0x19;

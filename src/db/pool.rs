@@ -151,9 +151,10 @@ impl Pool {
     }
 }
 
-pub fn give(id: usize, connection: Connection) {
+pub fn give(id: usize, mut connection: Connection) {
+    let reusable = connection.reusable();
     let dropped = with(|pools| match pools.pools.get_mut(&id) {
-        Some(pool) if connection.reusable() => {
+        Some(pool) if reusable => {
             pool.idle.push((connection, Instant::now()));
             pool.freed.notify_one();
             None
@@ -363,5 +364,24 @@ mod tests {
         });
         let state = with(|pools| (pools.pools[&id].waiting, pools.pools[&id].open));
         assert_eq!(state, (0, 1));
+    }
+
+    #[test]
+    fn a_connection_that_died_while_idle_is_replaced_before_it_is_used() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (id, _) = connect("redis", &format!("redis://127.0.0.1:{port}")).unwrap();
+        let (first, _) = listener.accept().unwrap();
+        give(id, take(id).unwrap());
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
+        listener.set_nonblocking(false).unwrap();
+        drop(first);
+        std::thread::sleep(Duration::from_millis(50));
+        let connection = take(id).unwrap();
+        listener.accept().unwrap();
+        assert_eq!(counts(id), (1, 0));
+        give(id, connection);
+        release(id);
     }
 }

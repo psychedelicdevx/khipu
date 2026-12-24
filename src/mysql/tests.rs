@@ -323,22 +323,98 @@ fn a_parameter_that_mysql_cannot_hold_is_an_error_naming_it() {
     );
 }
 
-#[test]
-fn a_transaction_that_mysql_ended_itself_does_not_go_on() {
-    let started = [0, 0, 0, 3, 0, 0, 0];
-    let mut connection = signed_in(&[
-        answers(1, &[&started]),
-        answers(1, &[b"\xff\xbd\x04#40001Deadlock found"]),
-    ]);
+const OPEN: [u8; 7] = [0, 0, 0, 3, 0, 0, 0];
+const ENDED: &str = "the transaction had already ended: MySQL ends one at some errors, such as a deadlock, and at a statement such as create, alter or drop";
+
+fn failing_with(refusal: &[u8], replies: &[Vec<u8>]) -> (Connection, Arc<Mutex<Vec<u8>>>) {
+    let mut all = vec![
+        answers(2, &[&OK]),
+        answers(1, &[&OK]),
+        answers(1, &[&OPEN]),
+        answers(1, &[refusal]),
+    ];
+    all.extend_from_slice(replies);
+    let (connection, output) = scripted("mysql_native_password", "", &all);
+    let mut connection = connection.unwrap();
     connection.begin().unwrap();
     assert_eq!(
-        connection.run("update t set n = 1", &[]).err().unwrap(),
-        "mysql error 1213: Deadlock found"
+        connection.run("insert into t values (1)", &[]).err(),
+        Some(wire::failure(refusal))
     );
-    let ended = "the transaction had already ended: MySQL ends one at a deadlock and at a statement such as create, alter or drop";
-    assert_eq!(connection.run("select 1", &[]).err().unwrap(), ended);
-    assert_eq!(connection.finish(true).unwrap_err(), ended);
+    output.lock().unwrap().clear();
+    (connection, output)
+}
+
+const PING: [u8; 5] = [1, 0, 0, 0, 0x0e];
+
+#[test]
+fn after_an_error_that_ended_the_transaction_nothing_commits_by_itself() {
+    for refusal in [
+        b"\xff\xbd\x04#40001Deadlock found".as_slice(),
+        b"\xff\xb5\x04#HY000Lock wait timeout exceeded",
+        b"\xff\x1a\x04#42S01Table 't' already exists",
+    ] {
+        let (mut connection, output) = failing_with(refusal, &[answers(1, &[&OK])]);
+        assert_eq!(
+            connection.run("update t set n = 1", &[]).err().unwrap(),
+            ENDED
+        );
+        assert_eq!(connection.finish(true).unwrap_err(), ENDED);
+        assert!(connection.reusable());
+        assert_eq!(*output.lock().unwrap(), PING);
+    }
+}
+
+#[test]
+fn after_an_error_that_left_the_transaction_open_it_goes_on() {
+    let (mut connection, output) = failing_with(
+        b"\xff\x26\x04#23000Duplicate entry",
+        &[
+            answers(1, &[&OPEN]),
+            answers(1, &[&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]),
+            answers(1, &[&[0, 1, 0, 3, 0, 0, 0]]),
+            answers(1, &[&OK]),
+        ],
+    );
+    let changed = connection.run("update t set n = 1", &[]).unwrap();
+    assert_eq!(changed.count, 1.0);
+    connection.finish(true).unwrap();
     assert!(connection.reusable());
+    let sent = output.lock().unwrap().clone();
+    assert_eq!(sent[..5], PING);
+    assert_eq!(sent.iter().filter(|byte| **byte == 0x0e).count(), 1);
+    assert!(String::from_utf8_lossy(&sent).ends_with("commit"));
+}
+
+#[test]
+fn a_connection_is_asked_after_an_error_before_it_goes_back_to_the_pool() {
+    let refusal: &[u8] = b"\xff\x26\x04#23000Duplicate entry";
+    let given_back = |replies: &[Vec<u8>]| {
+        let mut all = vec![answers(1, &[refusal])];
+        all.extend_from_slice(replies);
+        let mut connection = signed_in(&all);
+        assert!(connection.run("insert into t values (1)", &[]).is_err());
+        (connection.reusable(), connection.broken)
+    };
+    assert_eq!(given_back(&[answers(1, &[&OK])]), (true, false));
+    assert_eq!(given_back(&[answers(1, &[&OPEN])]), (false, false));
+    assert_eq!(given_back(&[answers(1, &[refusal])]), (false, true));
+    assert_eq!(given_back(&[]), (false, true));
+}
+
+#[test]
+fn a_transaction_whose_server_does_not_answer_after_an_error_is_over() {
+    let refusal: &[u8] = b"\xff\x26\x04#23000Duplicate entry";
+    let (mut connection, output) = failing_with(refusal, &[]);
+    let mut next = || connection.run("select 1", &[]).err().unwrap();
+    assert!(next().starts_with("lost the connection to the database: "));
+    assert_eq!(
+        next(),
+        "lost the connection to the database earlier in this transaction"
+    );
+    assert!(connection.finish(true).is_err());
+    assert!(!connection.reusable());
+    assert_eq!(*output.lock().unwrap(), PING);
 }
 
 #[test]
@@ -457,8 +533,32 @@ fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
         );
         assert_eq!(
             run("db.transaction(fn(inside: Database) -> any {\n    inside.execute(\"create table if not exists khipu_rollback (n int)\", [])\n    return inside.execute(\"insert into khipu_rollback values (3)\", [])\n})").unwrap_err().message,
-            "the transaction had already ended: MySQL ends one at a deadlock and at a statement such as create, alter or drop"
+            "the transaction had already ended: MySQL ends one at some errors, such as a deadlock, and at a statement such as create, alter or drop"
         );
+        run("db.execute(\"insert into khipu_rollback values (7)\", [])").unwrap();
+        let mut held = db::Connection::open(&db::Config::parse("mysql", &url).unwrap()).unwrap();
+        held.begin().unwrap();
+        held.run("insert into khipu_rollback values (8)", &[])
+            .unwrap();
+        assert!(
+            held.run("insert into khipu_rollback values (7)", &[])
+                .is_err()
+        );
+        held.run("insert into khipu_rollback values (9)", &[])
+            .unwrap();
+        assert!(
+            held.run("create table khipu_rollback (n int)", &[])
+                .is_err()
+        );
+        assert_eq!(
+            held.run("insert into khipu_rollback values (10)", &[])
+                .err()
+                .unwrap(),
+            ENDED
+        );
+        assert_eq!(held.finish(true).unwrap_err(), ENDED);
+        assert!(held.reusable());
+        run("assert_eq(db.query(\"select n from khipu_rollback order by n\", []), [{ n: 2 }, { n: 7 }, { n: 8 }, { n: 9 }])").unwrap();
         run("for i in range(200) {\n    assert_eq(db.one(\"select $1 + ${i} as n\", [i]).n, i + i)\n}")
             .unwrap();
         let (open, idle) = db::pool::counts(id);

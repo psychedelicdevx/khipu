@@ -249,8 +249,6 @@ fn param(value: &Value, out: &mut Vec<u8>) -> Result<u8, &'static str> {
     })
 }
 
-const WRITTEN: &str = "parameters are written $1, $2 and so on";
-
 pub fn translate(sql: &str, backslash: bool) -> Result<(String, Vec<usize>), String> {
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());
@@ -268,14 +266,19 @@ pub fn translate(sql: &str, backslash: bool) -> Result<(String, Vec<usize>), Str
                 .skip(2)
                 .position(|pair| pair == b"*/")
                 .map_or(rest.len(), |end| end + 4),
-            b'?' => return Err(format!("the query has a ?; {WRITTEN}")),
+            b'?' => {
+                return Err("the query has a ?; parameters are written $1, $2 and so on".to_string());
+            }
             b'$' => {
                 let digits = rest[1..].iter().take_while(|b| b.is_ascii_digit()).count();
                 if digits > 0 {
                     let number = &sql[at + 1..at + 1 + digits];
                     let place = number.parse::<usize>().ok().filter(|n| *n > 0);
-                    let place =
-                        place.ok_or_else(|| format!("the query has no ${number}; {WRITTEN}"))?;
+                    let place = place.ok_or_else(|| {
+                        format!(
+                            "the query has no ${number}; parameters are written $1, $2 and so on"
+                        )
+                    })?;
                     order.push(place - 1);
                     out.push_str(&sql[copied..at]);
                     out.push('?');
@@ -322,7 +325,10 @@ pub fn expect(order: &[usize], given: usize) -> Result<(), String> {
         used[*index] = true;
     }
     match used.iter().position(|used| !used) {
-        Some(missing) => Err(format!("the query has no ${}; {WRITTEN}", missing + 1)),
+        Some(missing) => Err(format!(
+            "the query has no ${}; parameters are written $1, $2 and so on",
+            missing + 1
+        )),
         None => Ok(()),
     }
 }

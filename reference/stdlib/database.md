@@ -61,7 +61,7 @@ A list or a record goes in as JSON text. MySQL has no `returning`; inside a [tra
 | a wrong password, at the first query | `mysql error 1045: Access denied for user 'ada'@'localhost' (using password: YES)` |
 | another way to sign in | `the server asked for the sign-in method client_ed25519, but khipu signs in only with caching_sha2_password and mysql_native_password` |
 | a column of a type that is not read | `column 'area' has type 255 (geometry), which khipu does not read; turn it into text in the query, as in cast(area as char)` |
-| `create`, `alter` or `drop` inside a transaction, at the next statement | `the transaction had already ended: MySQL ends one at a deadlock and at a statement such as create, alter or drop` |
+| `create`, `alter` or `drop` inside a transaction, or an error at which MySQL gives it up, at the next statement | `the transaction had already ended: MySQL ends one at some errors, such as a deadlock, and at a statement such as create, alter or drop` |
 
 ## Sqlite.connect
 
@@ -194,6 +194,7 @@ print(left)
 | Case | Error |
 |---|---|
 | a transaction inside a transaction | `a transaction cannot start inside another` |
+| in SQLite, a statement after a `commit` or `rollback` inside it, or after an error that made SQLite roll it back | `the transaction had already ended: a commit or rollback ran inside it, or SQLite rolled it back after an error` |
 | the `Database` it was given, used after it ended | `this transaction has already finished` |
 | the same, from a task while the function is using it | `this transaction is in use by another task` |
 | the outer `Database` of a memory database, used inside | `a memory database has one connection and a transaction or another task is using it` |

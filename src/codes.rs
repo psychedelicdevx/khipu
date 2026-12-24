@@ -336,6 +336,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "column '*",
             "one expected exactly one row, *",
             "list nested too deeply",
+            "number that is not finite",
             "* should be a Redis command, *",
         ],
     ),

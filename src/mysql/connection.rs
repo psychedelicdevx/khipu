@@ -30,6 +30,7 @@ pub struct Connection {
     sequence: u8,
     statements: HashMap<String, Statement>,
     in_transaction: bool,
+    unsure: bool,
     pub broken: bool,
     pub status: u16,
 }
@@ -75,6 +76,7 @@ impl Connection {
             sequence,
             statements: HashMap::new(),
             in_transaction: false,
+            unsure: false,
             broken: false,
             status: 0,
         };
@@ -131,11 +133,10 @@ impl Connection {
     }
 
     pub fn run(&mut self, sql: &str, params: &[Value]) -> Result<Outcome, String> {
-        if self.in_transaction && self.status & wire::IN_TRANSACTION == 0 {
-            return Err(ENDED.to_string());
-        }
+        self.still_open()?;
         let statement = match self.prepare(sql) {
             Err(error) if params.is_empty() && error.starts_with(NOT_PREPARED) => {
+                self.still_open()?;
                 return self.simple(sql);
             }
             statement => statement?,
@@ -159,16 +160,46 @@ impl Connection {
     }
 
     pub fn finish(&mut self, commit: bool) -> Result<(), String> {
-        self.in_transaction = false;
-        if commit && self.status & wire::IN_TRANSACTION == 0 {
-            return Err(ENDED.to_string());
+        if commit {
+            let open = self.still_open();
+            self.in_transaction = false;
+            open?;
         }
+        self.in_transaction = false;
         self.simple(if commit { "commit" } else { "rollback" })?;
         Ok(())
     }
 
-    pub fn reusable(&self) -> bool {
-        !self.broken && self.status & wire::IN_TRANSACTION == 0
+    pub fn reusable(&mut self) -> bool {
+        self.settle().is_ok() && !self.broken && self.status & wire::IN_TRANSACTION == 0
+    }
+
+    fn still_open(&mut self) -> Result<(), String> {
+        if !self.in_transaction {
+            return Ok(());
+        }
+        if self.broken {
+            return Err(
+                "lost the connection to the database earlier in this transaction".to_string(),
+            );
+        }
+        self.settle()?;
+        if self.status & wire::IN_TRANSACTION == 0 {
+            return Err(ENDED.to_string());
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self) -> Result<(), String> {
+        if !self.unsure || self.broken {
+            return Ok(());
+        }
+        self.command(&[wire::PING])?;
+        let answer = self.receive()?;
+        if answer.first() != Some(&0x00) {
+            return Err(self.stray());
+        }
+        self.done(&answer).map(|_| ())
     }
 
     pub fn close(mut self) {
@@ -266,7 +297,7 @@ impl Connection {
                 loop {
                     let body = self.receive()?;
                     if let Some(status) = wire::end_of_rows(&body) {
-                        self.status = status;
+                        self.told(status);
                         break;
                     }
                     if body.first() == Some(&0xff) {
@@ -309,14 +340,20 @@ impl Connection {
             columns.push(wire::column(&body).ok_or_else(|| self.stray())?);
         }
         let body = self.receive()?;
-        self.status = wire::end_of_rows(&body).ok_or_else(|| self.stray())?;
+        let status = wire::end_of_rows(&body).ok_or_else(|| self.stray())?;
+        self.told(status);
         Ok(columns)
     }
 
     fn done(&mut self, body: &[u8]) -> Result<Done, String> {
         let done = wire::done(body).ok_or_else(|| self.stray())?;
-        self.status = done.status;
+        self.told(done.status);
         Ok(done)
+    }
+
+    fn told(&mut self, status: u16) {
+        self.status = status;
+        self.unsure = false;
     }
 
     fn answer(&mut self) -> Result<Vec<u8>, String> {
@@ -329,11 +366,8 @@ impl Connection {
     }
 
     fn failed(&mut self, body: &[u8]) -> String {
-        let text = wire::failure(body);
-        if text.starts_with(DEADLOCK) {
-            self.status &= !wire::IN_TRANSACTION;
-        }
-        text
+        self.unsure = true;
+        wire::failure(body)
     }
 
     fn stray(&mut self) -> String {
@@ -364,8 +398,7 @@ impl Connection {
 }
 
 const NOT_PREPARED: &str = "mysql error 1295:";
-const DEADLOCK: &str = "mysql error 1213:";
-const ENDED: &str = "the transaction had already ended: MySQL ends one at a deadlock and at a statement such as create, alter or drop";
+const ENDED: &str = "the transaction had already ended: MySQL ends one at some errors, such as a deadlock, and at a statement such as create, alter or drop";
 
 const NATIVE: &str = "mysql_native_password";
 const CACHING: &str = "caching_sha2_password";

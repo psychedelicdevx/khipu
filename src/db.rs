@@ -204,7 +204,7 @@ impl Connection {
         }
     }
 
-    pub fn reusable(&self) -> bool {
+    pub fn reusable(&mut self) -> bool {
         match self {
             Connection::Postgres(connection) => !connection.broken && connection.status == b'I',
             Connection::Mysql(connection) => connection.reusable(),
@@ -318,7 +318,12 @@ pub(crate) fn run(args: &[Value]) -> Result<Value, String> {
         }
     };
     let outcome = match &args[1] {
-        Value::Number(lease) => pool::leased(*lease as u64, |held| held.run(sql, &params))?,
+        Value::Number(lease) => pool::leased(*lease as u64, |held| match held {
+            Connection::Sqlite(connection) if connection.is_autocommit() => {
+                Err(sqlite::ENDED.to_string())
+            }
+            _ => held.run(sql, &params),
+        })?,
         _ => {
             let mut connection = pool::take(id)?;
             let outcome = connection.run(sql, &params);
