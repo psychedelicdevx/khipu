@@ -137,7 +137,7 @@ size 12
 fn Regex.find_all(self, text: string) -> list<Match>
 ```
 
-Every match from left to right, each starting where the one before it ended or later. After a match of the empty text the search goes on one character further.
+Every match from left to right, each starting where the one before it ended or later. After a match of the empty text the search goes on one character further. Each match is a search of its own, and so it is in `replace`, `replace_with` and `split`: a pattern whose end may lie far away, such as `a(.*z)?`, can read the rest of the text again for every match, which on a text of only `a` takes time that grows with the square of its length. Bound the length of a stranger's text for such a pattern.
 
 ```js
 for found in Regex.compile("[A-Z]\\w*").find_all("Ada met Grace") {
