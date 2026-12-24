@@ -292,7 +292,7 @@ main.kp
 | `File` | every function of `File`, and `Response.file` |
 | `Http` | every function of `Http` except `Http.router` |
 | `Process` | every function of `Process`, and `input` |
-| `Database` | `Postgres`, `Sqlite` and the methods of `Database` |
+| `Database` | `Postgres`, `Mysql`, `Sqlite` and the methods of `Database` |
 | `Redis` | `Redis.connect` and the methods of `Redis` |
 | `Time` | the functions of `Time` that read the clock or wait: `now`, `clock`, `measure`, `sleep`, `after`, `every` |
 
