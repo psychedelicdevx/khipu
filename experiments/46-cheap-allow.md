@@ -1,6 +1,8 @@
 # Experiment 46 — a limit on files that costs nothing
 
-**No.** The build made for this gave an answer that `main` refuses, and by the rule written down below one such answer ends the experiment. A server runs in `app` with `--allow file=data` and reads the relative path `data/name.txt`. Someone renames `app` to `app.old` and puts another folder in its place. The program still stands in `app.old`, so `main` refuses; the new build answered with the file in the new `app/data`. Nothing in `src/` was changed. [What ended it](#what-ended-it) has the details, and [a second design](#a-second-design) what is tried instead.
+**No, twice.** The build made for this gave an answer that `main` refuses, and by the rule written down below one such answer ends the experiment. A server runs in `app` with `--allow file=data` and reads the relative path `data/name.txt`. Someone renames `app` to `app.old` and puts another folder in its place. The program still stands in `app.old`, so `main` refuses; the new build answered with the file in the new `app/data`. Nothing in `src/` was changed. [What ended it](#what-ended-it) has the details. [A second design](#a-second-design), tested from zero, gave such an answer too, within 400 generated trees: macOS does not always name the place of an open file in the spelling that is on disk. There is no third.
+
+What is left and safe: open a small file by its whole path. Under a list that costs 1.7 to 1.9× a request without one for a file 8 folders deep and 2.5 to 3.2× ten folders deeper, against 3.1 to 3.9× for a relative path from a folder 11 deep, since the folder the program runs in is then not asked for. Only the path in the program matters; the one in the list is followed once, at the start.
 
 ## Context
 
@@ -115,3 +117,22 @@ A path is opened **as the program wrote it**, with links refused, so the system 
 4. **During a request** the change is made just before one of the calls to the system that the request makes, a different one each time. `main` is asked before the change and after it. If it refuses both times and the new build gives an answer, `main` is asked again with the same change made before every one of its own calls in turn, since it can give a file in the middle of a change that it refuses before and after: once in 1,000 trees when it was compared with itself. If it never gives that answer, that ends the experiment in the same way. So does an answer with the contents of a file that is outside the given folder before and after the change, and a write to one. An answer that is neither the one before nor the one after, but holds none of these, is counted and explained, next to the same count for `main`.
 5. 10,000 of the older trees (`trees.py`) as well, by the rule of 3, and `moved.py` without a difference.
 6. The times of the threshold above: at most 1.1× for `Response.file` and for `File.read` with a list, a path through a link and a missing file no slower than on `main`, nothing slower without a list.
+
+### What came out
+
+The generator found the fault of the first design by itself: 68 answers in 400 trees that `main` refuses. Two copies of `main` compared over 1,000 trees never differed before the start or between two requests.
+
+The second design, `second.patch`, for `main` at 3b97169, was stopped by the first 400 trees. They made 4,464 comparisons before the start and between requests, and two answers, both in tree 106, were a refusal on `main` and a file on the new build. Three runs of each build gave the same.
+
+1. A server runs in `up/over/app` with `--allow file=café`, so the list holds `…/up/over/app/café`.
+2. `app` is renamed to `APP`.
+3. `app` and `spare` change places in one step (`renamex_np` with `RENAME_SWAP`). The disk does not tell upper from lower case, so `app` finds `APP`, and the folder that comes in its place is listed as `APP` too.
+4. The program reads `…/up/over/app/café/name.txt`. `main` follows the path, arrives at `…/APP/café`, which is not the folder in the list, and refuses. The new build opens the file and asks it where it lies. `F_GETPATH` answers `…/app/café/name.txt`, in the spelling the exchange was asked for and not the one on disk. That is the path in the list, and the file is given.
+
+The file does lie in the folder of that name, and only the case of a letter differs, so nothing outside was reachable. But the design rests on the system giving the place as it is on disk. It does not always, and a check cannot rest on that.
+
+During a request, over the same 400 trees, neither build gave a file that `main` refuses before and after the change. `main` once wrote to a file outside the folder, when a folder above was moved away between the check and the opening; the new build gave an error there. 400 trees are too few to say how often either happens.
+
+### What was not run
+
+Neither the 10,000 trees nor the older ones, `moved.py` or `swapped.py` on this build, and no timing: the rest was cancelled, since it could not change the answer. The gain is therefore not known. The calls alone, `ways.rs`, one thread, give an upper bound for a file that is opened each time: 9.35 µs to open and read it, 9.57 with links refused and the file asked where it lies (but not how many names it has), 19.22 when the path is followed first.
