@@ -10,3 +10,47 @@ test "half of the answers, nine of ten, and all" {
     assert_eq([at_share(times, 0.5), at_share(times, 0.9), at_share(times, 1)], [5, 9, 10])
     assert_eq(at_share([7], 0), 7)
 }
+
+struct Bar {
+    until: number
+    count: number
+}
+
+fn spread(times: list<number>) -> list<Bar>
+    ensures result.map(fn(bar: Bar) -> number { return bar.count }).sum() == times.len()
+{
+    let sorted = times.sorted()
+    let bars: list<Bar> = []
+    let until = 0.001
+    let at = 0
+    while at < sorted.len() {
+        let start = at
+        while at < sorted.len() && sorted[at] <= until {
+            at = at + 1
+        }
+        if at > 0 {
+            bars.push(Bar { until: until, count: at - start })
+        }
+        until = until * 2
+    }
+    return bars
+}
+
+fn milliseconds(seconds: number) -> string
+    example milliseconds(0.01234) == "12.3 ms"
+{
+    return "${Math.round(seconds * 10000) / 10} ms"
+}
+
+fn chart(bars: list<Bar>) -> string {
+    let most = bars.map(fn(bar: Bar) -> number { return bar.count }).max() ?? 1
+    return bars.map(fn(bar: Bar) -> string {
+        let label = "up to ${milliseconds(bar.until)}"
+        return label + " ".repeat(Math.max(1, 18 - label.len())) + "#".repeat(Math.ceil(bar.count / most * 40)) + " ${bar.count}"
+    }).join("\n")
+}
+
+test "each bar holds twice the time of the one before" {
+    assert_eq(spread([0.0005, 0.003, 0.0035, 0.001]), [Bar { until: 0.001, count: 2 }, Bar { until: 0.002, count: 0 }, Bar { until: 0.004, count: 2 }])
+    assert_eq(chart([Bar { until: 0.002, count: 2 }]), "up to 2 ms        ${"#".repeat(40)} 2")
+}
