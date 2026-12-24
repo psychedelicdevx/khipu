@@ -161,7 +161,24 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "'*' needs true or false, *",
         ],
     ),
-    ("K307", ANY, &["for needs a list or a string, *"]),
+    (
+        "K307",
+        ANY,
+        &[
+            "for needs a list or a string, *",
+            "for needs a list, a string or a record, *",
+        ],
+    ),
+    (
+        "K315",
+        ANY,
+        &[
+            "a range needs numbers, *",
+            "a slice needs numbers, *",
+            "a range cannot go by 0",
+            "a range with 'by' would make a list larger than *",
+        ],
+    ),
     (
         "K308",
         ANY,
