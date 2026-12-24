@@ -31,3 +31,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [query.kp](query.kp) | Asks questions of a JSON file: paths, conditions, sums | values whose type is not known before, `match` in `match` | `query.kp '.users[] \| where .age >= 18 \| .name' people.json` |
 | [crossword.kp](crossword.kp) | Fills a crossword grid with words, none twice | a search that goes back, an answer that may be `none` | `crossword.kp grid.txt words.txt`, with `#` for black and `.` for empty cells |
 | [adventure.kp](adventure.kp) | A short text adventure, with one way to win | tests that walk through the whole game, commands as an enum | `adventure.kp play` |
+| [make.kp](make.kp) | Orders tasks that need each other, finds the chain that decides how long it takes, runs the rest side by side | an `ensures` that checks any order, workers on channels | `make.kp plan.txt`, with lines such as `cook: 20 wash cut` |
