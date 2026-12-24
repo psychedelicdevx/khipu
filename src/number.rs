@@ -1,6 +1,9 @@
 use crate::value::{Native, Value, expect_number as number};
 
-pub static NATIVES: &[Native] = &[native("round_to#", round_to)];
+pub static NATIVES: &[Native] = &[
+    native("round_to#", round_to),
+    native("format_number#", format_number),
+];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
     Native { name, function }
@@ -38,6 +41,87 @@ fn round_to(args: &[Value]) -> Result<Value, String> {
         return Ok(Value::Number(0.0));
     }
     Ok(Value::Number((x / unit).round() * unit))
+}
+
+pub struct Shape {
+    pub places: Option<usize>,
+    group: String,
+    point: String,
+}
+
+impl Shape {
+    pub fn read(options: &Value) -> Result<Shape, String> {
+        let Value::Record(options) = options else {
+            return Err(format!(
+                "'options' should be a record, got {}",
+                options.type_name()
+            ));
+        };
+        let mut shape = Shape {
+            places: None,
+            group: String::new(),
+            point: ".".to_string(),
+        };
+        for (name, value) in options.borrow().iter() {
+            match (&**name, value) {
+                ("places", Value::Number(n)) if n.fract() == 0.0 && (0.0..=100.0).contains(n) => {
+                    shape.places = Some(*n as usize);
+                }
+                ("places", other) => {
+                    return Err(format!(
+                        "'places' should be a whole number from 0 to 100, got {other:?}"
+                    ));
+                }
+                ("group", Value::Str(text)) => shape.group = text.to_string(),
+                ("point", Value::Str(text)) => shape.point = text.to_string(),
+                ("group" | "point", other) => {
+                    return Err(format!(
+                        "'{name}' should be a string, got {}",
+                        other.type_name()
+                    ));
+                }
+                _ => {
+                    return Err(format!(
+                        "'{name}' should be one of places, group and point, the options of format_with"
+                    ));
+                }
+            }
+        }
+        Ok(shape)
+    }
+
+    pub fn write(&self, digits: &str) -> String {
+        let (sign, digits) = match digits.strip_prefix('-') {
+            Some(digits) => ("-", digits),
+            None => ("", digits),
+        };
+        let (whole, rest) = digits.split_once('.').unwrap_or((digits, ""));
+        let mut out = String::from(sign);
+        for (at, digit) in whole.char_indices() {
+            if at > 0 && (whole.len() - at) % 3 == 0 {
+                out.push_str(&self.group);
+            }
+            out.push(digit);
+        }
+        if !rest.is_empty() {
+            out.push_str(&self.point);
+            out.push_str(rest);
+        }
+        out
+    }
+}
+
+fn format_number(args: &[Value]) -> Result<Value, String> {
+    let x = number(&args[0], "format")?;
+    let shape = Shape::read(&args[1])?;
+    if !x.is_finite() {
+        return Ok(Value::text(x.to_string()));
+    }
+    let digits = match shape.places {
+        Some(places) => fixed(x, places),
+        None => x.to_string(),
+    };
+    Ok(Value::text(shape.write(&digits)))
 }
 
 #[cfg(test)]

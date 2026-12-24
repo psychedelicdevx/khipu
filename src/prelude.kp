@@ -367,6 +367,25 @@ fn number#to_string(self: number) -> string
     return to_string#(self)
 }
 
+fn number#format(self: number, places: number) -> string
+    example (1234.5).format(2) == "1234.50"
+    example (2.5).format(0) == "3"
+{
+    return format_number#(self, { places: places })
+}
+
+fn number#format_with(self: number, options: record) -> string
+    example (1234567.891).format_with({ places: 2, group: "," }) == "1,234,567.89"
+{
+    return format_number#(self, options)
+}
+
+fn number#percent(self: number, places: number) -> string
+    example (0.256).percent(1) == "25.6%"
+{
+    return format_number#(self * 100, { places: places }) + "%"
+}
+
 fn number#sqrt(self: number) -> number
     example (4.0).sqrt() == 2
 {

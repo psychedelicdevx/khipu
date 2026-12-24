@@ -165,6 +165,40 @@ print((3).to_string() + "!", (0.1 + 0.2).to_string(), true.to_string().len())
 
 [`string.to_number`](strings.md#to_number) goes the other way.
 
+## format, format_with, percent
+
+```text
+fn number.format(self: number, places: number) -> string
+fn number.format_with(self: number, options: record) -> string
+fn number.percent(self: number, places: number) -> string
+```
+
+The number as text with exactly that many decimals, rounded as [`round_to`](#round_to) does. `percent` writes a share of 1 as a percentage. `format_with` takes a record with any of these:
+
+| Option | Meaning | Without it |
+|---|---|---|
+| `places` | how many decimals | as many as the number has |
+| `group` | what stands between every three digits before the point | nothing |
+| `point` | what stands for the point | `.` |
+
+```js
+let total = 1234567.891
+print("total: ${total.format(2)}, up ${(0.256).percent(1)}")
+print(total.format_with({ places: 2, group: "," }), total.format_with({ places: 0, group: " " }))
+print(total.format_with({ places: 2, group: ".", point: "," }))
+```
+
+```output
+total: 1234567.89, up 25.6%
+1,234,567.89 1 234 568
+1.234.567,89
+```
+
+| Case | Error |
+|---|---|
+| decimals below 0, above 100 or not whole | `'places' should be a whole number from 0 to 100, got -1` |
+| an option there is not | `'digits' should be one of places, group and point, the options of format_with` |
+
 ## pi, e
 
 ```text

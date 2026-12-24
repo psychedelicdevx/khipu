@@ -60,3 +60,44 @@ fn rounding_to_places_takes_a_half_away_from_zero() {
         "round_to needs a whole number, got 0.5"
     );
 }
+
+#[test]
+fn numbers_are_written_as_asked() {
+    for (call, written) in [
+        ("(0).format(2)", "0.00"),
+        ("(-0.001).format(2)", "0.00"),
+        (
+            "(-1234.5).format_with({ group: \".\", point: \",\" })",
+            "-1.234,5",
+        ),
+        ("(123).format_with({ group: \",\" })", "123"),
+        ("(-123456).format_with({ group: \" \" })", "-123 456"),
+        (
+            "(10).pow(21).format_with({ group: \",\" })",
+            "1,000,000,000,000,000,000,000",
+        ),
+        ("(1 / 0).format(2)", "inf"),
+        ("(1).percent(0)", "100%"),
+        ("(-0.5).format(0)", "-1"),
+        ("(0.045).format(2)", "0.04"),
+        ("(0.375).format(2)", "0.38"),
+    ] {
+        assert_eq!(string(call), written, "{call}");
+    }
+    for (call, message) in [
+        (
+            "format(-1)",
+            "'places' should be a whole number from 0 to 100, got -1",
+        ),
+        (
+            "format_with({ group: 1 })",
+            "'group' should be a string, got number",
+        ),
+        (
+            "format_with({ digits: 1 })",
+            "'digits' should be one of places, group and point, the options of format_with",
+        ),
+    ] {
+        assert_eq!(error(&format!("(1).{call}")).message, message);
+    }
+}
