@@ -21,3 +21,52 @@ test "jobs wait in the queue" {
     assert_eq([add(db, "mail", { to: "ada" }), add(db, "mail", { to: "bo" })], [1, 2])
     assert_eq(count(db, "waiting"), 2)
 }
+
+struct Job {
+    id: number
+    kind: string
+    input: any
+    tries: number
+}
+
+fn take(db: Database, now: number) -> Job? uses Database {
+    let found = db.query("update jobs set state = 'running', tries = tries + 1, due = $1 where id = (select id from jobs where state in ('waiting', 'running') and due <= $2 order by id limit 1) returning id, kind, input, tries", [now + lease, now]).first()
+    if found == none {
+        return none
+    }
+    return Job { id: found?.id, kind: found?.kind, input: Json.parse(found?.input), tries: found?.tries }
+}
+
+fn finish(db: Database, job: Job, answer: any) uses Database {
+    db.execute("update jobs set state = 'done', answer = $1 where id = $2", [Json.stringify(answer), job.id])
+}
+
+fn give_back(db: Database, job: Job, reason: string, now: number) uses Database {
+    let state = match job.tries >= max_tries {
+        true => "failed"
+        false => "waiting"
+    }
+    let pause = (2).pow(job.tries)
+    db.execute("update jobs set state = $1, answer = $2, due = $3 where id = $4", [state, reason, now + pause, job.id])
+}
+
+test "a job goes to one worker, and comes back when its time is over" {
+    let db = open_queue(":memory:")
+    add(db, "mail", { to: "ada" })
+    assert_eq(take(db, 100), Job { id: 1, kind: "mail", input: { to: "ada" }, tries: 1 })
+    assert_eq(take(db, 100), none)
+    assert_eq(take(db, 100 + lease)?.tries, 2)
+}
+
+test "a job that fails waits longer each time and is given up in the end" {
+    let db = open_queue(":memory:")
+    add(db, "mail", {})
+    let now = 0
+    for pause in [2, 4, 8] {
+        let job = take(db, now) ?? Job { id: 0, kind: "", input: none, tries: 0 }
+        give_back(db, job, "no network", now)
+        assert_eq(take(db, now + pause - 1), none)
+        now = now + pause
+    }
+    assert_eq([count(db, "waiting"), count(db, "failed")], [0, 1])
+}
