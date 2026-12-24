@@ -49,6 +49,23 @@ print("${items} items cost ${items * price}")
 3 items cost 13.5
 ```
 
+Longer text goes between three quotes. It starts on the next line, and the indentation of the closing quotes is taken off every line:
+
+```js
+let name = "Ada"
+print("""
+    Dear ${name},
+      see you soon.
+    """)
+```
+
+```text
+Dear Ada,
+  see you soon.
+```
+
+With an `r` in front of the quotes, text is taken exactly as written, which is handy for backslashes: `r"C:\temp"` is the same as `"C:\\temp"`.
+
 `+` does not convert anything. `"a" + 1` is an error that tells you to use `${...}` instead, which is exactly what you should do.
 
 ## Bools

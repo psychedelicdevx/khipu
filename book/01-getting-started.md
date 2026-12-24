@@ -97,7 +97,7 @@ The second form changes nothing and exits with an error if the file is not alrea
 
 ## Comments
 
-A comment starts with `//` and runs to the end of the line.
+A comment starts with `//` and runs to the end of the line. A longer one stands between `/*` and `*/`, and putting those two around a piece of code takes it out for a while, even if it has comments of its own.
 
 ## Exercises
 
