@@ -1,8 +1,9 @@
 cd "$(dirname "$0")"
 bin=$1 khipu=$2 rounds=$3 small=../31-weave-copies/small.kp
 shift 3
+names="$*"
 for round in $(seq $rounds); do
-    for name in "$@"; do
+    for name in $names; do
         case $name in
             pool) set -- 1 $khipu $small ;;
             engine) set -- 1 $bin/engine $bin/crunch.mlmodelc ane 100 1 ;;
