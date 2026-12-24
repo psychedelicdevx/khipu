@@ -99,9 +99,13 @@ thread_local! {
     static ROUTE: RefCell<Option<Value>> = const { RefCell::new(None) };
     static LABELS: RefCell<String> = const { RefCell::new(String::new()) };
     static SHARD: Arc<Mutex<Registry>> = {
-        let shard = Arc::default();
-        lock(&SHARDS).push(Arc::clone(&shard));
-        shard
+        let mut shards = lock(&SHARDS);
+        let left = shards.iter().find(|shard| Arc::strong_count(shard) == 1);
+        left.cloned().unwrap_or_else(|| {
+            let shard = Arc::default();
+            shards.push(Arc::clone(&shard));
+            shard
+        })
     };
 }
 
