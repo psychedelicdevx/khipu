@@ -235,6 +235,8 @@ pub struct Kernel {
     pub body: Vec<Stmt>,
     pub loop_vars: usize,
     pub leaves: bool,
+    pub small: bool,
+    pub stays: bool,
     pub structs: Vec<StructDef>,
     pub layouts: Vec<(String, Vec<(String, Kind)>)>,
     pub param_bases: Vec<u32>,
@@ -780,6 +782,8 @@ pub fn lower(
         body,
         loop_vars: 0,
         leaves: false,
+        small: false,
+        stays: false,
         structs: lowering.kernel_structs,
         layouts: Vec::new(),
         param_bases: lowering.param_bases,
@@ -888,6 +892,8 @@ fn lower_copies(
         body,
         loop_vars: kinds.len() * copies,
         leaves: false,
+        small: false,
+        stays: false,
         structs: lowering.kernel_structs,
         layouts: Vec::new(),
         param_bases: lowering.param_bases,
@@ -1173,9 +1179,13 @@ struct Effects {
     writes: bool,
     checks: bool,
     checks_after_writing: bool,
+    size: u32,
+    calls: bool,
 }
 
-fn checks_after_writing(kernels: &[Kernel]) -> bool {
+const LARGE: u32 = 48;
+
+fn effects(kernels: &[Kernel]) -> Vec<Effects> {
     let mut known = vec![Effects::default(); kernels.len()];
     loop {
         let before = known.clone();
@@ -1185,7 +1195,7 @@ fn checks_after_writing(kernels: &[Kernel]) -> bool {
             known[at] = effects;
         }
         if known == before {
-            return known.iter().any(|effects| effects.checks_after_writing);
+            return known;
         }
     }
 }
@@ -1202,7 +1212,12 @@ impl Effects {
         }
     }
 
+    fn grow(&mut self, by: u32) {
+        self.size = LARGE.min(self.size + by);
+    }
+
     fn turns(&mut self, condition: Option<&Expr>, body: &[Stmt], known: &[Effects]) {
+        self.grow(LARGE);
         let before = self.writes;
         for _ in 0..2 {
             if let Some(condition) = condition {
@@ -1216,6 +1231,7 @@ impl Effects {
     }
 
     fn statement(&mut self, stmt: &Stmt, known: &[Effects]) {
+        self.grow(1);
         match stmt {
             Stmt::Set(_, value)
             | Stmt::SetGlobal(_, value)
@@ -1228,6 +1244,7 @@ impl Effects {
                 }
             }
             Stmt::Text(_, parts) => {
+                self.grow(LARGE);
                 for part in parts {
                     if let Part::Number(value) = part {
                         self.expression(value, known);
@@ -1261,6 +1278,7 @@ impl Effects {
     }
 
     fn expression(&mut self, expr: &Expr, known: &[Effects]) {
+        self.grow(1);
         match expr {
             Expr::Num(_)
             | Expr::Bool(_)
@@ -1292,6 +1310,8 @@ impl Effects {
                     self.check();
                 }
                 self.writes |= callee.writes;
+                self.grow(callee.size);
+                self.calls |= callee.size == LARGE;
             }
         }
     }
@@ -2238,12 +2258,15 @@ fn resolve_group(
             }
         }
         let Some(callee) = missing else {
-            if checks_after_writing(&kernels) {
+            let effects = effects(&kernels);
+            if effects.iter().any(|effects| effects.checks_after_writing) {
                 return unsupported("a contract checked after a write to a list");
             }
             let used = outer.used.borrow();
             let layouts = outer.layouts.borrow();
-            for kernel in &mut kernels {
+            for (kernel, effects) in kernels.iter_mut().zip(effects) {
+                kernel.small = effects.size < LARGE;
+                kernel.stays = !effects.calls;
                 kernel.globals = used.clone();
                 kernel.writes_globals = outer.written.get();
                 kernel.layouts = layouts.clone();
