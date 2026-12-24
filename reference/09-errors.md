@@ -296,4 +296,4 @@ Every other command ends with 0 when all went well, with 1 when a program, a fil
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure |
 | `khipu --help`, `--version`, `help [command]` | 0; 2 for a command that does not exist |
 | `khipu completions <zsh\|bash\|fish>` | 0; 2 for another shell |
-| `khipu` with no file | the interactive prompt: an error is printed and the prompt goes on; it ends with status 0 at the end of input |
+| `khipu` with no file | the interactive [prompt](../docs/tooling.md#the-prompt): an error is printed and the prompt goes on; it ends with status 0 at the end of input, and with status 130 when a second Ctrl-C comes before the program has stopped |

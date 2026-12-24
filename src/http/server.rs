@@ -1346,6 +1346,10 @@ pub fn ends_on_signals() -> bool {
     SHUTDOWN_ARC.get().is_some()
 }
 
+pub fn forget_shutdown() {
+    shutdown_flag().store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 pub fn begin_shutdown() {
     shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
 }
