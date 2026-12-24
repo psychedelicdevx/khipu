@@ -1547,6 +1547,18 @@ impl Compiler<'_> {
                     Code::SubConst(index)
                 });
             }
+            Expr::Binary(left, op @ (Op::Equal | Op::NotEqual), right)
+                if matches!(**right, Expr::None) =>
+            {
+                self.expression(left)?;
+                let none = self.constant(Value::None);
+                self.emit(Code::Constant(none));
+                self.emit(if matches!(op, Op::Equal) {
+                    Code::Equal
+                } else {
+                    Code::NotEqual
+                });
+            }
             Expr::Binary(left, op, right) => {
                 self.operands([&**left, &**right])?;
                 self.emit(match op {
