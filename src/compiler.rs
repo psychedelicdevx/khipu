@@ -7,6 +7,7 @@ use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::native::Tier;
 use crate::parser::{Arm, ArmBody, Block, Expr, Import, Op, Pattern, Stmt, Type};
+use crate::property::{Node, visit_expr};
 use crate::value::{EnumDef, FieldCache, Value};
 
 #[derive(Debug, Clone, Copy)]
@@ -81,7 +82,11 @@ pub enum Code {
     AddConst(u32),
     SubConst(u32),
     UpdateGlobal(u32, Op),
-    UpdateGlobalRead(u32, Op),
+    AddToGlobal(u32),
+    AddToCaptured(u32),
+    AddToCell(u32),
+    AddToField(u32),
+    AddToItem,
     UpdateGlobalConst(u32, Op, u32),
     UpdateLocal(u32, Op),
     UpdateLocalConst(u32, Op, u32),
@@ -159,6 +164,27 @@ fn quiet(expr: &Expr) -> bool {
         | Expr::Line(_, inner) => quiet(inner),
         _ => false,
     }
+}
+
+fn appended(value: &Expr) -> Option<(&Expr, &Expr)> {
+    match value {
+        Expr::Binary(left, Op::Add, right)
+            if matches!(**left, Expr::Field(..) | Expr::Index(..))
+                && !matches!(**right, Expr::Number(_)) =>
+        {
+            Some((left, right))
+        }
+        _ => None,
+    }
+}
+
+fn assigns(expr: &Expr, name: &str) -> bool {
+    let mut found = false;
+    visit_expr(expr, &mut |node| {
+        found |= matches!(node, Node::Stmt(Stmt::Assign(to, _)) if to == name);
+        true
+    });
+    found
 }
 
 fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
@@ -830,28 +856,35 @@ impl Compiler<'_> {
                     Expr::Number(n) => Some(self.constant(Value::Number(n))),
                     _ => None,
                 };
-                let code = match (self.resolve(name)?, constant) {
-                    (Var::Global(slot), Some(c)) => Some(Code::UpdateGlobalConst(slot, *op, c)),
-                    (Var::Local(slot), Some(c)) => Some(Code::UpdateLocalConst(slot, *op, c)),
+                let adds = constant.is_none() && matches!(op, Op::Add);
+                match (self.resolve(name)?, constant) {
+                    (Var::Global(slot), Some(c)) => {
+                        self.emit(Code::UpdateGlobalConst(slot, *op, c));
+                    }
+                    (Var::Local(slot), Some(c)) => {
+                        self.emit(Code::UpdateLocalConst(slot, *op, c));
+                    }
                     (Var::Global(slot), None) if quiet(right) => {
-                        Some(Code::UpdateGlobal(slot, *op))
-                    }
-                    (Var::Global(slot), None) => Some(Code::UpdateGlobalRead(slot, *op)),
-                    (Var::Local(slot), None) if quiet(right) => Some(Code::UpdateLocal(slot, *op)),
-                    _ => None,
-                };
-                match code {
-                    Some(code @ (Code::UpdateGlobalConst(..) | Code::UpdateLocalConst(..))) => {
-                        self.emit(code);
-                    }
-                    Some(code) => {
-                        if matches!(code, Code::UpdateGlobalRead(..)) {
-                            self.get_variable(name)?;
-                        }
                         self.expression(right)?;
-                        self.emit(code);
+                        self.emit(Code::UpdateGlobal(slot, *op));
                     }
-                    None => {
+                    (Var::Local(slot), None) if !assigns(right, name) => {
+                        self.expression(right)?;
+                        self.emit(Code::UpdateLocal(slot, *op));
+                    }
+                    (Var::Global(slot), None) if adds => {
+                        self.add_to(&[left, right], Code::AddToGlobal(slot))?;
+                        self.emit(Code::SetGlobal(slot));
+                    }
+                    (Var::Captured(index), None) if adds => {
+                        self.add_to(&[left, right], Code::AddToCaptured(index))?;
+                        self.emit(Code::SetCaptured(index));
+                    }
+                    (Var::Cell(slot), None) if adds => {
+                        self.add_to(&[left, right], Code::AddToCell(slot))?;
+                        self.emit(Code::SetCell(slot));
+                    }
+                    _ => {
                         self.expression(expr)?;
                         self.set_variable(name)?;
                     }
@@ -862,12 +895,22 @@ impl Compiler<'_> {
                 self.set_variable(name)?;
             }
             Stmt::SetIndex(target, index, value) => {
-                self.operands([target, index, value])?;
+                match appended(value) {
+                    Some((left, right)) => {
+                        self.add_to(&[target, index, left, right], Code::AddToItem)?;
+                    }
+                    None => self.operands([target, index, value])?,
+                }
                 self.emit(Code::SetIndex);
             }
             Stmt::SetField(target, name, value, _) => {
-                self.operands([target, value])?;
                 let name = self.name_constant(name);
+                match appended(value) {
+                    Some((left, right)) => {
+                        self.add_to(&[target, left, right], Code::AddToField(name))?;
+                    }
+                    None => self.operands([target, value])?,
+                }
                 self.emit(Code::SetField(name));
             }
             Stmt::If(condition, then_block, else_block) => {
@@ -1276,6 +1319,12 @@ impl Compiler<'_> {
             }
         }
         self.current().temps -= 1;
+        Ok(())
+    }
+
+    fn add_to(&mut self, operands: &[&Expr], add: Code) -> Result<(), Error> {
+        self.operands(operands.iter().copied())?;
+        self.emit(add);
         Ok(())
     }
 

@@ -14,8 +14,8 @@ use crate::library::Library;
 use crate::parser::{Op, Parser};
 use crate::task;
 use crate::value::{
-    Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, StructDef,
-    Value, append_text, binary, charge, equal, expected, write_number,
+    Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, List, Record,
+    StructDef, Value, append_text, binary, charge, equal, expected, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
@@ -817,15 +817,50 @@ impl Vm {
                         };
                         update!(place, op, value);
                     }
-                    Code::UpdateGlobalRead(slot, op) => {
-                        let value = self.stack.pop().expect("value");
-                        let read = self.stack.pop().expect("value read before");
-                        let mut globals = closure.globals.borrow_mut();
-                        let place = &mut globals.values[slot as usize];
-                        if matches!(place, Some(Value::Function(_) | Value::Native(_))) {
-                            crate::native::invalidate();
+                    Code::AddToGlobal(slot) => {
+                        if let Some(held) = &mut closure.globals.borrow_mut().values[slot as usize]
+                        {
+                            release(held, &self.stack);
                         }
-                        update!(place.insert(read), op, value);
+                        numbers!(Op::Add, |x, y| Value::Number(x + y));
+                    }
+                    Code::AddToCaptured(index) => {
+                        release(
+                            &mut closure.captures[index as usize].borrow_mut(),
+                            &self.stack,
+                        );
+                        numbers!(Op::Add, |x, y| Value::Number(x + y));
+                    }
+                    Code::AddToCell(slot) => {
+                        if let Value::Cell(cell) = &self.stack[base + slot as usize] {
+                            let cell = Rc::clone(cell);
+                            release(&mut cell.borrow_mut(), &self.stack);
+                        }
+                        numbers!(Op::Add, |x, y| Value::Number(x + y));
+                    }
+                    Code::AddToField(name) => {
+                        let Value::Str(name) = &proto.constants[name as usize] else {
+                            fail!("internal error: field name is not a string");
+                        };
+                        let at = self.stack.len() - 3;
+                        release_field(&self.stack[at], name, &self.stack);
+                        numbers!(Op::Add, |x, y| Value::Number(x + y));
+                    }
+                    Code::AddToItem => {
+                        let at = self.stack.len() - 4;
+                        match (&self.stack[at], &self.stack[at + 1]) {
+                            (Value::List(items), index) => {
+                                let mut items = items.borrow_mut();
+                                if let List::Values(values) = &mut *items
+                                    && let Ok(at) = position(index, values.len())
+                                {
+                                    release(&mut values[at], &self.stack);
+                                }
+                            }
+                            (record, Value::Str(name)) => release_field(record, name, &self.stack),
+                            _ => {}
+                        }
+                        numbers!(Op::Add, |x, y| Value::Number(x + y));
                     }
                     Code::JumpUnlessLessConst(c, target) => {
                         jump_unless_const!(Op::Less, |x, y| x < y, c, target);
@@ -1874,6 +1909,43 @@ fn get_field(record: &RefCell<Record>, name: &str, cache: &FieldCache) -> Result
         .position(&record.shape, name)
         .and_then(|at| record.values.get(at).cloned())
         .ok_or_else(|| format!("record has no field '{name}'"))
+}
+
+fn release(held: &mut Value, operands: &[Value]) {
+    if let [.., Value::Str(read), Value::Str(_)] = operands
+        && matches!(held, Value::Str(held) if Rc::ptr_eq(held, read))
+    {
+        *held = Value::None;
+    }
+}
+
+fn release_field(target: &Value, name: &str, operands: &[Value]) {
+    match target {
+        Value::Record(record) => {
+            let mut record = record.borrow_mut();
+            if let Some(at) = record.position(name) {
+                release(&mut record.values[at], operands);
+            }
+        }
+        Value::Instance(instance) => {
+            if let Some(at) = instance
+                .def
+                .fields
+                .iter()
+                .position(|field| &**field == name)
+            {
+                let held = matches!(
+                    (&instance.fields()[at], operands),
+                    (Value::Str(held), [.., Value::Str(read), Value::Str(_)])
+                        if Rc::ptr_eq(held, read)
+                );
+                if held {
+                    instance.set(at, Value::None);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn set_field(

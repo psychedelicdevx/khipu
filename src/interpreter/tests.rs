@@ -1240,3 +1240,44 @@ fn a_variable_is_read_before_the_call_that_changes_it() {
         "012"
     );
 }
+
+#[test]
+fn a_match_on_the_right_of_x_plus_x_takes_its_own_subject() {
+    let prelude = "enum E {\n    A(number)\n    B\n}\nfn f() -> number {\n    x = 10\n    return 5\n}\nfn e() -> any {\n    x = 10\n    return E.A(7)\n}\nfn id(v: any) -> any {\n    return v\n}\n";
+    let after = |right: &str| number(&format!("{prelude}let x = 1\nx = x + {right}\nx"));
+    let minus = |right: &str| number(&format!("{prelude}let x = 1\nx = x - {right}\nx"));
+    let literal = "match f() {\n    5 => 100\n    _ => 200\n}";
+    let binding = "match f() {\n    n => n * 2\n}";
+    let variant = "match e() {\n    E.A(n) => n\n    E.B => 50\n}";
+    let nested = "match f() {\n    n => match n + 1 {\n        6 => n\n        _ => 0\n    }\n}";
+    assert_eq!((after(literal), minus(literal)), (101.0, -99.0));
+    assert_eq!((after(binding), minus(binding)), (11.0, -9.0));
+    assert_eq!((after(variant), minus(variant)), (8.0, -6.0));
+    assert_eq!((after(nested), minus(nested)), (6.0, -4.0));
+    assert_eq!(after(&format!("id({literal})")), 101.0);
+    assert_eq!(after("len(\"a${match f() { 5 => 1, _ => 22 }}\")"), 3.0);
+    assert_eq!(after("(id({ v: f() })?.v ?? 0)"), 6.0);
+    assert_eq!(after("(id(none)?.v ?? match f() { n => n })"), 6.0);
+    assert_eq!(after("len([match f() { n => n }, 2])"), 3.0);
+    let text = "let x = \"q\"\nfn t() -> string {\n    x = \"z\"\n    return \"a\"\n}\nx = x + match t() {\n    \"a\" => \"b\"\n    _ => \"c\"\n}\nx";
+    assert_eq!(string(text), "qb");
+    let list = "let x = 1\nlet xs = [3, 4]\nfn f() -> list<number> {\n    x = 10\n    push(xs, 5)\n    return xs\n}\nx = x + match f() {\n    ys => len(ys)\n}\nx";
+    assert_eq!(number(list), 4.0);
+    let returned = format!(
+        "{prelude}let x = 1\nfn run() -> number {{\n    x = x + match f() {{\n        0 => 1\n        n => {{\n            return n + x\n        }}\n    }}\n    return 0\n}}\nlet r = run()\nr * 100 + x"
+    );
+    assert_eq!(number(&returned), 1510.0);
+    let failed = error(&format!(
+        "{prelude}let x = 1\nx = x + match f() {{\n    n => [1][n]\n}}"
+    ));
+    assert_eq!(failed.message, "index 5 is out of range, the length is 1");
+}
+
+#[test]
+fn text_appended_with_a_call_on_the_right_grows_in_place() {
+    let program = "fn id(x: string) -> string {\n    return x\n}\nstruct S {\n    s: string,\n}\nlet global = \"\"\nlet record = { s: \"\" }\nlet made = S { s: \"\" }\nlet items = [\"\"]\nlet keyed = { k: \"\" }\nfn run() -> number {\n    let local = \"\"\n    let captured = \"\"\n    let shared = \"\"\n    let add = fn() {\n        captured = captured + id(\"ab\")\n    }\n    let read = fn() -> string {\n        return shared\n    }\n    for i in range(2000) {\n        local = local + id(\"ab\")\n        shared = shared + id(\"ab\")\n        global = global + id(\"ab\")\n        record.s = record.s + id(\"ab\")\n        made.s = made.s + id(\"ab\")\n        items[0] = items[0] + id(\"ab\")\n        keyed[\"k\"] = keyed[\"k\"] + id(\"ab\")\n        add()\n    }\n    return len(local) + len(captured) + len(read())\n}\nrun() + len(global) + len(record.s) + len(made.s) + len(items[0]) + len(keyed.k)";
+    let before = crate::value::charged();
+    assert_eq!(number(program), 32000.0);
+    let work = crate::value::charged() - before;
+    assert!(work < 500_000, "{work}");
+}
