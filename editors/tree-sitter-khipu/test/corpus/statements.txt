@@ -283,3 +283,44 @@ fn pure() uses none {
       (identifier)
       (none))
     (block)))
+
+================================================================================
+Struct and enum with type parameters
+================================================================================
+
+struct Pair<A, B> {
+  a: A
+}
+enum Option<T> { Some(T), Nothing }
+let p: Pair<number, Option<string>>? = none
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    (identifier)
+    (type_parameters
+      (identifier)
+      (identifier))
+    (field_declaration
+      (identifier)
+      (type_identifier)))
+  (enum_declaration
+    (identifier)
+    (type_parameters
+      (identifier))
+    (enum_variant
+      (identifier)
+      (type_identifier))
+    (enum_variant
+      (identifier)))
+  (let_statement
+    (identifier)
+    (optional_type
+      (generic_type
+        (type_identifier)
+        (type_identifier)
+        (generic_type
+          (type_identifier)
+          (type_identifier))))
+    (none)))

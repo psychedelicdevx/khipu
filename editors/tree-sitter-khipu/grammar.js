@@ -132,6 +132,7 @@ module.exports = grammar({
       seq(
         'struct',
         field('name', $.identifier),
+        optional(field('type_parameters', $.type_parameters)),
         '{',
         repeat(seq(choice($.field_declaration, $.function_declaration), optional(','))),
         '}',
@@ -140,7 +141,14 @@ module.exports = grammar({
     field_declaration: ($) => seq(field('name', $.identifier), ':', field('type', $._type)),
 
     enum_declaration: ($) =>
-      seq('enum', field('name', $.identifier), '{', repeat(seq($.enum_variant, optional(','))), '}'),
+      seq(
+        'enum',
+        field('name', $.identifier),
+        optional(field('type_parameters', $.type_parameters)),
+        '{',
+        repeat(seq($.enum_variant, optional(','))),
+        '}',
+      ),
 
     enum_variant: ($) =>
       seq(field('name', $.identifier), optional(seq('(', commaSep1($._type), ')'))),
@@ -318,7 +326,13 @@ module.exports = grammar({
         $.optional_type,
       ),
 
-    generic_type: ($) => seq(field('name', alias($.identifier, $.type_identifier)), '<', field('argument', $._type), '>'),
+    generic_type: ($) =>
+      seq(
+        field('name', alias($.identifier, $.type_identifier)),
+        '<',
+        commaSep1(field('argument', $._type)),
+        '>',
+      ),
 
     function_type: ($) =>
       prec.right(
