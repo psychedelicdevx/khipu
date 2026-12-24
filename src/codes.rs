@@ -292,6 +292,8 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "the request does not hold a form, *",
+            "the body may have at most *",
+            "the request took longer than *",
             "the parameter '*' should *",
             "the form does not say what separates its parts",
             "the form is broken: *",
@@ -441,6 +443,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &[
             "* needs *",
             "'*' should *",
+            "'*' of a route should *",
             "the route has no parameter *",
             "* should be *",
             "can only sort *",

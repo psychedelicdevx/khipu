@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 23] = [
+pub static NATIVES: [Native; 24] = [
     Native {
         name: "serve#",
         function: serve,
@@ -74,6 +74,10 @@ pub static NATIVES: [Native; 23] = [
     Native {
         name: "upload_save#",
         function: upload_save,
+    },
+    Native {
+        name: "route_limits#",
+        function: route_limits,
     },
     Native {
         name: "parameter_number#",
@@ -248,6 +252,8 @@ use unavailable as events;
 #[cfg(target_arch = "wasm32")]
 use unavailable as files;
 #[cfg(target_arch = "wasm32")]
+use unavailable as route_limits;
+#[cfg(target_arch = "wasm32")]
 use unavailable as parameter_number;
 #[cfg(target_arch = "wasm32")]
 use unavailable as parameter_missing;
@@ -280,7 +286,7 @@ use unavailable as upload_bytes;
 use unavailable as upload_save;
 
 #[cfg(not(target_arch = "wasm32"))]
-use around::{parameter_missing, parameter_number, request_json};
+use around::{parameter_missing, parameter_number, request_json, route_limits};
 #[cfg(not(target_arch = "wasm32"))]
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
@@ -289,6 +295,8 @@ pub use server::{
     listen, respond, serve, serve_tls, skip_serving, websocket_connect, websocket_protocols,
     websocket_request,
 };
+
+pub use refusal::{late, left};
 
 pub(crate) mod json;
 
@@ -316,7 +324,6 @@ mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod form;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod refusal;
 
 #[cfg(not(target_arch = "wasm32"))]

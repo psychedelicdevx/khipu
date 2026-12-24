@@ -304,10 +304,51 @@ struct Route {
     method: string,
     pattern: string,
     handler: any,
+    max_body: number?,
+    timeout: number?,
 }
 ```
 
 `method` is written in capitals, or is `"*"` for any. `handler` is a function of the request and the parameters, `fn(Request, list<list<string>>) -> Response`. It is not checked until a request reaches it, so a handler with the wrong number of parameters is a 500 then.
+
+`max_body` and `timeout` may be left out. A body with more than `max_body` bytes is answered 413 without the handler being called; `max_body` of [`serve_with`](#serve-serve_with) holds for every route and comes first. A handler that takes longer than `timeout` seconds is stopped, the client gets a 504, and the [log](log.md) says so. It is stopped while it calculates in Khipu or waits for a channel, and [`Http.get`](#get-post-post_json-request) gives up when the time is over. A database query, or a loop over numbers alone that runs as native code, is not cut short: the 504 comes when it ends.
+
+```js
+fn save(request: Request, params: list<list<string>>) -> Response {
+    return Response.text("${request.bytes.len()} bytes")
+}
+
+fn wait(request: Request, params: list<list<string>>) -> Response {
+    receive(channel())
+    return Response.no_content()
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "POST", pattern: "/notes", handler: save, max_body: 5 },
+    Route { method: "GET", pattern: "/wait", handler: wait, timeout: 0.1 },
+], missing))
+```
+
+```js
+print(Http.post("http://localhost:8080/notes", "hello").body)
+print(Http.post("http://localhost:8080/notes", "hello again").body)
+print(Http.get("http://localhost:8080/wait").status)
+```
+
+```output
+5 bytes
+the body may have at most 5 bytes, got 11
+504
+```
+
+| Case | Error |
+|---|---|
+| a `max_body` that is negative or not whole | `'max_body' of a route should be a whole number from 0 up, got -1` |
+| a `timeout` that is not above 0, or more than a day | `'timeout' of a route should be a number of seconds above 0 and up to 86400, got 0` |
 
 ## match_path
 

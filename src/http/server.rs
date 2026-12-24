@@ -182,7 +182,7 @@ use super::body::{Filled, Filling, IN_MEMORY};
 pub use super::client::{events, fetch};
 use super::events::{HEARTBEAT, Listener};
 pub use super::files::files;
-use super::refusal::refused;
+use super::refusal::{refused, until};
 pub(super) use super::request::{
     Parsed, Raw, build_request, parse_request, read_request, take_request,
 };
@@ -441,10 +441,15 @@ impl Asked<'_> {
 }
 
 fn answer(vm: &mut Vm, handler: &Value, request: Value, asked: Asked, hub: &Hub) -> u16 {
-    let returned = match vm.call(handler.clone(), vec![request]) {
+    let returned = vm.call(handler.clone(), vec![request]);
+    until(None);
+    let returned = match returned {
         Ok(value) => value,
         Err(error) => {
             if let Some(status) = refused(&error.message) {
+                if status >= 500 {
+                    raised(&error);
+                }
                 return asked.plain(status, &error.message);
             }
             raised(&error);

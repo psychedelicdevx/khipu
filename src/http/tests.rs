@@ -1825,6 +1825,20 @@ const AROUND: &str = "fn note(request: Request, params: list<list<string>>) -> R
 fn wrong(request: Request, params: list<list<string>>) -> Response {
     return Response.text(request.param(\"name\"))
 }
+fn json(request: Request, params: list<list<string>>) -> Response {
+    return Response.from_json(request.json())
+}
+fn wait(request: Request, params: list<list<string>>) -> Response {
+    receive(channel())
+    return Response.no_content()
+}
+fn work(request: Request, params: list<list<string>>) -> Response {
+    let text = \"\"
+    while true {
+        text = \"${text.len()}\"
+    }
+    return Response.text(text)
+}
 fn moved(request: Request, params: list<list<string>>) -> Response {
     return Response.redirect(\"/notes/7\")
 }
@@ -1834,6 +1848,9 @@ fn empty(request: Request, params: list<list<string>>) -> Response {
 let routes = [
     Route { method: \"GET\", pattern: \"/notes/:id\", handler: note },
     Route { method: \"GET\", pattern: \"/wrong\", handler: wrong },
+    Route { method: \"POST\", pattern: \"/json\", handler: json, max_body: 10 },
+    Route { method: \"GET\", pattern: \"/wait\", handler: wait, timeout: 0.2 },
+    Route { method: \"GET\", pattern: \"/work\", handler: work, timeout: 0.2 },
     Route { method: \"GET\", pattern: \"/moved\", handler: moved },
     Route { method: \"GET\", pattern: \"/empty\", handler: empty },
 ]
@@ -1896,6 +1913,41 @@ fn a_parameter_that_is_wrong_is_the_mistake_of_the_client_and_is_named() {
     }
     let (head, _) = asked(port, "GET /moved HTTP/1.1\r\nConnection: close\r\n\r\n");
     assert!(head.contains("location: /notes/7\r\n"), "{head}");
+}
+
+#[test]
+fn a_route_has_limits_of_its_own_for_size_and_time() {
+    let port = around_server();
+    let post = |body: &str| {
+        format!(
+            "POST /json HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    assert_eq!(asked(port, &post("[1]")).1, "[1]");
+    let (head, body) = asked(port, &post("[1,2,3,4,5,6]"));
+    assert!(head.starts_with("HTTP/1.1 413 "), "{head}");
+    assert_eq!(body, "the body may have at most 10 bytes, got 13");
+    let (head, _) = asked(port, &post("[1"));
+    assert!(head.starts_with("HTTP/1.1 400 "), "{head}");
+    for path in ["/wait", "/work"] {
+        let (head, body) = asked(
+            port,
+            &format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(
+            head.starts_with("HTTP/1.1 504 Gateway Timeout\r\n"),
+            "{head}"
+        );
+        assert_eq!(
+            body,
+            "the request took longer than the 0.2 s its route allows"
+        );
+    }
+    assert_eq!(
+        asked(port, "GET /notes/1 HTTP/1.1\r\nConnection: close\r\n\r\n").1,
+        "1"
+    );
 }
 
 #[test]

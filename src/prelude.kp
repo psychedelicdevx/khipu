@@ -1354,6 +1354,8 @@ struct Route {
     method: string,
     pattern: string,
     handler: any,
+    max_body: number?,
+    timeout: number?,
 }
 
 struct Http {
@@ -1446,6 +1448,9 @@ struct Http {
                 if params != none {
                     metrics_route#(route.pattern)
                     request.params = params
+                    if route.max_body != none || route.timeout != none {
+                        route_limits#(request, route.max_body, route.timeout)
+                    }
                     return route.handler(request, params ?? [])
                 }
             }
