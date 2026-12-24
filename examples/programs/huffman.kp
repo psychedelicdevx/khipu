@@ -45,3 +45,31 @@ test "the most frequent byte is nearest to the top" {
     let tree = grow([5, 1, 2])
     assert_eq(tree, Tree.Node(Tree.Node(Tree.Leaf(1), Tree.Leaf(2)), Tree.Leaf(0)))
 }
+
+fn add_codes(tree: Tree, code: string, codes: list<string>) {
+    match tree {
+        Leaf(byte) => {
+            codes[byte] = code
+        }
+        Node(left, right) => {
+            add_codes(left, code + "0", codes)
+            add_codes(right, code + "1", codes)
+        }
+    }
+}
+
+fn codes_of(tree: Tree) -> list<string> {
+    let codes = range(256).map(fn(_: number) -> string { return "" })
+    match tree {
+        Leaf(byte) => {
+            codes[byte] = "0"
+        }
+        _ => add_codes(tree, "", codes)
+    }
+    return codes
+}
+
+test "codes grow with rarity, and none begins another" {
+    let codes = codes_of(grow([9, 5, 2, 1])).slice(0, 4)
+    assert_eq(codes, ["1", "01", "001", "000"])
+}
