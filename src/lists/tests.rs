@@ -49,3 +49,12 @@ fn flat_opens_one_level_and_keeps_the_type() {
         "'n' should be list<string>, got list<number>"
     );
 }
+
+#[test]
+fn zip_stops_at_the_shorter_list() {
+    assert_eq!(shown("[1, 2, 3].zip([true])"), "[[1, true]]");
+    assert_eq!(shown("[].zip([1])"), "[]");
+    let wrong = error("[\"a\"].zip_with([1], fn(a: number, b: number) -> number { return b })");
+    let start = "argument 2 of 'list.zip_with' should be fn(string, ";
+    assert!(wrong.message.starts_with(start), "{}", wrong.message);
+}

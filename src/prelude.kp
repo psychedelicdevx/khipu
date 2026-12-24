@@ -428,6 +428,37 @@ fn list#flat_map<T, U>(self: list<T>, f: fn(T) -> list<U>) -> list<U>
     return out
 }
 
+fn list#zip<T, U>(self: list<T>, other: list<U>) -> list<list<any>>
+    example [1, 2].zip(["a", "b"]) == [[1, "a"], [2, "b"]]
+{
+    let out: list<list<any>> = []
+    for at in range(math2#("min", len(self), len(other))) {
+        push(out, [self[at], other[at]])
+    }
+    return out
+}
+
+fn list#zip_with<T, U, V>(self: list<T>, other: list<U>, f: fn(T, U) -> V) -> list<V>
+    example [1, 2].zip_with([10, 20], fn(a, b) { return a + b }) == [11, 22]
+{
+    let out: list<V> = []
+    for at in range(math2#("min", len(self), len(other))) {
+        push(out, f(self[at], other[at]))
+    }
+    return out
+}
+
+fn list#enumerate<T>(self: list<T>) -> list<list<any>>
+    costs len(self)
+    example ["a", "b"].enumerate() == [[0, "a"], [1, "b"]]
+{
+    let out: list<list<any>> = []
+    for at in range(len(self)) {
+        push(out, [at, self[at]])
+    }
+    return out
+}
+
 fn list#filter<T>(self: list<T>, keep: fn(T) -> bool) -> list<T>
     costs len(self)
     example [1, 2, 3].filter(fn(v) { return v > 1 }).len() == 2

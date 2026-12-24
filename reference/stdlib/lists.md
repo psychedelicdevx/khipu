@@ -302,6 +302,46 @@ print(["a b", "", "c"].flat_map(fn(line: string) -> list<string> { return line.s
 ["a", "b", "", "c"]
 ```
 
+## zip, zip_with
+
+```text
+fn list.zip<T, U>(self: list<T>, other: list<U>) -> list<list<any>>
+fn list.zip_with<T, U, V>(self: list<T>, other: list<U>, f: fn(T, U) -> V) -> list<V>
+```
+
+`zip` gives a list of pairs, the first item of both lists, the second of both, and so on. `zip_with` calls the function with each pair and gives the results, which keeps the types the items have. Both stop at the end of the shorter list.
+
+```js
+print(["Ada", "Alan"].zip([1815, 1912, 1906]))
+let prices = [2, 5]
+let amounts = [10, 3]
+print(prices.zip_with(amounts, fn(price: number, amount: number) -> number { return price * amount }).sum())
+```
+
+```output
+[["Ada", 1815], ["Alan", 1912]]
+35
+```
+
+## enumerate
+
+```text
+fn list.enumerate<T>(self: list<T>) -> list<list<any>>
+```
+
+A list of pairs, each item's position and the item.
+
+```js
+for pair in ["gold", "silver"].enumerate() {
+    print(pair[0] + 1, pair[1])
+}
+```
+
+```output
+1 gold
+2 silver
+```
+
 ## filter
 
 ```text
