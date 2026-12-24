@@ -147,3 +147,18 @@ test "nobody gets in with another cookie" {
         assert_eq(ask(get_todos, none, other, []).status, 401)
     }
 }
+
+let routes = [
+    Route { method: "POST", pattern: "/people", handler: post_sign_up },
+    Route { method: "POST", pattern: "/session", handler: post_sign_in },
+    Route { method: "DELETE", pattern: "/session", handler: post_sign_out },
+    Route { method: "GET", pattern: "/todos", handler: get_todos },
+    Route { method: "POST", pattern: "/todos", handler: post_todo },
+    Route { method: "POST", pattern: "/todos/:id/done", handler: post_done },
+    Route { method: "DELETE", pattern: "/todos/:id/done", handler: post_undone },
+    Route { method: "DELETE", pattern: "/todos/:id", handler: delete_todo },
+]
+
+Http.serve_with(8080, Http.router(routes, fn(request: Request) -> Response {
+    return refuse(404, "nothing at ${request.path}")
+}), { max_body: 10000 })
