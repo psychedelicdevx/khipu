@@ -69,7 +69,7 @@ Ada Lovelace 1815 the first program
 {name: "Ada Lovelace", born: 1816, known_for: ["the first program"]}
 ```
 
-The fields of a record are fixed when it is created. Reading a field that is not there is an error (`record has no field 'b'`), and so is adding one (`record has no field 'y', fields can only be added when the record is created`). If you need a collection that grows, use a list.
+The fields of a record are fixed when it is created. Reading a field that is not there is an error (`record has no field 'b'`), and so is adding one (`record has no field 'y', fields can only be added when the record is created`). If you need a collection that grows, use a list. `merge(first, second)` makes a new record with the fields of both, and `without(record, names)` one that leaves some out.
 
 `keys` gives the field names, in the order they were written:
 
@@ -155,9 +155,29 @@ print(("42".to_number() ?? 0) + 1)
 
 The type checker will not let you add to a `number?` without handling the `none` first; the `??` operator gives a fallback (chapter 6).
 
+There are methods for taking a line apart and for writing one that lines up:
+
+```js
+let line = "coffee = 12.5"
+let sides = line.split_once("=") ?? []
+let name = sides[0].trim()
+let price = sides[1].to_number() ?? 0
+print(name.capitalize().pad_end(12, ".") + price.format(2).pad_start(8, "."))
+print("so  many   spaces".words(), "v1.2".strip_prefix("v"), "banana".count("an"))
+print("Crème Brûlée!".slug(), "file2".natural_key() == "file02".natural_key())
+```
+
+```text
+Coffee.........12.50
+["so", "many", "spaces"] 1.2 2
+creme-brulee true
+```
+
+`len` counts code points, and some characters on the screen are several, such as a flag or a letter with a separate accent. `graphemes` gives what a reader would count, and `reversed` keeps them whole. [The reference](../reference/stdlib/strings.md) has all the methods, among them `wrap`, `title`, `is_digit` and `similarity`.
+
 ## List methods
 
-Methods that return a changed copy leave the original alone (`sorted`, `reversed`, `concat`, `slice`, `map`, `filter`). Methods that change the list in place are `push`, `pop`, `insert` and `remove`.
+Methods that return a changed copy leave the original alone (`sorted`, `reversed`, `concat`, `slice`, `map`, `filter`). Methods that change the list in place are `push`, `pop`, `insert`, `insert_sorted`, `remove`, `swap`, `fill` and `shuffle`.
 
 ```js
 let l = [3, 1, 2]
@@ -220,6 +240,38 @@ true false 2
 ```
 
 `reduce(start, f)` folds the list into one value, `find` gives the first match or `none`, and `sort_by` sorts by whatever the function returns. For these methods, write the types in the function (`n: number`, `-> bool`): they are checked against the list.
+
+Lists can be cut up, joined and paired:
+
+```js
+let days = [3, 8, 2, 9, 4, 7, 1]
+print(days.take(2), days.drop(5), days.chunks(3))
+print(days.partition(fn(n: number) -> bool { return n > 5 }))
+print(days.windows(2).count(fn(pair: list<number>) -> bool { return pair[1] > pair[0] }), "days were better than the day before")
+print(["a", "b"].zip([1, 2]), [[1, 2], [3]].flat(), [2, 1, 2].unique())
+print(days.average(), days.median())
+```
+
+```text
+[3, 8] [7, 1] [[3, 8, 2], [9, 4, 7], [1]]
+[[8, 9, 7], [3, 2, 4, 1]]
+3 days were better than the day before
+[["a", 1], ["b", 2]] [1, 2, 3] [2, 1]
+4.857142857142857 4
+```
+
+To sort by one thing and then by another, let the function given to `sort_by` return a list. `sort_by_desc` puts the largest first, and `max_by` gives only that one:
+
+```js
+let runs = [["Mary", 52], ["Alan", 47], ["Ada", 52]]
+print(runs.sort_by(fn(run: list<any>) -> any { return [run[1], run[0]] }))
+print(runs.max_by(fn(run: list<any>) -> any { return run[1] }))
+```
+
+```text
+[["Alan", 47], ["Ada", 52], ["Mary", 52]]
+["Mary", 52]
+```
 
 Numbers have methods as well, written with parentheses around a literal: `(9).sqrt()`, `(2.5).round()`, `(7).min(2)`, `(5).clamp(1, 3)`, `(2).pow(10)`, `(5).to_string()`.
 
