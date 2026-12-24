@@ -268,6 +268,12 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
                 };
                 tokens.push((token, line));
             }
+            '\'' => {
+                return Err(Error::new(
+                    line,
+                    "unexpected character ''', a string is written with double quotes",
+                ));
+            }
             other => {
                 return Err(Error::new(line, format!("unexpected character '{other}'")));
             }

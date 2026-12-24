@@ -10,7 +10,7 @@ The first digit says what kind of error it is: 1 the text of the program, 2 name
 
 ### K101: a character, number or escape that Khipu does not have
 
-The program holds something that is not a token of the language: an operator from another language, a number with two points, or a `\` escape other than `\n`, `\t`, `\"`, `\\` and `\$`.
+The program holds something that is not a token of the language: an operator or a quote from another language, a number with two points, or a `\` escape other than `\n`, `\t`, `\"`, `\\` and `\$`.
 
 ```js
 let a = 1
