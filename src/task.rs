@@ -11,7 +11,7 @@ use crate::compiler::{Capture, Code, PatternTest, Proto, StructInfo};
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::value::{
-    Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record,
+    Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record, Shape,
     StructDef, Value,
 };
 
@@ -29,7 +29,7 @@ impl Channel {
     #[must_use]
     pub fn next(&self) -> Value {
         let queued = lock(&self.state).queue.pop_front();
-        queued.map_or(Value::None, |graph| unpack(graph).remove(0))
+        queued.map_or(Value::None, |graph| unpack(&graph).remove(0))
     }
 }
 
@@ -66,11 +66,12 @@ pub fn deliver(channel: &Channel, message: Slot) {
 }
 
 pub fn deliver_record(channel: &Channel, fields: Vec<(String, Slot)>) {
+    let (names, values) = fields.into_iter().unzip();
     let _ = push(
         channel,
         Graph {
-            nodes: vec![Node::Record(fields)],
-            roots: vec![Slot::Node(0)],
+            nodes: vec![Node::Shape(names), Node::Record(0, values)],
+            roots: vec![Slot::Node(1)],
         },
     );
 }
@@ -148,7 +149,10 @@ enum Node {
     Pending,
     List(Vec<Slot>),
     Range(i64, i64),
-    Record(Vec<(String, Slot)>),
+    Text(String),
+    Bytes(Vec<u8>),
+    Shape(Vec<String>),
+    Record(usize, Vec<Slot>),
     Cell(Slot),
     Globals(Arc<Vec<String>>, Vec<(u32, Slot)>),
     Function(Arc<PortableProto>, Vec<usize>, usize),
@@ -374,6 +378,7 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
                     stmt: source.stmt.clone(),
                     vars: source.vars.clone(),
                     tier: std::cell::Cell::default(),
+                    woven: std::cell::Cell::default(),
                 })
             })
             .collect(),
@@ -426,9 +431,16 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
     proto
 }
 
+const RECENT_SHAPES: usize = 8;
+const COPIED_APART: usize = 1024;
+const BLOCK: usize = 48;
+
 #[derive(Default)]
 struct Packer {
     seen: HashMap<usize, usize>,
+    apart: usize,
+    recent: [Option<(Shape, usize)>; RECENT_SHAPES],
+    shapes: usize,
     nodes: Vec<Node>,
     functions: Vec<(GlobalStore, usize, Arc<PortableProto>)>,
     reached: HashSet<(usize, u32)>,
@@ -474,6 +486,34 @@ impl Packer {
         }
     }
 
+    fn apart(&mut self, holders: usize, len: usize) -> bool {
+        if holders == 1 {
+            return true;
+        }
+        let after = self.apart + BLOCK + len;
+        let fits = after <= COPIED_APART;
+        if fits {
+            self.apart = after;
+        }
+        fits
+    }
+
+    fn shape(&mut self, shape: &Shape) -> usize {
+        let known = self
+            .recent
+            .iter()
+            .flatten()
+            .find(|(known, _)| Rc::ptr_eq(known, shape) || known == shape);
+        if let Some((_, index)) = known {
+            return *index;
+        }
+        let index = self.nodes.len();
+        self.nodes.push(Node::Shape(strings(shape)));
+        self.recent[self.shapes % RECENT_SHAPES] = Some((Rc::clone(shape), index));
+        self.shapes += 1;
+        index
+    }
+
     fn cell(&mut self, cell: &Cell) -> usize {
         self.node(address(cell), |packer| {
             Node::Cell(packer.slot(&cell.borrow()))
@@ -485,24 +525,29 @@ impl Packer {
             Value::Number(n) => return Slot::Number(*n),
             Value::Bool(b) => return Slot::Bool(*b),
             Value::None => return Slot::None,
-            Value::Str(text) => return Slot::Str(text.to_string()),
-            Value::Bytes(bytes) => return Slot::Bytes(bytes.to_vec()),
+            Value::Str(text) if self.apart(Rc::strong_count(text), text.len()) => {
+                return Slot::Str(text.to_string());
+            }
+            Value::Str(text) => self.node(address(text), |_| Node::Text(text.to_string())),
+            Value::Bytes(bytes) if self.apart(Rc::strong_count(bytes), bytes.len()) => {
+                return Slot::Bytes(bytes.to_vec());
+            }
+            Value::Bytes(bytes) => self.node(address(bytes), |_| Node::Bytes(bytes.to_vec())),
             Value::Native(native) => return Slot::Native(native),
             Value::Channel(channel) => return Slot::Channel(Arc::clone(channel)),
             Value::Cell(cell) => self.cell(cell),
             Value::List(items) => self.node(address(items), |packer| match &*items.borrow() {
                 List::Range(start, end) => Node::Range(*start, *end),
+                List::Values(items) => Node::List(items.iter().map(|v| packer.slot(v)).collect()),
                 items => Node::List(items.iter().map(|v| packer.slot(&v)).collect()),
             }),
-            Value::Record(fields) => self.node(address(fields), |packer| {
-                Node::Record(
-                    fields
-                        .borrow()
-                        .iter()
-                        .map(|(name, value)| (name.to_string(), packer.slot(value)))
-                        .collect(),
-                )
-            }),
+            Value::Record(record) => {
+                let shape = self.shape(&record.borrow().shape);
+                self.node(address(record), |packer| {
+                    let values = &record.borrow().values;
+                    Node::Record(shape, values.iter().map(|v| packer.slot(v)).collect())
+                })
+            }
             Value::Function(closure) => self.node(address(closure), |packer| {
                 let captures = closure.captures.iter().map(|c| packer.cell(c)).collect();
                 let globals = packer.node(address(&closure.globals), |_| {
@@ -550,26 +595,35 @@ impl Packer {
 #[derive(Clone)]
 enum Made {
     Value(Value),
+    Shape(Shape),
     Globals(GlobalStore),
 }
 
-struct Unpacker {
-    nodes: Vec<Node>,
+struct Unpacker<'a> {
+    nodes: &'a [Node],
     made: Vec<Option<Made>>,
 }
 
 #[must_use]
-pub fn unpack(graph: Graph) -> Vec<Value> {
-    let Graph { nodes, roots } = graph;
-    let made = nodes
-        .iter()
-        .map(|node| match node {
+pub fn unpack(graph: &Graph) -> Vec<Value> {
+    let mut made: Vec<Option<Made>> = Vec::with_capacity(graph.nodes.len());
+    for node in &graph.nodes {
+        let empty = match node {
             Node::List(_) => Some(Made::Value(Value::list(Vec::new()))),
             Node::Range(start, end) => {
                 let numbers = (*start..*end).map(|n| n as f64).collect();
                 Some(Made::Value(Value::from_list(List::Numbers(numbers))))
             }
-            Node::Record(_) => Some(Made::Value(Value::record(Vec::new()))),
+            Node::Text(text) => Some(Made::Value(Value::str(text))),
+            Node::Bytes(bytes) => Some(Made::Value(Value::Bytes(Rc::new(bytes.clone())))),
+            Node::Shape(shape) => Some(Made::Shape(names(shape))),
+            Node::Record(shape, _) => match &made[*shape] {
+                Some(Made::Shape(shape)) => Some(Made::Value(Value::shaped(Record {
+                    shape: Rc::clone(shape),
+                    values: Vec::new(),
+                }))),
+                _ => None,
+            },
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
             Node::Globals(names, _) => Some(Made::Globals(
                 Globals {
@@ -579,19 +633,27 @@ pub fn unpack(graph: Graph) -> Vec<Value> {
                 .store(),
             )),
             _ => None,
-        })
-        .collect();
-    let mut unpacker = Unpacker { nodes, made };
-    for index in 0..unpacker.nodes.len() {
+        };
+        made.push(empty);
+    }
+    let mut unpacker = Unpacker {
+        nodes: &graph.nodes,
+        made,
+    };
+    for index in 0..graph.nodes.len() {
         unpacker.build(index);
     }
-    for index in 0..unpacker.nodes.len() {
+    for index in 0..graph.nodes.len() {
         unpacker.fill(index);
     }
-    roots.iter().map(|slot| unpacker.value(slot)).collect()
+    graph
+        .roots
+        .iter()
+        .map(|slot| unpacker.value(slot))
+        .collect()
 }
 
-impl Unpacker {
+impl Unpacker<'_> {
     fn value(&mut self, slot: &Slot) -> Value {
         match slot {
             Slot::Number(n) => Value::Number(*n),
@@ -611,6 +673,10 @@ impl Unpacker {
         }
     }
 
+    fn values(&mut self, slots: &[Slot]) -> Vec<Value> {
+        slots.iter().map(|slot| self.value(slot)).collect()
+    }
+
     fn cell(&self, index: usize) -> Cell {
         match &self.made[index] {
             Some(Made::Value(Value::Cell(cell))) => Rc::clone(cell),
@@ -622,20 +688,19 @@ impl Unpacker {
         if self.made[index].is_some() {
             return;
         }
-        let built = match std::mem::replace(&mut self.nodes[index], Node::Pending) {
+        let nodes = self.nodes;
+        let built = match &nodes[index] {
             Node::Function(proto, captures, globals) => {
                 let captures = captures.iter().map(|c| self.cell(*c)).collect();
-                let globals = match &self.made[globals] {
+                let globals = match &self.made[*globals] {
                     Some(Made::Globals(store)) => Rc::clone(store),
                     _ => Globals::default().store(),
                 };
-                let value = Value::closure(Closure {
-                    proto: unpack_proto(&proto),
+                Value::closure(Closure {
+                    proto: unpack_proto(proto),
                     captures,
                     globals,
-                });
-                self.nodes[index] = Node::Function(proto, Vec::new(), 0);
-                value
+                })
             }
             Node::StructDef(name, fields, optional, methods) => {
                 let methods = methods
@@ -643,56 +708,46 @@ impl Unpacker {
                     .map(|(name, method)| (Rc::from(name.as_str()), self.value(method)))
                     .collect();
                 Value::struct_def(StructDef {
-                    name: Rc::from(name),
-                    fields: names(&fields),
-                    optional: names(&optional),
+                    name: Rc::from(name.as_str()),
+                    fields: names(fields),
+                    optional: names(optional),
                     methods,
                 })
             }
-            Node::Instance(def, fields) => {
-                let Value::StructDef(def_value) = self.value(&Slot::Node(def)) else {
+            Node::Instance(def, _) => {
+                let Value::StructDef(def) = self.value(&Slot::Node(*def)) else {
                     return;
                 };
-                self.nodes[index] = Node::Instance(def, fields);
-                Value::instance(Instance::new(def_value, Vec::new()))
+                Value::instance(Instance::new(def, Vec::new()))
             }
-            Node::EnumDef(def) => Value::EnumDef(Rc::new(unpack_enum(&def))),
+            Node::EnumDef(def) => Value::EnumDef(Rc::new(unpack_enum(def))),
             Node::Enum(def, variant, values) => {
-                let Value::EnumDef(def) = self.value(&Slot::Node(def)) else {
+                let Value::EnumDef(def) = self.value(&Slot::Node(*def)) else {
                     return;
                 };
-                let values = values.iter().map(|v| self.value(v)).collect();
+                let values = self.values(values);
                 Value::enumeration(EnumValue {
                     def,
-                    variant,
+                    variant: *variant,
                     values,
                 })
             }
-            other => {
-                self.nodes[index] = other;
-                return;
-            }
+            _ => return,
         };
         self.made[index] = Some(Made::Value(built));
     }
 
     fn fill(&mut self, index: usize) {
-        let node = std::mem::replace(&mut self.nodes[index], Node::Pending);
-        match (&node, self.made[index].clone()) {
+        let nodes = self.nodes;
+        match (&nodes[index], self.made[index].clone()) {
             (Node::List(items), Some(Made::Value(Value::List(list)))) => {
-                let items = items.iter().map(|v| self.value(v)).collect();
-                *list.borrow_mut() = List::from_values(items);
+                *list.borrow_mut() = List::from_values(self.values(items));
             }
-            (Node::Record(fields), Some(Made::Value(Value::Record(record)))) => {
-                let fields = fields
-                    .iter()
-                    .map(|(name, v)| (Rc::from(name.as_str()), self.value(v)))
-                    .collect();
-                *record.borrow_mut() = Record::from_fields(fields);
+            (Node::Record(_, values), Some(Made::Value(Value::Record(record)))) => {
+                record.borrow_mut().values = self.values(values);
             }
             (Node::Cell(slot), Some(Made::Value(Value::Cell(cell)))) => {
-                let value = self.value(slot);
-                *cell.borrow_mut() = value;
+                *cell.borrow_mut() = self.value(slot);
             }
             (Node::Globals(_, values), Some(Made::Globals(store))) => {
                 for (slot, value) in values {
@@ -701,17 +756,16 @@ impl Unpacker {
                 }
             }
             (Node::Instance(_, fields), Some(Made::Value(Value::Instance(instance)))) => {
-                let fields = fields.iter().map(|v| self.value(v)).collect();
-                *instance.fields_mut() = fields;
+                *instance.fields_mut() = self.values(fields);
             }
             _ => {}
         }
-        self.nodes[index] = node;
     }
 }
 
 pub const BLOCKED: &str = "\u{0}blocked";
 pub const YIELDED: &str = "\u{0}yielded";
+pub const MEETS: &str = "\u{0}meets";
 
 struct World {
     live: usize,
@@ -859,7 +913,7 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         return crate::record::receive(channels);
     }
     let received = |tape, index, graph: Result<Graph, String>| {
-        let value = graph.map(|graph| unpack(graph).remove(0));
+        let value = graph.map(|graph| unpack(&graph).remove(0));
         crate::record::received(tape, channels, index, value)
     };
     let counted = channels.iter().all(|channel| channel.port.is_none());
@@ -1074,12 +1128,45 @@ struct Job {
 struct Pool {
     jobs: VecDeque<Job>,
     idle: Vec<usize>,
+    coming: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Pool {
+    fn partner(&mut self, first: &Task, waiting: usize) -> Option<Job> {
+        let (_, copies) = first.vm.at_loop()?;
+        let spare = if waiting == 1 && !first.outlived {
+            self.coming
+        } else {
+            workers().len()
+        };
+        let fits = waiting < copies
+            && (copies == 4 || !first.outlived)
+            && self.idle.is_empty()
+            && self.jobs.len() > spare
+            && self.jobs[0].code() == first.code;
+        fits.then(|| self.jobs.pop_front()).flatten()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Job {
+    fn code(&self) -> usize {
+        match self.values.roots.first() {
+            Some(Slot::Node(at)) => match &self.values.nodes[*at] {
+                Node::Function(proto, ..) => Arc::as_ptr(proto) as usize,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     jobs: VecDeque::new(),
     idle: Vec::new(),
+    coming: 0,
 });
 
 #[derive(Default)]
@@ -1182,7 +1269,9 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
             program,
             request: crate::log::current(),
         });
-        pool.idle.pop()
+        let idle = pool.idle.pop();
+        pool.coming += usize::from(idle.is_some());
+        idle
     };
     if let Some(index) = idle {
         lock(&workers[index].inbox).poked = true;
@@ -1191,18 +1280,44 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type Running = HashMap<u64, (crate::vm::Vm, Option<Done>, Program, Option<Arc<str>>)>;
+struct Task {
+    vm: crate::vm::Vm,
+    done: Option<Done>,
+    program: Program,
+    request: Option<Arc<str>>,
+    code: usize,
+    outlived: bool,
+    alone: u32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const PATIENCE: u32 = 8;
+#[cfg(not(target_arch = "wasm32"))]
+const ALONE: u32 = 4;
+
+#[cfg(not(target_arch = "wasm32"))]
+type Running = HashMap<u64, Task>;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
-    let mut values = unpack(job.values);
+    let code = job.code();
+    let mut values = unpack(&job.values);
     let function = values.remove(0);
     let mut vm = crate::vm::Vm::task(&job.dir);
     if let Err(error) = vm.prepare(function, values) {
         finish(Err(error), job.done, &job.program, job.task);
         return;
     }
-    tasks.insert(job.task, (vm, job.done, job.program, job.request));
+    let task = Task {
+        vm,
+        done: job.done,
+        program: job.program,
+        request: job.request,
+        code,
+        outlived: false,
+        alone: 0,
+    };
+    tasks.insert(job.task, task);
     ready.push_back(job.task);
 }
 
@@ -1266,11 +1381,57 @@ pub fn unfinished(within: std::time::Duration) -> Unfinished {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn weave(tasks: &mut Running, waiting: &mut VecDeque<u64>, ready: &mut VecDeque<u64>) {
+    let mut met: Vec<(u64, Task)> = Vec::with_capacity(4);
+    let mut most = 0;
+    for task in waiting.iter() {
+        let Some((source, copies)) = tasks[task].vm.at_loop() else {
+            continue;
+        };
+        if met.is_empty() {
+            most = copies;
+        } else if !met[0]
+            .1
+            .vm
+            .at_loop()
+            .is_some_and(|(first, _)| Rc::ptr_eq(first, source))
+        {
+            continue;
+        }
+        if met.len() < most {
+            met.extend(tasks.remove_entry(task));
+        }
+    }
+    let copies = 1 << met.len().ilog2();
+    let last = tasks.is_empty() && met.len() == 1 && lock(&POOL).jobs.is_empty();
+    met[0].1.alone = if last { met[0].1.alone + 1 } else { 0 };
+    for (task, left) in met.drain(copies..) {
+        tasks.insert(task, left);
+    }
+    let mut vms: Vec<_> = met.iter_mut().map(|(_, task)| &mut task.vm).collect();
+    let going = crate::vm::Vm::weave(&mut vms).unwrap_or(0);
+    if going != (1 << copies) - 1 {
+        for (_, task) in &mut met {
+            task.outlived = true;
+        }
+    }
+    waiting.retain(|task| !met.iter().any(|(known, _)| known == task));
+    for done in [true, false] {
+        let part = met.iter().enumerate();
+        let part = part.filter(|(at, _)| (going & (1 << at) == 0) == done);
+        ready.extend(part.map(|(_, (task, _))| *task));
+    }
+    tasks.extend(met);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run_worker(index: usize) {
     let me = &workers()[index];
     let mut tasks: Running = HashMap::new();
     let mut parked: HashSet<u64> = HashSet::new();
     let mut ready: VecDeque<u64> = VecDeque::new();
+    let mut waiting: VecDeque<u64> = VecDeque::new();
+    let mut resumed = 0;
     let mut failed: HashMap<u64, Error> = HashMap::new();
     loop {
         {
@@ -1283,30 +1444,56 @@ fn run_worker(index: usize) {
             }
             if ready.is_empty() {
                 let mut pool = lock(&POOL);
-                if let Some(job) = pool.jobs.pop_front() {
+                let job = match waiting.front() {
+                    None => pool.jobs.pop_front(),
+                    Some(first) => pool.partner(&tasks[first], waiting.len()),
+                };
+                if let Some(job) = job {
                     drop(pool);
                     drop(inbox);
                     start(job, &mut tasks, &mut ready);
                     continue;
                 }
-                pool.idle.push(index);
-                drop(pool);
-                while inbox.woken.is_empty() && !inbox.poked {
-                    inbox = me
-                        .signal
-                        .wait(inbox)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if waiting.is_empty() {
+                    pool.idle.push(index);
+                    drop(pool);
+                    while inbox.woken.is_empty() && !inbox.poked {
+                        inbox = me
+                            .signal
+                            .wait(inbox)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                    let mut pool = lock(&POOL);
+                    let before = pool.idle.len();
+                    pool.idle.retain(|worker| *worker != index);
+                    pool.coming -= usize::from(pool.idle.len() == before);
+                    continue;
                 }
-                lock(&POOL).idle.retain(|worker| *worker != index);
-                continue;
             }
+        }
+        if !waiting.is_empty() && (ready.is_empty() || resumed >= PATIENCE) {
+            resumed = 0;
+            weave(&mut tasks, &mut waiting, &mut ready);
+            continue;
         }
         let Some(task) = ready.pop_front() else {
             continue;
         };
-        let Some((vm, _, program, request)) = tasks.get_mut(&task) else {
+        let Some(Task {
+            vm,
+            program,
+            request,
+            alone,
+            ..
+        }) = tasks.get_mut(&task)
+        else {
             continue;
         };
+        vm.meets = *alone < ALONE;
+        if !vm.meets {
+            *alone = 0;
+        }
+        resumed += 1;
         CURRENT.set(Some((index, task)));
         RUNNING.with(|running| *running.borrow_mut() = Some(Arc::clone(program)));
         crate::log::enter(request.clone());
@@ -1321,11 +1508,15 @@ fn run_worker(index: usize) {
             Err(error) if error.message == BLOCKED => {
                 parked.insert(task);
             }
-            Err(error) if error.message == YIELDED => ready.push_back(task),
+            Err(error) if error.message == YIELDED => {
+                resumed = PATIENCE;
+                ready.push_back(task);
+            }
+            Err(error) if error.message == MEETS => waiting.push_back(task),
             result => {
                 let result = match result {
                     Err(error)
-                        if tasks.get(&task).is_some_and(|(_, done, ..)| done.is_none())
+                        if tasks.get(&task).is_some_and(|task| task.done.is_none())
                             && crate::record::failing(task, index).is_err() =>
                     {
                         failed.insert(task, error);
@@ -1334,7 +1525,7 @@ fn run_worker(index: usize) {
                     }
                     result => result,
                 };
-                if let Some((_, done, program, _)) = tasks.remove(&task) {
+                if let Some(Task { done, program, .. }) = tasks.remove(&task) {
                     finish(result.map(drop), done, &program, task);
                 }
             }

@@ -1,0 +1,131 @@
+let db = Postgres.connect(Process.env("KHIPU_POSTGRES_URL") ?? "")
+let cache = Redis.connect(Process.env("KHIPU_REDIS_URL") ?? "")
+let audit = Sqlite.connect(Process.env("AUDIT_DB") ?? "audit.sqlite")
+let key = { hs256: Process.env("JWT_SECRET") ?? Auth.token(32) }
+let nobody = Auth.hash(Auth.token(16))
+
+db.execute("create table if not exists users (id serial primary key, name text unique not null, hash text not null, created timestamptz not null default now())", [])
+db.execute("create table if not exists notes (id serial primary key, user_id integer not null references users (id), body text not null, created timestamptz not null default now())", [])
+audit.execute("create table if not exists audit (id integer primary key, at integer not null, request text not null, ip text not null, event text not null, user text not null)", [])
+
+Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
+Limit.shared(cache)
+Log.requests(true)
+Metrics.expose("/metrics")
+
+let page = Response.html("<h1>Khipu backend</h1>")
+let json = Response.from_json({ ok: true })
+let made = Response { status: 201, body: "{\"id\":1}", headers: { "content-type": "application/json" } }
+let bad = Response.error(400, "bad")
+let taken = Response.error(409, "taken")
+let wrong = Response.error(401, "wrong name or password")
+let missing = Response.error(404, "nothing")
+let unknown = Response.unauthorized()
+let bye = Session.clear(Response.text("bye"), {})
+
+fn record_event(request: Request, event: string, user: string) {
+    audit.execute("insert into audit (at, request, ip, event, user) values ($1, $2, $3, $4, $5)", [Process.now(), request.id ?? "", request.ip ?? "", event, user])
+    Log.info(event, { user: user })
+}
+
+fn sign_up(request: Request) -> Response {
+    if request.body.len() < 20 {
+        return bad
+    }
+    let form = request.json()
+    let rows = db.query("insert into users (name, hash) values ($1, $2) on conflict (name) do nothing returning id", [form.name, Auth.hash(form.password)])
+    if rows.is_empty() {
+        return taken
+    }
+    record_event(request, "signed up", form.name)
+    return made
+}
+
+fn sign_in(request: Request) -> Response {
+    return Limit.check(request, "signin", 1, 5) ?? check_password(request)
+}
+
+fn check_password(request: Request) -> Response {
+    if request.body.len() < 20 {
+        return bad
+    }
+    let form = request.json()
+    let rows = db.query("select id, hash from users where name = $1", [form.name])
+    if !Auth.verify(form.password, rows[0].hash) {
+        Metrics.counter("signins_total", { outcome: "refused" })
+        record_event(request, "sign-in refused", form.name)
+        return wrong
+    }
+    let id = rows[0].id
+    Metrics.counter("signins_total", { outcome: "ok" })
+    record_event(request, "signed in", form.name)
+    cache.incr("signins:${form.name}")
+    Jwt.sign({ sub: form.name, uid: id, exp: Process.now() + 8 * 3600 }, key)
+    return Session.write(json, { id: id, user: form.name }, { max_age: 86400 })
+}
+
+fn handle(request: Request) -> Response {
+    let path = request.path
+    if path == "/health" {
+        db.one("select 1 as one", [])
+        cache.command("PING", [])
+        audit.one("select 1 as one", [])
+        return json
+    }
+    if path == "/signin" {
+        return sign_in(request)
+    }
+    if path == "/signup" {
+        return sign_up(request)
+    }
+    if path.starts_with("/nothing") {
+        return missing
+    }
+    let session = Session.read(request)
+    let claims = none
+    if session == {} {
+        claims = Auth.bearer(request, key)
+    }
+    if path == "/" {
+        return page
+    }
+    if claims == {} {
+        return unknown
+    }
+    let id = 0
+    let name = ""
+    if claims == none {
+        id = session.id
+        name = session.user
+    } else {
+        id = claims.uid
+        name = claims.sub
+    }
+    if path == "/me" {
+        cache.get("signins:${name}")
+        return json
+    }
+    if path == "/api/notes" {
+        if request.method == "GET" {
+            db.query("select id, body, created from notes where user_id = $1 order by id", [id])
+            return json
+        }
+        let size = request.body.len()
+        if size < 5 || size > 1000 {
+            return bad
+        }
+        db.one("insert into notes (user_id, body) values ($1, $2) returning id, body", [id, request.body])
+        Metrics.counter("notes_total", {})
+        return made
+    }
+    if path == "/api/audit" {
+        audit.query("select at, request, ip, event from audit where user = $1 order by id desc limit 10", [name])
+        return json
+    }
+    record_event(request, "signed out", name)
+    return bye
+}
+
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+Log.info("listening", { port: port })
+Http.serve(port, handle)

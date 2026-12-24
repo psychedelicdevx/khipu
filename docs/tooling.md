@@ -101,7 +101,7 @@ The file holds everything the program read, secrets included. [The reference](..
 
 ## Running code you do not trust
 
-`khipu --allow net=api.example.com,file=data main.kp` runs a program that can connect to that host, read and write inside `data`, and nothing else; `khipu --allow none main.kp` runs one that can only compute and print. `khipu run` and `khipu test` take it too. What it tried and was not given is error K804, in the form the list takes. [The reference](../reference/09-errors.md#what-a-program-may-reach) has the whole list. It limits what the program reaches, not how much memory or time it takes.
+`khipu --allow net=api.example.com,file=data main.kp` runs a program that can connect to that host, read and write inside `data`, and nothing else; `khipu --allow none main.kp` runs one that can only compute and print. `khipu run` and `khipu test` take it too. What it tried and was not given is error K804, in the form the list takes. [The reference](../reference/09-errors.md#what-a-program-may-reach) has the whole list. It limits what the program reaches, not how much memory or time it takes. Following a path costs time: a server that sends a small file takes 1.7 to 1.9 times the processor time under a list when the program names the file by its whole path, 8 folders deep, and 3 to 4 times with a relative one; every folder more adds to it ([Experiment 46](../experiments/46-cheap-allow.md)).
 
 ## Native code
 

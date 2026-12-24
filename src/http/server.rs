@@ -670,7 +670,7 @@ impl Ready {
         crate::task::pack(&[handler.clone(), request])
     }
 
-    fn new(packed: crate::task::Graph) -> Ready {
+    fn new(packed: &crate::task::Graph) -> Ready {
         let mut values = crate::task::unpack(packed);
         let request_def = match values.pop() {
             Some(Value::StructDef(def)) => Some(def),
@@ -690,10 +690,17 @@ impl Ready {
     }
 }
 
-fn http_worker(task: u64, seat: &Seat, packed: crate::task::Graph, jobs: Arc<Jobs>, hub: Arc<Hub>) {
+fn http_worker(
+    task: u64,
+    seat: &Seat,
+    packed: Arc<crate::task::Graph>,
+    jobs: Arc<Jobs>,
+    hub: Arc<Hub>,
+) {
     seat.take();
     crate::record::serve_as(task);
-    let mut ready = Ready::new(packed);
+    let mut ready = Ready::new(&packed);
+    drop(packed);
     while let Some(job) = jobs.take() {
         hub.queued.fetch_sub(1, Ordering::SeqCst);
         handle(
@@ -1114,8 +1121,9 @@ fn start_pool(
     crate::record::ordered("serve", |_| {
         (Ok(Value::None), serde_json::json!({ "workers": tasks }))
     })?;
+    let packed = Arc::new(Ready::pack(&handler));
     for task in tasks {
-        let packed = Ready::pack(&handler);
+        let packed = Arc::clone(&packed);
         let jobs = Arc::clone(&jobs);
         let hub = Arc::clone(&hub);
         let seat = Seat::reserve();
@@ -1125,6 +1133,7 @@ fn start_pool(
             .spawn(move || http_worker(task, &seat, packed, jobs, hub))
             .expect("could not start a request worker");
     }
+    drop(packed);
     crate::task::while_others_run(|| hub.run(&listener, &jobs, tls.as_ref(), &flag));
     jobs.close();
     drain(DRAIN_TIMEOUT);
@@ -1137,8 +1146,9 @@ fn replay_pool(handler: &Value, limits: Limits, port: u16, scheme: &str) -> Resu
     crate::record::serving(|detail| {
         println!("listening on {scheme}://localhost:{port}");
         let tasks = detail["workers"].as_array().into_iter().flatten();
+        let packed = Arc::new(Ready::pack(handler));
         for task in tasks.filter_map(serde_json::Value::as_u64) {
-            let packed = Ready::pack(handler);
+            let packed = Arc::clone(&packed);
             let hub = Arc::clone(&hub);
             let seat = Seat::reserve();
             std::thread::Builder::new()
@@ -1178,10 +1188,11 @@ impl Stream for Nowhere {
     fn wait(&mut self, _: Option<Duration>) {}
 }
 
-fn replay_worker(task: u64, seat: &Seat, packed: crate::task::Graph, hub: &Hub) {
+fn replay_worker(task: u64, seat: &Seat, packed: Arc<crate::task::Graph>, hub: &Hub) {
     seat.take();
     crate::record::serve_as(task);
-    let mut ready = Ready::new(packed);
+    let mut ready = Ready::new(&packed);
+    drop(packed);
     loop {
         let request = crate::record::asked(|| serde_json::Value::Null);
         let raw = request["raw"]

@@ -282,7 +282,7 @@ impl<'a> Places<'a> {
     }
 
     fn slot(&self, address: usize) -> usize {
-        let mut slot = address.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.shift;
+        let mut slot = address.wrapping_mul(0x9E37_79B9_7F4A_7C15_u64 as usize) >> self.shift;
         while self.table[slot] != FREE && self.live[self.table[slot] as usize].address() != address
         {
             slot = (slot + 1) & (self.table.len() - 1);
