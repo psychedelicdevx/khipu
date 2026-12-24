@@ -173,7 +173,13 @@ module.exports = grammar({
       ),
 
     assignment: ($) =>
-      prec.right(seq(field('left', $._expression), '=', field('right', $._expression))),
+      prec.right(
+        seq(
+          field('left', $._expression),
+          field('operator', choice('=', '+=', '-=', '*=', '/=', '%=')),
+          field('right', $._expression),
+        ),
+      ),
 
     expression_statement: ($) => $._expression,
 
