@@ -304,6 +304,20 @@ fn list#slice<T>(self: list<T>, start: number, end: number) -> list<T>
     return slice#(self, start, end)
 }
 
+fn list#take<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].take(2) == [1, 2]
+{
+    return slice#(self, 0, whole#("take", count, 0))
+}
+
+fn list#drop<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].drop(2) == [3]
+{
+    return slice#(self, whole#("drop", count, 0), len(self))
+}
+
 fn list#concat<T>(self: list<T>, other: list<T>) -> list<T>
     costs len(self) + len(other)
     example [1].concat([2]).len() == 2

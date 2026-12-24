@@ -123,6 +123,28 @@ print(items.slice(1, 3), items.slice(-2, 99), items.slice(3, 1))
 |---|---|
 | a position that is not whole | `slice needs a whole number, got 0.5` |
 
+## take, drop
+
+```text
+fn list.take<T>(self: list<T>, count: number) -> list<T>
+fn list.drop<T>(self: list<T>, count: number) -> list<T>
+```
+
+A new list of the first `count` items, and a new list of all the others. When there are fewer, `take` gives them all and `drop` gives an empty list.
+
+```js
+print([1, 2, 3].take(2), [1, 2, 3].drop(2), [1, 2, 3].take(9), [1, 2, 3].drop(9))
+```
+
+```output
+[1, 2] [3] [1, 2, 3] []
+```
+
+| Case | Error |
+|---|---|
+| a count below 0 | `take needs a whole number of 0 or more, got -1` |
+| a count that is not whole | `take needs a whole number, got 0.5` |
+
 ## concat, reversed
 
 ```text
