@@ -64,7 +64,7 @@ print(moves)
 1000
 ```
 
-The compiler ([Cranelift](https://cranelift.dev)) runs the 64th time such a function is called, or on the first call if the function contains a loop. From then on the call runs natively: `fib(32)` goes from 165 ms to 24 ms. Writing out every parameter and return type does not make a function compile sooner: compiling costs about 60 microseconds a function, which a function called a handful of times never earns back.
+The compiler ([Cranelift](https://cranelift.dev)) runs the 1,024th time such a function is called, or on the first call if the function contains a loop. From then on the call runs natively: `fib(32)` goes from 165 ms to 24 ms. Writing out every parameter and return type does not make a function compile sooner: compiling costs about 60 microseconds a function, which a function called a handful of times never earns back.
 
 ## Loops too
 
