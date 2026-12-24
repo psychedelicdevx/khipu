@@ -263,7 +263,7 @@ What a program in another language takes for granted and Khipu still lacks.
 
 ## Phase 15: A wider library
 
-- [ ] `Time`: now, dates, calendars, time zones, durations, formatting and parsing, `sleep`, timers, and a `select` that gives up after a while
+- [x] `Time`: now, dates, calendars, time zones, durations, formatting and parsing, `sleep`, timers, and a `select` that gives up after a while
 - [ ] `Regex`: matching in linear time, groups, replacing and splitting
 - [ ] `Hash`, `Base64`, `Hex`, `Url` and `Uuid`
 - [ ] `Csv` and `Toml`, read and written, with errors that name the line
