@@ -155,3 +155,31 @@ test "a mistake is a value with a reason" {
     assert_eq(last_of("((fn (x) x))"), "error: (fn (x) x) takes 1 values, got 0")
     assert_eq(last_of("(1 2)"), "error: 1 is not a function")
 }
+
+let sample = [
+    "(define (map f items) (if (empty? items) items (cons (f (first items)) (map f (rest items)))))",
+    "(define (up a b) (if (< b a) '() (cons a (up (+ a 1) b))))",
+    "(define (factorial n) (if (< n 2) 1 (* n (factorial (- n 1)))))",
+    "(map factorial (up 1 10))",
+]
+
+let scope = library()
+let file = Process.args().first()
+if file == none {
+    for line in sample {
+        print("> ${line}")
+        print(run(line, scope).join("\n"))
+    }
+} else if file == "-" {
+    let line = input("> ")
+    while line != none {
+        for shown in run(line ?? "", scope) {
+            print(shown)
+        }
+        line = input("> ")
+    }
+} else {
+    for shown in run(File.read(file ?? ""), scope) {
+        print(shown)
+    }
+}
