@@ -110,6 +110,8 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/process.rs`, `src/process/` | `Process`: facts about this process, and the tests of it and of `Path` |
 | `src/ending.rs` | What happens when the program ends or gets a signal: removing temporary files |
 | `src/feed.rs` | Channels that a thread of ours fills, and bytes cut into lines with a bound on how many wait |
+| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |
+| `src/timer.rs`, `src/timer/` | The one thread that fills the channels of `Time.sleep`, `Time.after` and `Time.every` when they are due, and its tests |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
 | `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
@@ -134,6 +136,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/interpreter/` | Ties it together in `mod.rs`; the tests live beside the parser, checker, VM, tasks, native tier, HTTP, standard library and interpreter itself, with shared helpers in `src/testing.rs` |
 | `src/lib.rs` | The library the `khipu` command and the playground share |
 | `src/wasm.rs` | Browser entry points: run, check and format |
+| `src/cli.rs` | The table of commands with their options and words, from which help, usage lines, hints and completion scripts are made; a new command is an entry here and an arm in `src/main.rs` |
 | `src/main.rs` | The `khipu` command: run a file, `fmt`, `test`, `lsp`, or open the prompt |
 | `benchmarks/` | The same programs in Khipu, Python, JavaScript, C and Rust |
 | `book/` | The Khipu Book, a chapter-by-chapter tutorial whose examples `scripts/check-docs.py` runs |

@@ -43,7 +43,7 @@ Under [`--allow`](../09-errors.md#what-a-program-may-reach), a variable that is 
 fn Process.now() -> number uses Process
 ```
 
-The time as whole seconds since the start of 1970, in UTC.
+The time as whole seconds since the start of 1970, in UTC. [`Time.now`](time.md#now) gives the same moment with its date and milliseconds.
 
 ```js
 let started = Process.now()

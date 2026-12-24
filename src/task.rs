@@ -30,6 +30,16 @@ impl Channel {
         let queued = lock(&self.state).queue.pop_front();
         queued.map_or(Value::None, |graph| unpack(&graph).remove(0))
     }
+
+    #[must_use]
+    pub fn unread(&self) -> Option<usize> {
+        let state = lock(&self.state);
+        (!state.closed).then(|| state.queue.len())
+    }
+
+    fn timed(&self) -> bool {
+        self.port.as_ref().is_some_and(|port| port.timed())
+    }
 }
 
 pub trait Endpoint: Send + Sync {
@@ -38,6 +48,9 @@ pub trait Endpoint: Send + Sync {
     fn protocol(&self) -> Option<String>;
     fn held(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
         None
+    }
+    fn timed(&self) -> bool {
+        false
     }
 }
 
@@ -1048,7 +1061,9 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
             drop(world);
             return received(tape, index, value);
         }
-        world.waiting.insert(task, counted);
+        if !channels.iter().any(|channel| channel.timed()) {
+            world.waiting.insert(task, counted);
+        }
         program.wake.notify_all();
         return Err(BLOCKED.to_string());
     }
@@ -1194,7 +1209,7 @@ pub fn close(args: &[Value]) -> Result<Value, String> {
             );
         }
     };
-    let Some(port) = &channel.port else {
+    let Some(port) = channel.port.as_ref().filter(|port| !port.timed()) else {
         if args.len() > 1 {
             return Err("close on a channel takes no code or reason".to_string());
         }

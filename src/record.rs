@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 58] = [
+pub const TAKEN: [&str; 61] = [
     "accept#",
     "append_file#",
     "args#",
@@ -69,6 +69,9 @@ pub const TAKEN: [&str; 58] = [
     "temporary#",
     "walk_folder#",
     "watch_files#",
+    "time_steady#",
+    "time_wall#",
+    "timer#",
     "websocket_connect#",
     "websocket_protocol#",
     "write_bytes#",
