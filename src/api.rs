@@ -67,7 +67,10 @@ pub fn outline(source: &str) -> Vec<Item> {
                 text: text.join("\n"),
             });
             at += 1;
-        } else if line.starts_with("struct ") || line.starts_with("enum ") {
+        } else if ["struct ", "enum ", "type "]
+            .iter()
+            .any(|word| line.starts_with(word))
+        {
             items.push(Item {
                 name: declared(line),
                 text: line.to_string(),
