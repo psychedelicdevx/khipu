@@ -12,7 +12,8 @@ These errors belong to every command, and the sections below do not repeat them:
 | a value that is a list, a record, a bool or `none` | `'value' should be a string or a number, got list` |
 | a command for another kind of value than the key holds | `redis error WRONGTYPE: Operation against a key holding the wrong kind of value` |
 | a fraction where Redis wants a whole number | `redis error ERR: value is not an integer or out of range` |
-| all 20 connections in use | `the pool for localhost:6379/0 already has 20 connections open and all are in use` |
+| all 20 connections in use, from a task | `the pool for localhost:6379/0 already has 20 connections open and all are in use` |
+| the same from anywhere else, after waiting 30 seconds for one | the same, and `, and none came free in 30 seconds` |
 
 ## connect
 
