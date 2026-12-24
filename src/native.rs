@@ -395,6 +395,11 @@ fn closure_var(
     Some((var, Guard(Rc::clone(&callee.proto))))
 }
 
+#[must_use]
+pub fn refused(source: &LoopSource) -> bool {
+    matches!(source.tier.get(), Tier::Rejected(when) if when == GENERATION.get())
+}
+
 pub fn loop_entry(closure: &Closure, source: &LoopSource, values: &[Value]) -> Option<Native> {
     let generation = GENERATION.get();
     match source.tier.get() {

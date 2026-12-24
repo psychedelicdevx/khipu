@@ -1,0 +1,355 @@
+diff --git a/src/value.rs b/src/value.rs
+index 2197434..619fa2d 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -260,7 +260,6 @@ impl List {
+     }
+ }
+ 
+-#[derive(Clone)]
+ pub enum Value {
+     Number(f64),
+     Bool(bool),
+@@ -279,6 +278,72 @@ pub enum Value {
+     Channel(Arc<Channel>),
+ }
+ 
++pub const MODE: usize = match option_env!("COUNTS") {
++    Some(text) => (text.as_bytes()[0] - b'0') as usize,
++    None => 0,
++};
++
++type Key = (usize, usize, &'static str, &'static str);
++thread_local! {
++    pub static AT: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
++    pub static INSIDE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
++    pub static UPS: RefCell<std::collections::HashMap<Key, u64>> = RefCell::default();
++}
++
++fn seen(kind: &'static str) {
++    let (proto, ip) = AT.get();
++    let _ = UPS.try_with(|ups| *ups.borrow_mut().entry((proto, ip, kind, INSIDE.get())).or_default() += 1);
++}
++
++#[inline(always)]
++pub fn up<T: ?Sized>(rc: &Rc<T>) -> Rc<T> {
++    if MODE == 9 {
++        seen(std::any::type_name::<T>());
++    } else {
++        for _ in 0..MODE {
++            drop(std::hint::black_box(Rc::clone(std::hint::black_box(rc))));
++        }
++    }
++    Rc::clone(rc)
++}
++
++impl Clone for Value {
++    #[inline]
++    fn clone(&self) -> Self {
++        if MODE == 9 {
++            if !matches!(self, Value::Number(_) | Value::Bool(_) | Value::None | Value::Native(_)) {
++                seen(self.type_name());
++            }
++        } else if !matches!(self, Value::Number(_) | Value::Bool(_) | Value::None | Value::Native(_)) {
++            for _ in 0..MODE {
++                drop(std::hint::black_box(copy(std::hint::black_box(self))));
++            }
++        }
++        copy(self)
++    }
++}
++
++#[inline]
++fn copy(value: &Value) -> Value {
++    match value {
++        Value::Number(n) => Value::Number(*n),
++        Value::Bool(b) => Value::Bool(*b),
++        Value::None => Value::None,
++        Value::Str(x) => Value::Str(Rc::clone(x)),
++        Value::Bytes(x) => Value::Bytes(Rc::clone(x)),
++        Value::List(x) => Value::List(Rc::clone(x)),
++        Value::Record(x) => Value::Record(Rc::clone(x)),
++        Value::Function(x) => Value::Function(Rc::clone(x)),
++        Value::Native(x) => Value::Native(x),
++        Value::Cell(x) => Value::Cell(x.clone()),
++        Value::StructDef(x) => Value::StructDef(Rc::clone(x)),
++        Value::Instance(x) => Value::Instance(Rc::clone(x)),
++        Value::EnumDef(x) => Value::EnumDef(Rc::clone(x)),
++        Value::Enum(x) => Value::Enum(Rc::clone(x)),
++        Value::Channel(x) => Value::Channel(Arc::clone(x)),
++    }
++}
++
+ pub struct Native {
+     pub name: &'static str,
+     pub function: NativeFn,
+diff --git a/src/vm.rs b/src/vm.rs
+index cfd128e..48deda4 100644
+--- a/src/vm.rs
++++ b/src/vm.rs
+@@ -18,6 +18,22 @@ use crate::value::{
+     StructDef, Value, append_text, binary, charge, equal, expected, holds, write_number,
+ };
+ 
++thread_local! {
++    static PROTOS: RefCell<std::collections::HashMap<usize, (String, Vec<Code>)>> = RefCell::default();
++}
++
++fn show() {
++    let mut all = std::collections::BTreeMap::<String, u64>::new();
++    crate::value::UPS.with(|ups| {
++        for ((proto, ip, kind, _), n) in ups.borrow().iter() {
++            let place = PROTOS.with(|p| p.borrow().get(proto).map(|(name, code)| format!("{name:18} {ip:3} {:?}", code[*ip]))).unwrap_or_default();
++            *all.entry(format!("{place} {kind}")).or_default() += n;
++        }
++    });
++    for (what, n) in all { eprintln!("UP {n} {what}"); }
++    eprintln!("END");
++}
++
+ const MAX_FRAMES: usize = 10_000;
+ pub const SLICE: u32 = 10_000;
+ const SPARE_CAPACITY: usize = 4096;
+@@ -444,6 +460,14 @@ impl Vm {
+     }
+ 
+     fn execute(&mut self) -> Result<Value, Error> {
++        let result = self.execute_all();
++        if crate::value::MODE == 9 {
++            show();
++        }
++        result
++    }
++
++    fn execute_all(&mut self) -> Result<Value, Error> {
+         let first = self.frames.pop().expect("run pushes the first frame");
+         let mut closure = first.closure;
+         let mut ip = first.ip;
+@@ -540,7 +564,7 @@ impl Vm {
+                                 }
+                                 Err(message) if message == task::BLOCKED => {
+                                     self.frames.push(Frame {
+-                                        closure: Rc::clone(&closure),
++                                        closure: crate::value::up(&closure),
+                                         ip,
+                                         base,
+                                         return_to,
+@@ -578,7 +602,7 @@ impl Vm {
+                                 message,
+                             }) => {
+                                 self.frames.push(Frame {
+-                                    closure: Rc::clone(&closure),
++                                    closure: crate::value::up(&closure),
+                                     ip,
+                                     base,
+                                     return_to,
+@@ -599,7 +623,7 @@ impl Vm {
+                         self.budget = SLICE;
+                         if self.preemptive {
+                             self.frames.push(Frame {
+-                                closure: Rc::clone(&closure),
++                                closure: crate::value::up(&closure),
+                                 ip,
+                                 base,
+                                 return_to,
+@@ -632,7 +656,7 @@ impl Vm {
+                     let argc: usize = $argc;
+                     match &self.stack[callee_at] {
+                         Value::Function(function) => {
+-                            let function = Rc::clone(function);
++                            let function = crate::value::up(function);
+                             enter!(function, argc, callee_at + 1, callee_at)
+                         }
+                         Value::Native(native) => {
+@@ -647,7 +671,7 @@ impl Vm {
+                                         self.stack[callee_at] = target;
+                                     }
+                                     self.frames.push(Frame {
+-                                        closure: Rc::clone(&closure),
++                                        closure: crate::value::up(&closure),
+                                         ip: ip - 1,
+                                         base,
+                                         return_to,
+@@ -737,6 +761,10 @@ impl Vm {
+             loop {
+                 let op_code = code[ip];
+                 ip += 1;
++                if crate::value::MODE == 9 {
++                    crate::value::AT.set((std::ptr::from_ref(proto) as usize, ip - 1));
++                    PROTOS.with(|protos| protos.borrow_mut().entry(std::ptr::from_ref(proto) as usize).or_insert_with(|| (proto.name.to_string(), proto.code.clone())).1.len());
++                }
+                 match op_code {
+                     Code::Constant(index) => {
+                         self.stack.push(proto.constants[index as usize].clone());
+@@ -890,7 +918,7 @@ impl Vm {
+                                         }
+                                         Err(message) if message == task::BLOCKED => {
+                                             self.frames.push(Frame {
+-                                                closure: Rc::clone(&closure),
++                                                closure: crate::value::up(&closure),
+                                                 ip: ip - 1,
+                                                 base,
+                                                 return_to,
+@@ -909,7 +937,7 @@ impl Vm {
+                         let args_at = self.stack.len() - argc;
+                         let globals = closure.globals.borrow();
+                         if let Some(Value::Function(function)) = &globals.values[slot as usize] {
+-                            let function = Rc::clone(function);
++                            let function = crate::value::up(function);
+                             drop(globals);
+                             enter!(function, argc, args_at, args_at)
+                         }
+@@ -925,7 +953,7 @@ impl Vm {
+                                     }
+                                     Err(message) if message == task::BLOCKED => {
+                                         self.frames.push(Frame {
+-                                            closure: Rc::clone(&closure),
++                                            closure: crate::value::up(&closure),
+                                             ip: ip - 1,
+                                             base,
+                                             return_to,
+@@ -972,7 +1000,7 @@ impl Vm {
+                                 self.budget = SLICE;
+                                 if self.preemptive {
+                                     self.frames.push(Frame {
+-                                        closure: Rc::clone(&closure),
++                                        closure: crate::value::up(&closure),
+                                         ip: target as usize,
+                                         base,
+                                         return_to,
+@@ -1135,7 +1163,7 @@ impl Vm {
+                                 }
+                                 let values = self.stack.split_off(target_at + 1);
+                                 self.stack[target_at] = Value::enumeration(EnumValue {
+-                                    def: Rc::clone(def),
++                                    def: crate::value::up(def),
+                                     variant,
+                                     values,
+                                 });
+@@ -1177,26 +1205,26 @@ impl Vm {
+                         continue 'frames;
+                     }
+                     Code::Closure(index) => {
+-                        let inner = Rc::clone(&proto.protos[index as usize]);
++                        let inner = crate::value::up(&proto.protos[index as usize]);
+                         let mut captures = Vec::with_capacity(inner.captures.len());
+                         for capture in &inner.captures {
+                             match *capture {
+                                 Capture::Local(slot) => {
+                                     if let Value::Cell(cell) = &self.stack[base + slot as usize] {
+-                                        captures.push(Rc::clone(cell));
++                                        captures.push(crate::value::up(cell));
+                                     } else {
+                                         fail!("internal error: captured variable is not a cell")
+                                     }
+                                 }
+                                 Capture::Outer(outer) => {
+-                                    captures.push(Rc::clone(&closure.captures[outer as usize]));
++                                    captures.push(crate::value::up(&closure.captures[outer as usize]));
+                                 }
+                             }
+                         }
+                         self.stack.push(Value::closure(Closure {
+                             proto: inner,
+                             captures,
+-                            globals: Rc::clone(&closure.globals),
++                            globals: crate::value::up(&closure.globals),
+                         }));
+                     }
+                     Code::List(count) => {
+@@ -1207,7 +1235,7 @@ impl Vm {
+                         let shape = &proto.shapes[shape as usize];
+                         let values = self.stack.split_off(self.stack.len() - shape.len());
+                         self.stack.push(Value::shaped(Record {
+-                            shape: Rc::clone(shape),
++                            shape: crate::value::up(shape),
+                             values,
+                         }));
+                     }
+@@ -1299,16 +1327,16 @@ impl Vm {
+                         let info = &proto.structs[index as usize];
+                         let methods = self.stack.split_off(self.stack.len() - info.methods.len());
+                         let def = StructDef {
+-                            name: Rc::clone(&info.name),
+-                            fields: Rc::clone(&info.fields),
+-                            optional: Rc::clone(&info.optional),
++                            name: crate::value::up(&info.name),
++                            fields: crate::value::up(&info.fields),
++                            optional: crate::value::up(&info.optional),
+                             methods: info.methods.iter().cloned().zip(methods).collect(),
+                         };
+                         self.stack.push(Value::struct_def(def));
+                     }
+                     Code::MakeEnumDef(index) => {
+                         self.stack
+-                            .push(Value::EnumDef(Rc::clone(&proto.enums[index as usize])));
++                            .push(Value::EnumDef(crate::value::up(&proto.enums[index as usize])));
+                     }
+                     Code::MakeStruct(shape) => {
+                         let names = &proto.shapes[shape as usize];
+@@ -1356,7 +1384,7 @@ impl Vm {
+                                     if enum_name.as_ref().is_none_or(|n| *n == value.def.name)
+                                         && value.def.variants[value.variant].0 == *variant =>
+                                 {
+-                                    Some(Rc::clone(value))
++                                    Some(crate::value::up(value))
+                                 }
+                                 _ => None,
+                             };
+@@ -1552,7 +1580,7 @@ impl Vm {
+                                 self.budget = SLICE;
+                                 if self.preemptive {
+                                     self.frames.push(Frame {
+-                                        closure: Rc::clone(&closure),
++                                        closure: crate::value::up(&closure),
+                                         ip: target as usize,
+                                         base,
+                                         return_to,
+@@ -1644,9 +1672,9 @@ impl Vm {
+                         if self.meets
+                             && let Some(copies) = crate::native::weaves(source, &values)
+                         {
+-                            self.at_loop = Some((Rc::clone(source), copies));
++                            self.at_loop = Some((crate::value::up(source), copies));
+                             self.frames.push(Frame {
+-                                closure: Rc::clone(&closure),
++                                closure: crate::value::up(&closure),
+                                 ip: ip - 1,
+                                 base,
+                                 return_to,
+@@ -1750,7 +1778,7 @@ impl Vm {
+         .map_err(failed)?;
+ 
+         if let Some(module) = self.modules.borrow().get(&file) {
+-            return Ok(Rc::clone(module));
++            return Ok(crate::value::up(module));
+         }
+         if self.loading.borrow().contains(&file) {
+             return Err(Error::new(0, format!("{path} is part of an import loop")));
+@@ -1771,7 +1799,7 @@ impl Vm {
+         let Value::Record(module) = Value::record(fields) else {
+             unreachable!("record makes a record")
+         };
+-        self.modules.borrow_mut().insert(file, Rc::clone(&module));
++        self.modules.borrow_mut().insert(file, crate::value::up(&module));
+         Ok(module)
+     }
+ 
+@@ -1779,7 +1807,7 @@ impl Vm {
+         let program = Parser::parse(source)?;
+         let dir = file.parent().unwrap_or(Path::new("."));
+         let mut module =
+-            Interpreter::with_modules(dir, Rc::clone(&self.modules), Rc::clone(&self.loading));
++            Interpreter::with_modules(dir, crate::value::up(&self.modules), crate::value::up(&self.loading));
+         module.run(&program)?;
+         Ok(module.exports(&program))
+     }
+@@ -1853,7 +1881,7 @@ fn field_of(target: &Value, name: &str, cache: &FieldCache) -> Result<Value, Str
+         },
+         Value::EnumDef(def) => match def.variants.iter().position(|(v, _)| &**v == name) {
+             Some(variant) if def.variants[variant].1 == 0 => Ok(Value::enumeration(EnumValue {
+-                def: Rc::clone(def),
++                def: crate::value::up(def),
+                 variant,
+                 values: Vec::new(),
+             })),

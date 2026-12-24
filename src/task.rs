@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
-use crate::compiler::{Capture, Code, PatternTest, Proto, StructInfo};
+use crate::compiler::{Capture, Code, Forward, PatternTest, Proto, StructInfo};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
@@ -203,6 +203,7 @@ pub struct PortableProto {
     enums: Vec<PortableEnum>,
     patterns: Vec<PortablePattern>,
     builtin: bool,
+    forward: Option<Forward>,
     source: Option<Source>,
     top_level: bool,
     loops: Vec<PortableLoop>,
@@ -282,6 +283,7 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
         captures: proto.captures.clone(),
         globals,
         builtin: proto.builtin,
+        forward: proto.forward,
         source: proto.source.as_deref().cloned(),
         top_level: proto.top_level,
         loops: proto
@@ -364,6 +366,7 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
         captures: packed.captures.clone(),
         globals: packed.globals.clone(),
         builtin: packed.builtin,
+        forward: packed.forward,
         source: packed.source.clone().map(Rc::new),
         top_level: packed.top_level,
         tier: std::cell::Cell::default(),
