@@ -1,5 +1,4 @@
-#import <CoreML/CoreML.h>
-#import <CoreVideo/CoreVideo.h>
+#import "arrays.h"
 #import <sys/resource.h>
 
 enum { TASKS = 100000, TURNS = 1000, MODULUS = 1000003, UNIT = 2048, BASE = 1024 };
@@ -10,18 +9,6 @@ static double processor(void) {
     struct rusage usage;
     getrusage(RUSAGE_SELF, &usage);
     return (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1e3 + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e3;
-}
-
-static MLMultiArray *array(NSArray<NSNumber *> *shape) {
-    size_t width = shape[3].intValue, height = shape[1].intValue * shape[2].intValue;
-    CVPixelBufferRef buffer;
-    NSDictionary *options = @{(id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
-    CVPixelBufferCreate(NULL, width, height, kCVPixelFormatType_OneComponent16Half, (__bridge CFDictionaryRef)options, &buffer);
-    return [[MLMultiArray alloc] initWithPixelBuffer:buffer shape:shape];
-}
-
-static id<MLFeatureProvider> wrap(NSString *name, MLMultiArray *data) {
-    return [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{name: data} error:nil];
 }
 
 static void devices(NSURL *url, MLModelConfiguration *configuration) {
