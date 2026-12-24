@@ -6,7 +6,7 @@ A struct is a named set of typed fields with methods; an enum is a named set of 
 
 ```ebnf
 struct = "struct" Name "{" { ( field | method ) [ "," ] } "}" ;
-field  = name ":" type ;
+field  = name ":" type [ "=" expression ] ;
 method = "fn" name function ;
 ```
 
@@ -34,7 +34,7 @@ error[K108]: struct names start with a capital letter, so 'point' cannot be one
 struct_literal = Name "{" [ name ":" expression { "," name ":" expression } [ "," ] ] "}" ;
 ```
 
-`Name { field: value, ... }` builds a new instance. Fields may be given in any order; the instance keeps the order of the declaration. Every field must be given, except one whose type is optional (`T?`), which is `none` when left out. Each value must fit its field's type. The errors about which fields are given come from the checker when it knows the struct and when the literal runs otherwise; a value of the wrong type is found only by the checker:
+`Name { field: value, ... }` builds a new instance. Fields may be given in any order; the instance keeps the order of the declaration. Every field must be given, except one with a default (`port: number = 5432`), which takes it when left out, and one whose type is optional (`T?`), which is then `none`. A default is a number, a string, `true`, `false`, `none`, or a list or record of these, and every instance gets its own; anything else is `the default of field 'x' has to be written out, like 1, "a", [] or {}`. Each value must fit its field's type. The errors about which fields are given come from the checker when it knows the struct and when the literal runs otherwise; a value of the wrong type is found only by the checker:
 
 | Case | Error |
 |---|---|
