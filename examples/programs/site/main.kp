@@ -58,3 +58,32 @@ test "a link to a page that is not there" {
     let tea = Page { name: "tea.md", text: "[a](cups.html) [b](https://example.org) [c](tea.html#top)" }
     assert_eq(dead_links(tea, [tea]), ["cups.html"])
 }
+
+fn build(source: string, target: string) {
+    let names = File.list(source).filter(fn(name: string) -> bool { return name.ends_with(".md") }).sorted()
+    let pages = names.map(fn(name: string) -> Page { return Page { name: name, text: File.read("${source}/${name}") } })
+    let done = channel()
+    for page in pages {
+        spawn(fn() {
+            File.write("${target}/${page.address()}", frame(page, pages))
+            send(done, dead_links(page, pages).map(fn(link: string) -> string { return "${page.name} links to ${link}, which is not there" }))
+        })
+    }
+    let warnings: list<string> = []
+    for _ in pages {
+        warnings = warnings.concat(receive(done))
+    }
+    for warning in warnings.sorted() {
+        print(warning)
+    }
+    print("${pages.len()} pages in ${target}")
+}
+
+let args = Process.args()
+if args.len() == 2 {
+    build(args[0], args[1])
+} else {
+    let page = Page { name: "index.md", text: "# Tea\n\nBoil *water*, see [cups](cups.html).\n\n- green\n- black" }
+    print(to_html(page.text))
+    print(dead_links(page, [page]))
+}
