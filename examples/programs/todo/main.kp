@@ -88,3 +88,62 @@ test "a form with something missing" {
         assert_eq(ask(post_sign_up, form, "", []).status, 422)
     }
 }
+
+fn signed_in(work: fn(number, Request, number) -> Response) -> fn(Request, list) -> Response {
+    return fn(request: Request, params: list) -> Response {
+        let person = person_of(request)
+        if person == none {
+            return refuse(401, "sign in first")
+        }
+        let id = 0
+        if params.len() > 0 {
+            id = params[0][1].to_number() ?? 0
+        }
+        return work(person ?? 0, request, id)
+    }
+}
+
+let get_todos = signed_in(fn(person: number, _: Request, id: number) -> Response {
+    return Response.from_json(todos_of(person))
+})
+
+let post_todo = signed_in(fn(person: number, request: Request, _: number) -> Response {
+    let text = text_field(request, "text", 1, 500)
+    if text == none {
+        return refuse(422, "a text of 1 to 500 letters is needed")
+    }
+    let made = Response.from_json(add_todo(person, text ?? ""))
+    made.status = 201
+    return made
+})
+
+fn changed(found: bool) -> Response {
+    if found {
+        return Response { status: 204, body: "", headers: {} }
+    }
+    return refuse(404, "you have no such todo")
+}
+
+let post_done = signed_in(fn(person: number, _: Request, id: number) -> Response { return changed(set_done(person, id, true)) })
+let post_undone = signed_in(fn(person: number, _: Request, id: number) -> Response { return changed(set_done(person, id, false)) })
+let delete_todo = signed_in(fn(person: number, _: Request, id: number) -> Response { return changed(remove_todo(person, id)) })
+
+test "a day with a list" {
+    let cookie = cookie_of(ask(post_sign_up, { name: "bo", password: "bo's password" }, "", []))
+    let made = ask(post_todo, { text: " buy milk " }, cookie, [])
+    assert_eq([made.status, made.json().text], [201, "buy milk"])
+    let id = "${made.json().id}"
+    assert_eq(ask(post_done, none, cookie, [["id", id]]).status, 204)
+    assert_eq(ask(get_todos, none, cookie, []).json()[0].done, true)
+    assert_eq(ask(delete_todo, none, cookie, [["id", id]]).status, 204)
+    assert_eq(ask(delete_todo, none, cookie, [["id", id]]).status, 404)
+    assert_eq(ask(get_todos, none, cookie, []).json(), [])
+}
+
+test "nobody gets in with another cookie" {
+    let cookie = cookie_of(ask(post_sign_up, { name: "cy", password: "cy's password" }, "", []))
+    assert_eq(ask(get_todos, none, cookie, []).status, 200)
+    for other in ["", "session=abc", cookie.slice(0, cookie.len() - 6) + "AAAAAA"] {
+        assert_eq(ask(get_todos, none, other, []).status, 401)
+    }
+}
