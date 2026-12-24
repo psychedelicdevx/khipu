@@ -219,3 +219,92 @@ fn a_shape_travels_into_a_task() {
     );
     assert_eq!(number(&source), 7.0);
 }
+
+#[test]
+fn an_arm_can_ask_for_more_than_its_pattern() {
+    let source = "fn f(n: number?) -> string {
+    let limit = 10
+    return match n {
+        n if n == none => \"none\"
+        1 | 2 if limit > 10 => \"never\"
+        1 | 2 => \"small\"
+        n if (n ?? 0) > limit => \"big ${n}\"
+        other => \"${other}\"
+    }
+}
+[f(none), f(1), f(11), f(5)].join(\" \")";
+    assert_eq!(string(source), "none small big 11 5");
+    let shapes = "Some(Circle(r) | Rect(r, _)) if r > 3 => \"big ${r}\"
+Pair(_, on) if on => \"on\"
+Some(_) | Pair(_, _) => \"else\"
+Nothing => \"nothing\"";
+    for (found, expected) in [
+        ("Found.Some(Shape.Rect(4, 1))", "big 4"),
+        ("Found.Some(Shape.Rect(1, 4))", "else"),
+        ("Found.Pair(Shape.Empty, true)", "on"),
+        ("Found.Pair(Shape.Empty, false)", "else"),
+    ] {
+        assert_eq!(shown(found, shapes), expected, "{found}");
+    }
+    let kept = "let made = []\nfor n in [1, 2, 3] {\n    match n {\n        k if [k].map(fn(x) { return x + k })[0] > 3 => made.push(fn() { return k })\n        _ => continue\n    }\n}\nmade[0]() + made[1]()";
+    assert_eq!(number(kept), 5.0);
+}
+
+#[test]
+fn a_condition_does_not_cover_a_case_and_has_to_be_true_or_false() {
+    assert_eq!(
+        refused("Some(_) | Pair(_, _) => 1\nNothing if true => 2"),
+        (
+            usize::MAX,
+            "match on Found is missing Found.Nothing".to_string()
+        )
+    );
+    assert_eq!(
+        error("match 1 {\n    n if n => 1\n    _ => 2\n}").message,
+        "if needs true or false, got number"
+    );
+    assert_eq!(
+        error("let v: any = 1\nmatch v {\n    n if n => 1\n    _ => 2\n}").message,
+        "if needs true or false, got 1"
+    );
+    assert_eq!(
+        refused("_ => 1\nNothing if true => 2"),
+        (
+            1,
+            "this arm can never be reached, the arms above it take every value it matches"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn an_arm_can_leave_the_function_or_the_loop() {
+    let source = "fn f(n: number?) -> number {
+    return 1 + match n {
+        none => return 0
+        7 => return
+            7,
+        n => n
+    }
+}
+let total = f(none) + f(7) + f(2)
+for n in [1, 2, 3, 4] {
+    total = total + 100 * match n { 2 => continue, 4 => break, n => n }
+}
+total";
+    let error_first = error(source);
+    assert_eq!(error_first.line, 5, "{}", error_first.message);
+    let source = source.replace("return\n            7,", "return 7,");
+    assert_eq!(number(&source), 410.0);
+    let typed = "fn f(n: number?) -> string {\n    let kept = match n { none => return \"\", n => n }\n    return kept\n}";
+    assert_eq!(error(typed).message, "'f' should return string, got number");
+    assert_eq!(
+        error("match 1 {\n    _ => return 1\n}").message,
+        "'return' can only be used inside a function"
+    );
+    let ensured = "fn f(n: number) -> number\n    ensures result > 0\n{\n    let m = match n { 0 => return 0, n => n }\n    return m\n}\nf(0)";
+    assert_eq!(
+        error(ensured).message,
+        "f ensures result > 0, but it returned 0"
+    );
+}

@@ -1057,8 +1057,17 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bo
         }
         Expr::Match(value, arms) => {
             visit_expr(value, see);
-            for Arm { pattern, body, .. } in arms {
+            for Arm {
+                pattern,
+                guard,
+                body,
+                ..
+            } in arms
+            {
                 visit_pattern(pattern, see);
+                if let Some(guard) = guard {
+                    visit_expr(guard, see);
+                }
                 match body {
                     ArmBody::Expr(value) => visit_expr(value, see),
                     ArmBody::Block(body) => visit_block(body, see),

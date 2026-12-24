@@ -28,12 +28,15 @@ impl Checker {
                     "this arm can never be reached, the arms above it take every value it matches",
                 );
             }
-            if let (Type::Optional(inner), true) = (&left, space.takes_none()) {
-                left = (**inner).clone();
-            }
-            above.push(space);
-
             self.enter(scope);
+            if let Some(guard) = &arm.guard {
+                self.condition(guard, "if")?;
+            } else {
+                if let (Type::Optional(inner), true) = (&left, space.takes_none()) {
+                    left = (**inner).clone();
+                }
+                above.push(space);
+            }
             self.wanted = wanted.cloned().or_else(|| result.clone());
             let arm_type = match &arm.body {
                 ArmBody::Expr(expr) => self.expression(expr),

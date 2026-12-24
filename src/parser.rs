@@ -143,6 +143,7 @@ pub enum ArmBody {
 #[derive(Debug, Clone)]
 pub struct Arm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,
     pub body: ArmBody,
     pub line: usize,
 }
@@ -508,7 +509,9 @@ impl Parser {
                     );
                 }
                 match self.peek() {
-                    None | Some(Token::Newline | Token::RightBrace) => Ok(Stmt::Return(None)),
+                    None | Some(Token::Newline | Token::RightBrace | Token::Comma) => {
+                        Ok(Stmt::Return(None))
+                    }
                     _ => Ok(Stmt::Return(Some(self.expression()?))),
                 }
             }
@@ -1377,18 +1380,20 @@ impl Parser {
                 Some((_, line)) => *line,
                 None => return Err(self.error("match is never closed".to_string())),
             };
-            let (pattern, body) = self.inside(Scope::Block, |parser| {
+            let (pattern, guard, body) = self.inside(Scope::Block, |parser| {
                 let pattern = parser.pattern()?;
-                parser.expect(Token::FatArrow)?;
-                let body = if parser.peek() == Some(&Token::LeftBrace) {
-                    ArmBody::Block(parser.block()?)
+                let guard = if parser.peek() == Some(&Token::If) {
+                    parser.pos += 1;
+                    Some(parser.free_expression()?)
                 } else {
-                    ArmBody::Expr(parser.free_expression()?)
+                    None
                 };
-                Ok((pattern, body))
+                parser.expect(Token::FatArrow)?;
+                Ok((pattern, guard, parser.arm_body()?))
             })?;
             arms.push(Arm {
                 pattern,
+                guard,
                 body,
                 line,
             });
@@ -1398,6 +1403,17 @@ impl Parser {
             }
         }
         Ok(Expr::Match(Box::new(scrutinee), arms))
+    }
+
+    fn arm_body(&mut self) -> Result<ArmBody, Error> {
+        Ok(match self.peek() {
+            Some(Token::LeftBrace) => ArmBody::Block(self.block()?),
+            Some(Token::Return | Token::Break | Token::Continue) => {
+                let line = self.tokens[self.pos].1;
+                ArmBody::Block(vec![(line, self.statement()?)])
+            }
+            _ => ArmBody::Expr(self.free_expression()?),
+        })
     }
 
     fn parse_type(&mut self) -> Result<Type, Error> {
@@ -1875,6 +1891,7 @@ fn expr_with_ensures(expr: Expr, ensures: &[Ensures]) -> Expr {
             inner(subject),
             arms.into_iter()
                 .map(|arm| Arm {
+                    guard: arm.guard.map(|guard| expr_with_ensures(guard, ensures)),
                     body: match arm.body {
                         ArmBody::Block(block) => ArmBody::Block(with_ensures(block, ensures)),
                         ArmBody::Expr(expr) => ArmBody::Expr(expr_with_ensures(expr, ensures)),

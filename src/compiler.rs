@@ -1322,6 +1322,14 @@ impl Compiler<'_> {
             let before_arm = self.current().locals.len();
             self.begin_scope();
             let fail = self.pattern(&arm.pattern, subject);
+            let held = self.current().locals.len() - before_arm;
+            let refused = match &arm.guard {
+                Some(guard) => {
+                    self.expression(guard)?;
+                    Some(self.jump_unless(Check::If))
+                }
+                None => None,
+            };
 
             match &arm.body {
                 ArmBody::Expr(expr) => {
@@ -1351,6 +1359,12 @@ impl Compiler<'_> {
                 });
             }
             ends.push(self.emit(Code::Jump(0)));
+            if let Some(refused) = refused {
+                self.patch(refused);
+                if held > 0 {
+                    self.emit(Code::PopN(held as u32));
+                }
+            }
             if let Some(fail) = fail {
                 self.patch(fail);
             }
@@ -1821,6 +1835,9 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
         Expr::Match(scrutinee, arms) => {
             walk_expr(scrutinee, inside, names);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr(guard, inside, names);
+                }
                 match &arm.body {
                     ArmBody::Expr(expr) => walk_expr(expr, inside, names),
                     ArmBody::Block(block) => walk_block(block, inside, names),
