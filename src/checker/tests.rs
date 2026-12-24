@@ -733,7 +733,7 @@ fn a_function_says_what_it_uses_once_one_in_the_file_does() {
     }
     assert_eq!(
         error("fn a() uses Files {}").message,
-        "unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Net or none"
+        "unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time, Net or none"
     );
     assert_eq!(
         error("fn a() uses File, File {}").message,
@@ -773,6 +773,7 @@ fn every_library_function_that_reaches_outside_says_so() {
             (&["db_run#", "db_begin#", "db_commit#"], "Database"),
             (&["redis_run#", "redis_subscribe#"], "Redis"),
             (&["net_"], "Net"),
+            (&["time_wall#", "time_steady#", "timer#"], "Time"),
         ] {
             if natives.iter().any(|native| line.contains(native)) {
                 assert_eq!(says, effect, "{name}");

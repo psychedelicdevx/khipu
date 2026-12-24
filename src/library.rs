@@ -166,6 +166,7 @@ pub fn natives() -> impl Iterator<Item = &'static Native> {
         .chain(&crate::limit::NATIVES)
         .chain(&crate::net::NATIVES)
         .chain(&crate::mail::NATIVES)
+        .chain(&crate::time::NATIVES)
 }
 
 fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {

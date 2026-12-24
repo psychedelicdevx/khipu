@@ -604,7 +604,7 @@ fn count(path: string) -> number uses File {
 
 ### K213: a `uses` of something that does not exist
 
-The things a function can use are `File`, `Http`, `Process`, `Database`, `Redis` and `Net`; `uses none` says that it uses none of them.
+The things a function can use are `File`, `Http`, `Process`, `Database`, `Redis`, `Time` and `Net`; `uses none` says that it uses none of them.
 
 ```js
 fn load(path: string) -> string uses Files {
@@ -613,7 +613,7 @@ fn load(path: string) -> string uses Files {
 ```
 
 ```error
-error[K213]: unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Net or none
+error[K213]: unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time, Net or none
  --> main.kp:1
   |
 1 | fn load(path: string) -> string uses Files {
