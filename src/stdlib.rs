@@ -234,8 +234,8 @@ fn slice(args: &[Value]) -> Result<Value, String> {
                 whole.len()
             };
             let (start, end) = bounds(len, &args[1], &args[2])?;
-            let start = places::byte_of(whole, start);
-            Ok(Value::str(&whole[start..places::byte_of(whole, end)]))
+            let (start, end) = places::bytes_of(whole, start, end);
+            Ok(Value::str(&whole[start..end]))
         }
         list => {
             let items = items(list, "slice")?;

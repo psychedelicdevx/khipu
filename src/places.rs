@@ -9,6 +9,7 @@ const TEXTS: usize = 4;
 pub struct Places {
     text: Weak<String>,
     count: Option<usize>,
+    asked: bool,
     starts: Vec<usize>,
 }
 
@@ -16,11 +17,29 @@ impl Places {
     const NONE: Places = Places {
         text: Weak::new(),
         count: None,
+        asked: false,
         starts: Vec::new(),
     };
 
     fn of(&self, text: &Rc<String>) -> bool {
         std::ptr::eq(self.text.as_ptr(), Rc::as_ptr(text))
+    }
+
+    fn byte(&mut self, text: &str, at: usize) -> usize {
+        if at >= text.len() {
+            return text.len();
+        }
+        while self.starts.len() < at / STEP {
+            let from = self.starts.last().copied().unwrap_or(0);
+            let next = walk(text, from, STEP);
+            charge(next - from);
+            if next == text.len() {
+                return next;
+            }
+            self.starts.push(next);
+        }
+        let from = (at / STEP).checked_sub(1).map_or(0, |n| self.starts[n]);
+        walk(text, from, at % STEP)
     }
 
     pub fn grown(mut self, text: &Rc<String>, more: &str) {
@@ -87,30 +106,27 @@ pub fn char_at(text: &Rc<String>, at: usize) -> Option<char> {
     if at < STEP {
         return text.chars().nth(at);
     }
-    text[byte_of(text, at)..].chars().next()
+    text[bytes_of(text, at, at).0..].chars().next()
 }
 
-pub fn byte_of(text: &Rc<String>, at: usize) -> usize {
-    if at < STEP {
-        return walk(text, 0, at);
-    }
-    if at >= text.len() {
-        return text.len();
+pub fn bytes_of(text: &Rc<String>, start: usize, end: usize) -> (usize, usize) {
+    let walked = || {
+        let from = walk(text, 0, start);
+        (from, walk(text, from, end - start))
+    };
+    if end < STEP || text.len() <= STEP {
+        return walked();
     }
     known(text, |places| {
         if places.count == Some(text.len()) {
-            return at;
+            return (start.min(text.len()), end.min(text.len()));
         }
-        while places.starts.len() < at / STEP {
-            let from = places.starts.last().copied().unwrap_or(0);
-            let next = walk(text, from, STEP);
-            charge(next - from);
-            if next == text.len() {
-                return next;
-            }
-            places.starts.push(next);
+        if !std::mem::replace(&mut places.asked, true) {
+            let found = walked();
+            charge(found.1);
+            return found;
         }
-        walk(text, places.starts[at / STEP - 1], at % STEP)
+        (places.byte(text, start), places.byte(text, end))
     })
 }
 

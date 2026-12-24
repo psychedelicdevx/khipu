@@ -1,12 +1,15 @@
 use std::rc::Rc;
 
-use super::{STEP, TEXTS, byte_of, char_at, count, forget};
+use super::{STEP, TEXTS, bytes_of, char_at, count, forget};
 use crate::testing::string;
 use crate::value::{append_text, charged};
 
 fn agrees(text: &Rc<String>, at: usize) {
-    let byte = text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
-    assert_eq!(byte_of(text, at), byte, "{at} in {} bytes", text.len());
+    let byte = |at| text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
+    for end in [at, at.saturating_add(1), at.saturating_add(STEP + 5)] {
+        let found = bytes_of(text, at, end);
+        assert_eq!(found, (byte(at), byte(end)), "{at} in {}", text.len());
+    }
     assert_eq!(char_at(text, at), text.chars().nth(at));
 }
 
@@ -71,10 +74,24 @@ fn a_few_texts_are_read_side_by_side_without_starting_over() {
     for at in 0..5000 {
         for text in &texts {
             assert_eq!(count(text), 5000);
-            assert_eq!(byte_of(text, at), 2 * at);
+            assert_eq!(bytes_of(text, at, at), (2 * at, 2 * at));
         }
     }
-    assert!(charged() - before <= 2 * 10_000 * TEXTS as u64);
+    let (counted, first, kept) = (10_000, 2 * STEP, 10_000);
+    assert!(charged() - before <= ((counted + first + kept) * TEXTS) as u64);
+}
+
+#[test]
+fn more_texts_than_are_known_cost_one_walk_for_each_question() {
+    forget();
+    let texts: Vec<Rc<String>> = (0..=TEXTS).map(|_| Rc::new("é".repeat(5000))).collect();
+    let before = charged();
+    for _ in 0..10 {
+        for text in &texts {
+            assert_eq!(bytes_of(text, 4000, 4001), (8000, 8002));
+        }
+    }
+    assert_eq!(charged() - before, 8002 * 10 * texts.len() as u64);
 }
 
 #[test]
