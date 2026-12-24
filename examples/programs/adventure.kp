@@ -252,3 +252,21 @@ test "nothing is in two places" {
     assert(answers[4].contains("There is a shell here."))
     assert_eq(answers[5], "You carry nothing.")
 }
+
+let game = new_game()
+print(game.look())
+if Process.args().contains("play") {
+    let line = input("\n> ")
+    while line != none {
+        print(game.answer(understand(line ?? "")))
+        if game.is_over {
+            break
+        }
+        line = input("\n> ")
+    }
+} else {
+    for line in way_to_win {
+        print("\n> ${line}")
+        print(game.answer(understand(line)))
+    }
+}
