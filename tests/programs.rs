@@ -68,14 +68,11 @@ print(File.exists("pages"), File.exists("pages/home.html"), File.exists("pages/n
 if Process.args().contains("write") {
     File.write("logo.bin", "x")
 }
-if Process.args().contains("fail") {
-    total([])
-}
 "#,
     );
     here.write(
         "shop/lib/sums.kp",
-        "fn total(items: list<number>) -> number {\n    if items.is_empty() {\n        return items[0]\n    }\n    let sum = 0\n    for item in items {\n        sum = sum + item\n    }\n    return sum\n}\n",
+        "if Process.args().contains(\"fail\") {\n    let none_of_them: list<number> = []\n    print(none_of_them[0])\n}\n\nfn total(items: list<number>) -> number {\n    let sum = 0\n    for item in items {\n        sum = sum + item\n    }\n    return sum\n}\n",
     );
     here.write("shop/pages/home.html", "<p>é</p>");
     here.write("shop/pages/parts/foot.html", "");
@@ -110,7 +107,7 @@ if Process.args().contains("fail") {
     let (code, _, err) = run(&app, &["fail"], &away.0);
     assert_eq!(code, 1);
     assert!(err.contains(" --> shop/lib/sums.kp:3"), "{err}");
-    assert!(err.contains("return items[0]"), "{err}");
+    assert!(err.contains("print(none_of_them[0])"), "{err}");
     let (code, _, err) = run(&app, &["write"], &away.0);
     assert_eq!(code, 1);
     assert!(
