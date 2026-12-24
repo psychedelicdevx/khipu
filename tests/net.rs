@@ -1,0 +1,223 @@
+#![cfg(unix)]
+
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const ECHO: &str = r#"
+fn echo(c: Connection) uses Net {
+    c.timeout(LIMIT)
+    let line = c.read_line()
+    while line != none {
+        print(line)
+        c.write("${line}!\n")
+        line = c.read_line()
+    }
+    c.write("bye\n")
+}
+Net.listen(PORT).serve(echo)
+print("after")
+"#;
+
+struct Program {
+    child: Child,
+    port: u16,
+    dir: PathBuf,
+}
+
+impl Program {
+    fn start(name: &str, source: &str, args: &[&str]) -> Program {
+        let port = common::free_port();
+        let dir = std::env::temp_dir().join(format!("khipu-net-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("main.kp"),
+            source.replace("PORT", &port.to_string()),
+        )
+        .unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .args(args)
+            .arg("main.kp")
+            .current_dir(&dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        common::wait_until_listening(&mut child, port);
+        Program { child, port, dir }
+    }
+
+    fn connect(&self) -> BufReader<TcpStream> {
+        let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        BufReader::new(stream)
+    }
+
+    fn stop(self) -> Output {
+        Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        self.child.wait_with_output().unwrap()
+    }
+}
+
+fn ask(stream: &mut BufReader<TcpStream>, line: &str) -> String {
+    writeln!(stream.get_mut(), "{line}").unwrap();
+    let mut answer = String::new();
+    stream.read_line(&mut answer).unwrap();
+    answer
+}
+
+fn rest(mut stream: BufReader<TcpStream>) -> String {
+    let mut text = String::new();
+    stream.read_to_string(&mut text).unwrap();
+    text
+}
+
+#[test]
+fn an_interrupt_lets_the_handlers_finish_and_a_recording_plays_it_again() {
+    let server = Program::start(
+        "stop",
+        &ECHO.replace("LIMIT", "none"),
+        &["--record", "run.tape"],
+    );
+    let mut idle = server.connect();
+    assert_eq!(ask(&mut idle, "one"), "one!\n");
+    let mut other = server.connect();
+    assert_eq!(ask(&mut other, "two"), "two!\n");
+    let dir = server.dir.clone();
+    let asked = Instant::now();
+    let first = server.stop();
+    assert!(asked.elapsed() < Duration::from_secs(8));
+    assert_eq!((rest(idle), rest(other)), ("bye\n".into(), "bye\n".into()));
+    assert!(first.status.success());
+    assert_eq!(String::from_utf8_lossy(&first.stdout), "one\ntwo\nafter\n");
+    assert_eq!(String::from_utf8_lossy(&first.stderr), "");
+    let again = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .args(["replay", "run.tape"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(String::from_utf8_lossy(&again.stderr), "");
+    assert_eq!(again.stdout, first.stdout);
+    assert!(again.status.success());
+}
+
+#[test]
+fn many_silent_connections_do_not_hold_up_one_that_speaks() {
+    let server = Program::start("many", &ECHO.replace("LIMIT", "2"), &[]);
+    let silent: Vec<_> = (0..200).map(|_| server.connect()).collect();
+    let mut slow = server.connect();
+    slow.get_mut().write_all(b"never en").unwrap();
+    let asked = Instant::now();
+    let mut one = server.connect();
+    for n in 0..20 {
+        assert_eq!(ask(&mut one, &n.to_string()), format!("{n}!\n"));
+    }
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    assert_eq!(rest(slow), "bye\n");
+    for stream in silent {
+        assert_eq!(rest(stream), "bye\n");
+    }
+    let dir = server.dir.clone();
+    assert!(server.stop().status.success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_program_connects_and_listens_only_where_it_may() {
+    let dir = std::env::temp_dir().join(format!("khipu-net-allow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |allow: &str, source: &str| {
+        std::fs::write(dir.join("main.kp"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .args(["--allow", allow, "main.kp"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    for (allow, source, refused) in [
+        (
+            "net=localhost:1",
+            "Net.connect(\"localhost\", 2)",
+            "net=localhost:2",
+        ),
+        ("none", "Net.resolve(\"localhost\")", "net=localhost"),
+        (
+            "net=localhost:1",
+            "Net.udp(0).send_to(\"127.0.0.1\", 1, \"x\")",
+            "net=127.0.0.1:1",
+        ),
+        ("serve=1", "Net.listen(2)", "serve=2"),
+        ("net", "Net.udp(9)", "serve=9"),
+        ("net", "Net.connect_unix(\"a.sock\")", "file=a.sock"),
+        ("serve", "Net.listen_unix(\"a.sock\")", "file=a.sock"),
+        (
+            "serve",
+            "Net.listen_tls(0, \"a.pem\", \"b.pem\")",
+            "file=a.pem",
+        ),
+    ] {
+        let (_, told) = run(allow, source);
+        assert!(
+            told.starts_with(&format!(
+                "error[K804]: the program was not given {refused}, --allow gives {allow}\n"
+            )),
+            "{told}"
+        );
+    }
+    let (said, told) = run(
+        "serve=0,net=localhost",
+        "let server = Net.listen(0)\nlet c = Net.connect(\"localhost\", server.port)\nprint(Net.resolve(\"localhost\").len() > 0, c.write(\"x\"))",
+    );
+    assert_eq!((said.as_str(), told.as_str()), ("true true\n", ""));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn khipu_test_does_not_serve_at_the_top_but_does_in_a_test() {
+    let dir = std::env::temp_dir().join(format!("khipu-net-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.kp"),
+        r#"
+fn shout(c: Connection) uses Net {
+    c.write("${(c.read_line() ?? "").upper()}\n")
+}
+test "it shouts" {
+    let server = Net.listen(0)
+    spawn(fn() { server.serve(shout) })
+    let c = Net.connect("localhost", server.port)
+    c.write("quiet\n")
+    assert_eq(c.read_line(), "QUIET")
+}
+Net.listen(0).serve(shout)
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .args(["test", "main.kp"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        told.starts_with("not serving on port ")
+            && told.ends_with(": khipu test does not start servers\n"),
+        "{told}"
+    );
+    assert!(output.status.success());
+}
