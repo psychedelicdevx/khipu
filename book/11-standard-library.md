@@ -344,6 +344,25 @@ Connections come from a pool, one per URL for the whole process and shared by ev
 
 Connections use TLS unless the URL ends in `?sslmode=disable`, and the server's certificate must be signed by a well-known authority or by the one named in `sslrootcert=/path/to/root.crt`. Khipu signs in with SCRAM-SHA-256, the default since Postgres 14, and refuses servers that ask for no password, a password in clear text, or MD5, with an error that says which.
 
+## Mysql
+
+`Mysql.connect(url)` gives the same `Database` for MySQL or MariaDB, from a URL like `mysql://user:password@host:3306/name`. Values are written `$1`, `$2` here too, so a query moves between the databases as long as its SQL does:
+
+```js
+let url = Process.env("MYSQL_URL")
+if url != none {
+    let shop = Mysql.connect(url ?? "")
+    shop.execute("create table if not exists items (id int auto_increment primary key, name varchar(80), sold boolean)", [])
+    let id = shop.transaction(fn(inside: Database) -> any {
+        inside.execute("insert into items (name, sold) values ($1, $2)", ["tea", false])
+        return inside.one("select last_insert_id() as id", []).id
+    })
+    print(shop.one("select name, sold from items where id = $1", [id]))
+}
+```
+
+A `boolean` column comes back as a bool, dates and times as their text, and `json` parsed. Two things differ from Postgres. MySQL has no `returning`, so the number of a new row is asked for inside the same transaction, as above. And MySQL commits a transaction by itself when it meets `create`, `alter` or `drop`, and gives one up at some errors, such as a deadlock; the next statement then stops with an error, so nothing after that point is saved on its own.
+
 ## Sqlite
 
 `Sqlite.connect(path)` opens the database in a file, creating the file if it is not there, and gives the same `Database` that `Postgres.connect` gives, so `query`, `execute`, `one` and `transaction` behave the same and a program moves from one to the other by changing the line that connects. The path `":memory:"` gives a database that lives in memory, a new and empty one for each call, which suits tests and small tools. SQLite's `file:` URIs are refused, so the path is always a plain path or `":memory:"`. This is the program from the Postgres section with only that line changed, and a table made first:

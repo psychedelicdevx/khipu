@@ -989,6 +989,15 @@ struct Postgres {
     }
 }
 
+struct Mysql {
+    fn connect(url: string) -> Database uses Database
+        example Mysql.connect != none
+    {
+        let opened = db_connect#("mysql", url)
+        return Database { pool: opened[0], owner: opened[1] }
+    }
+}
+
 struct Sqlite {
     fn connect(path: string) -> Database uses Database
         example Sqlite.connect(":memory:").one("select $1 + $2 as n", [1, 2]).n == 3
