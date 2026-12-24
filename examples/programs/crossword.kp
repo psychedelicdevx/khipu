@@ -1,0 +1,39 @@
+struct Place {
+    cells: list<number>
+
+    fn read(self, grid: list<string>) -> string {
+        return self.cells.map(fn(cell: number) -> string { return grid[cell] }).join("")
+    }
+}
+
+fn runs(rows: list<list<number>>, grid: list<string>) -> list<Place> {
+    let found: list<Place> = []
+    for row in rows {
+        let cells: list<number> = []
+        for cell in row.concat([-1]) {
+            if cell >= 0 && grid[cell] != "#" {
+                cells.push(cell)
+            } else {
+                if cells.len() > 1 {
+                    found.push(Place { cells: cells })
+                }
+                cells = []
+            }
+        }
+    }
+    return found
+}
+
+fn places(grid: list<string>, width: number) -> list<Place>
+    requires width >= 1 && width % 1 == 0 && grid.len() % width == 0
+{
+    let height = grid.len() / width
+    let across = range(height).map(fn(y: number) -> list<number> { return range(y * width, (y + 1) * width) })
+    let down = range(width).map(fn(x: number) -> list<number> { return range(height).map(fn(y: number) -> number { return y * width + x }) })
+    return runs(across, grid).concat(runs(down, grid))
+}
+
+test "words go across and down, between the black cells" {
+    let found = places("...#..".chars(), 3)
+    assert_eq(found.map(fn(place: Place) -> list<number> { return place.cells }), [[0, 1, 2], [4, 5], [1, 4], [2, 5]])
+}
