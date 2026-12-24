@@ -574,10 +574,10 @@ thread_local! {
     static SHOWING: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
-struct Showing;
+pub(crate) struct Showing;
 
 impl Showing {
-    fn enter(address: usize) -> Option<Showing> {
+    pub(crate) fn enter(address: usize) -> Option<Showing> {
         SHOWING.with(|showing| {
             let mut showing = showing.borrow_mut();
             if showing.contains(&address) {
@@ -597,7 +597,7 @@ impl Drop for Showing {
     }
 }
 
-fn address_of(value: &Value) -> Option<usize> {
+pub(crate) fn address_of(value: &Value) -> Option<usize> {
     Some(match value {
         Value::List(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
         Value::Record(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
@@ -978,15 +978,7 @@ fn assert_eq(args: &[Value]) -> Result<Value, String> {
     if compare_equal(actual, expected)? == Some(true) {
         return Ok(Value::None);
     }
-    let shown = |value: &Value| match value {
-        Value::Str(text) => format!("\"{text}\""),
-        other => other.to_string(),
-    };
-    Err(format!(
-        "expected {}, got {}",
-        shown(expected),
-        shown(actual)
-    ))
+    Err(crate::differ::difference(actual, expected))
 }
 
 #[cfg(target_arch = "wasm32")]

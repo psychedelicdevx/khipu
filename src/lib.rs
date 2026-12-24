@@ -27,6 +27,7 @@ pub mod compiler;
 pub mod cookie;
 pub mod cost;
 pub mod db;
+mod differ;
 pub mod edit;
 mod encoding;
 pub mod error;
