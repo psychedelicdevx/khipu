@@ -26,6 +26,7 @@ const AGAIN: i32 = std::mem::offset_of!(Turns, again) as i32;
 const NEXT: i32 = std::mem::offset_of!(Turns, next) as i32;
 const END: i32 = std::mem::offset_of!(Turns, end) as i32;
 const PIECE: i64 = 4_096;
+const LARGEST_FRAME: u32 = crate::STACK_SIZE as u32 / 2 / MAX_DEPTH;
 
 #[repr(C)]
 #[derive(Default)]
@@ -740,6 +741,12 @@ fn define_kernel(
     module
         .define_function(ids[index], &mut context)
         .map_err(|e| format!("{e:?}"))?;
+    let layout = context
+        .compiled_code()
+        .and_then(|code| code.buffer.frame_layout());
+    if layout.is_some_and(|layout| layout.frame_to_fp_offset > LARGEST_FRAME) {
+        return Err("frame-too-large".to_string());
+    }
     module.clear_context(&mut context);
     Ok(())
 }
@@ -1726,6 +1733,31 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_function_whose_frame_a_deep_recursion_has_no_room_for_is_not_compiled() {
+        let compiled = |live: usize| {
+            let kept: String = (0..live)
+                .map(|i| format!("let v{i} = deep(n - {i})\n"))
+                .collect();
+            let used: String = (0..live).map(|i| format!("r = r + v{i}\n")).collect();
+            let program = format!(
+                "fn deep(n: number) -> number {{\nif n == 0 {{\nreturn 0\n}}\n{kept}let r = deep(n - 1)\n{used}return r\n}}"
+            );
+            let sources = sources(&program);
+            let kernels = group(
+                "deep",
+                &|_| sources.first().cloned(),
+                &[],
+                crate::kernel::Builtins::ALL,
+                &|_| None,
+            )
+            .unwrap();
+            compile(&kernels).map(|_| ())
+        };
+        assert_eq!(compiled(100), Ok(()));
+        assert_eq!(compiled(1_700), Err("frame-too-large".to_string()));
     }
 
     fn native(program: &str, root: &str, args: &[f64]) -> (f64, Context) {
