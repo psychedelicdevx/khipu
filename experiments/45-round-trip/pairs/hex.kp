@@ -1,0 +1,32 @@
+let digits = "0123456789abcdef"
+
+fn hex_byte(byte: number) -> string {
+    return digits[(byte / 16).floor()] + digits[byte % 16]
+}
+
+fn write_hex(data: bytes) -> string {
+    let out = ""
+    for i in range(data.len()) {
+        out = out + hex_byte(data[i])
+    }
+    return out
+}
+
+fn read_hex(text: string) -> bytes? {
+    let chars = text.chars()
+    if chars.len() % 2 != 0 {
+        return none
+    }
+    let out: list<number> = []
+    let at = 0
+    while at < chars.len() {
+        let high = digits.index_of(chars[at])
+        let low = digits.index_of(chars[at + 1])
+        if high == none || low == none {
+            return none
+        }
+        push(out, (high ?? 0) * 16 + (low ?? 0))
+        at = at + 2
+    }
+    return bytes(out)
+}

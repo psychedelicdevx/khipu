@@ -1,0 +1,79 @@
+struct Product {
+    id: number,
+    code: string,
+    name: string,
+    description: string,
+    price: number,
+    stock: number,
+    tags: list<string>,
+}
+
+let seed = 7
+fn next(limit: number) -> number {
+    seed = (seed * 16807) % 2147483647
+    return seed % limit
+}
+
+let kinds = ["bolt", "nut", "washer", "screw", "nail", "hinge", "bracket", "anchor"]
+let metals = ["steel", "brass", "zinc", "copper", "titanium"]
+let uses = ["wood", "concrete", "outdoor", "marine", "furniture", "roof"]
+
+fn product(at: number) -> Product {
+    let kind = kinds[next(kinds.len())]
+    let metal = metals[next(metals.len())]
+    let use = uses[next(uses.len())]
+    let size = next(200) + 1
+    return Product {
+        id: 1000000 + at,
+        code: "P-${next(90000) + 10000}-${at}",
+        name: "${metal} ${kind} ${size} mm",
+        description: "A ${kind} made of ${metal}, ${size} mm long, for ${use}. Sold in boxes of ${next(9) * 25 + 25}.",
+        price: (next(5000) + 50) / 100,
+        stock: next(1000),
+        tags: [kind, metal, use],
+    }
+}
+
+let rows = (Process.env("ROWS") ?? "10000").to_number() ?? 10000
+let products = range(rows).map(product)
+
+fn find(wanted: number) -> Product? {
+    let low = 0
+    let high = products.len() - 1
+    while low <= high {
+        let middle = Math.floor((low + high) / 2)
+        let found = products[middle].id
+        if found == wanted {
+            return products[middle]
+        }
+        if found < wanted {
+            low = middle + 1
+        } else {
+            high = middle - 1
+        }
+    }
+    return none
+}
+
+fn all() -> Response {
+    let total = 0
+    for item in products {
+        total = total + item.price * item.stock + item.name.len() + item.description.len() + item.code.len() + item.tags.len()
+    }
+    return Response.text("${Math.floor(total)}")
+}
+
+fn handle(request: Request) -> Response {
+    if request.path == "/all" {
+        return all()
+    }
+    let at = (request.path.slice(1, 10).to_number() ?? 0) % products.len()
+    let found = find(1000000 + at)
+    if found == none {
+        return Response.error(404, "no such product")
+    }
+    return Response.from_json(found)
+}
+
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+Http.serve(port, handle)

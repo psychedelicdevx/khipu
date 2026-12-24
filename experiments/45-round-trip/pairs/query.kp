@@ -1,0 +1,76 @@
+struct Pair {
+    name: string
+    value: string
+}
+
+let digits = "0123456789abcdef"
+let unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+
+fn hex_byte(byte: number) -> string {
+    return digits[(byte / 16).floor()] + digits[byte % 16]
+}
+
+fn percent(text: string) -> string {
+    let out = ""
+    for c in text {
+        if unreserved.contains(c) {
+            out = out + c
+        } else {
+            let data = c.to_bytes()
+            for i in range(data.len()) {
+                out = out + "%" + hex_byte(data[i]).upper()
+            }
+        }
+    }
+    return out
+}
+
+fn write_query(pairs: list<Pair>) -> string {
+    return pairs.map(fn(p: Pair) -> string { return percent(p.name) + "=" + percent(p.value) }).join("&")
+}
+
+fn read_percent(text: string) -> string? {
+    let chars = text.chars()
+    let out: list<number> = []
+    let at = 0
+    while at < chars.len() {
+        if chars[at] == "%" {
+            if at + 2 >= chars.len() {
+                return none
+            }
+            let high = "0123456789ABCDEF".index_of(chars[at + 1])
+            let low = "0123456789ABCDEF".index_of(chars[at + 2])
+            if high == none || low == none {
+                return none
+            }
+            push(out, (high ?? 0) * 16 + (low ?? 0))
+            at = at + 3
+        } else if unreserved.contains(chars[at]) {
+            push(out, chars[at].to_bytes()[0])
+            at = at + 1
+        } else {
+            return none
+        }
+    }
+    return bytes(out).to_string()
+}
+
+fn read_query(text: string) -> list<Pair>? {
+    let pairs: list<Pair> = []
+    if text == "" {
+        return pairs
+    }
+    for part in text.split("&") {
+        let sides = part.split("=")
+        if sides.len() != 2 {
+            return none
+        }
+        let name = read_percent(sides[0])
+        let value = read_percent(sides[1])
+        if name == none || value == none {
+            return none
+        }
+        push(pairs, Pair { name: name ?? "", value: value ?? "" })
+    }
+    return pairs
+}
