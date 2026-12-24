@@ -75,6 +75,10 @@ const FREE: &[&str] = &[
     "url_build#",
     "query_parse#",
     "uuid_parse#",
+    "hash#",
+    "hash_start#",
+    "hash_add#",
+    "hash_finish#",
 ];
 
 #[test]

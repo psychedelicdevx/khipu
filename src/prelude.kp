@@ -717,6 +717,35 @@ struct Hex {
     }
 }
 
+struct Hash {
+    id: number,
+    owner: channel,
+
+    fn sha256(data: any) -> string
+        example Hash.sha256("abc").starts_with("ba7816bf")
+    {
+        return hash#("sha256", none, data)
+    }
+
+    fn sha512(data: any) -> string
+        example Hash.sha512("abc").starts_with("ddaf35a1")
+    {
+        return hash#("sha512", none, data)
+    }
+
+    fn unsafe_sha1(data: any) -> string
+        example Hash.unsafe_sha1("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+    {
+        return hash#("unsafe_sha1", none, data)
+    }
+
+    fn hmac(algorithm: string, key: any, data: any) -> string
+        example Hash.hmac("sha256", "key", "abc").starts_with("9c196e32")
+    {
+        return hash#(algorithm, [key], data)
+    }
+}
+
 struct Url {
     scheme: string,
     user: string?,

@@ -518,7 +518,7 @@ fn lines(args: &[Value]) -> Result<Value, String> {
     Ok(strings(text(&args[0], "lines")?.lines().map(String::from)))
 }
 
-fn failed(action: &str, path: &str, error: std::io::Error) -> String {
+pub(crate) fn failed(action: &str, path: &str, error: std::io::Error) -> String {
     let reason = match error.kind() {
         std::io::ErrorKind::NotFound => "it does not exist".to_string(),
         std::io::ErrorKind::PermissionDenied => "permission denied".to_string(),
