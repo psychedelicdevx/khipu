@@ -1,6 +1,6 @@
 # Lists
 
-A list holds items in order, at positions from 0. `push`, `pop`, `insert` and `remove` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
+A list holds items in order, at positions from 0. `push`, `pop`, `insert`, `remove`, `swap` and `fill` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
 
 ## len, is_empty
 
@@ -65,6 +65,30 @@ b ["a", "c", "d"]
 | a position that is not whole | `insert needs a whole number, got 0.5` |
 
 Unlike in `slice`, a negative position does not count from the end.
+
+## swap, fill
+
+```text
+fn list.swap<T>(self: list<T>, first: number, second: number)
+fn list.fill<T>(self: list<T>, item: T)
+```
+
+`swap` exchanges the items at two positions. `fill` puts the same item at every position. Both change the list and give nothing.
+
+```js
+let row = ["a", "b", "c"]
+row.swap(0, 2)
+print(row)
+row.fill("-")
+print(row)
+```
+
+```output
+["c", "b", "a"]
+["-", "-", "-"]
+```
+
+A list or record given to `fill` is one value at every position, not a copy for each. A position that is not there is the error reading it would be, `index 3 is out of range, the length is 3`.
 
 ## first, last
 

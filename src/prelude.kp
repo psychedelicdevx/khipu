@@ -267,6 +267,24 @@ test "remove takes the item out of the list" {
     assert_eq(items.len(), 1)
 }
 
+fn list#swap<T>(self: list<T>, first: number, second: number)
+    costs 1
+    example [1, 2].swap(0, 1) == none
+{
+    let kept = self[first]
+    self[first] = self[second]
+    self[second] = kept
+}
+
+fn list#fill<T>(self: list<T>, item: T)
+    costs len(self)
+    example [1, 2].fill(0) == none
+{
+    for at in range(len(self)) {
+        self[at] = item
+    }
+}
+
 fn list#first<T>(self: list<T>) -> T?
     costs 1
     example [1, 2].first() == 1

@@ -124,3 +124,17 @@ fn min_by_and_max_by_take_any_key_that_sorts() {
         "can only sort numbers or strings, got none and none"
     );
 }
+
+#[test]
+fn swap_and_fill_change_the_list() {
+    assert_eq!(
+        shown("let xs = [1, 2, 3]\nxs.swap(0, 2)\nxs.swap(1, 1)\nxs"),
+        "[3, 2, 1]"
+    );
+    assert_eq!(shown("let xs = [1, 2]\nxs.fill(7)\nxs"), "[7, 7]");
+    let wrong = error("let xs = [1, 2]\nxs.swap(0, 2)");
+    assert_eq!(
+        (wrong.line, wrong.message.as_str()),
+        (2, "index 2 is out of range, the length is 2")
+    );
+}
