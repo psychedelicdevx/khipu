@@ -199,3 +199,9 @@ fn a_seeded_shuffle_is_the_same_every_time() {
         "[true, [1, 2, 3, 4, 5, 6, 7, 8], 3]"
     );
 }
+
+#[test]
+fn normal_numbers_have_their_mean_and_spread() {
+    let source = "let r = Random.seed(5)\nlet drawn = range(20000).map(fn(_: number) -> number { return r.normal(100, 15) })\nlet mean = drawn.average() ?? 0\nlet spread = (drawn.sum_by(fn(n: number) -> number { return (n - mean) * (n - mean) }) / drawn.len()).sqrt()\nlet near = drawn.count(fn(n: number) -> bool { return (n - 100).abs() < 15 }) / drawn.len()\n[(mean - 100).abs() < 0.5, (spread - 15).abs() < 0.3, (near - 0.6827).abs() < 0.01]";
+    assert_eq!(shown(source), "[true, true, true]");
+}

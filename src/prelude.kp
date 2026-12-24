@@ -1498,6 +1498,34 @@ struct Random {
         }
         return slice#(out, 0, size)
     }
+
+    fn normal(self, mean: number, deviation: number) -> number
+        example Random.seed(1).normal(5, 0) == 5
+    {
+        let x = 0
+        let size = 0
+        while size == 0 || size >= 1 {
+            x = self.number() * 2 - 1
+            let y = self.number() * 2 - 1
+            size = x * x + y * y
+        }
+        let near = size
+        let halvings = 0
+        while near < 0.75 {
+            near = near * 2
+            halvings = halvings + 1
+        }
+        let ratio = (near - 1) / (near + 1)
+        let square = ratio * ratio
+        let series = 0
+        let odd = 23
+        while odd > 0 {
+            series = series * square + 1 / odd
+            odd = odd - 2
+        }
+        let log = 2 * ratio * series - halvings * 0.6931471805599453
+        return mean + deviation * x * (-2 * log / size).sqrt()
+    }
 }
 
 struct File {

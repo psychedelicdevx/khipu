@@ -71,3 +71,21 @@ print(deck, random.pick(deck), random.sample(range(1, 50), 6).sorted())
 ```output
 ["king", "jack", "ace", "queen"] king [9, 12, 24, 28, 31, 41]
 ```
+
+## normal
+
+```text
+fn Random.normal(self, mean: number, deviation: number) -> number
+```
+
+A number from the normal distribution, the bell curve: about two thirds fall within one `deviation` of the `mean` and 95 of 100 within two. It is made by Marsaglia's polar method from two numbers at a time until a pair fits, with a logarithm worked out by additions and multiplications alone, since the one that comes with a system can differ in the last digit.
+
+```js
+let random = Random.seed(7)
+let heights = range(1000).map(fn(_: number) -> number { return random.normal(170, 8) })
+print((heights.average() ?? 0).round())
+```
+
+```output
+170
+```
