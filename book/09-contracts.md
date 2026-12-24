@@ -152,6 +152,8 @@ error[K502]: largest ensures numbers.contains(result), but it returned 0
 
 A function that writes files, uses the network, prints or changes a global is never called this way. It is listed with the reason, as in `- save: no random calls, it uses File`.
 
+A call that never ends is a failure too, with the loop it was in. A function that is only slow for large inputs is listed as `- count_up: calls run too long to test`, with one such call. Then nothing is known about it: a smaller bound in its `requires`, such as `n < 1000`, lets `khipu test` finish.
+
 ## Two functions that undo each other
 
 A program that stores or sends something has a pair of functions: one writes a text, the other reads it. Nothing makes the two agree, but two small functions with a contract let `khipu test` look for a value on which they do not:
