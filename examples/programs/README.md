@@ -30,3 +30,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [digits.kp](digits.kp) | A neural network that learns to read digits it draws itself | loops over numbers that run as native code, chance that can be repeated | `digits.kp 60000` |
 | [query.kp](query.kp) | Asks questions of a JSON file: paths, conditions, sums | values whose type is not known before, `match` in `match` | `query.kp '.users[] \| where .age >= 18 \| .name' people.json` |
 | [crossword.kp](crossword.kp) | Fills a crossword grid with words, none twice | a search that goes back, an answer that may be `none` | `crossword.kp grid.txt words.txt`, with `#` for black and `.` for empty cells |
+| [adventure.kp](adventure.kp) | A short text adventure, with one way to win | tests that walk through the whole game, commands as an enum | `adventure.kp play` |
