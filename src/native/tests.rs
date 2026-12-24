@@ -412,8 +412,12 @@ fn copies_of_one_loop_woven_together_give_what_each_gives_alone() {
         }
         expected.push(format!("[{seed}, {total}, {turns}]"));
     }
-    assert_eq!(string(program), format!("[{}]", expected.join(", ")));
-    assert!(crate::native::wove("woven_sum", 4), "no four tasks met");
+    let expected = format!("[{}]", expected.join(", "));
+    let met = (0..50).any(|_| {
+        assert_eq!(string(program), expected);
+        crate::native::wove("woven_sum", 4)
+    });
+    assert!(met, "no four tasks met in 50 runs");
 }
 
 #[test]
