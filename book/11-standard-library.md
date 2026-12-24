@@ -151,24 +151,23 @@ in Zurich it is 11:30 CEST
 
 ### Reading times
 
-`Time.parse` reads the forms programs exchange, those that `iso()` and `http()` write, and `Time.parse_as` reads a pattern. What a person types may be wrong, so both give `none` for text that is no time, and the checker makes you say what happens then:
+`Time.parse` reads the forms programs exchange, those that `iso()` and `http()` write, and `Time.parse_as` reads a pattern. What a person types may be wrong, so both give `none` for text that is no time, and `??` says what is meant then, here today:
 
 ```js
-fn days_left(text: string) -> string {
-    let due = Time.parse_as(text, "d.M.yyyy")
-    if due != none {
-        return "${due.days_since(Time.date(2026, 12, 20))} days left"
-    }
-    return "'${text}' is not a date"
+let today = Time.date(2026, 12, 20)
+
+fn days_left(text: string) -> number {
+    let due = Time.parse_as(text, "d.M.yyyy") ?? today
+    return due.days_since(today)
 }
 
-print(days_left("24.12.2026"))
-print(days_left("30.2.2026"))
+print(days_left("24.12.2026"), "days left")
+print(days_left("30.2.2026"), "days left")
 ```
 
 ```text
 4 days left
-'30.2.2026' is not a date
+0 days left
 ```
 
 ### How long something takes

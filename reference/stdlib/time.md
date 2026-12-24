@@ -329,15 +329,11 @@ fn Time.parse_as(text: string, pattern: string) -> Time?
 `Time.parse` reads what `iso` and `http` write: `2026-12-24T15:30:00Z`, with a space instead of the `T`, without seconds, or a date alone, and `Thu, 24 Dec 2026 15:30:00 GMT`. Digits after the milliseconds are dropped. `Time.parse_as` reads by a pattern with the letters of `format`. Both give `none` when the text is something else or names a day that does not exist, and both take text without an offset as UTC; `with_zone` puts it into another zone.
 
 ```js
-let sent = Time.parse("2026-12-24 16:30:00+01:00")
-if sent != none {
-    print(sent.utc().iso())
-}
+let sent = Time.parse("2026-12-24 16:30:00+01:00") ?? Time.now()
+print(sent.utc().iso())
 print(Time.parse("2026-02-30"))
-let due = Time.parse_as("24.12.2026 18:30", "dd.MM.yyyy HH:mm")
-if due != none {
-    print(due.with_zone("Europe/Zurich").iso())
-}
+let due = Time.parse_as("24.12.2026 18:30", "dd.MM.yyyy HH:mm") ?? Time.now()
+print(due.with_zone("Europe/Zurich").iso())
 ```
 
 ```output
