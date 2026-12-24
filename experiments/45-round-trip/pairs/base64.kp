@@ -1,0 +1,61 @@
+let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+fn letter(n: number) -> string {
+    return letters[n.floor() % 64]
+}
+
+fn write_base64(data: bytes) -> string {
+    let out = ""
+    let at = 0
+    while at + 2 < data.len() {
+        let n = data[at] * 65536 + data[at + 1] * 256 + data[at + 2]
+        out = out + letter(n / 262144) + letter(n / 4096) + letter(n / 64) + letter(n)
+        at = at + 3
+    }
+    let left = data.len() - at
+    if left == 1 {
+        let n = data[at] * 16
+        out = out + letter(n / 64) + letter(n) + "=="
+    }
+    if left == 2 {
+        let n = data[at] * 1024 + data[at + 1] * 4
+        out = out + letter(n / 4096) + letter(n / 64) + letter(n) + "="
+    }
+    return out
+}
+
+fn read_base64(text: string) -> bytes? {
+    let chars = text.chars()
+    if chars.len() % 4 != 0 {
+        return none
+    }
+    let out: list<number> = []
+    let at = 0
+    while at < chars.len() {
+        let n = 0
+        let pads = 0
+        for i in range(4) {
+            let letter = chars[at + i]
+            let value = letters.index_of(letter)
+            if letter == "=" && at + 4 == chars.len() && i > 1 {
+                pads = pads + 1
+                value = 0
+            } else if pads > 0 {
+                return none
+            }
+            if value == none {
+                return none
+            }
+            n = n * 64 + (value ?? 0)
+        }
+        push(out, (n / 65536).floor())
+        if pads < 2 {
+            push(out, (n / 256).floor() % 256)
+        }
+        if pads < 1 {
+            push(out, n % 256)
+        }
+        at = at + 4
+    }
+    return bytes(out)
+}

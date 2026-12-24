@@ -1,0 +1,21 @@
+fn list_sort_by<T>(items: list<T>, key: fn(T) -> any) -> list<T>
+    costs len(items) * log(len(items))
+    example list_sort_by([[2], [1]], fn(v) { return v[0] })[0][0] == 1
+
+test "list_sort_by, reference" {
+    let people = [{ name: "Ada", born: 1815 }, { name: "Alan", born: 1912 }, { name: "Mary", born: 1780 }]
+    assert_eq(list_sort_by(people, fn(person: record) -> any { return person.born }), [{ name: "Mary", born: 1780 }, { name: "Ada", born: 1815 }, { name: "Alan", born: 1912 }])
+}
+
+test "list_sort_by, src/stdlib/tests.rs" {
+    assert_eq(list_sort_by(["bb", "a", "ccc"], fn(s: string) -> any { return s.len() }), ["a", "bb", "ccc"])
+}
+
+fn auth_equal(a: string, b: string) -> bool
+    example auth_equal("abc", "abc") == true
+
+test "auth_equal, reference" {
+    assert_eq(auth_equal("s3cret", "s3cret"), true)
+    assert_eq(auth_equal("s3cret", "s3cres"), false)
+    assert_eq(auth_equal("s3cret", "s3"), false)
+}

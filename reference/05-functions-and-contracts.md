@@ -440,7 +440,7 @@ The docs checker runs a block with an `example` or a `test` through `khipu test`
 
 ### Random calls
 
-After a file's tests, `khipu test` calls every top-level function and method that has a `requires` or an `ensures` with random arguments of its parameter types, until 100 calls have met its `requires` or 1000 have been tried. A call that does not meet the function's own `requires` is not counted. Any other error is a failure: a broken `ensures`, and also an index out of range or a broken `requires` of another function, since the function's own `requires` let the call in.
+After a file's tests, `khipu test` calls every top-level function and method that has a `requires` or an `ensures` with random arguments of its parameter types, until 1000 calls have met its `requires` or 10,000 have been tried. A function whose calls take long gets fewer, but at least 100, unless ten calls run too long to wait for. A call that does not meet the function's own `requires` is not counted. Any other error is a failure: a broken `ensures`, and also an index out of range or a broken `requires` of another function, since the function's own `requires` let the call in.
 
 ```js
 fn last(items: list<number>) -> number
@@ -464,15 +464,15 @@ error[K401]: index -1 is out of range, the length is 0
   = in last(items = [])
 ```
 
-A failure is made as small as it can be, numbers towards 0, strings and lists shorter, and is listed as the call itself, here `✗ last: last([])`, which can be pasted into an `example`. A function that held is listed as `✓ last: 100 random calls`. Both count in the totals. The arguments depend only on the function's name and code, so the same file gives the same calls every time.
+A failure is made as small as it can be, numbers towards 0, strings and lists shorter, and is listed as the call itself, here `✗ last: last([])`, which can be pasted into an `example`. A function that held is listed as `✓ last: 1000 random calls`. Both count in the totals. The arguments depend only on the function's name and code, so the same file gives the same calls every time.
 
-Numbers are mostly small and whole, some are fractions, and some are taken from the function's own text, as are strings. Lists, optionals, and the structs and enums of the file are made from their parts, and a type parameter stands for `number`.
+Numbers are mostly small and whole, and some are quarters. Others come from the program: a number written in the function, or in anything of the file it calls or names, is tried with its neighbours, and a number in its `requires` as a bound, so `requires seconds < 4000000000` gets numbers of every size up to there. Strings are the strings written in those places, whole, or up to 11 letters, some of them taken from those strings. Bytes, lists, optionals, and the structs and enums of the file are made from their parts, and a type parameter stands for `number`. When the `requires` refuses some calls, the items of lists it let in are used again, so that `requires names.all(is_name)` also gets lists of several names.
 
 A function is not called when random arguments could do harm or could not be made, and is listed with the reason, as in `- save: no random calls, it uses File`:
 
 - it, or anything of the file it may call, uses a part of the standard library other than `len`, `push`, `range`, `keys`, `assert`, `assert_eq`, `bytes`, `Json`, `Math` without its random functions, and the methods of values; or uses an imported name;
 - it changes a global, or uses one that the program changes;
-- a parameter has no type, or one that cannot be made up: `any`, `list` without an item type, `record`, `bytes`, `channel` or a function;
+- a parameter has no type, or one that cannot be made up: `any`, `list` without an item type, `record`, `channel` or a function;
 - no call met its `requires`, or every call ran too long.
 
 ### Measured costs

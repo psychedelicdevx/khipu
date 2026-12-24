@@ -1,0 +1,567 @@
+diff --git a/src/allow.rs b/src/allow.rs
+index e45af99..a3d1fc6 100644
+--- a/src/allow.rs
++++ b/src/allow.rs
+@@ -1,13 +1,35 @@
+-use std::io::{Error, ErrorKind};
+-use std::path::{Path, PathBuf};
++use std::fs::{File, OpenOptions};
++use std::io::{self, Error, ErrorKind, Read};
++use std::path::{Component, Path, PathBuf};
+ use std::sync::OnceLock;
+ 
++mod links;
++
+ pub const REFUSED: &str = "the program was not given ";
+ 
+ static GIVEN: OnceLock<Given> = OnceLock::new();
+ 
++#[derive(Clone, Copy, PartialEq)]
++pub enum How {
++    Read,
++    Write,
++    Append,
++}
++
++impl How {
++    fn options(self) -> OpenOptions {
++        let mut options = OpenOptions::new();
++        match self {
++            How::Read => options.read(true),
++            How::Write => options.write(true).create(true).truncate(true),
++            How::Append => options.append(true).create(true),
++        };
++        options
++    }
++}
++
+ #[derive(Debug, Default)]
+-struct Given {
++pub struct Given {
+     text: String,
+     net: Vec<Option<(String, Option<u16>)>>,
+     serve: Vec<Option<u16>>,
+@@ -26,6 +48,11 @@ pub fn restricted() -> bool {
+     GIVEN.get().is_some()
+ }
+ 
++#[must_use]
++pub fn list() -> Option<&'static Given> {
++    GIVEN.get()
++}
++
+ #[must_use]
+ pub fn given() -> Option<Result<String, String>> {
+     GIVEN.get().map(Given::passed_on)
+@@ -43,12 +70,30 @@ pub fn file(path: &str) -> Result<(), String> {
+     GIVEN.get().map_or(Ok(()), |given| given.file(path))
+ }
+ 
++pub fn open(list: Option<&Given>, path: &str, how: How) -> Result<io::Result<File>, String> {
++    match list {
++        Some(given) if !given.every_file() => given.open(path, how),
++        _ => Ok(how.options().open(path)),
++    }
++}
++
++pub fn read(list: Option<&Given>, path: &str) -> Result<io::Result<Vec<u8>>, String> {
++    if list.is_none() {
++        return Ok(std::fs::read(path));
++    }
++    Ok(open(list, path, How::Read)?.and_then(|mut file| {
++        let mut contents = Vec::new();
++        file.read_to_end(&mut contents)?;
++        Ok(contents)
++    }))
++}
++
+ pub fn env(name: &str) -> Result<(), String> {
+     GIVEN.get().map_or(Ok(()), |given| given.env(name))
+ }
+ 
+ impl Given {
+-    fn parse(text: &str) -> Result<Given, String> {
++    pub fn parse(text: &str) -> Result<Given, String> {
+         let mut given = Given {
+             text: text.to_string(),
+             ..Given::default()
+@@ -113,7 +158,7 @@ impl Given {
+         Ok(items.join(","))
+     }
+ 
+-    fn refuse(&self, what: &str) -> Result<(), String> {
++    fn refuse<T>(&self, what: &str) -> Result<T, String> {
+         Err(format!("{REFUSED}{what}, --allow gives {}", self.text))
+     }
+ 
+@@ -141,22 +186,68 @@ impl Given {
+         self.refuse(&format!("serve={port}"))
+     }
+ 
+-    fn file(&self, path: &str) -> Result<(), String> {
+-        if self.file.iter().any(Option::is_none) {
++    pub fn file(&self, path: &str) -> Result<(), String> {
++        if self.every_file() || self.found(path).is_some() {
+             return Ok(());
+         }
+-        let inside = real(Path::new(path)).is_some_and(|path| {
+-            self.file
+-                .iter()
+-                .flatten()
+-                .any(|folder| path.starts_with(folder))
+-        });
+-        if inside {
+-            return Ok(());
++        self.refuse(&format!("file={path}"))
++    }
++
++    fn open(&self, path: &str, how: How) -> Result<io::Result<File>, String> {
++        if how == How::Read
++            && let Some(whole) = self.direct(path)
++            && let Some(file) = links::open_direct(Path::new(path), &whole)
++        {
++            return Ok(Ok(file));
++        }
++        if let Some(mut found) = self.found(path) {
++            if let Err(error) = std::fs::metadata(path)
++                && error.kind() != ErrorKind::NotFound
++            {
++                return Ok(Err(error));
++            }
++            if path.ends_with('/') || path.ends_with("/.") {
++                found.push("");
++            }
++            let file = links::open_found(&found, how);
++            if !file.as_ref().is_err_and(links::found_a_link) {
++                return Ok(file);
++            }
+         }
+         self.refuse(&format!("file={path}"))
+     }
+ 
++    #[cfg(unix)]
++    pub fn about(&self, path: &str) -> Option<crate::kept::Stamp> {
++        links::about(Path::new(path), &self.direct(path)?)
++    }
++
++    fn every_file(&self) -> bool {
++        self.file.iter().any(Option::is_none)
++    }
++
++    fn inside(&self, path: &Path) -> bool {
++        let mut folders = self.file.iter().flatten();
++        folders.any(|folder| path.starts_with(folder))
++    }
++
++    fn found(&self, path: &str) -> Option<PathBuf> {
++        real(Path::new(path)).filter(|path| self.inside(path))
++    }
++
++    fn direct(&self, path: &str) -> Option<PathBuf> {
++        if path.is_empty() || self.every_file() {
++            return None;
++        }
++        let whole = if path.starts_with('/') {
++            PathBuf::from(path)
++        } else {
++            links::here()?.join(path)
++        };
++        let climbs = whole.components().any(|part| part == Component::ParentDir);
++        (!climbs && self.inside(&whole)).then_some(whole)
++    }
++
+     fn env(&self, name: &str) -> Result<(), String> {
+         if self
+             .env
+diff --git a/src/allow/links.rs b/src/allow/links.rs
+new file mode 100644
+index 0000000..c1bde9c
+--- /dev/null
++++ b/src/allow/links.rs
+@@ -0,0 +1,198 @@
++#[cfg(target_os = "macos")]
++mod system {
++    use std::ffi::{CString, c_void};
++    use std::fs::File;
++    use std::io;
++    use std::os::fd::AsRawFd;
++    use std::os::unix::ffi::OsStrExt;
++    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
++    use std::path::{Path, PathBuf};
++    use std::sync::OnceLock;
++
++    use crate::allow::How;
++    use crate::kept::Stamp;
++
++    const REGULAR: u32 = 1;
++    const PATH_AT: usize = 52;
++    const NAMES_AT: usize = 60;
++    const LENGTH_AT: usize = 64;
++
++    pub fn here() -> Option<PathBuf> {
++        static HERE: OnceLock<Option<PathBuf>> = OnceLock::new();
++        HERE.get_or_init(|| std::env::current_dir().ok()).clone()
++    }
++
++    pub fn open_direct(path: &Path, whole: &Path) -> Option<File> {
++        let file = open(path, How::Read).ok()?;
++        is_at(&file, whole).then_some(file)
++    }
++
++    pub fn open_found(path: &Path, how: How) -> io::Result<File> {
++        open(path, how)
++    }
++
++    fn open(path: &Path, how: How) -> io::Result<File> {
++        how.options().custom_flags(libc::O_NOFOLLOW_ANY).open(path)
++    }
++
++    fn is_at(file: &File, whole: &Path) -> bool {
++        let mut found = [0_u8; libc::PATH_MAX as usize];
++        // SAFETY: F_GETPATH writes at most PATH_MAX bytes, which `found` has.
++        let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, found.as_mut_ptr()) };
++        result == 0
++            && until_zero(&found) == whole.as_os_str().as_bytes()
++            && file.metadata().is_ok_and(|about| about.nlink() == 1)
++    }
++
++    pub fn about(path: &Path, whole: &Path) -> Option<Stamp> {
++        let name = CString::new(path.as_os_str().as_bytes()).ok()?;
++        let mut asked = libc::attrlist {
++            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
++            reserved: 0,
++            commonattr: libc::ATTR_CMN_DEVID
++                | libc::ATTR_CMN_OBJTYPE
++                | libc::ATTR_CMN_MODTIME
++                | libc::ATTR_CMN_CHGTIME
++                | libc::ATTR_CMN_FILEID
++                | libc::ATTR_CMN_FULLPATH,
++            volattr: 0,
++            dirattr: 0,
++            fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_DATALENGTH,
++            forkattr: 0,
++        };
++        let mut found = [0_u8; LENGTH_AT + 8 + libc::PATH_MAX as usize];
++        // SAFETY: `name` ends with a zero, `asked` is a whole attrlist, and the
++        // system writes at most the length of `found` into it.
++        let result = unsafe {
++            libc::getattrlist(
++                name.as_ptr(),
++                (&raw mut asked).cast::<c_void>(),
++                found.as_mut_ptr().cast::<c_void>(),
++                found.len(),
++                libc::FSOPT_NOFOLLOW_ANY,
++            )
++        };
++        let long = |at: usize| Some(i64::from_ne_bytes(*found.get(at..)?.first_chunk()?));
++        let short = |at: usize| Some(i32::from_ne_bytes(*found.get(at..)?.first_chunk()?));
++        if result != 0 || short(8)?.cast_unsigned() != REGULAR || short(NAMES_AT)? != 1 {
++            return None;
++        }
++        let real = found.get(PATH_AT + usize::try_from(short(PATH_AT)?).ok()?..)?;
++        (until_zero(real) == whole.as_os_str().as_bytes()).then_some(Stamp {
++            device: i64::from(short(4)?).cast_unsigned(),
++            modified: (long(12)?, long(20)?),
++            changed: (long(28)?, long(36)?),
++            inode: long(44)?.cast_unsigned(),
++            size: long(LENGTH_AT)?.cast_unsigned(),
++        })
++    }
++
++    fn until_zero(bytes: &[u8]) -> &[u8] {
++        bytes.split(|byte| *byte == 0).next().unwrap_or_default()
++    }
++}
++
++#[cfg(target_os = "linux")]
++mod system {
++    use std::ffi::CString;
++    use std::fs::File;
++    use std::io;
++    use std::os::fd::FromRawFd;
++    use std::os::unix::ffi::OsStrExt;
++    use std::path::{Path, PathBuf};
++
++    use crate::allow::How;
++    use crate::kept::Stamp;
++
++    pub fn here() -> Option<PathBuf> {
++        std::env::current_dir().ok()
++    }
++
++    pub fn open_direct(_: &Path, whole: &Path) -> Option<File> {
++        open(whole, libc::O_RDONLY).ok()
++    }
++
++    pub fn open_found(path: &Path, how: How) -> io::Result<File> {
++        let flags = match how {
++            How::Read => libc::O_RDONLY,
++            How::Write => libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
++            How::Append => libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND,
++        };
++        match open(path, flags) {
++            Err(error) if matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) => {
++                how.options().open(path)
++            }
++            result => result,
++        }
++    }
++
++    pub fn about(_: &Path, whole: &Path) -> Option<Stamp> {
++        let about = open(whole, libc::O_PATH).ok()?.metadata().ok()?;
++        about.is_file().then(|| Stamp::of(&about))
++    }
++
++    fn open(path: &Path, flags: libc::c_int) -> io::Result<File> {
++        let name = CString::new(path.as_os_str().as_bytes())?;
++        // SAFETY: an open_how is three numbers, and zero is one of each.
++        let mut asked: libc::open_how = unsafe { std::mem::zeroed() };
++        asked.flags = u64::from((flags | libc::O_CLOEXEC).cast_unsigned());
++        asked.mode = if flags & libc::O_CREAT == 0 { 0 } else { 0o666 };
++        asked.resolve = libc::RESOLVE_NO_SYMLINKS;
++        loop {
++            // SAFETY: `name` ends with a zero, and `asked` is read for the size given.
++            let file = unsafe {
++                libc::syscall(
++                    libc::SYS_openat2,
++                    libc::AT_FDCWD,
++                    name.as_ptr(),
++                    &raw const asked,
++                    size_of::<libc::open_how>(),
++                )
++            };
++            if file >= 0 {
++                // SAFETY: the system just gave this number to us and to nobody else.
++                return Ok(unsafe { File::from_raw_fd(file as libc::c_int) });
++            }
++            let error = io::Error::last_os_error();
++            if error.kind() != io::ErrorKind::Interrupted {
++                return Err(error);
++            }
++        }
++    }
++}
++
++#[cfg(not(any(target_os = "macos", target_os = "linux")))]
++mod system {
++    use std::fs::File;
++    use std::io;
++    use std::path::{Path, PathBuf};
++
++    use crate::allow::How;
++
++    pub fn here() -> Option<PathBuf> {
++        None
++    }
++
++    pub fn open_direct(_: &Path, _: &Path) -> Option<File> {
++        None
++    }
++
++    pub fn open_found(path: &Path, how: How) -> io::Result<File> {
++        how.options().open(path)
++    }
++
++    #[cfg(unix)]
++    pub fn about(_: &Path, _: &Path) -> Option<crate::kept::Stamp> {
++        None
++    }
++}
++
++pub use system::*;
++
++#[must_use]
++pub fn found_a_link(error: &std::io::Error) -> bool {
++    #[cfg(unix)]
++    return error.raw_os_error() == Some(libc::ELOOP);
++    #[cfg(not(unix))]
++    return false;
++}
+diff --git a/src/kept.rs b/src/kept.rs
+index ea02983..f9746e5 100644
+--- a/src/kept.rs
++++ b/src/kept.rs
+@@ -6,6 +6,8 @@ use std::os::unix::fs::MetadataExt;
+ use std::rc::Rc;
+ use std::time::{Duration, Instant, SystemTime};
+ 
++use crate::allow::{self, Given, How};
++
+ const LARGEST: usize = 64 * 1024;
+ const TOTAL: usize = 768 * 1024;
+ const OVERHEAD: usize = 256;
+@@ -36,17 +38,17 @@ enum Held {
+     TooLarge,
+ }
+ 
+-#[derive(PartialEq)]
+-struct Stamp {
+-    device: u64,
+-    inode: u64,
+-    size: u64,
+-    modified: (i64, i64),
+-    changed: (i64, i64),
++#[derive(Debug, PartialEq)]
++pub struct Stamp {
++    pub device: u64,
++    pub inode: u64,
++    pub size: u64,
++    pub modified: (i64, i64),
++    pub changed: (i64, i64),
+ }
+ 
+ impl Stamp {
+-    fn of(file: &Metadata) -> Stamp {
++    pub fn of(file: &Metadata) -> Stamp {
+         Stamp {
+             device: file.dev(),
+             inode: file.ino(),
+@@ -67,30 +69,45 @@ impl Stamp {
+     }
+ }
+ 
+-pub fn read(path: &str) -> io::Result<Rc<Vec<u8>>> {
++pub fn read(list: Option<&Given>, path: &str) -> Result<io::Result<Rc<Vec<u8>>>, String> {
+     KEPT.with_borrow_mut(|kept| {
+         let entry = kept.files.get(path);
+         match entry.filter(|entry| entry.read.elapsed() < TRUSTED) {
+             Some(Entry {
+                 held: Held::TooLarge,
+                 ..
+-            }) => return std::fs::read(path).map(Rc::new),
++            }) => return Ok(allow::read(list, path)?.map(Rc::new)),
+             Some(Entry {
+                 held: Held::Contents(stamp, contents),
+                 ..
+-            }) if std::fs::metadata(path).is_ok_and(|now| Stamp::of(&now) == *stamp) => {
+-                return Ok(Rc::clone(contents));
++            }) if unchanged(list, path, stamp)? => {
++                return Ok(Ok(Rc::clone(contents)));
+             }
+             _ => kept.forget(path),
+         }
+-        kept.read(path)
++        let (now, read) = (SystemTime::now(), Instant::now());
++        Ok(allow::open(list, path, How::Read)?.and_then(|file| kept.read(path, file, now, read)))
+     })
+ }
+ 
++fn unchanged(list: Option<&Given>, path: &str, stamp: &Stamp) -> Result<bool, String> {
++    if let Some(given) = list {
++        if let Some(now) = given.about(path) {
++            return Ok(now == *stamp);
++        }
++        given.file(path)?;
++    }
++    Ok(std::fs::metadata(path).is_ok_and(|now| Stamp::of(&now) == *stamp))
++}
++
+ impl Kept {
+-    fn read(&mut self, path: &str) -> io::Result<Rc<Vec<u8>>> {
+-        let (now, read) = (SystemTime::now(), Instant::now());
+-        let mut file = File::open(path)?;
++    fn read(
++        &mut self,
++        path: &str,
++        mut file: File,
++        now: SystemTime,
++        read: Instant,
++    ) -> io::Result<Rc<Vec<u8>>> {
+         let about = file.metadata()?;
+         if about.len() > LARGEST as u64 {
+             let mut contents = Vec::new();
+diff --git a/src/stdlib.rs b/src/stdlib.rs
+index 40be148..672f70b 100644
+--- a/src/stdlib.rs
++++ b/src/stdlib.rs
+@@ -2,6 +2,7 @@ use std::cell::{Cell, Ref};
+ use std::fmt::Write;
+ use std::rc::Rc;
+ 
++use crate::allow::How;
+ use crate::value::{
+     List, Native, Value, charge, equal, expect_number as number, expect_text as text,
+ };
+@@ -502,21 +503,26 @@ fn failed(action: &str, path: &str, error: std::io::Error) -> String {
+     format!("cannot {action} {path}: {reason}")
+ }
+ 
++const NOT_UTF8: &str = "stream did not contain valid UTF-8";
++
+ fn read_file(args: &[Value]) -> Result<Value, String> {
+     let path = text(&args[0], "File.read")?;
+-    crate::allow::file(path)?;
+-    std::fs::read_to_string(path)
++    crate::allow::read(crate::allow::list(), path)?
++        .and_then(|contents| {
++            String::from_utf8(contents)
++                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, NOT_UTF8))
++        })
+         .map(Value::text)
+         .map_err(|error| failed("read", path, error))
+ }
+ 
+ fn read_bytes(args: &[Value]) -> Result<Value, String> {
+     let path = text(&args[0], "File.read_bytes")?;
+-    crate::allow::file(path)?;
++    let list = crate::allow::list();
+     let contents = match args.get(1) {
+         #[cfg(unix)]
+-        Some(_) => crate::kept::read(path),
+-        _ => std::fs::read(path).map(Rc::new),
++        Some(_) => crate::kept::read(list, path)?,
++        _ => crate::allow::read(list, path)?.map(Rc::new),
+     };
+     contents
+         .map(Value::Bytes)
+@@ -535,25 +541,29 @@ fn string_bytes(args: &[Value]) -> Result<Value, String> {
+     Ok(Value::Bytes(Rc::new(text.as_bytes().to_vec())))
+ }
+ 
++fn put(path: &str, how: How, contents: &[u8]) -> Result<std::io::Result<()>, String> {
++    use std::io::Write as _;
++    let file = crate::allow::open(crate::allow::list(), path, how)?;
++    Ok(file.and_then(|mut file| file.write_all(contents)))
++}
++
+ fn write_file(args: &[Value]) -> Result<Value, String> {
+     let path = text(&args[0], "File.write")?;
+-    crate::allow::file(path)?;
+     let contents = text(&args[1], "File.write")?;
+-    std::fs::write(path, contents.as_bytes())
++    put(path, How::Write, contents.as_bytes())?
+         .map(|()| Value::None)
+         .map_err(|error| failed("write", path, error))
+ }
+ 
+ fn write_bytes(args: &[Value]) -> Result<Value, String> {
+     let path = text(&args[0], "File.write_bytes")?;
+-    crate::allow::file(path)?;
+     let Value::Bytes(contents) = &args[1] else {
+         return Err(format!(
+             "File.write_bytes needs bytes, got {}",
+             args[1].type_name()
+         ));
+     };
+-    std::fs::write(path, contents.as_slice())
++    put(path, How::Write, contents)?
+         .map(|()| Value::None)
+         .map_err(|error| failed("write", path, error))
+ }
+@@ -584,15 +594,9 @@ fn bytes_from(args: &[Value]) -> Result<Value, String> {
+ }
+ 
+ fn append_file(args: &[Value]) -> Result<Value, String> {
+-    use std::io::Write as _;
+     let path = text(&args[0], "File.append")?;
+-    crate::allow::file(path)?;
+     let contents = text(&args[1], "File.append")?;
+-    std::fs::OpenOptions::new()
+-        .create(true)
+-        .append(true)
+-        .open(path)
+-        .and_then(|mut file| file.write_all(contents.as_bytes()))
++    put(path, How::Append, contents.as_bytes())?
+         .map(|()| Value::None)
+         .map_err(|error| failed("append to", path, error))
+ }

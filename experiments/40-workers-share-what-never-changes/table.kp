@@ -1,0 +1,50 @@
+struct City {
+    name: string,
+    x: number,
+    y: number,
+    near: list<number>,
+}
+
+let seed = 7
+fn next() -> number {
+    seed = (seed * 16807) % 2147483647
+    return seed
+}
+
+let rows = (Process.env("ROWS") ?? "400").to_number() ?? 400
+let cities: list<City> = []
+for i in range(rows) {
+    cities.push(City { name: "city-${i}", x: next() % 1000, y: next() % 1000, near: [] })
+}
+
+fn distance(a: City, b: City) -> number {
+    return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)
+}
+
+for city in cities {
+    let best = range(cities.len()).sort_by(fn(at) { return distance(city, cities[at]) })
+    city.near = best.slice(1, 6)
+}
+
+fn one(at: number) -> Response {
+    let names = cities[at].near.map(fn(other) { return cities[other].name })
+    return Response.from_json({ city: cities[at].name, near: names })
+}
+
+fn all() -> Response {
+    let total = 0
+    for city in cities {
+        total = total + city.name.len() + city.near.len() + city.x
+    }
+    return Response.text("${total}")
+}
+
+fn handle(request: Request) -> Response {
+    if request.path == "/all" {
+        return all()
+    }
+    return one((request.path.slice(1, 10).to_number() ?? 0) % cities.len())
+}
+
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+Http.serve(port, handle)

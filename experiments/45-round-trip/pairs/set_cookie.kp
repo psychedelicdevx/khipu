@@ -1,0 +1,209 @@
+enum SameSite {
+    Strict
+    Lax
+    Anywhere
+}
+
+struct Cookie {
+    name: string
+    value: string
+    path: string
+    domain: string?
+    max_age: number?
+    expires: number?
+    secure: bool
+    http_only: bool
+    same_site: SameSite
+}
+
+let name_marks = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+let weekdays = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+fn two(n: number) -> string {
+    if n < 10 {
+        return "0${n}"
+    }
+    return n.to_string()
+}
+
+fn http_date(seconds: number) -> string {
+    let days = (seconds / 86400).floor()
+    let clock = seconds % 86400
+    let shifted = days + 719468
+    let era = (shifted / 146097).floor()
+    let day_of_era = shifted - era * 146097
+    let year_of_era = ((day_of_era - (day_of_era / 1460).floor() + (day_of_era / 36524).floor() - (day_of_era / 146096).floor()) / 365).floor()
+    let day_of_year = day_of_era - (365 * year_of_era + (year_of_era / 4).floor() - (year_of_era / 100).floor())
+    let march = ((5 * day_of_year + 2) / 153).floor()
+    let day = day_of_year - ((153 * march + 2) / 5).floor() + 1
+    let month = march + 3
+    let year = year_of_era + era * 400
+    if march > 9 {
+        month = march - 9
+        year = year + 1
+    }
+    let time = "${two((clock / 3600).floor())}:${two((clock % 3600 / 60).floor())}:${two(clock % 60)}"
+    return "${weekdays[days % 7]}, ${two(day)} ${months[month - 1]} ${year} ${time} GMT"
+}
+
+fn is_name(text: string) -> bool {
+    return text != "" && text.chars().all(fn(c: string) -> bool { return name_marks.contains(c) })
+}
+
+fn is_cookie_value(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool {
+        let code = c.to_bytes()[0]
+        return code > 32 && code < 127 && !";,\"\\".contains(c)
+    })
+}
+
+fn is_attribute(text: string) -> bool {
+    return text.chars().all(fn(c: string) -> bool {
+        let code = c.to_bytes()[0]
+        return code >= 32 && code != 127 && c != ";"
+    })
+}
+
+fn is_whole(n: number) -> bool {
+    return n >= 0 && n == n.floor() && n < 9000000000000000
+}
+
+fn write_set_cookie(cookie: Cookie) -> string
+    requires is_name(cookie.name) && is_cookie_value(cookie.value)
+    requires is_attribute(cookie.path) && is_attribute(cookie.domain ?? "")
+    requires is_whole(cookie.max_age ?? 0) && is_whole(cookie.expires ?? 0) && (cookie.expires ?? 0) < 253402300800
+    requires cookie.secure || cookie.same_site != SameSite.Anywhere
+{
+    let out = "${cookie.name}=${cookie.value}; Path=${cookie.path}"
+    if cookie.domain != none {
+        out = out + "; Domain=${cookie.domain}"
+    }
+    if cookie.max_age != none {
+        out = out + "; Max-Age=${cookie.max_age}"
+    }
+    if cookie.expires != none {
+        out = out + "; Expires=" + http_date(cookie.expires ?? 0)
+    }
+    if cookie.secure {
+        out = out + "; Secure"
+    }
+    if cookie.http_only {
+        out = out + "; HttpOnly"
+    }
+    return out + "; SameSite=" + match cookie.same_site {
+        SameSite.Strict => "Strict"
+        SameSite.Lax => "Lax"
+        SameSite.Anywhere => "None"
+    }
+}
+
+fn digits_only(text: string, size: number) -> bool {
+    return text.len() == size && text.chars().all(fn(c: string) -> bool { return "0123456789".contains(c) })
+}
+
+fn read_date(text: string) -> number? {
+    let parts = text.split(" ")
+    if parts.len() != 6 || parts[5] != "GMT" || !digits_only(parts[1], 2) || !digits_only(parts[3], 4) {
+        return none
+    }
+    let clock = parts[4].split(":")
+    let month = months.index_of(parts[2])
+    if clock.len() != 3 || month == none || !clock.all(fn(part: string) -> bool { return digits_only(part, 2) }) {
+        return none
+    }
+    let day = parts[1].to_number() ?? 0
+    let year = parts[3].to_number() ?? 0
+    let hour = clock[0].to_number() ?? 24
+    let minute = clock[1].to_number() ?? 60
+    let second = clock[2].to_number() ?? 60
+    if hour > 23 || minute > 59 || second > 59 || day < 1 {
+        return none
+    }
+    let march = ((month ?? 0) + 10) % 12
+    if march > 9 {
+        year = year - 1
+    }
+    let era = (year / 400).floor()
+    let year_of_era = year - era * 400
+    let day_of_year = ((153 * march + 2) / 5).floor() + day - 1
+    let day_of_era = year_of_era * 365 + (year_of_era / 4).floor() - (year_of_era / 100).floor() + day_of_year
+    let days = era * 146097 + day_of_era - 719468
+    if days < 0 || weekdays[days % 7] + "," != parts[0] {
+        return none
+    }
+    return days * 86400 + hour * 3600 + minute * 60 + second
+}
+
+fn read_seconds(text: string) -> number? {
+    let n = text.to_number() ?? -1
+    if !is_whole(n) {
+        return none
+    }
+    return n
+}
+
+fn read_set_cookie(text: string) -> Cookie? {
+    let parts = text.split("; ")
+    let at = parts[0].index_of("=")
+    if at == none {
+        return none
+    }
+    let cookie = Cookie {
+        name: parts[0].slice(0, at ?? 0),
+        value: parts[0].slice((at ?? 0) + 1, parts[0].len()),
+        path: "/",
+        domain: none,
+        max_age: none,
+        expires: none,
+        secure: false,
+        http_only: false,
+        same_site: SameSite.Lax,
+    }
+    for i in range(1, parts.len()) {
+        let sign = parts[i].index_of("=") ?? parts[i].len()
+        let name = parts[i].slice(0, sign)
+        let value = parts[i].slice(sign + 1, parts[i].len())
+        if name == "Path" {
+            cookie.path = value
+        } else if name == "Domain" {
+            cookie.domain = value
+        } else if name == "Max-Age" {
+            cookie.max_age = read_seconds(value)
+            if cookie.max_age == none {
+                return none
+            }
+        } else if name == "Expires" {
+            cookie.expires = read_date(value)
+            if cookie.expires == none {
+                return none
+            }
+        } else if name == "Secure" {
+            cookie.secure = true
+        } else if name == "HttpOnly" {
+            cookie.http_only = true
+        } else if name == "SameSite" {
+            if value == "Strict" {
+                cookie.same_site = SameSite.Strict
+            } else if value == "Lax" {
+                cookie.same_site = SameSite.Lax
+            } else if value == "None" {
+                cookie.same_site = SameSite.Anywhere
+            } else {
+                return none
+            }
+        } else {
+            return none
+        }
+    }
+    if !is_name(cookie.name) || !is_cookie_value(cookie.value) {
+        return none
+    }
+    if !is_attribute(cookie.path) || !is_attribute(cookie.domain ?? "") {
+        return none
+    }
+    if cookie.same_site == SameSite.Anywhere && !cookie.secure {
+        return none
+    }
+    return cookie
+}

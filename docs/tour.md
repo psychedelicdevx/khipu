@@ -9,7 +9,7 @@ A function can say what it needs, what it promises, and show examples. Khipu che
 ```js
 fn divide(a: number, b: number) -> number
     requires b != 0
-    ensures result * b == a
+    ensures Math.abs(result * b - a) < 0.001
     example divide(10, 2) == 5
 {
     return a / b

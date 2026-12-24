@@ -83,6 +83,57 @@ fn structs_enums_and_methods_are_made_up_and_shrunk() {
 }
 
 #[test]
+fn numbers_reach_the_bounds_a_requires_sets() {
+    let source = "fn day(seconds: number) -> number\n    requires seconds >= 0 && seconds < 4000000000\n    ensures result < LIMIT\n{\n    return (seconds / 86400).floor()\n}";
+    for limit in ["20000", "46296"] {
+        assert!(
+            broken(&source.replace("LIMIT", limit))
+                .0
+                .starts_with("day(")
+        );
+    }
+    assert!(matches!(
+        only(&source.replace("LIMIT", "46297")),
+        Outcome::Held(1000)
+    ));
+}
+
+#[test]
+fn what_a_requires_let_in_is_used_again_in_longer_lists() {
+    let source = "fn count(names: list<string>) -> number\n    requires names.all(fn(name: string) -> bool { return name.len() > 1 && name.chars().all(fn(c: string) -> bool { return \"ab\".contains(c) }) })\n    ensures result < 4\n{\n    return names.len()\n}";
+    assert_eq!(
+        broken(source).1,
+        "count ensures result < 4, but it returned 4"
+    );
+}
+
+#[test]
+fn constants_are_taken_from_everything_a_function_calls() {
+    let source = "let marks = \"0123456789=~!%&/()?*+#<>|0123456789=~!%&/()?*+#<>|\"\nfn is_mark(c: string) -> bool {\n    return marks.contains(c)\n}\nfn kind(text: string) -> number {\n    return match text {\n        \"GET\" => 1\n        _ => 0\n    }\n}\nfn plain(text: string) -> bool\n    ensures result\n{\n    return CONDITION\n}";
+    for (condition, call) in [
+        ("kind(text) == 0", "plain(\"GET\")"),
+        (
+            "text.len() != 1 || !is_mark(text) || text == \"0\" || text == \"7\"",
+            "",
+        ),
+    ] {
+        let (found, _) = broken(&source.replace("CONDITION", condition));
+        assert!(found.starts_with(call), "{found}");
+    }
+}
+
+#[test]
+fn bytes_are_made_up_and_shrunk() {
+    let source = "fn total(data: bytes) -> number\n    ensures result < 300\n{\n    let sum = 0\n    for i in range(data.len()) {\n        sum = sum + data[i]\n    }\n    return sum\n}";
+    let (call, message) = broken(source);
+    assert!(
+        call.starts_with("total(bytes([") && call.matches(", ").count() == 1,
+        "{call}"
+    );
+    assert_eq!(message, "total ensures result < 300, but it returned 300");
+}
+
+#[test]
 fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
     let held = |source: &str| match only(source) {
         Outcome::Held(calls) => calls,
@@ -92,13 +143,13 @@ fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
         held(
             "fn root(n: number) -> number\n    requires n >= 0\n    ensures result >= 0\n{\n    return n.sqrt()\n}"
         ),
-        100
+        1000
     );
     assert_eq!(
         held(
             "fn first<T>(items: list<T>) -> T\n    requires items.len() > 0\n{\n    return items[0]\n}"
         ),
-        100
+        1000
     );
     assert_eq!(
         held("fn one() -> number\n    ensures result == 1\n{\n    return 1\n}"),
@@ -107,7 +158,11 @@ fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
     let rare = held(
         "fn only(n: number) -> number\n    requires n == 7777\n    ensures result == 7778\n{\n    return n + 1\n}",
     );
-    assert!((1..100).contains(&rare), "{rare}");
+    assert!((1..1000).contains(&rare), "{rare}");
+    let long = held(
+        "fn turns(n: number) -> number\n    ensures result == 15000\n{\n    let i = 0\n    while i < 15000 {\n        i = i + 1\n    }\n    return i\n}",
+    );
+    assert!((100..1000).contains(&long), "{long}");
 }
 
 #[test]
@@ -166,13 +221,19 @@ fn a_function_that_cannot_be_tried_says_why() {
         "parameter 'f' has the type fn(number) -> number"
     );
     assert_eq!(
-        with("n: number", "n > 5000000", ""),
+        with("n: number", "n != n", ""),
         "no random input met its 'requires'"
     );
     assert_eq!(
         with("n: number", "n > 0", "while true {\n    }"),
         "every random call ran too long"
     );
+}
+
+#[test]
+fn a_variable_named_like_a_type_is_a_variable() {
+    let source = "fn f(n: number) -> number\n    ensures result == n\n{\n    let number = n\n    return number\n}";
+    assert!(matches!(only(source), Outcome::Held(1000)));
 }
 
 #[test]
