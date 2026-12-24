@@ -13,3 +13,4 @@ Without arguments each one shows what it does on something small of its own and 
 |---|---|---|---|
 | [sudoku.kp](sudoku.kp) | Solves Sudoku puzzles | recursion that takes a step back, an `ensures` that checks the whole answer | `sudoku.kp 4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......` |
 | [life.kp](life.kp) | Conway's Life in the terminal | a struct with methods, drawing over the same screen | `life.kp gun 500`, `life.kp acorn 1000` |
+| [bank.kp](bank.kp) | Accounts, transfers, interest and shares, in whole cents | contracts that `khipu test` tries to break with random calls | `bank.kp` |
