@@ -24,8 +24,9 @@ module.exports = grammar({
     [$._expression, $.struct_literal],
     [$.block, $.record],
     [$.test_block, $._expression],
-    [$.select_statement, $._expression, $.struct_literal],
-    [$.select_statement, $.struct_literal],
+    [$.setup_block, $.select_statement, $._expression, $.struct_literal],
+    [$.block, $.select_statement, $.struct_literal],
+    [$.select_arm, $._expression],
   ],
 
   rules: {
@@ -45,6 +46,7 @@ module.exports = grammar({
         $.struct_declaration,
         $.enum_declaration,
         $.test_block,
+        $.setup_block,
         $.select_statement,
         $.assignment,
         $.expression_statement,
@@ -152,6 +154,9 @@ module.exports = grammar({
         optional(seq(field('keyword', $.identifier), field('error', $.string))),
         field('body', $.block),
       ),
+
+    setup_block: ($) =>
+      prec.dynamic(-1, seq(field('keyword', $.identifier), field('body', $.block))),
 
     select_statement: ($) =>
       prec.dynamic(
