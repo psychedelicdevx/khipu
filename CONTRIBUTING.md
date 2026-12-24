@@ -105,7 +105,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/checker.rs`, `src/checker/files.rs` | The static type checker, run before anything executes, and the types it reads from imported files |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
-| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |
+| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, time zones from the system's files with the rule at their end (`zone.rs`), writing and reading times and durations (`text.rs`), and their tests |
 | `src/timer.rs`, `src/timer/` | The one thread that fills the channels of `Time.sleep`, `Time.after` and `Time.every` when they are due, and its tests |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
