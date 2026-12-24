@@ -285,3 +285,144 @@ fn a_loop_that_calls_a_closure_is_refused_rather_than_emitted() {
         "a loop that calls a closure must be refused by the WebAssembly backend"
     );
 }
+
+#[test]
+fn a_page_hands_a_loop_with_one_variable_its_result() {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node is not installed, skipping the page check");
+        return;
+    }
+    let source = "let low = 0
+for i in range(5) {
+    low = low + 0.5
+}
+let k = 10
+while k > 3 {
+    k = k - 2
+}
+let a = 1
+let b = 2
+while a < 4 {
+    a = a + 1
+    b = b * 3
+}
+";
+    let block = Parser::new(lex(source).unwrap()).parse_program().unwrap();
+    let page = khipu::web::page("loops", source, &[], &block);
+    let path = std::env::temp_dir().join(format!("khipu-page-{}.html", std::process::id()));
+    std::fs::write(&path, page).unwrap();
+    let script = r#"
+        const html = require("fs").readFileSync(process.argv[1], "utf8");
+        const text = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+        const kernels = /const kernels = "([^"]*)"/.exec(html)[1];
+        const table = JSON.parse(/const table = (.*);/.exec(html)[1]);
+        const compiled = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(kernels, "base64"))).exports;
+        const khipu = { memory: new WebAssembly.Memory({ initial: 1 }) };
+        const env = new Function("compiled", "khipu", "let failed = 0;" + text("const env = {", "const { instance }") + "return env;")(compiled, khipu);
+        const slots = new Float64Array(khipu.memory.buffer, 0, 16);
+        const start = [[0], [10], [1, 2]];
+        const shown = table.map(([, arity], index) => {
+            slots.set(start[index]);
+            env.native_call(index, arity, 0, 0);
+            return Array.from(slots.slice(0, arity)).join(" ") + "|" + env.native_failed();
+        });
+        console.log(shown.join("\n"));
+    "#;
+    let output = Command::new("node")
+        .args(["-e", script])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "2.5|0\n2|0\n4 54|0\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_page_prints_what_the_program_prints() {
+    let runtime = concat!(env!("CARGO_MANIFEST_DIR"), "/playground/khipu.wasm");
+    let node = Command::new("node").arg("--version").output();
+    let (Ok(runtime), Ok(_)) = (std::fs::read(runtime), node) else {
+        eprintln!("node or playground/khipu.wasm is missing, skipping the whole page");
+        return;
+    };
+    let source = "fn first(n: number) -> number {
+    let k = 0
+    while true {
+        k = k + 1
+        if k * k > n {
+            return k
+        }
+    }
+    return 0
+}
+fn say(text: string, n: number) -> string {
+    let sum = 0
+    for i in range(n) {
+        sum = sum + i
+    }
+    return text + sum.to_string()
+}
+fn down(n: number) -> number {
+    if n == 0 {
+        return 1
+    }
+    return down(n - 1)
+}
+let half = 0
+for i in range(7) {
+    if i == 5 {
+        break
+    }
+    half = half + i / 2
+}
+let even = true
+for i in range(3) {
+    even = !even
+}
+let xs = [0]
+for i in range(3) {
+    push(xs, i)
+}
+let text = \"\"
+for i in range(3) {
+    text = text + \"a\"
+}
+let deep = 0
+for i in range(3) {
+    deep = deep + down(i * 100)
+}
+print(first(50), say(\"b\", 5), half, even, xs, text, deep)
+for i in range(5) {
+    deep = deep + down(i * 3000)
+}
+";
+    let block = Parser::new(lex(source).unwrap()).parse_program().unwrap();
+    let page = khipu::web::page("page", source, &runtime, &block);
+    let path = std::env::temp_dir().join(format!("khipu-whole-page-{}.html", std::process::id()));
+    std::fs::write(&path, page).unwrap();
+    let script = r#"
+        const html = require("fs").readFileSync(process.argv[1], "utf8");
+        const text = (from, to) => html.slice(html.indexOf(from) + from.length, html.indexOf(to, html.indexOf(from)));
+        const data = new Function(text("<script>", "const worker") + "return { program, runtime, kernels, table };")();
+        const self = { postMessage: (shown) => process.stdout.write(shown.replace("\u0000", "")) };
+        new Function("self", text("new Blob([`", "`], {"))(self);
+        self.onmessage({ data });
+    "#;
+    let output = Command::new("node")
+        .args(["-e", script])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let shown = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        shown.starts_with("8 b10 5 false [0, 0, 1, 2] aaa 3\nerror[K403]: too much recursion"),
+        "after a change to src/, run scripts/build-playground.sh first\n{shown}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
