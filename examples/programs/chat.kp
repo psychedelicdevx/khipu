@@ -159,3 +159,6 @@ test "a browser gets the page" {
     let asked = Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }
     assert(handle(asked).body.contains("<h1>Chat</h1>"))
 }
+
+spawn(host, events)
+Http.serve(8080, handle)
