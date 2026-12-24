@@ -271,8 +271,8 @@ impl Loops {
                 }
                 let round = at / base.points;
                 let mut scope = world.points[point].args.clone();
-                scope.push(items[round % items.len()].clone());
-                scope.push(outs[(round + round / items.len()) % outs.len()].clone());
+                scope.push(items[(round + point) % items.len()].clone());
+                scope.push(outs[(round + round / items.len() + point) % outs.len()].clone());
                 scopes.push(scope);
             }
             let mut bank = Bank::new(scopes.len(), BYTES_KEPT_INSIDE);
