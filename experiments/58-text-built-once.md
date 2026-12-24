@@ -135,7 +135,7 @@ The suite, nine rounds:
 
 `generate.py` writes programs full of chains of `+`. Their operands are texts, numbers, lists, records and `none`; calls that print, that fail, and that change the variable that is being added to; `match` with arms that bind names; blocks that assign; templates, and chains inside all of these. They assign to locals, globals and captured variables, also in tasks. `compare.py` runs each with two builds and compares what they print, their errors with the line, and the code they end with.
 
-- **13 of 6,198 programs differ, all in one message.** `Html.escape` of a number was `number has no method 'replace'`, about a method the program never called. It is `escape needs a string, got number` now, at the same line, with code K402 for K206. So the third threshold is missed by the letter, and on purpose. The generator was not changed to avoid it.
+- **13 of 6,199 programs differ, all in one message.** `Html.escape` of a number was `number has no method 'replace'`, about a method the program never called. It is `escape needs a string, got number` now, at the same line, with code K402 for K206. So the third threshold is missed by the letter, and on purpose. The generator was not changed to avoid it.
 - About a third of the programs run to their end, and the others end in some 40 kinds of errors.
 - Two seeds, 6871 and 10852, multiply a text until the memory is gone, with both builds. They were left out.
 - 1,700 programs of experiment 55's generator printed 325,000 lines, and none differs.
@@ -165,7 +165,7 @@ The third and fourth got through because a `match` that looks one slot too low f
 | | |
 |---|---|
 | date | 2026-12-24 |
-| base | `main` at e227fe0 for the first run, the suite and 2,500 programs; at 96758c2 for the second run and 2,500 more; at 7fad918, where the branch now stands, for the last 1,198 |
+| base | `main` at e227fe0 for the first run, the suite and 2,500 programs; at 96758c2 for the second run and 2,500 more; at 7fad918, where the branch now stands, for the last 1,199 |
 | cpu, os | Apple M5, macOS 27.2 |
 
 ```
