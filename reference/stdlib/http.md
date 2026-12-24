@@ -55,6 +55,56 @@ Any status is an answer and not an error, 404 and 500 included, so check `ok()` 
 | a header name or value that HTTP does not allow | `cannot reach http://localhost:8080/: http: invalid HTTP header name` |
 | a value that JSON cannot hold | the errors of [`Json.stringify`](json.md#stringify) |
 
+## events, events_with
+
+```text
+fn Http.events(url: string) -> channel uses Http
+fn Http.events_with(method: string, url: string, body: string, headers: record) -> channel uses Http
+```
+
+Read an answer that comes as server-sent events, the way many services send news or a long answer bit by bit, and what [`Response.events`](#responseevents) sends. They wait for the answer to begin and give a channel. `receive` waits for the next event and gives `none` when the server is done, and [`close`](channels.md#close) hangs up.
+
+An event is a record: `data` is its text, `event` its name, `"message"` when the server gave none, `id` its id or `none`, and `retry` the seconds the server asks a client to wait before it connects again, or `none`. A stream that breaks is not opened again by itself; the last `id` in a header `last-event-id` tells most servers where to go on.
+
+```js
+fn count(client: channel) {
+    for n in range(3) {
+        send(client, { id: "${n}", data: { count: n } })
+    }
+    close(client)
+}
+
+fn handle(request: Request) -> Response {
+    let client = channel()
+    spawn(count, client)
+    return Response.events(client)
+}
+
+Http.serve(8080, handle)
+```
+
+```js
+let events = Http.events("http://localhost:8080/")
+let event = receive(events)
+while event != none {
+    print(event.id, event.data)
+    event = receive(events)
+}
+```
+
+```output
+0 {"count":0}
+1 {"count":1}
+2 {"count":2}
+```
+
+| Case | Error |
+|---|---|
+| no server there | `cannot reach http://localhost:1/: ` and the reason |
+| an answer with another status than 200 or another type | `http://localhost:8080/ did not answer with events: status 401, type 'text/plain': ` and the first 300 characters of the answer |
+| the connection breaks | the `receive` that is waiting stops with `lost the connection to http://localhost:8080/: ` and the reason |
+| `send` to the channel | `the events of a server can only be received` |
+
 ## websocket, websocket_with
 
 ```text
@@ -527,7 +577,7 @@ The path is used as it is. Never build it from what a client sent without checki
 ## Response.stream
 
 ```text
-fn Response.stream(producer: any) -> any
+fn Response.stream(producer: any) -> Response
 ```
 
 A 200 whose body is sent piece by piece while it is made. The producer is a function that gets another function, and calls that one with each piece: a string, or `bytes` as they are. Anything else is sent as `print` would write it, and an empty piece is skipped.
@@ -552,13 +602,42 @@ print(Http.get("http://localhost:8080/").body.lines())
 ["line 0", "line 1", "line 2"]
 ```
 
-The status and headers are gone before the first piece, so they cannot be changed, and an error in the producer cannot become a 500: the connection is closed with the body cut short.
+The type is `text/plain; charset=utf-8` unless `headers` says something else. The status and headers are gone before the first piece, so they cannot be changed, and an error in the producer cannot become a 500: the connection is closed with the body cut short.
+
+## Response.events
+
+```text
+fn Response.events(events: channel) -> Response
+```
+
+Answer with server-sent events: what is sent to the channel goes to the client at once, as long as the channel is open. A page reads them with `new EventSource("/news")`, a Khipu program with [`Http.events`](#events-events_with), where there is an example. The handler gives the channel to a task and returns, so an open stream holds no handler and the server can have thousands.
+
+Send a string, or a record with any of these fields:
+
+| Field | Means |
+|---|---|
+| `data` | the content: a string as it is, anything else as JSON |
+| `event` | a name for this kind of event, on one line |
+| `id` | an id, which a browser sends back as `last-event-id` when it connects again |
+| `retry` | the seconds a browser should wait before it connects again |
+
+`close` ends the stream. When the client leaves, the channel closes: [`is_closed`](channels.md#is_closed) is then `true` and a `receive` on it gives `none`, so a task can stop its work. What is sent after that goes nowhere and is no error. A client that says nothing for 15 seconds is sent a comment that it does not see, which keeps proxies from cutting the connection and shows whether the client is still there.
+
+| Case | Error |
+|---|---|
+| something else than a string or a record | `an event should be a string or a record, got number` |
+| a field that is not in the table | `an event has no field 'name', the fields are data, event, id and retry` |
+| a name or id with a line break, or not a string | `'id' of an event should be a string on one line, got 7` |
+| a `retry` that is negative or no number | `'retry' of an event should be a number of seconds from 0 up, got -1` |
+| the same channel in two responses | `a channel can only carry the events of one response` |
+
+These stop the task that sends. For an event sent before the handler returned, the client gets a 500.
 
 ## Response.websocket, Response.websocket_with
 
 ```text
-fn Response.websocket(handler: any) -> any
-fn Response.websocket_with(handler: any, options: record) -> any
+fn Response.websocket(handler: any) -> Response
+fn Response.websocket_with(handler: any, options: record) -> Response
 ```
 
 Accept a websocket and run the handler as a task, with a channel for the socket. The socket closes when the handler returns, with code 1000, or 1011 if it stopped with an error. The one option is `protocol`, the subprotocol to answer with, or `none`; it has to be one the client offered. There are examples under [`websocket`](#websocket-websocket_with) and [`Request.protocol`](#requestis_websocket-requestprotocol).

@@ -16,12 +16,13 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 41] = [
+pub const TAKEN: [&str; 43] = [
     "accept#",
     "append_file#",
     "args#",
     "auth_hash#",
     "auth_token#",
+    "channel_closed#",
     "db_begin#",
     "db_close#",
     "db_commit#",
@@ -31,6 +32,7 @@ pub const TAKEN: [&str; 41] = [
     "emit#",
     "env#",
     "fetch#",
+    "fetch_events#",
     "file_exists#",
     "input#",
     "jwt_keypair#",
@@ -583,6 +585,11 @@ fn decode(json: &Json) -> Option<Value> {
 #[must_use]
 pub fn channel() -> Value {
     Value::Channel(task::endpoint(|_| Arc::new(Replayed)))
+}
+
+#[must_use]
+pub fn nowhere() -> Arc<dyn task::Endpoint> {
+    Arc::new(Replayed)
 }
 
 struct Replayed;

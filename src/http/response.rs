@@ -15,9 +15,13 @@ pub(super) fn reason(status: u16) -> &'static str {
         200 => "OK",
         201 => "Created",
         204 => "No Content",
+        206 => "Partial Content",
         301 => "Moved Permanently",
         302 => "Found",
+        303 => "See Other",
         304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -25,8 +29,12 @@ pub(super) fn reason(status: u16) -> &'static str {
         405 => "Method Not Allowed",
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
         426 => "Upgrade Required",
+        429 => "Too Many Requests",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "",
     }
 }
@@ -48,6 +56,13 @@ pub fn respond(args: &[Value]) -> Result<Value, String> {
     written.map(|()| Value::None)
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Length {
+    Known(usize),
+    Chunked,
+    Open,
+}
+
 pub(super) fn write_response<S: Write + ?Sized>(
     stream: &mut S,
     status: u16,
@@ -56,8 +71,22 @@ pub(super) fn write_response<S: Write + ?Sized>(
     keep_alive: bool,
 ) -> Result<(), String> {
     let mut response = Vec::with_capacity(256 + body.len());
+    let length = Length::Known(body.len());
+    write_head(&mut response, status, headers_value, length, keep_alive)?;
+    response.extend_from_slice(body);
+    let _ = stream.write_all(&response);
+    Ok(())
+}
+
+pub(super) fn write_head(
+    response: &mut Vec<u8>,
+    status: u16,
+    headers_value: &Value,
+    length: Length,
+    keep_alive: bool,
+) -> Result<(), String> {
     let _ = write!(response, "HTTP/1.1 {status} {}\r\n", reason(status));
-    let mut typed = false;
+    let mut typed = matches!(status, 204 | 304);
     each_header(headers_value, |name, value| {
         if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
             return Err(format!("header '{}' contains a line break", name.trim()));
@@ -78,15 +107,40 @@ pub(super) fn write_response<S: Write + ?Sized>(
     if !typed {
         response.extend_from_slice(b"content-type: text/plain; charset=utf-8\r\n");
     }
-    request_id(&mut response);
+    request_id(response);
+    match length {
+        Length::Known(_) if matches!(status, 204 | 304) => {}
+        Length::Known(length) => {
+            let _ = write!(response, "content-length: {length}\r\n");
+        }
+        Length::Chunked => response.extend_from_slice(b"transfer-encoding: chunked\r\n"),
+        Length::Open => {}
+    }
     let _ = write!(
         response,
-        "content-length: {}\r\nconnection: {}\r\n\r\n",
-        body.len(),
+        "connection: {}\r\n\r\n",
         if keep_alive { "keep-alive" } else { "close" }
     );
-    response.extend_from_slice(body);
-    let _ = stream.write_all(&response);
+    Ok(())
+}
+
+pub(super) fn send_file(
+    stream: &SharedStream,
+    path: &str,
+    range: std::ops::Range<usize>,
+) -> Result<(), String> {
+    use std::os::unix::fs::FileExt;
+    const PIECE: usize = 64 * 1024;
+    let failed = |error: std::io::Error| format!("cannot read {path}: {error}");
+    let file = std::fs::File::open(path).map_err(failed)?;
+    let mut piece = vec![0; PIECE.min(range.len())];
+    for at in range.clone().step_by(PIECE) {
+        let piece = &mut piece[..PIECE.min(range.end - at)];
+        file.read_exact_at(piece, at as u64).map_err(failed)?;
+        if lock(stream).write_all(piece).is_err() {
+            break;
+        }
+    }
     Ok(())
 }
 
@@ -139,48 +193,20 @@ pub(super) fn marker(value: &Value, name: &str) -> Option<Value> {
     }
 }
 
-pub(super) fn stream_headers(stream: &mut dyn Write, keep_alive: bool) {
-    let mut head = b"HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ntransfer-encoding: chunked\r\n".to_vec();
-    request_id(&mut head);
-    let _ = write!(
-        head,
-        "connection: {}\r\n\r\n",
-        if keep_alive { "keep-alive" } else { "close" }
-    );
-    let _ = stream.write_all(&head);
-    let _ = stream.flush();
-}
-
-pub(super) fn stream_response(
-    stream: SharedStream,
-    vm: &mut Vm,
-    producer: Value,
-    keep_alive: bool,
-) -> bool {
-    stream_headers(
-        &mut *stream
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        keep_alive,
-    );
-    STREAM_OUT.with(|out| *out.borrow_mut() = Some(std::sync::Arc::clone(&stream)));
+pub(super) fn stream_response(stream: &SharedStream, vm: &mut Vm, producer: Value) -> bool {
+    STREAM_OUT.with(|out| *out.borrow_mut() = Some(std::sync::Arc::clone(stream)));
     let result = vm.call(producer, vec![Value::Native(&EMIT_NATIVE)]);
     STREAM_OUT.with(|out| *out.borrow_mut() = None);
     match result {
         Ok(_) => {
-            let _ = stream
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .write_all(b"0\r\n\r\n");
-            let _ = stream
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .flush();
+            let mut stream = lock(stream);
+            let _ = stream.write_all(b"0\r\n\r\n");
+            let _ = stream.flush();
             true
         }
         Err(error) => {
             super::server::raised(&error);
-            lock(&stream).close();
+            lock(stream).close();
             false
         }
     }
@@ -221,7 +247,7 @@ pub(super) fn response_parts(value: &Value) -> Result<(u16, Value, Value), Strin
             "a response status must be from 100 to 599, got {status}"
         ));
     }
-    let Some(body @ (Value::Str(_) | Value::Bytes(_))) = field("body") else {
+    let Some(body @ (Value::Str(_) | Value::Bytes(_) | Value::Record(_))) = field("body") else {
         return Err("a handler must return a Response with a string or bytes body".to_string());
     };
     let headers = field("headers").unwrap_or_else(|| Value::record(Vec::new()));

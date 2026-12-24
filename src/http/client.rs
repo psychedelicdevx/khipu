@@ -7,6 +7,9 @@ use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use super::{headers, record, text};
 use crate::value::Value;
 
+const TIMEOUT: Duration = Duration::from_secs(30);
+const SHOWN: usize = 300;
+
 #[derive(Debug)]
 struct Allowed(DefaultResolver);
 
@@ -27,51 +30,62 @@ impl Resolver for Allowed {
     }
 }
 
-pub fn fetch(args: &[Value]) -> Result<Value, String> {
-    let method = text(&args[0], "Http.request")?.to_uppercase();
-    let url = text(&args[1], "Http.request")?;
-    let body = text(&args[2], "Http.request")?;
-    let mut config = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)));
+type Config = ureq::config::ConfigBuilder<ureq::typestate::AgentScope>;
+
+fn agent(limits: impl FnOnce(Config) -> Config) -> ureq::Agent {
+    let mut config = limits(ureq::Agent::config_builder().http_status_as_error(false));
     if crate::allow::restricted() {
         config = config.proxy(None);
     }
-    let agent = ureq::Agent::with_parts(
+    ureq::Agent::with_parts(
         config.build(),
         DefaultConnector::default(),
         Allowed(DefaultResolver::default()),
-    );
-    let failed = |error: ureq::Error| {
+    )
+}
+
+fn ask(
+    agent: &ureq::Agent,
+    method: &str,
+    url: &str,
+    body: &str,
+    sent: &[(String, String)],
+) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let with_headers = |mut request: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
+        for (name, value) in sent {
+            request = request.header(name, value);
+        }
+        request.call()
+    };
+    let with_body = |mut request: ureq::RequestBuilder<ureq::typestate::WithBody>| {
+        for (name, value) in sent {
+            request = request.header(name, value);
+        }
+        request.send(body.as_bytes())
+    };
+    let response = match method.to_uppercase().as_str() {
+        "GET" => with_headers(agent.get(url)),
+        "DELETE" => with_headers(agent.delete(url)),
+        "HEAD" => with_headers(agent.head(url)),
+        "POST" => with_body(agent.post(url)),
+        "PUT" => with_body(agent.put(url)),
+        "PATCH" => with_body(agent.patch(url)),
+        other => return Err(format!("unknown HTTP method '{other}'")),
+    };
+    response.map_err(|error| {
         let reason = error.to_string();
         match reason.find(crate::allow::REFUSED) {
             Some(at) => reason[at..].to_string(),
             None => format!("cannot reach {url}: {reason}"),
         }
-    };
-    let sent = headers(&args[3])?;
-    let with_headers = |mut request: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
-        for (name, value) in &sent {
-            request = request.header(name, value);
-        }
-        request
-    };
-    let with_body_headers = |mut request: ureq::RequestBuilder<ureq::typestate::WithBody>| {
-        for (name, value) in &sent {
-            request = request.header(name, value);
-        }
-        request
-    };
-    let response = match method.as_str() {
-        "GET" => with_headers(agent.get(url)).call(),
-        "DELETE" => with_headers(agent.delete(url)).call(),
-        "HEAD" => with_headers(agent.head(url)).call(),
-        "POST" => with_body_headers(agent.post(url)).send(body.as_bytes()),
-        "PUT" => with_body_headers(agent.put(url)).send(body.as_bytes()),
-        "PATCH" => with_body_headers(agent.patch(url)).send(body.as_bytes()),
-        other => return Err(format!("unknown HTTP method '{other}'")),
-    };
-    let mut response = response.map_err(failed)?;
+    })
+}
+
+pub fn fetch(args: &[Value]) -> Result<Value, String> {
+    let [method, url, body] = [0, 1, 2].map(|at| text(&args[at], "Http.request"));
+    let (method, url, body) = (method?, url?, body?);
+    let agent = agent(|config| config.timeout_global(Some(TIMEOUT)));
+    let mut response = ask(&agent, method, url, body, &headers(&args[3])?)?;
     let status = response.status().as_u16();
     let found: Vec<(String, Value)> = response
         .headers()
@@ -93,4 +107,39 @@ pub fn fetch(args: &[Value]) -> Result<Value, String> {
         record(found),
         Value::Bytes(Rc::new(raw)),
     ]))
+}
+
+pub fn events(args: &[Value]) -> Result<Value, String> {
+    let [method, url, body] = [0, 1, 2].map(|at| text(&args[at], "Http.events"));
+    let (method, url, body) = (method?, url?, body?);
+    let mut sent = headers(&args[3])?;
+    if !sent
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("accept"))
+    {
+        sent.push(("accept".to_string(), "text/event-stream".to_string()));
+    }
+    let agent = agent(|config| {
+        config
+            .timeout_connect(Some(TIMEOUT))
+            .timeout_recv_response(Some(TIMEOUT))
+            .input_buffer_size(16 * 1024)
+            .output_buffer_size(16 * 1024)
+    });
+    let mut response = ask(&agent, method, url, body, &sent)?;
+    let status = response.status().as_u16();
+    let kind = response.headers().get("content-type");
+    let kind = kind.map_or_else(String::new, |kind| {
+        String::from_utf8_lossy(kind.as_bytes()).to_ascii_lowercase()
+    });
+    if status != 200 || !kind.starts_with("text/event-stream") {
+        let said = response.body_mut().read_to_string().unwrap_or_default();
+        let said: String = said.chars().take(SHOWN).collect();
+        return Err(format!(
+            "{url} did not answer with events: status {status}, type '{kind}': {said}"
+        ));
+    }
+    let body = response.into_body();
+    let body = body.into_with_config().limit(u64::MAX).reader();
+    super::events::read(url.to_string(), body, move || agent.shutdown())
 }

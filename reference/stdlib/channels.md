@@ -133,6 +133,27 @@ last none
 |---|---|
 | a code or reason for a channel that is not a websocket | `close on a channel takes no code or reason` |
 
+## is_closed
+
+```text
+fn channel.is_closed(self: channel) -> bool
+```
+
+Whether the channel was closed, by the program or, for a [websocket](http.md#websocket-websocket_with) or a [stream of events](http.md#responseevents), because the other side has gone. A closed channel may still hold values to receive.
+
+```js
+let ch = channel()
+send(ch, 1)
+print(ch.is_closed())
+close(ch)
+print(ch.is_closed(), receive(ch), receive(ch))
+```
+
+```output
+false
+true 1 none
+```
+
 ## protocol
 
 ```text

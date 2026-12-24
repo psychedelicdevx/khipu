@@ -115,6 +115,12 @@ fn channel#protocol(self: channel) -> string?
     return websocket_protocol#(self)
 }
 
+fn channel#is_closed(self: channel) -> bool
+    example channel().is_closed() == false
+{
+    return channel_closed#(self)
+}
+
 fn bytes#len(self: bytes) -> number
     example bytes([1, 2]).len() == 2
 {
@@ -1146,22 +1152,28 @@ struct Response {
         return Response { status: 200, body: read_bytes#(path, true), headers: { "content-type": "application/octet-stream" } }
     }
 
-    fn stream(producer: any) -> any
-        example Response.stream(fn(emit) {}).khipu_stream != none
+    fn stream(producer: any) -> Response
+        example Response.stream(fn(emit) {}).status == 200
     {
-        return { khipu_stream: producer }
+        return Response { status: 200, body: { khipu_stream: producer }, headers: { "content-type": "text/plain; charset=utf-8" } }
     }
 
-    fn websocket(handler: any) -> any
-        example Response.websocket(fn(socket) {}).khipu_websocket != none
+    fn events(events: channel) -> Response
+        example Response.events(channel()).headers["content-type"] == "text/event-stream"
     {
-        return { khipu_websocket: handler }
+        return Response { status: 200, body: { khipu_events: events }, headers: { "content-type": "text/event-stream", "cache-control": "no-cache", "x-accel-buffering": "no" } }
     }
 
-    fn websocket_with(handler: any, options: record) -> any
-        example Response.websocket_with(fn(socket) {}, {}).khipu_options != none
+    fn websocket(handler: any) -> Response
+        example Response.websocket(fn(socket) {}).status == 101
     {
-        return { khipu_websocket: handler, khipu_options: options }
+        return Response.websocket_with(handler, {})
+    }
+
+    fn websocket_with(handler: any, options: record) -> Response
+        example Response.websocket_with(fn(socket) {}, {}).status == 101
+    {
+        return Response { status: 101, body: { khipu_websocket: handler, khipu_options: options }, headers: {} }
     }
 
     fn unauthorized() -> Response
@@ -1316,6 +1328,18 @@ struct Http {
         example Http.post_json != none
     {
         return Http.request("POST", url, json_stringify#(value), { "content-type": "application/json" })
+    }
+
+    fn events(url: string) -> channel uses Http
+        example Http.events != none
+    {
+        return Http.events_with("GET", url, "", {})
+    }
+
+    fn events_with(method: string, url: string, body: string, headers: record) -> channel uses Http
+        example Http.events_with != none
+    {
+        return fetch_events#(method, url, body, headers)
     }
 
     fn websocket(url: string) -> channel uses Http

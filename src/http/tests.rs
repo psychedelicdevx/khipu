@@ -1663,3 +1663,116 @@ fn a_form_that_cannot_be_read_is_the_mistake_of_the_client() {
         "{answer}"
     );
 }
+
+const EVENTS: &str = "fn ticks(client: channel) {
+    send(client, \"first\")
+    send(client, { id: \"2\", event: \"tick\", data: { n: [1, 2] }, retry: 1.5 })
+    close(client)
+}
+
+fn forever(client: channel, left: channel) {
+    let n = 0
+    while !client.is_closed() {
+        send(client, \"${n}\")
+        n = n + 1
+        let quiet = channel()
+        spawn(fn() { close(quiet) })
+        receive(quiet)
+    }
+    send(client, \"nobody hears this\")
+    send(left, true)
+}
+
+let left = channel()
+
+fn handle(request: Request) -> Response {
+    let client = channel()
+    if request.path == \"/left\" {
+        receive(left)
+        return Response.text(\"left\")
+    }
+    if request.path == \"/forever\" {
+        spawn(forever, client, left)
+        return Response.events(client)
+    }
+    if request.path == \"/queued\" {
+        ticks(client)
+        return Response.events(client)
+    }
+    if request.path == \"/wrong\" {
+        send(client, 7)
+        return Response.events(client)
+    }
+    if request.path == \"/quiet\" {
+        return Response.events(client)
+    }
+    spawn(ticks, client)
+    return Response.events(client)
+}
+";
+
+#[test]
+fn events_are_sent_as_they_happen_and_read_back_by_the_client() {
+    let port = free_port();
+    start_server(port, EVENTS);
+    for path in ["/", "/queued"] {
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        std::io::Write::write_all(
+            &mut client,
+            format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+        let mut raw = String::new();
+        std::io::Read::read_to_string(&mut client, &mut raw).unwrap();
+        assert!(
+            raw.starts_with("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"),
+            "{raw}"
+        );
+        assert!(raw.contains("connection: close\r\n\r\n"), "{raw}");
+        assert!(!raw.contains("content-length"), "{raw}");
+        assert!(
+            raw.ends_with(
+                "\r\n\r\ndata: first\n\nid: 2\nevent: tick\ndata: {\"n\":[1,2]}\nretry: 1500\n\n"
+            ),
+            "{raw}"
+        );
+        assert_eq!(
+            string(&format!(
+                "let events = Http.events(\"http://localhost:{port}{path}\")\n\"${{receive(events)}} ${{receive(events)}} ${{receive(events)}} ${{events.is_closed()}}\""
+            )),
+            "{data: \"first\", event: \"message\", id: none, retry: none} {data: \"{\"n\":[1,2]}\", event: \"tick\", id: \"2\", retry: 1.5} none true"
+                .replace("{\"n\"", "{\\\"n\\\"")
+        );
+    }
+    let raw = raw_get(port, "/wrong");
+    assert!(raw.contains("internal server error"), "{raw}");
+}
+
+#[test]
+fn a_client_that_leaves_ends_its_events_and_harms_nobody() {
+    let port = free_port();
+    start_server(port, EVENTS);
+    let count = number(&format!(
+        "let events = Http.events(\"http://localhost:{port}/forever\")\nlet first = receive(events)\nlet second = receive(events)\nclose(events)\nfirst.data.to_number() + second.data.to_number()"
+    ));
+    assert_eq!(count, 1.0);
+    assert!(raw_get(port, "/left").ends_with("left"));
+    let mut quiet = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    std::io::Write::write_all(&mut quiet, b"GET /quiet HTTP/1.1\r\n\r\n").unwrap();
+    assert!(read_available(&mut quiet).contains("text/event-stream"));
+}
+
+#[test]
+fn an_answer_that_is_not_events_is_an_error_that_shows_it() {
+    let port = free_port();
+    start_server(
+        port,
+        "fn handle(request: Request) -> Response {\n    return Response.error(401, \"no key\")\n}",
+    );
+    assert_eq!(
+        error(&format!("Http.events(\"http://localhost:{port}/\")")).message,
+        format!(
+            "http://localhost:{port}/ did not answer with events: status 401, type 'text/plain; charset=utf-8': no key"
+        )
+    );
+}

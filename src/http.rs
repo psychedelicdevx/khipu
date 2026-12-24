@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 17] = [
+pub static NATIVES: [Native; 19] = [
     Native {
         name: "serve#",
         function: serve,
@@ -22,6 +22,14 @@ pub static NATIVES: [Native; 17] = [
     Native {
         name: "fetch#",
         function: fetch,
+    },
+    Native {
+        name: "fetch_events#",
+        function: events,
+    },
+    Native {
+        name: "channel_closed#",
+        function: crate::task::closed,
     },
     Native {
         name: "listen#",
@@ -220,6 +228,8 @@ fn unavailable(_: &[Value]) -> Result<Value, String> {
 #[cfg(target_arch = "wasm32")]
 use unavailable as fetch;
 #[cfg(target_arch = "wasm32")]
+use unavailable as events;
+#[cfg(target_arch = "wasm32")]
 use unavailable as listen;
 #[cfg(target_arch = "wasm32")]
 use unavailable as accept;
@@ -249,8 +259,9 @@ use unavailable as upload_save;
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
-    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, fetch, is_shutdown, listen, respond,
-    serve, serve_tls, skip_serving, websocket_connect, websocket_protocols, websocket_request,
+    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, events, fetch, is_shutdown, listen,
+    respond, serve, serve_tls, skip_serving, websocket_connect, websocket_protocols,
+    websocket_request,
 };
 
 pub(crate) mod json;
@@ -266,6 +277,9 @@ mod body;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod client;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod events;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod form;
