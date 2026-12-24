@@ -1,0 +1,41 @@
+let db = Sqlite.connect(Process.env("LINKS_DB") ?? ":memory:")
+db.execute("create table if not exists links (name text primary key, address text unique not null, visits integer not null default 0)", [])
+
+fn is_address(text: string) -> bool
+    example is_address("https://example.org/a?b=c")
+    example is_address("javascript:alert(1)") == false
+    example is_address("https://") == false
+    example is_address("https://a b") == false
+{
+    let rest = match text.starts_with("https://") {
+        true => text.slice(8, text.len())
+        false => match text.starts_with("http://") {
+            true => text.slice(7, text.len())
+            false => ""
+        }
+    }
+    return rest != "" && !rest.starts_with("/") && text.len() <= 2000 && ![" ", "\n", "\t", "\""].any(fn(mark: string) -> bool {
+        return text.contains(mark)
+    })
+}
+
+fn shorten(address: string) -> string uses Database
+    requires is_address(address)
+    ensures result.len() == 6
+{
+    db.execute("insert into links (name, address) values ($1, $2) on conflict (address) do nothing", [Auth.token(16).slice(0, 6), address])
+    return db.one("select name from links where address = $1", [address]).name
+}
+
+fn visit(name: string) -> string? uses Database {
+    let found = db.query("update links set visits = visits + 1 where name = $1 returning address", [name])
+    return found.first()?.address
+}
+
+test "the same address gets the same name" {
+    let name = shorten("https://example.org/same")
+    assert_eq(shorten("https://example.org/same"), name)
+    assert(shorten("https://example.org/other") != name)
+    assert_eq(visit(name), "https://example.org/same")
+    assert_eq(visit("nobody"), none)
+}
