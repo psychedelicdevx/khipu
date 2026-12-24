@@ -1,0 +1,14 @@
+let made: list<string> = []
+for i in range(120000) {
+    made.push("2026-12-${i % 28 + 1} worker-${i % 16} GET /notes/${i} 200 ${i % 90}ms")
+}
+let text = made.join("\n")
+made = []
+let lines = text.split("\n")
+let slow = 0
+for line in lines {
+    if line.ends_with(" 89ms") {
+        slow = slow + 1
+    }
+}
+print(lines.len(), slow, lines[77])

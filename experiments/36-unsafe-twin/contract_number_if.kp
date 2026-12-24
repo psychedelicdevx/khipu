@@ -1,0 +1,16 @@
+fn share(part: number, whole: number) -> number {
+    if whole == 0 {
+        return 0
+    }
+    let result = part / whole
+    if result > 1 {
+        return 0
+    }
+    return result
+}
+
+let total = 0
+for i in range(3000000) {
+    total = total + share(i % 10, 10)
+}
+print(total)

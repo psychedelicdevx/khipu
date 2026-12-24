@@ -1,0 +1,18 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+
+fn share(part: number, whole: number) -> number {
+    if whole == 0 {
+        return 0
+    }
+    return part / whole
+}
+
+let total = 0
+for i in range(ROUNDS) {
+    if i < 0 {
+        print(i)
+    }
+    total = total + share(i, 10)
+}
+print(total)

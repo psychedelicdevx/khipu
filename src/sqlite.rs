@@ -1,13 +1,20 @@
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rusqlite::Connection;
 use rusqlite::limits::Limit;
 use rusqlite::types::{Value as Sql, ValueRef};
+use rusqlite::{Connection, ffi};
 
 use crate::value::{Fields, Value};
 
 pub const MEMORY: &str = ":memory:";
+
+const REACHING_OUT: [&[u8]; 3] = [
+    b"temp_store_directory",
+    b"data_store_directory",
+    b"lock_proxy_file",
+];
 
 const BUSY: Duration = Duration::from_secs(5);
 
@@ -29,8 +36,40 @@ pub fn open(path: &str) -> Result<Connection, String> {
         connection
             .set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
             .map_err(failed)?;
+        // SAFETY: the connection is open, and `stay` is given no data that could be gone.
+        let set = unsafe {
+            ffi::sqlite3_set_authorizer(connection.handle(), Some(stay), std::ptr::null_mut())
+        };
+        if set != ffi::SQLITE_OK {
+            return Err(format!(
+                "sqlite error: could not limit the database at {path}"
+            ));
+        }
     }
     Ok(connection)
+}
+
+unsafe extern "C" fn stay(
+    _: *mut c_void,
+    action: c_int,
+    name: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+) -> c_int {
+    if action != ffi::SQLITE_PRAGMA || name.is_null() {
+        return ffi::SQLITE_OK;
+    }
+    // SAFETY: for a pragma SQLite gives its name, which ends with a zero and outlives this call.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    if REACHING_OUT
+        .iter()
+        .any(|one| name.eq_ignore_ascii_case(one))
+    {
+        ffi::SQLITE_DENY
+    } else {
+        ffi::SQLITE_OK
+    }
 }
 
 pub fn failed(error: rusqlite::Error) -> String {
@@ -62,19 +101,15 @@ pub fn run(
         })?;
         statement.raw_bind_parameter(at, value).map_err(failed)?;
     }
-    let columns: Vec<(Rc<str>, bool)> = statement
-        .columns()
-        .map(|column| {
-            let boolean = column.decl_type().is_some_and(|declared| {
-                declared.eq_ignore_ascii_case("boolean") || declared.eq_ignore_ascii_case("bool")
-            });
-            (Rc::from(column.name()), boolean)
-        })
-        .collect();
+    let answers = statement.column_count() > 0;
     let before = connection.total_changes();
+    let mut columns = Vec::new();
     let mut found = Vec::new();
     let mut rows = statement.raw_query();
     while let Some(row) = rows.next().map_err(failed)? {
+        if found.is_empty() {
+            columns = columns_of(connection, sql)?;
+        }
         let fields: Fields = columns
             .iter()
             .enumerate()
@@ -85,7 +120,7 @@ pub fn run(
             .collect::<Result<_, String>>()?;
         found.push(Value::record(fields));
     }
-    let count = if !columns.is_empty() {
+    let count = if answers {
         found.len() as f64
     } else if connection.total_changes() == before {
         0.0
@@ -93,6 +128,44 @@ pub fn run(
         connection.changes() as f64
     };
     Ok((found, count))
+}
+
+fn columns_of(connection: &Connection, sql: &str) -> Result<Vec<(Rc<str>, bool)>, String> {
+    // SAFETY: the connection is open, and `run` holds the statement with this text that has given a
+    // row and is not done, so that statement and its texts stay as they are until its next row.
+    unsafe {
+        let text = |at: *const c_char| {
+            if at.is_null() {
+                b"".as_slice()
+            } else {
+                CStr::from_ptr(at).to_bytes()
+            }
+        };
+        let mut statement = std::ptr::null_mut();
+        loop {
+            statement = ffi::sqlite3_next_stmt(connection.handle(), statement);
+            if statement.is_null() {
+                return Err("sqlite error: the names of the columns are gone".to_string());
+            }
+            if ffi::sqlite3_stmt_busy(statement) != 0
+                && sql
+                    .trim()
+                    .as_bytes()
+                    .starts_with(text(ffi::sqlite3_sql(statement)))
+            {
+                break;
+            }
+        }
+        Ok((0..ffi::sqlite3_column_count(statement))
+            .map(|column| {
+                let name = text(ffi::sqlite3_column_name(statement, column));
+                let declared = text(ffi::sqlite3_column_decltype(statement, column));
+                let boolean = declared.eq_ignore_ascii_case(b"boolean")
+                    || declared.eq_ignore_ascii_case(b"bool");
+                (Rc::from(String::from_utf8_lossy(name)), boolean)
+            })
+            .collect())
+    }
 }
 
 fn cell(raw: ValueRef, boolean: bool, column: &str) -> Result<Value, String> {

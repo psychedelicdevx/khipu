@@ -1,0 +1,6 @@
+let names = ["a name of twenty one ", "another one of twenty", "short"]
+let lines: list<string> = []
+for i in range(300000) {
+    lines.push("${names[i % 3]} and ${names[i % 2]}")
+}
+print(lines.len(), lines[7])

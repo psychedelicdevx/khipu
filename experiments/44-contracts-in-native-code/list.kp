@@ -1,0 +1,20 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+
+fn item(xs: list<number>, at: number) -> number
+    requires at >= 0 && at < len(xs)
+    ensures result < 100
+{
+    return xs[at]
+}
+
+let xs = []
+for i in range(1000) {
+    push(xs, i * 3 % 100)
+}
+
+let total = 0
+for i in range(ROUNDS) {
+    total = total + item(xs, i % 1000)
+}
+print(total)

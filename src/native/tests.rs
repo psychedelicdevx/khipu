@@ -1142,3 +1142,113 @@ fn a_function_called_in_a_loop_may_change_its_limit_its_variable_or_its_list() {
         assert_eq!(crate::native::compiled(name), native_code, "{name}");
     }
 }
+
+fn contract_both_ways(name: &str, program: &str) -> String {
+    let answer = |owner: &str, keep: &str| {
+        let source = program.replace("OWNER", owner).replace("KEEP", keep);
+        match crate::testing::run(&source) {
+            Ok(Some(value)) => value.to_string(),
+            Ok(None) => String::new(),
+            Err(error) => format!("{error:?}").replace(owner, "OWNER"),
+        }
+    };
+    let native = answer(&format!("contract_{name}"), "");
+    let bytecode = answer(&format!("bytecode_{name}"), "if false { print(\"\") }");
+    assert!(!super::compiled(&format!("bytecode_{name}")), "{name}");
+    assert_eq!(native, bytecode, "{name}");
+    native
+}
+
+const CAPPED: &str = "fn capped(value: number, most: number) -> number\n    requires most >= 0\n    ensures result < 90\n{ KEEP\n    if value > most {\n        return most\n    }\n    return value\n}\n";
+
+#[test]
+fn a_contract_is_checked_in_native_code_and_worded_by_the_bytecode() {
+    let cases = [
+        ("holds", "capped(i % 50, 40)", 300, "7080"),
+        (
+            "requires",
+            "capped(i % 50, 250 - i)",
+            300,
+            "capped requires most >= 0 (value = 1, most = -1)",
+        ),
+        (
+            "ensures",
+            "capped(i, 400)",
+            300,
+            "capped ensures result < 90, but it returned 90",
+        ),
+        (
+            "at_once",
+            "capped(i, 0 - 1)",
+            300,
+            "capped requires most >= 0 (value = 0, most = -1)",
+        ),
+    ];
+    for (name, call, rounds, want) in cases {
+        let answer = contract_both_ways(
+            name,
+            &format!(
+                "{CAPPED}fn OWNER(n: number) -> number {{\n    let total = 0\n    for i in range(n) {{ KEEP\n        total = total + {call}\n    }}\n    print(\"\")\n    return total\n}}\nOWNER({rounds})"
+            ),
+        );
+        assert!(answer.contains(want), "{name}: {answer}");
+        assert!(super::compiled(&format!("contract_{name}")), "{name}");
+    }
+}
+
+#[test]
+fn contracts_of_every_shape_compile() {
+    let cases = [
+        (
+            "recursion",
+            "fn OWNER(n)\n    requires n != 3\n    ensures result >= 0\n{ KEEP\n    if n < 1 {\n        return 0\n    }\n    return OWNER(n - 2) + 1\n}\nlet t = 0\nfor i in range(100) { KEEP\n    t = t + OWNER(i * 2)\n}\nprint(t)\nOWNER(41)",
+            "OWNER requires n != 3 (n = 3)",
+        ),
+        (
+            "helper",
+            "fn small(x: number) -> bool { KEEP\n    return x < 200\n}\nfn OWNER(x: number) -> number\n    requires small(x)\n{ KEEP\n    return x\n}\nlet t = 0\nfor i in range(300) { KEEP\n    t = t + OWNER(i)\n}",
+            "OWNER requires small(x) (x = 200)",
+        ),
+        (
+            "written_after",
+            "fn OWNER(xs: list<number>, at: number) -> number\n    requires at < 2\n{ KEEP\n    xs[at] = xs[at] + 1\n    return xs[at]\n}\nlet xs = [0, 0]\nfor i in range(300) { KEEP\n    OWNER(xs, i % 2)\n}\nOWNER(xs, 2)",
+            "OWNER requires at < 2 (xs = [150, 150], at = 2)",
+        ),
+        (
+            "global",
+            "let calls = 0\nfn OWNER(x: number) -> number\n    ensures calls < 250\n{ KEEP\n    calls = calls + 1\n    return x\n}\nfor i in range(300) { KEEP\n    OWNER(i)\n}",
+            "OWNER ensures calls < 250, but it returned 249",
+        ),
+    ];
+    for (name, program, want) in cases {
+        let answer = contract_both_ways(name, program);
+        assert!(answer.contains(want), "{name}: {answer}");
+        assert!(super::compiled(&format!("contract_{name}")), "{name}");
+    }
+}
+
+#[test]
+fn a_contract_that_could_fail_after_a_write_to_a_list_stays_on_the_bytecode() {
+    let cases = [
+        (
+            "ensures_after",
+            "let xs = [0]\nfn OWNER(at: number, xs: list<number>) -> number\n    ensures result < 250\n{ KEEP\n    xs[0] = xs[0] + 1\n    return xs[0]\n}\nfor i in range(300) { KEEP\n    OWNER(i, xs)\n}",
+            "OWNER ensures result < 250, but it returned 250",
+        ),
+        (
+            "earlier_turn",
+            "fn low(x: number) -> number\n    requires x < 250\n{ KEEP\n    return x\n}\nlet xs = [0]\nfn OWNER() { KEEP\n    for i in range(300) { KEEP\n        xs[0] = xs[0] + low(i)\n    }\n}\nOWNER()",
+            "low requires x < 250 (x = 250)",
+        ),
+        (
+            "earlier_call",
+            "fn low(x: number) -> number\n    requires x < 250\n{ KEEP\n    return x\n}\nfn OWNER(xs: list<number>, x: number) -> number { KEEP\n    xs[0] = x\n    return low(x)\n}\nlet xs = [0]\nfor i in range(300) { KEEP\n    OWNER(xs, i)\n}",
+            "low requires x < 250 (x = 250)",
+        ),
+    ];
+    for (name, program, want) in cases {
+        let answer = contract_both_ways(name, program);
+        assert!(answer.contains(want), "{name}: {answer}");
+        assert!(!super::compiled(&format!("contract_{name}")), "{name}");
+    }
+}

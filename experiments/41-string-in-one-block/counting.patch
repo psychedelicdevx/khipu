@@ -1,0 +1,190 @@
+diff --git a/src/counting.rs b/src/counting.rs
+new file mode 100644
+index 0000000..36f6399
+--- /dev/null
++++ b/src/counting.rs
+@@ -0,0 +1,97 @@
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
++
++pub struct Counting;
++
++const CLASSES: usize = 4098;
++static ON: AtomicBool = AtomicBool::new(false);
++static LIVE: AtomicI64 = AtomicI64::new(0);
++static PEAK: AtomicI64 = AtomicI64::new(0);
++static BOXES: AtomicI64 = AtomicI64::new(0);
++static TEXTS: [AtomicI64; CLASSES] = [const { AtomicI64::new(0) }; CLASSES];
++static LONG: AtomicI64 = AtomicI64::new(0);
++static AT_PEAK: [AtomicI64; CLASSES] = [const { AtomicI64::new(0) }; CLASSES];
++static MADE: [AtomicI64; CLASSES] = [const { AtomicI64::new(0) }; CLASSES];
++static BOXES_AT_PEAK: AtomicI64 = AtomicI64::new(0);
++static LONG_AT_PEAK: AtomicI64 = AtomicI64::new(0);
++
++#[must_use]
++pub fn block(size: usize) -> usize {
++    if size == 0 { 0 } else { unsafe { libc::malloc_good_size(size) } }
++}
++
++fn count(layout: Layout, sign: i64) {
++    if !ON.load(Relaxed) {
++        return;
++    }
++    let held = block(layout.size()) as i64;
++    let live = LIVE.fetch_add(sign * held, Relaxed) + sign * held;
++    if layout.align() == 8 && layout.size() == 40 {
++        BOXES.fetch_add(sign, Relaxed);
++    }
++    if layout.align() == 1 {
++        let class = layout.size().min(CLASSES - 1);
++        TEXTS[class].fetch_add(sign, Relaxed);
++        if class == CLASSES - 1 {
++            LONG.fetch_add(sign * held, Relaxed);
++        }
++        if sign > 0 {
++            MADE[class].fetch_add(1, Relaxed);
++        }
++    }
++    let peak = PEAK.load(Relaxed);
++    if live > peak + peak / 100 {
++        PEAK.store(live, Relaxed);
++        for (at, now) in TEXTS.iter().enumerate() {
++            AT_PEAK[at].store(now.load(Relaxed), Relaxed);
++        }
++        BOXES_AT_PEAK.store(BOXES.load(Relaxed), Relaxed);
++        LONG_AT_PEAK.store(LONG.load(Relaxed), Relaxed);
++    }
++}
++
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        count(layout, 1);
++        unsafe { System.alloc(layout) }
++    }
++    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
++        count(layout, -1);
++        unsafe { System.dealloc(at, layout) }
++    }
++    unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        count(layout, -1);
++        count(Layout::from_size_align(size, layout.align()).unwrap(), 1);
++        unsafe { System.realloc(at, layout, size) }
++    }
++}
++
++#[global_allocator]
++static ALLOCATOR: Counting = Counting;
++
++static LISTS: std::sync::Mutex<[usize; 6]> = std::sync::Mutex::new([0; 6]);
++
++pub fn look() {
++    if ON.swap(false, Relaxed) {
++        let found = crate::gc::lists();
++        *LISTS.lock().unwrap() = found;
++        ON.store(true, Relaxed);
++    }
++}
++
++pub fn start() {
++    ON.store(true, Relaxed);
++}
++
++pub fn report() {
++    ON.store(false, Relaxed);
++    let row = |counts: &[AtomicI64]| {
++        counts.iter().enumerate().filter(|(_, n)| n.load(Relaxed) != 0)
++            .map(|(size, n)| format!("[{size}, {}]", n.load(Relaxed))).collect::<Vec<_>>().join(", ")
++    };
++    let lists = LISTS.lock().unwrap();
++    eprintln!(
++        "{{\"peak\": {}, \"boxes\": {}, \"long\": {}, \"texts\": [{}], \"made\": [{}], \"lists\": {lists:?}}}",
++        PEAK.load(Relaxed), BOXES_AT_PEAK.load(Relaxed), LONG_AT_PEAK.load(Relaxed), row(&AT_PEAK), row(&MADE)
++    );
++}
+diff --git a/src/gc.rs b/src/gc.rs
+index 7765a40..4ad6e07 100644
+--- a/src/gc.rs
++++ b/src/gc.rs
+@@ -320,6 +320,36 @@ pub fn collect() {
+     });
+ }
+ 
++#[must_use]
++pub fn lists() -> [usize; 6] {
++    let mut out = [0; 6];
++    let mut seen = std::collections::HashSet::new();
++    HEAP.with(|heap| {
++        for object in &heap.borrow().objects {
++            let Some(Live::List(list)) = upgrade(object) else { continue };
++            if !seen.insert(address(&list)) {
++                continue;
++            }
++            let (len, room, size) = match &*list.borrow() {
++                List::Values(v) => (v.len(), v.capacity(), 16),
++                List::Numbers(v) => (v.len(), v.capacity(), 8),
++                List::Bools(v) => (v.len(), v.capacity(), 1),
++                List::Range(..) => continue,
++            };
++            let (used, held) = (crate::counting::block(len * size), crate::counting::block(room * size));
++            out[0] += 1;
++            out[1] += used;
++            out[2] += held;
++            if held < 32_768 {
++                out[3] += held - used;
++            }
++            out[4] += held - used;
++        }
++        out[5] = heap.borrow().objects.len();
++    });
++    out
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/lib.rs b/src/lib.rs
+index 99a7137..090f332 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -31,6 +31,7 @@ pub mod edit;
+ mod encoding;
+ pub mod error;
+ pub mod format;
++pub mod counting;
+ pub mod gc;
+ pub mod http;
+ pub mod interpreter;
+diff --git a/src/main.rs b/src/main.rs
+index b205d15..012d374 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -225,10 +225,16 @@ fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
+ }
+ 
+ fn run_program(path: &str, source: &str) {
++    khipu::counting::start();
+     khipu::task::set_program(path, source);
+     let dir = Path::new(path).parent().unwrap_or(Path::new("."));
+     if let Err(error) =
+-        parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
++        parse(source).and_then(|program| {
++            let mut all = Interpreter::in_dir(dir);
++            let ended = all.run_main(&program);
++            khipu::counting::report();
++            ended.map(drop)
++        })
+     {
+         khipu::record::ending(khipu::task::Unfinished::default());
+         eprintln!("{}", error.report(path, source));
+diff --git a/src/value.rs b/src/value.rs
+index 734a58b..fc710b3 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -934,6 +934,7 @@ thread_local! {
+ }
+ 
+ fn print(args: &[Value]) -> Result<Value, String> {
++    crate::counting::look();
+     let parts: Vec<String> = args.iter().map(Value::to_string).collect();
+     #[cfg(not(target_arch = "wasm32"))]
+     println!("{}", parts.join(" "));
