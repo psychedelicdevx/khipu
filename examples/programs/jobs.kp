@@ -147,3 +147,21 @@ test "workers finish what can be finished" {
     drain(db, 4, 100)
     assert_eq([count(db, "done"), count(db, "failed")], [30, 2])
 }
+
+let db = open_queue(Process.env("JOBS_DB") ?? ":memory:")
+let args = Process.args()
+if args.len() == 2 {
+    let input: any = args[1].to_number() ?? args[1]
+    print("job ${add(db, args[0], input)} waits")
+} else {
+    if args.is_empty() {
+        add(db, "primes", 20000)
+        add(db, "shout", "hello")
+        add(db, "broken", none)
+    }
+    let now = Process.now()
+    print("${drain(db, 8, now)} jobs taken")
+    for job in db.query("select id, kind, state, tries, answer from jobs order by id desc limit 20", []) {
+        print("${job.id} ${job.kind}: ${job.state} after ${job.tries}, ${job.answer}")
+    }
+}
