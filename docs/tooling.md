@@ -117,7 +117,7 @@ Functions that work only with numbers and bools are compiled to machine code whi
 
 ## Playground
 
-`playground/` runs Khipu in the browser. The interpreter is compiled to WebAssembly and runs in a web worker, so a long loop never freezes the page and Stop ends it. Errors are underlined as you type, Format tidies the code, and Copy link shares a program.
+`playground/` runs Khipu in the browser, and is online at [psychedelicdevx.github.io/khipu/playground](https://psychedelicdevx.github.io/khipu/playground/). The interpreter is compiled to WebAssembly and runs in a web worker, so a long loop never freezes the page and Stop ends it. Errors are underlined as you type, Format tidies the code, and Copy link shares a program.
 
 ```bash
 scripts/build-playground.sh

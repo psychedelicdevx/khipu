@@ -20,6 +20,9 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends pandoc
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+      - run: rustup default stable
+      - run: scripts/build-playground.sh
       - run: python3 scripts/build-site.py
       - uses: actions/upload-pages-artifact@v5
         with:

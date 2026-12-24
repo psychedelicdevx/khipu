@@ -60,12 +60,13 @@ print(total)
 
 ## Getting started
 
-You need [Rust](https://rustup.rs).
+To try Khipu without installing anything, open the [playground](https://psychedelicdevx.github.io/khipu/playground/): it runs in your browser.
+
+To install it you need [Rust](https://rustup.rs).
 
 ```bash
-git clone git@github.com:psychedelicdevx/khipu.git
+git clone https://github.com/psychedelicdevx/khipu.git
 cd khipu
-scripts/build-playground.sh   # optional: the web runtime that khipu web embeds
 cargo install --path .
 ```
 

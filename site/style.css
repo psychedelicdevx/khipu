@@ -364,6 +364,19 @@ th {
   line-height: 1.5;
 }
 
+.try a {
+  display: inline-block;
+  padding: 0.6rem 1.25rem;
+  background: var(--indigo);
+  border-radius: 6px;
+  color: var(--paper);
+  text-decoration: none;
+}
+
+.try a:hover {
+  background: var(--ink);
+}
+
 .cords {
   max-width: 38rem;
   margin: 2rem 0 0;

@@ -14,6 +14,7 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
 README = ROOT / "README.md"
+PLAYGROUND = ROOT / "playground"
 ICON = ROOT / "editors" / "vscode" / "icons" / "khipu.svg"
 REPOSITORY = "https://github.com/psychedelicdevx/khipu"
 FOLDERS = ["book", "reference", "reference/stdlib", "internals", "docs"]
@@ -99,7 +100,8 @@ def sidebar(current, sections, pages, titles):
         mark = ' aria-current="page"' if path == current else ""
         return f'<li><a href="{link(current, os.path.relpath(path, current.parent), pages)}"{mark}>{text}</a></li>'
 
-    shown = [f"<ul>{item(README, 'Home')}</ul>"]
+    playground = posixpath.relpath("playground/index.html", posixpath.dirname(pages[current]) or ".")
+    shown = [f"<ul>{item(README, 'Home')}<li><a href=\"{playground}\">Playground</a></li></ul>"]
     for name, files in sections:
         opened = " open" if current in files else ""
         items = "\n".join(item(path, "Overview" if path.name == "README.md" else titles[path]) for path in files)
@@ -148,7 +150,8 @@ def opening(body, figure):
     match = re.match(r"\s*(<h1.*?</h1>\s*<p>.*?</p>)", body, re.S)
     if not match:
         sys.exit("the home page no longer starts with a heading and a paragraph")
-    return f'<div class="opening"><div>{match.group(1)}</div>\n{figure}</div>{body[match.end():]}'
+    enter = '<p class="try"><a href="playground/index.html">Try it in your browser</a></p>'
+    return f'<div class="opening"><div>{match.group(1)}\n{enter}</div>\n{figure}</div>{body[match.end():]}'
 
 
 class Links(HTMLParser):
@@ -223,8 +226,13 @@ def main():
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
     files = {"style.css": SITE / "style.css", "khipu.svg": ICON}
+    files |= {f"playground/{name}": PLAYGROUND / name for name in ("index.html", "worker.js", "khipu.wasm", "examples.json")}
+    (out / "playground").mkdir(exist_ok=True)
     for name, source in files.items():
-        shutil.copyfile(source, out / name)
+        if source.exists():
+            shutil.copyfile(source, out / name)
+        else:
+            print(f"{name} is missing, build it with scripts/build-playground.sh", file=sys.stderr)
 
     failures = broken(written, files)
     print(f"{len(written)} pages in {out}")

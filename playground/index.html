@@ -68,6 +68,10 @@
 
   h1 svg { width: 2rem; height: 2rem; }
 
+  h1 a { color: inherit; text-decoration: none; }
+
+  h1 a:hover { text-decoration: underline; }
+
   h1 span { color: var(--cotton-dim); font-weight: 400; }
 
   .tools { margin-left: auto; display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
@@ -256,13 +260,13 @@
 <header>
   <h1>
     <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="#FB923C" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 10.3H6.2M1 11.6H5.6M3.2 12.9H5.4" stroke-width="0.6"/><g transform="translate(2.8 0) skewX(-12)" stroke-width="2.4"><path d="M8.6 8.1V15.9"/><path d="M13.4 8.1L9.6 12L13.6 15.9"/><path d="M16.1 15.9V8.1H18.9A2.35 2.35 0 0 1 18.9 12.8H16.1"/></g></g></svg>
-    Khipu <span>playground</span>
+    <a href="https://psychedelicdevx.github.io/khipu/">Khipu</a> <span>playground</span>
   </h1>
   <div class="tools">
     <select id="example" aria-label="Load an example"></select>
     <button id="share" type="button">Copy link</button>
     <button id="tidy" type="button">Format</button>
-    <button id="run" class="run" type="button">Run<kbd>⌘↵</kbd></button>
+    <button id="run" class="run" type="button">Run<kbd></kbd></button>
   </div>
 </header>
 
@@ -287,7 +291,7 @@
 </main>
 
 <footer>
-  <span>Khipu runs entirely in your browser, compiled to WebAssembly.</span>
+  <span>Khipu runs entirely in your browser. Files, tasks and servers need <a href="https://psychedelicdevx.github.io/khipu/book/01-getting-started.html">the installed version</a>.</span>
   <span class="timing" id="timing"></span>
 </footer>
 
@@ -316,6 +320,9 @@ const charWidth = (() => {
     return width;
   };
 })();
+
+const RUN = `Run<kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵"}</kbd>`;
+runButton.innerHTML = RUN;
 
 let runner, checker;
 let pending = 0;
@@ -403,7 +410,7 @@ function run() {
 
 function finishRun({ result, ms, stopped }) {
   running = false;
-  runButton.innerHTML = "Run<kbd>⌘↵</kbd>";
+  runButton.innerHTML = RUN;
   runButton.className = "run";
   const [printed, error] = result.split("\u0000");
   const lines = printed ? printed.replace(/\n$/, "").split("\n") : [];
