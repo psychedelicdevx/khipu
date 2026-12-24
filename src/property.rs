@@ -4,7 +4,7 @@ use crate::compiler::Check;
 use crate::error::Error;
 use crate::interpreter::Interpreter;
 use crate::parser::{
-    Arm, ArmBody, Block, EnumDecl, Expr, Pattern, Stmt, StructDecl, Type, clause,
+    Arm, ArmBody, Block, EnumDecl, Expr, MAP_OF, Pattern, Stmt, StructDecl, Type, clause, map_of,
     unwritten_functions,
 };
 use crate::value::write_number;
@@ -24,7 +24,10 @@ const LARGEST_CONSTANT: f64 = 1e6;
 const LONGEST_CONSTANT: usize = 40;
 const LARGEST_PART: usize = 200;
 
-const PURE: [&str; 9] = [
+const PURE: [&str; 12] = [
+    "Map",
+    "Set",
+    MAP_OF,
     "len",
     "push",
     "range",
@@ -35,6 +38,8 @@ const PURE: [&str; 9] = [
     "Math",
     "Json",
 ];
+
+const SET_FROM: &str = "set_from#";
 
 mod costs;
 
@@ -398,6 +403,27 @@ impl<'a> World<'a> {
                     .map(|values| Expr::Call(bytes.clone(), vec![values]))
                     .collect()
             }
+            (Type::Set(item), Expr::Call(set, items)) => {
+                again(&Type::List(item.clone()), &items[0])
+                    .into_iter()
+                    .map(|items| Expr::Call(set.clone(), vec![items]))
+                    .collect()
+            }
+            (Type::Map(key, held), Expr::Call(_, entries)) => {
+                let pairs: Vec<&[Expr]> = entries.chunks(2).collect();
+                let mut found: Vec<Expr> = shorter(&pairs)
+                    .into_iter()
+                    .map(|pairs| map_of(pairs.concat()))
+                    .collect();
+                for (index, entry) in entries.iter().enumerate() {
+                    for simpler in again(if index % 2 == 0 { key } else { held }, entry) {
+                        let mut entries = entries.clone();
+                        entries[index] = simpler;
+                        found.extend(distinct(entries));
+                    }
+                }
+                found
+            }
             (Type::Named(name), Expr::StructLit(_, fields)) => {
                 let Some(decl) = self.structs.get(name.as_str()) else {
                     return Vec::new();
@@ -669,6 +695,26 @@ impl Making<'_> {
                         .collect(),
                 )
             }
+            Type::Set(item) => {
+                let items = self.value(&Type::List(item.clone()), depth)?;
+                set_of(items)
+            }
+            Type::Map(key, held) => {
+                let Expr::List(keys) = self.value(&Type::List(key.clone()), depth)? else {
+                    return None;
+                };
+                let mut entries: Vec<Expr> = Vec::new();
+                for key in keys {
+                    let known = entries
+                        .iter()
+                        .step_by(2)
+                        .any(|known| source(known) == source(&key));
+                    if !known {
+                        entries.extend([key, self.value(held, depth + 1)?]);
+                    }
+                }
+                map_of(entries)
+            }
             Type::Named(name) if self.type_params.contains(name) => self.number(),
             Type::Named(name) => {
                 if depth > DEEPEST {
@@ -713,6 +759,13 @@ impl Making<'_> {
                         self.parts.push(((**inner).clone(), item.clone()));
                     }
                 }
+            }
+            (Type::Set(item), Expr::Call(_, items)) => {
+                self.keep(&Type::List(item.clone()), &items[0]);
+            }
+            (Type::Map(key, _), Expr::Call(_, entries)) => {
+                let keys = entries.iter().step_by(2).cloned().collect();
+                self.keep(&Type::List(key.clone()), &Expr::List(keys));
             }
             (Type::Named(name), Expr::StructLit(_, fields)) => {
                 let world = self.world;
@@ -882,6 +935,15 @@ fn shorter<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
     found
 }
 
+fn set_of(items: Expr) -> Expr {
+    Expr::Call(Box::new(Expr::Variable(SET_FROM.to_string())), vec![items])
+}
+
+fn distinct(entries: Vec<Expr>) -> Option<Expr> {
+    let keys: HashSet<String> = entries.iter().step_by(2).map(source).collect();
+    (keys.len() * 2 == entries.len()).then(|| map_of(entries))
+}
+
 fn source(value: &Expr) -> String {
     let list = |items: &[Expr]| items.iter().map(source).collect::<Vec<_>>().join(", ");
     match value {
@@ -912,7 +974,16 @@ fn source(value: &Expr) -> String {
         }
         Expr::Variable(name) => name.clone(),
         Expr::Field(target, name, _) => format!("{}.{name}", source(target)),
-        Expr::Call(callee, args) => format!("{}({})", source(callee), list(args)),
+        Expr::Call(callee, args) => match &**callee {
+            Expr::Variable(name) if name == MAP_OF && args.is_empty() => "[:]".to_string(),
+            Expr::Variable(name) if name == MAP_OF => {
+                let entry = |[key, held]: &[Expr; 2]| format!("{}: {}", source(key), source(held));
+                let entries: Vec<String> = args.as_chunks().0.iter().map(entry).collect();
+                format!("[{}]", entries.join(", "))
+            }
+            Expr::Variable(name) if name == SET_FROM => format!("Set.from({})", list(args)),
+            callee => format!("{}({})", source(callee), list(args)),
+        },
         _ => "none".to_string(),
     }
 }
