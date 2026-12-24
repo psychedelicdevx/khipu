@@ -146,7 +146,12 @@ module.exports = grammar({
       seq(field('name', $.identifier), optional(seq('(', commaSep1($._type), ')'))),
 
     test_block: ($) =>
-      seq(field('keyword', $.identifier), field('name', $.string), field('body', $.block)),
+      seq(
+        field('keyword', $.identifier),
+        field('name', $.string),
+        optional(seq(field('keyword', $.identifier), field('error', $.string))),
+        field('body', $.block),
+      ),
 
     select_statement: ($) =>
       prec.dynamic(

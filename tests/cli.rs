@@ -530,6 +530,72 @@ fn test_lists_functions_without_a_body_as_unimplemented() {
 }
 
 #[test]
+fn a_test_can_say_which_error_it_must_stop_with() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-fails-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a.kp"),
+        concat!(
+            "fn at(xs: list<number>, i: number) -> number {\n    return xs[i]\n}\n",
+            "fn later(n: number) -> number\n    requires n > 0\n",
+            "test \"right\" fails \"index 5 is out\" {\n    at([1], 5)\n}\n",
+            "test \"none\" fails \"out of range\" {\n    at([1], 0)\n}\n",
+            "test \"other\" fails \"out of range\" {\n    assert_eq(1, 2)\n}\n",
+            "test \"typo\" fails \"not defined\" {\n    att([1], 5)\n}\n",
+            "test \"type\" fails \"should be list\" {\n    at(1, 5)\n}\n",
+            "test \"unwritten\" fails \"has no body\" {\n    later(1)\n}\n",
+        ),
+    )
+    .unwrap();
+    let (code, out, err) = khipu(&["test", "a.kp"], &dir);
+    assert_eq!(code, 1);
+    assert_eq!(
+        out,
+        "a.kp\n  ○ later is unimplemented\n  ✓ right\n  ✗ none\n  ✗ other\n  ✗ typo\n  ✗ type\n  ○ unwritten, which needs later\n\n1 passed, 4 failed, 1 unimplemented\n"
+    );
+    let errors: Vec<_> = err.trim().split("\n\n").collect();
+    assert_eq!(errors.len(), 4, "{err}");
+    assert!(errors[0].starts_with(
+        "error[K507]: the test should fail with \"out of range\", but it ended without an error\n --> a.kp:9\n"
+    ));
+    assert!(errors[1].starts_with("error[K503]: expected 2, got 1\n  --> a.kp:13\n"));
+    assert!(errors[1].ends_with("\n   = the test should fail with \"out of range\""));
+    assert!(errors[2].starts_with("error[K201]: 'att' is not defined"));
+    assert!(errors[3].starts_with("error[K302]: "));
+    assert!(!errors[2].contains("should fail") && !errors[3].contains("should fail"));
+
+    let (_, out, _) = khipu(&["test", "--json", "a.kp"], &dir);
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines[1]["passed"], true);
+    assert_eq!(lines[2].get("expected"), None);
+    assert_eq!(lines[3]["expected"], "out of range");
+    assert_eq!(lines[3]["error"]["code"], "K503");
+
+    for (text, message) in [
+        (
+            "fails {",
+            "expected part of an error after 'fails', got '{'",
+        ),
+        (
+            "fails \"\" {",
+            "expected part of an error after 'fails', got \"\"",
+        ),
+        ("fail \"x\" {", "expected '{', got 'fail'"),
+    ] {
+        std::fs::write(dir.join("b.kp"), format!("test \"a\" {text}\n}}\n")).unwrap();
+        let (_, _, err) = khipu(&["test", "b.kp"], &dir);
+        assert!(
+            err.starts_with(&format!("error[K103]: {message}\n")),
+            "{err}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn test_calls_functions_with_contracts_with_random_inputs() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-random-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

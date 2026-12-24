@@ -22,6 +22,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ("K502", RUNTIME, &["~ ensures *, but it returned *"]),
     ("K505", RUNTIME, &["~ costs *, but *"]),
     ("K506", RUNTIME, &["~ had not ended after *"]),
+    ("K507", RUNTIME, &["the test should fail with *"]),
     ("K504", ANY, &["reached a '?', *", "~ has no body yet"]),
     (
         "K101",

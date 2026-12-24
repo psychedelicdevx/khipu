@@ -72,6 +72,9 @@ let test = 0
 test "counts" {
     test = test + 1
 }
+test "stops" fails "out of range" {
+    pick(9)
+}
 
 --------------------------------------------------------------------------------
 
@@ -88,7 +91,20 @@ test "counts" {
         left: (identifier)
         right: (binary_expression
           left: (identifier)
-          right: (number))))))
+          right: (number)))))
+  (test_block
+    keyword: (identifier)
+    name: (string
+      (string_content))
+    keyword: (identifier)
+    error: (string
+      (string_content))
+    body: (block
+      (expression_statement
+        (call_expression
+          function: (identifier)
+          arguments: (arguments
+            (number)))))))
 
 ================================================================================
 Imports

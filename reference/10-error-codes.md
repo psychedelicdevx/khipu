@@ -1376,6 +1376,42 @@ test "words" {
 }
 ```
 
+### K507: a test that should have failed
+
+The test says with `fails` that its body stops with an error, and the body ended without one. Either the function under test accepts what it should refuse, or the test never reaches the call.
+
+```js
+fn withdraw(balance: number, amount: number) -> number {
+    return balance - amount
+}
+
+test "nobody takes more than there is" fails "requires amount <= balance" {
+    withdraw(50, 80)
+}
+```
+
+```error
+error[K507]: the test should fail with "requires amount <= balance", but it ended without an error
+ --> main.kp:5
+  |
+5 | test "nobody takes more than there is" fails "requires amount <= balance" {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+fn withdraw(balance: number, amount: number) -> number
+    requires amount <= balance
+{
+    return balance - amount
+}
+
+test "nobody takes more than there is" fails "requires amount <= balance" {
+    withdraw(50, 80)
+}
+```
+
 ## Tasks
 
 ### K601: a deadlock

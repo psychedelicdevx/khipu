@@ -159,7 +159,7 @@ pub enum Stmt {
     Import(String, Import),
     Struct(Arc<StructDecl>),
     Enum(Arc<EnumDecl>),
-    Test(String, Block),
+    Test(String, Option<String>, Block),
     Expr(Expr),
 }
 
@@ -483,8 +483,10 @@ impl Parser {
                         self.error("tests can only be written at the top level".to_string())
                     );
                 }
+                let fails = self.fails()?;
                 Ok(Stmt::Test(
                     title,
+                    fails,
                     self.inside(Scope::Function, Self::block)?,
                 ))
             }
@@ -625,6 +627,26 @@ impl Parser {
                         "only a name, a list item or a field can be assigned to".to_string(),
                     )),
                 }
+            }
+        }
+    }
+
+    fn fails(&mut self) -> Result<Option<String>, Error> {
+        if !matches!(self.peek(), Some(Token::Ident(word)) if word == "fails") {
+            return Ok(None);
+        }
+        self.pos += 1;
+        match self.advance() {
+            Some(Token::Str(text)) if !text.trim().is_empty() => Ok(Some(text)),
+            Some(Token::Str(_)) => {
+                Err(self.error("expected part of an error after 'fails', got \"\"".to_string()))
+            }
+            Some(other) => Err(self.error(format!(
+                "expected part of an error after 'fails', got {other}"
+            ))),
+            None => {
+                Err(self
+                    .error("expected part of an error after 'fails', got end of input".to_string()))
             }
         }
     }
@@ -1188,7 +1210,11 @@ impl Parser {
                     };
                     self.examples.push((
                         line,
-                        Stmt::Test(format!("{label}: {text}"), vec![(line, Stmt::Expr(check))]),
+                        Stmt::Test(
+                            format!("{label}: {text}"),
+                            None,
+                            vec![(line, Stmt::Expr(check))],
+                        ),
                     ));
                 }
             }

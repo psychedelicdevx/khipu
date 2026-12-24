@@ -545,7 +545,7 @@ error[K503]: expected "b", got "a"
 ## Tests
 
 ```ebnf
-test = "test" string block ;
+test = "test" string [ "fails" string ] block ;
 ```
 
 A `test "name" { ... }` statement belongs at the top level of a file. Inside any block, a function, a loop, an `if`, a `match` arm or another test, it is the error `tests can only be written at the top level`. A plain run of the program checks every test and example but runs none.
@@ -605,3 +605,62 @@ error[K105]: tests can only be written at the top level
 2 |     test "inside" {
   |     ^^^^^^^^^^^^^^^
 ```
+
+### Tests that must fail
+
+`fails` and a string after a test's name turn the test around: it passes when its body stops with an error whose message has that text in it, and fails when the body ends without one or stops with another. The text is compared as it is, capitals included, with the message alone, the part after `error[<code>]: `, so a piece of it is enough:
+
+```js
+fn withdraw(balance: number, amount: number) -> number
+    requires amount > 0 && amount <= balance
+{
+    return balance - amount
+}
+
+test "nobody takes more than there is" fails "requires amount > 0 && amount <= balance" {
+    withdraw(50, 80)
+}
+
+test "a list has an end" fails "out of range" {
+    let xs = [1, 2]
+    print(xs[2])
+}
+```
+
+```output
+main.kp
+  ✓ nobody takes more than there is
+  ✓ a list has an end
+  ✓ withdraw: 1000 random calls
+
+3 passed, 0 failed
+```
+
+When another error comes, that error is shown as it always is, with its own code and line, and a last line says what the test wanted:
+
+```js
+fn half(n: number) -> number
+    requires n % 2 == 0
+{
+    return n / 2
+}
+
+test "an odd number has no half" fails "requires n % 2 == 0" {
+    let numbers = [2, 4]
+    half(numbers[2])
+}
+```
+
+```error
+error[K401]: index 2 is out of range, the length is 2
+ --> main.kp:9
+  |
+9 |     half(numbers[2])
+  |     ^^^^^^^^^^^^^^^^
+  = with numbers = [2, 4]
+  = the test should fail with "requires n % 2 == 0"
+```
+
+When none comes, the error is `the test should fail with "<text>", but it ended without an error`, at the line of the `test`. Only an error of the running test counts. One that is found before it runs, such as a name that does not exist or a value of the wrong type, is a mistake in the test and fails it whatever the text says, and a test that reaches a function without a body is still one that [needs it](#functions-without-a-body).
+
+The body stops at its first error, so nothing after the failing call runs: write one such test for each call. The string is a plain one, without `${...}`, and an empty one is the error `expected part of an error after 'fails', got ""`, since it would accept every error. A failing test does not make errors something a program can catch: `fails` belongs to `test` alone.

@@ -425,17 +425,29 @@ fn check_files(paths: &[String]) {
     }
 }
 
-fn test_failed(path: &str, title: Option<&str>, error: &Error, source: &str) {
+fn test_failed(
+    path: &str,
+    title: Option<&str>,
+    error: &Error,
+    expected: Option<&str>,
+    source: &str,
+) {
     if error::json() {
-        println!(
-            "{}",
-            json!({ "file": path, "test": title, "passed": false, "error": error.to_json(path, source) })
-        );
+        let mut line = json!({ "file": path, "test": title, "passed": false, "error": error.to_json(path, source) });
+        if let Some(text) = expected {
+            line["expected"] = json!(text);
+        }
+        println!("{line}");
         return;
     }
     if let Some(title) = title {
         println!("  ✗ {title}");
-        eprintln!("{}\n", error.render(path, source));
+        eprintln!("{}", error.render(path, source));
+        if let Some(text) = expected {
+            let pad = " ".repeat(error.line.to_string().len());
+            eprintln!("{pad} = the test should fail with {text:?}");
+        }
+        eprintln!();
     } else {
         eprintln!("{}", error.render(path, source));
     }
@@ -538,7 +550,7 @@ fn test_files(paths: &[String]) {
         let program = match parsed {
             Ok(program) => program,
             Err(error) => {
-                test_failed(path, None, &error, &source);
+                test_failed(path, None, &error, None, &source);
                 failed += 1;
                 continue;
             }
@@ -553,7 +565,7 @@ fn test_files(paths: &[String]) {
         let ran = interpreter.run(&setup);
         khipu::http::skip_serving(false);
         if let Err(error) = ran {
-            test_failed(path, None, &error, &source);
+            test_failed(path, None, &error, None, &source);
             failed += 1;
             continue;
         }
@@ -572,7 +584,7 @@ fn test_files(paths: &[String]) {
             }
         }
         for (line, stmt) in tests {
-            let Stmt::Test(title, body) = stmt else {
+            let Stmt::Test(title, fails, body) = stmt else {
                 unreachable!()
             };
             let call = Expr::Call(
@@ -588,7 +600,21 @@ fn test_files(paths: &[String]) {
                 }),
                 Vec::new(),
             );
-            match interpreter.run(&vec![(line, Stmt::Expr(call))]) {
+            let ran = interpreter.run(&vec![(line, Stmt::Expr(call))]);
+            let failed_running =
+                matches!(&ran, Err(error) if error.stage.is_none() && error.needs().is_none());
+            let expected = fails.as_deref().filter(|_| failed_running);
+            let ran = match (ran, &fails) {
+                (Err(error), Some(text)) if failed_running && error.message.contains(text) => {
+                    Ok(None)
+                }
+                (Ok(_), Some(text)) => Err(Error::new(
+                    line,
+                    format!("the test should fail with {text:?}, but it ended without an error"),
+                )),
+                (ran, _) => ran,
+            };
+            match ran {
                 Ok(_) if json => {
                     passed += 1;
                     println!("{}", json!({ "file": path, "test": title, "passed": true }));
@@ -610,7 +636,7 @@ fn test_files(paths: &[String]) {
                         continue;
                     }
                     failed += 1;
-                    test_failed(path, Some(&title), &error, &source);
+                    test_failed(path, Some(&title), &error, expected, &source);
                 }
             }
         }

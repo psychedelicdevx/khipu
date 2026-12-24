@@ -1054,7 +1054,7 @@ impl Checker {
                     }
                 }
             }
-            Stmt::Test(title, body) => {
+            Stmt::Test(title, _, body) => {
                 self.function(title, &[], &[], &[], &None, None, body, None)?;
             }
             Stmt::Enum(_) | Stmt::Break | Stmt::Continue => {}

@@ -1013,7 +1013,7 @@ fn visit_stmt<'a>(stmt: &'a Stmt, see: &mut dyn FnMut(Node<'a>) -> bool) {
                     visit_expr(function, see);
                 }
             }
-            Stmt::Test(_, body) => visit_block(body, see),
+            Stmt::Test(_, _, body) => visit_block(body, see),
             Stmt::Break | Stmt::Continue | Stmt::Import(..) | Stmt::Enum(_) => {}
         }
     }
