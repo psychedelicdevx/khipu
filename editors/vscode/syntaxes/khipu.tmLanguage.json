@@ -108,6 +108,10 @@
           "match": "&&|\\|\\||!"
         },
         {
+          "name": "keyword.operator.pattern.khipu",
+          "match": "\\||\\.\\.=?"
+        },
+        {
           "name": "keyword.operator.assignment.khipu",
           "match": "="
         },
