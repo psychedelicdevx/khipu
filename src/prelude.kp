@@ -1372,6 +1372,16 @@ struct Http {
         serve_tls#(port, cert_path, key_path, handler)
     }
 
+    fn files(folder: string) -> fn(Request) -> Response uses File
+        example Http.files("src")(Request { method: "GET", path: "/prelude.kp", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).status == 200
+        example Http.files("src")(Request { method: "GET", path: "/../Cargo.toml", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).status == 404
+    {
+        return fn(request: Request) -> Response {
+            let answer = files#(folder, request.method, request.path, request.headers)
+            return Response { status: answer[0], body: answer[1], headers: answer[2] }
+        }
+    }
+
     fn router(routes: list<Route>, not_found: any) -> fn(Request) -> Response
         example Http.router != none
     {

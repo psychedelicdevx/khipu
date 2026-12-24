@@ -235,6 +235,34 @@ if File.exists("cert.pem") {
 | a file that cannot be read | `cannot read certificate cert.pem: I/O error: No such file or directory (os error 2)`, or `cannot read key key.pem: ...` |
 | a key that does not belong to the certificate | `cannot build TLS config: ` and the reason |
 
+## files
+
+```text
+fn Http.files(folder: string) -> fn(Request) -> Response uses File
+```
+
+A handler that serves a folder. It fits as the last argument of [`router`](#router), so that everything without a route is looked for there, or as the whole handler.
+
+```js
+fn hello(request: Request, params: list<list<string>>) -> Response {
+    return Response.text("hello")
+}
+
+let routes = [Route { method: "GET", pattern: "/hello", handler: hello }]
+Http.serve(8080, Http.router(routes, Http.files("public")))
+```
+
+- `/style.css` is `public/style.css`, and a folder with a `/` at the end is the `index.html` in it. Without the `/` the browser is sent there with a 301. A folder without `index.html` is a 404; its content is never listed.
+- Nothing outside the folder is served: a path with `..` in it is a 404, and so is a link that leads out. Files and folders whose name begins with a dot are a 404 as well, except `.well-known`.
+- The type comes from the end of the name, with `application/octet-stream` for one that is not known.
+- `etag` and `last-modified` go with every file, so a browser that has it already gets a 304 without a body. `cache-control` is `no-cache`: keep it, but ask each time.
+- A request for a part of a file (`range`) gets that part with a 206. This is how a browser jumps inside a video.
+- When the client takes it, `style.css.br` or `style.css.gz` beside `style.css` is sent in its place. Without them a text of 1 KB to 1 MB is compressed with gzip and kept in memory, at most 16 MB of them.
+- A file over 1 MB is read in pieces while it is sent.
+- `GET` and `HEAD` are answered, anything else is a 405.
+
+A folder that is not there is the error `cannot read public: it does not exist`, which in a handler is a 500.
+
 ## router
 
 ```text

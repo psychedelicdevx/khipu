@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 43] = [
+pub const TAKEN: [&str; 44] = [
     "accept#",
     "append_file#",
     "args#",
@@ -34,6 +34,7 @@ pub const TAKEN: [&str; 43] = [
     "fetch#",
     "fetch_events#",
     "file_exists#",
+    "files#",
     "input#",
     "jwt_keypair#",
     "jwt_sign#",

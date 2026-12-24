@@ -1776,3 +1776,47 @@ fn an_answer_that_is_not_events_is_an_error_that_shows_it() {
         )
     );
 }
+
+#[test]
+fn a_folder_is_served_in_one_call_with_large_files_in_pieces() {
+    let port = free_port();
+    let dir = std::env::temp_dir().join(format!("khipu-folder-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let content: Vec<u8> = (0..3_000_000u32)
+        .map(|n| (n.wrapping_mul(n) >> 7) as u8)
+        .collect();
+    std::fs::write(dir.join("large.bin"), &content).unwrap();
+    std::fs::write(dir.join("index.html"), "home").unwrap();
+    let folder = dir.display().to_string();
+    let source = format!(
+        "fn hello(request: Request, params: list<list<string>>) -> Response {{\n    return Response.text(\"hello\")\n}}\nHttp.serve({port}, Http.router([Route {{ method: \"GET\", pattern: \"/hello\", handler: hello }}], Http.files(\"{folder}\")))"
+    );
+    std::thread::spawn(move || {
+        let _ = run(&source);
+    });
+    ready(port);
+    assert!(raw_get(port, "/hello").ends_with("hello"));
+    assert!(raw_get(port, "/").ends_with("home"));
+    let (head, body) = http_exchange(
+        port,
+        b"GET /large.bin HTTP/1.1\r\nConnection: close\r\n\r\n",
+    );
+    assert!(head.contains("content-length: 3000000\r\n"), "{head}");
+    assert!(body == content);
+    let (head, body) = http_exchange(
+        port,
+        b"GET /large.bin HTTP/1.1\r\nRange: bytes=1000000-2500000\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        head.starts_with("HTTP/1.1 206 Partial Content\r\n"),
+        "{head}"
+    );
+    assert!(body == content[1_000_000..=2_500_000]);
+    let (head, body) = http_exchange(
+        port,
+        b"HEAD /large.bin HTTP/1.1\r\nConnection: close\r\n\r\n",
+    );
+    assert!(head.contains("content-length: 3000000\r\n"), "{head}");
+    assert!(body.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

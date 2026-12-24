@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 19] = [
+pub static NATIVES: [Native; 20] = [
     Native {
         name: "serve#",
         function: serve,
@@ -26,6 +26,10 @@ pub static NATIVES: [Native; 19] = [
     Native {
         name: "fetch_events#",
         function: events,
+    },
+    Native {
+        name: "files#",
+        function: files,
     },
     Native {
         name: "channel_closed#",
@@ -230,6 +234,8 @@ use unavailable as fetch;
 #[cfg(target_arch = "wasm32")]
 use unavailable as events;
 #[cfg(target_arch = "wasm32")]
+use unavailable as files;
+#[cfg(target_arch = "wasm32")]
 use unavailable as listen;
 #[cfg(target_arch = "wasm32")]
 use unavailable as accept;
@@ -259,8 +265,8 @@ use unavailable as upload_save;
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
-    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, events, fetch, is_shutdown, listen,
-    respond, serve, serve_tls, skip_serving, websocket_connect, websocket_protocols,
+    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, events, fetch, files, is_shutdown,
+    listen, respond, serve, serve_tls, skip_serving, websocket_connect, websocket_protocols,
     websocket_request,
 };
 
@@ -280,6 +286,9 @@ mod client;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod events;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod files;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod form;

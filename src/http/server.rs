@@ -181,6 +181,7 @@ pub(super) fn id(value: &Value) -> u64 {
 use super::body::{Filled, Filling, IN_MEMORY};
 pub use super::client::{events, fetch};
 use super::events::{HEARTBEAT, Listener};
+pub use super::files::files;
 use super::refusal::refused;
 pub(super) use super::request::{
     Parsed, Raw, build_request, parse_request, read_request, take_request,
