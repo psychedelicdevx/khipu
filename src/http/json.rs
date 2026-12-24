@@ -8,6 +8,7 @@ use crate::value::{List, Nesting, Record, Shape, Value, charge, expect_text};
 
 const MAX_DEPTH: usize = 127;
 const KNOWN: usize = 8;
+const ROOM: usize = 12;
 
 const POWERS: [f64; 20] = [
     1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17,
@@ -45,7 +46,7 @@ struct Reader<'a> {
     at: usize,
     depth: usize,
     work: usize,
-    names: Vec<Cow<'a, str>>,
+    names: Vec<&'a str>,
     values: Vec<Value>,
     layouts: Vec<Layout>,
 }
@@ -54,8 +55,8 @@ impl<'a> Reader<'a> {
     fn read(text: &'a str) -> Option<Value> {
         let mut reader = Reader {
             text,
-            names: Vec::with_capacity(16),
-            values: Vec::with_capacity(16),
+            names: Vec::with_capacity(ROOM),
+            values: Vec::with_capacity(ROOM),
             ..Reader::default()
         };
         let value = reader.value()?;
@@ -166,15 +167,19 @@ impl<'a> Reader<'a> {
         Some(text)
     }
 
-    fn name(&mut self) -> Option<Cow<'a, str>> {
-        let rest = &self.text[self.at + 1..];
-        let special = |byte: u8| byte == b'"' || byte == b'\\' || byte < b' ';
-        let end = rest.bytes().position(special)?;
-        if rest.as_bytes()[end] == b'"' {
-            self.at += end + 2;
-            return Some(rest[..end].into());
+    fn name(&mut self) -> Option<&'a str> {
+        let start = self.at + 1;
+        self.at = start;
+        loop {
+            match self.peek()? {
+                b'"' => break,
+                b'\\' => self.at += 2,
+                0..=0x1f => return None,
+                _ => self.at += 1,
+            }
         }
-        self.string().map(Cow::from)
+        self.at += 1;
+        Some(&self.text[start..self.at - 1])
     }
 
     fn nested(&mut self, read: fn(&mut Self) -> Option<Value>) -> Option<Value> {
@@ -227,12 +232,14 @@ impl<'a> Reader<'a> {
         let names = &self.names[first_name..];
         let known = self.layouts.iter().position(|(shape, order)| {
             let mut fields = order.iter().zip(shape.iter());
-            names.len() == shape.len() && fields.all(|(&at, name)| *names[at as usize] == **name)
+            names.len() == shape.len() && fields.all(|(&at, name)| means(names[at as usize], name))
         });
         let known = match known {
             Some(at) => at,
             None => {
-                let order = sorted(names)?;
+                let names: Vec<Cow<str>> =
+                    names.iter().copied().map(plain).collect::<Option<_>>()?;
+                let order = sorted(&names)?;
                 let shape = order
                     .iter()
                     .map(|&at| Rc::from(&*names[at as usize]))
@@ -253,6 +260,18 @@ impl<'a> Reader<'a> {
             values,
         }))
     }
+}
+
+fn plain(name: &str) -> Option<Cow<'_, str>> {
+    if !name.contains('\\') {
+        return Some(name.into());
+    }
+    let plain: String = serde_json::from_str(&format!("\"{name}\"")).ok()?;
+    (!plain.contains('\\')).then(|| plain.into())
+}
+
+fn means(name: &str, known: &str) -> bool {
+    name == known || name.contains('\\') && plain(name).is_some_and(|plain| plain == known)
 }
 
 fn remember(layouts: &mut Vec<Layout>, layout: Layout) -> usize {
