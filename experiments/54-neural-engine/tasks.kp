@@ -1,0 +1,73 @@
+let results = channel()
+
+fn crunch(seed: number) -> number {
+    let total = 0
+    let i = 0
+    while i < 1000 {
+        total = (total + i * seed) % 1000003
+        i = i + 1
+    }
+    return total
+}
+
+fn full(seed: number) -> number {
+    let a = 0
+    let b = 0
+    let c = 0
+    let i = 0
+    while i < 1000 {
+        a = a + i % 7
+        b = b + (i + seed) % 11
+        c = c + (i * seed) % 13
+        i = i + 1
+    }
+    return a + b + c
+}
+
+fn uneven(seed: number) -> number {
+    let turns = seed * 7919 % 1001
+    let total = 0
+    let i = 0
+    while i < turns {
+        total = (total + i * seed) % 1000003
+        i = i + 1
+    }
+    return total
+}
+
+fn random(seed: number) -> number {
+    let state = seed
+    let i = 0
+    while i < 1000 {
+        state = (state * 16807) % 2147483647
+        i = i + 1
+    }
+    return state
+}
+
+fn collatz(seed: number) -> number {
+    let n = seed
+    let turns = 0
+    while n != 1 {
+        if n % 2 == 0 {
+            n = n / 2
+        } else {
+            n = 3 * n + 1
+        }
+        turns = turns + 1
+    }
+    return turns
+}
+
+fn work(seed: number) {
+    send(results, crunch(seed))
+}
+
+for seed in range(1, 100001) {
+    spawn(work, seed)
+}
+let sum = 0
+for _ in range(100000) {
+    sum = sum + receive(results)
+}
+print(sum)

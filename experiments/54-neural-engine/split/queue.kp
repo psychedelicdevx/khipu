@@ -1,0 +1,10 @@
+let results = channel()
+
+fn reply(seed: number) {
+    send(results, seed)
+}
+
+for seed in range(1, 100001) {
+    spawn(reply, seed)
+}
+Process.exit(0)

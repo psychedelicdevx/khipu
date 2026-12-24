@@ -1,0 +1,6 @@
+fn nothing(seed: number) {
+}
+
+for seed in range(1, 100001) {
+    spawn(nothing, seed)
+}
