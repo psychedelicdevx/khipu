@@ -48,6 +48,8 @@ pub mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod metrics;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mysql;
 pub mod names;
 pub mod native;
 pub mod package;
