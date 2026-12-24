@@ -1,0 +1,17 @@
+let given = Process.args()
+let letters = given[0].to_number() ?? 0
+let texts: list<string> = []
+for i in range(given[1].to_number() ?? 6) {
+    texts.push("${i}" + "abcdéfghij".repeat(letters / 10))
+}
+let found = 0
+let i = 0
+while i < letters {
+    for text in texts {
+        if text[i] == "a" {
+            found = found + 1
+        }
+    }
+    i = i + 1
+}
+print(found)

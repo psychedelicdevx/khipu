@@ -2,6 +2,7 @@ use std::cell::{Cell, Ref};
 use std::fmt::Write;
 use std::rc::Rc;
 
+use crate::places;
 use crate::value::{
     List, Native, Value, charge, equal, expect_number as number, expect_text as text,
 };
@@ -218,14 +219,6 @@ fn bounds(len: usize, start: &Value, end: &Value) -> Result<(usize, usize), Stri
     Ok((start, end.max(start)))
 }
 
-fn byte_at(text: &str, chars: usize) -> usize {
-    let mut rest = text.chars();
-    if chars > 0 {
-        rest.nth(chars - 1);
-    }
-    text.len() - rest.as_str().len()
-}
-
 fn slice(args: &[Value]) -> Result<Value, String> {
     match &args[0] {
         Value::Bytes(bytes) => {
@@ -236,13 +229,13 @@ fn slice(args: &[Value]) -> Result<Value, String> {
         Value::Str(whole) => {
             let from_end = |at: &Value| matches!(at, Value::Number(n) if *n < 0.0);
             let len = if args[1..].iter().any(from_end) {
-                whole.chars().count()
+                places::count(whole)
             } else {
                 whole.len()
             };
             let (start, end) = bounds(len, &args[1], &args[2])?;
-            let rest = &whole[byte_at(whole, start)..];
-            Ok(Value::str(&rest[..byte_at(rest, end - start)]))
+            let (start, end) = places::bytes_of(whole, start, end);
+            Ok(Value::str(&whole[start..end]))
         }
         list => {
             let items = items(list, "slice")?;

@@ -1,0 +1,18 @@
+let words = "the quick brown fox jumps over the lazy dog and runs back again to where it all began "
+let lines: list<string> = []
+for i in range(2000) {
+    lines.push("${i} ${words}${i * 7}")
+}
+let total = 0
+for _ in range(100) {
+    for line in lines {
+        total = total + len(line)
+        if line[70] == "a" {
+            total = total + 1
+        }
+        if line.slice(65, 70) == "again" {
+            total = total + 1
+        }
+    }
+}
+print(total)

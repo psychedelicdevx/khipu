@@ -252,7 +252,7 @@ fn a_built_in_charges_for_its_arguments_and_its_result() {
             4,
         ),
         (super::slice, vec![hello(), n(1.0), n(3.0)], "\"él\"", 3),
-        (super::slice, vec![hello(), n(-2.0), n(99.0)], "\"lo\"", 2),
+        (super::slice, vec![hello(), n(-2.0), n(99.0)], "\"lo\"", 8),
         (super::slice, vec![hello(), n(9.0), n(1.0)], "\"\"", 0),
         (super::slice, vec![hello(), n(0.5), n(1.0)], half, 0),
         (super::contains, vec![words(), text("é")], "true", 5),

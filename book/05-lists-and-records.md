@@ -120,6 +120,25 @@ ababab padded true
 ["a", "b"] ["a", "b", "c"]
 ```
 
+A string is read by position like a list, and a position counts characters, not bytes. A loop over the positions takes time in proportion to the length, whatever the letters are, so a scanner that looks ahead and back can be written this way:
+
+```js
+let word = "mañana"
+let twice = 0
+let i = 0
+while i + 2 < len(word) {
+    if word[i] == word[i + 2] {
+        twice = twice + 1
+    }
+    i = i + 1
+}
+print(len(word), word[2], twice)
+```
+
+```text
+6 ñ 2
+```
+
 `index_of` and `to_number` can fail, so they give `none` instead of a magic `-1` or `NaN`:
 
 ```js

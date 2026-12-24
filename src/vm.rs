@@ -13,6 +13,7 @@ use crate::kernel::{LoopSource, Place};
 use crate::library::Library;
 use crate::native::{Fault, Turns};
 use crate::parser::{Op, Parser};
+use crate::places;
 use crate::task;
 use crate::value::{
     Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, List, Record, Shape,
@@ -56,7 +57,6 @@ pub struct Vm {
 
 fn reusable(value: &Value) -> bool {
     matches!(value, Value::Str(text) if Rc::strong_count(text) == 1
-        && Rc::weak_count(text) == 0
         && text.capacity() <= SPARE_CAPACITY)
 }
 
@@ -131,6 +131,7 @@ impl Vm {
                 .find(|value| reusable(value))
             && let Value::Str(text) = std::mem::replace(dead, Value::None)
         {
+            places::take(&text);
             self.spare = Some(text);
         }
         self.stack.truncate(start);
@@ -141,6 +142,7 @@ impl Vm {
             && reusable(&value)
             && let Value::Str(text) = value
         {
+            places::take(&text);
             self.spare = Some(text);
         }
     }
@@ -158,6 +160,7 @@ impl Vm {
     }
 
     fn own_text(&mut self, mut text: Rc<String>, room: usize) -> Value {
+        places::take(&text);
         if let Some(own) = Rc::get_mut(&mut text) {
             own.reserve(room);
             return Value::Str(text);
@@ -2018,11 +2021,10 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
             Ok(items.get(at).unwrap_or(Value::None))
         }
         Value::Str(text) => {
-            charge(text.len());
             let at = position(index, text.len()).ok();
-            match at.and_then(|at| text.chars().nth(at)) {
+            match at.and_then(|at| places::char_at(text, at)) {
                 Some(found) => Ok(Value::text(found.to_string())),
-                None => position(index, text.chars().count()).map(|_| Value::None),
+                None => position(index, places::count(text)).map(|_| Value::None),
             }
         }
         Value::Bytes(bytes) => Ok(Value::Number(f64::from(

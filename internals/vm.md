@@ -309,7 +309,7 @@ A built-in is a `Native`: a name and a Rust function that takes a slice of value
 
 A built-in reads its arguments where they are. `expect_text` in `src/value.rs` gives a `&str` into the string that was passed, and `items` in `src/stdlib.rs` a borrow of the list, so a call allocates only for what it gives back. A built-in that finishes a `String` hands it over with `Value::text`; `Value::str` is for text that belongs to something else, and copies it.
 
-Both `expect_text` and `items` call `charge` with the length of what they lend. That number is the work `khipu test` compares with a function's `costs`, and it is what the built-in may have to read, not what it did read: `starts_with` charges the whole text and looks at its start.
+Both `expect_text` and `items` call `charge` with the length of what they lend. That number is the work `khipu test` compares with a function's `costs`, and it is what the built-in may have to read, not what it did read: `starts_with` charges the whole text and looks at its start. `len`, `slice` and an index into a string charge what they walk, which is the text once and then [nothing](memory.md#strings-and-bytes) while they are asked about the same one, so a loop that reads a text by index costs its length. `Interpreter::work_of` forgets what is known of any text before it counts, so that the answer does not depend on what ran before.
 
 `Native::call` is the one door to all of them, and it is where a run is recorded or replayed.
 
