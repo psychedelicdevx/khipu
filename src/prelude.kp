@@ -875,6 +875,88 @@ struct Redis {
     }
 }
 
+struct Connection {
+    handle: channel,
+    peer: string,
+
+    fn read(self) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read() } != none
+    {
+        return net_read#(self.handle)
+    }
+
+    fn read_exact(self, count: number) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read_exact(4) } != none
+    {
+        return net_read_exact#(self.handle, count)
+    }
+
+    fn read_line(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.read_line() } != none
+    {
+        return net_read_line#(self.handle)
+    }
+
+    fn write(self, data: any) -> bool uses Net
+        example fn(c: Connection) -> bool { return c.write("hello\n") } != none
+    {
+        return net_write#(self.handle, data)
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(c: Connection) { c.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn max_line(self, count: number) uses Net
+        example fn(c: Connection) { c.max_line(1000) } != none
+    {
+        net_max_line#(self.handle, count)
+    }
+
+    fn problem(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.problem() } != none
+    {
+        return net_problem#(self.handle)
+    }
+
+    fn start_tls(self, host: string, options: record) uses Net
+        example fn(c: Connection) { c.start_tls("example.com", {}) } != none
+    {
+        net_start_tls#(self.handle, host, options)
+    }
+
+    fn close(self) uses Net
+        example fn(c: Connection) { c.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Net {
+    fn connect(host: string, port: number) -> Connection uses Net
+        example Net.connect != none
+    {
+        let made = net_connect#(host, port)
+        return Connection { handle: made[0], peer: made[1] }
+    }
+
+    fn connect_tls(host: string, port: number) -> Connection uses Net
+        example Net.connect_tls != none
+    {
+        return Net.connect_tls_with(host, port, {})
+    }
+
+    fn connect_tls_with(host: string, port: number, options: record) -> Connection uses Net
+        example Net.connect_tls_with != none
+    {
+        let connection = Net.connect(host, port)
+        connection.start_tls(host, options)
+        return connection
+    }
+}
+
 struct Log {
     fn debug(message: string, fields: record)
         example Log.debug("not written below info", {}) == none

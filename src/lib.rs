@@ -50,6 +50,7 @@ pub mod mcp;
 pub mod metrics;
 pub mod names;
 pub mod native;
+pub mod net;
 pub mod package;
 pub mod parser;
 mod places;

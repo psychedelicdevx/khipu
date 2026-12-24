@@ -232,6 +232,9 @@ pub use server::{
     serve, serve_tls, skip_serving, websocket_connect, websocket_protocols, websocket_request,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use server::{shutdown_flag, skipped};
+
 pub(crate) mod json;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 40] = [
+pub const TAKEN: [&str; 50] = [
     "accept#",
     "append_file#",
     "args#",
@@ -41,6 +41,16 @@ pub const TAKEN: [&str; 40] = [
     "list_dir#",
     "listen#",
     "metrics_render#",
+    "net_close#",
+    "net_connect#",
+    "net_max_line#",
+    "net_problem#",
+    "net_read#",
+    "net_read_exact#",
+    "net_read_line#",
+    "net_start_tls#",
+    "net_timeout#",
+    "net_write#",
     "now#",
     "random#",
     "read_bytes#",
@@ -58,7 +68,7 @@ pub const TAKEN: [&str; 40] = [
     "close",
     "send",
 ];
-pub const SHOWN: [&str; 4] = ["print", "log#", "close", "send"];
+pub const SHOWN: [&str; 6] = ["print", "log#", "close", "send"];
 pub const OWN: [&str; 6] = [
     "exit#",
     "receive",
@@ -327,6 +337,9 @@ pub fn taken(name: &str, run: impl FnOnce() -> Result<Value, String>) -> Result<
         return outcome(&detail);
     }
     let result = run();
+    if matches!(&result, Err(message) if message == task::BLOCKED) {
+        return result;
+    }
     if let Some(mut tape) = hold() {
         put(&mut tape, name, written(&result)?);
     }

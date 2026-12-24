@@ -1,7 +1,8 @@
 use super::*;
 use crate::error::Error;
 
-const FRAGMENTS: [&str; 14] = [
+const FRAGMENTS: [&str; 15] = [
+    "1 sent a line that is not UTF-8",
     "it does not exist",
     ", but it returned ",
     "internal server error",

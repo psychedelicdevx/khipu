@@ -294,6 +294,7 @@ main.kp
 | `Process` | every function of `Process`, and `input` |
 | `Database` | `Postgres`, `Sqlite` and the methods of `Database` |
 | `Redis` | `Redis.connect` and the methods of `Redis` |
+| `Net` | `Net` and the methods of what it gives |
 
 ```js
 fn load(path: string) -> list<string> uses File {
