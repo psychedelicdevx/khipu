@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::{Checker, StructInfo, declared};
+use super::{Checker, EnumInfo, StructInfo, declared};
 use crate::error::Error;
 use crate::names::plain;
 use crate::parser::{Block, Import, Name, Parser, Stmt, Type};
@@ -13,7 +13,7 @@ use crate::parser::{Block, Import, Name, Parser, Stmt, Type};
 pub struct Outline {
     types: HashMap<String, Result<Option<Type>, Error>>,
     pub(super) structs: HashMap<Name, StructInfo>,
-    pub(super) enums: HashMap<Name, Vec<(String, Vec<Type>)>>,
+    pub(super) enums: HashMap<Name, EnumInfo>,
     broken: Option<Error>,
 }
 
@@ -188,11 +188,9 @@ impl Files {
                 outline.structs.insert(name, info.renamed(&away));
             }
         }
-        for (name, variants) in &checker.enums {
+        for (name, info) in &checker.enums {
             if let Some(name) = away(name) {
-                outline
-                    .enums
-                    .insert(name, renamed_variants(variants, &away));
+                outline.enums.insert(name, info.renamed(&away));
             }
         }
         outline
@@ -207,19 +205,6 @@ impl Outline {
             (None, None) => Err(Error::new(0, format!("{path} has no '{name}'"))),
         }
     }
-}
-
-pub(super) fn renamed_variants(
-    variants: &[(String, Vec<Type>)],
-    name: &impl Fn(&Name) -> Option<Name>,
-) -> Vec<(String, Vec<Type>)> {
-    variants
-        .iter()
-        .map(|(variant, payload)| {
-            let payload = payload.iter().map(|ty| ty.renamed(name)).collect();
-            (variant.clone(), payload)
-        })
-        .collect()
 }
 
 fn own_types(program: &Block) -> Vec<&str> {

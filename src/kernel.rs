@@ -538,7 +538,7 @@ pub fn kind_of(
     match ty {
         None | Some(Type::Number) => Ok(Kind::Num),
         Some(Type::Bool) => Ok(Kind::Bool),
-        Some(Type::Named(name)) => structs
+        Some(Type::Named(name, _)) => structs
             .iter()
             .position(|(known, _)| known == name)
             .map(|index| Kind::Struct(index as u32))

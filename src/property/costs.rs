@@ -184,13 +184,13 @@ impl World<'_> {
                 path: path.to_string(),
                 number: false,
             }),
-            Type::Named(name) if depth < NESTED => {
-                for (field, ty) in self
-                    .structs
-                    .get(name.as_str())
-                    .map_or(&[][..], |s| &s.fields)
-                {
-                    self.places(&format!("{path}.{field}"), ty, depth + 1, found);
+            Type::Named(name, args) if depth < NESTED => {
+                let Some(decl) = self.structs.get(name.as_str()) else {
+                    return;
+                };
+                for (field, ty) in &decl.fields {
+                    let ty = ty.filled(&decl.type_params, args);
+                    self.places(&format!("{path}.{field}"), &ty, depth + 1, found);
                 }
             }
             _ => {}
@@ -357,13 +357,14 @@ impl Making<'_> {
         }
         let inside = format!("{path}.");
         match ty {
-            Type::Named(name) if sizes.keys().any(|path| path.starts_with(&inside)) => {
+            Type::Named(name, args) if sizes.keys().any(|path| path.starts_with(&inside)) => {
                 let decl = *self.world.structs.get(name.as_str())?;
                 let fields = decl
                     .fields
                     .iter()
                     .map(|(field, ty)| {
-                        let value = self.grown(ty, &format!("{inside}{field}"), sizes, shape)?;
+                        let ty = ty.filled(&decl.type_params, args);
+                        let value = self.grown(&ty, &format!("{inside}{field}"), sizes, shape)?;
                         Some((field.clone(), value))
                     })
                     .collect::<Option<_>>()?;
@@ -408,16 +409,17 @@ impl Making<'_> {
                     body: vec![(0, Stmt::Return(Some(result)))].into(),
                 }
             }
-            Type::Named(name) if self.type_params.contains(name) => number((step + 1) as f64),
-            Type::Named(_) if depth > DEEPEST => return None,
-            Type::Named(name) => {
+            Type::Named(name, _) if self.type_params.contains(name) => number((step + 1) as f64),
+            Type::Named(..) if depth > DEEPEST => return None,
+            Type::Named(name, args) => {
                 let world = self.world;
                 if let Some(decl) = world.structs.get(name.as_str()) {
                     let fields = decl
                         .fields
                         .iter()
                         .map(|(field, ty)| {
-                            Some((field.clone(), self.ranked(ty, rank, size, depth + 1)?))
+                            let ty = ty.filled(&decl.type_params, args);
+                            Some((field.clone(), self.ranked(&ty, rank, size, depth + 1)?))
                         })
                         .collect::<Option<_>>()?;
                     return Some(Expr::StructLit(name.clone(), fields));
@@ -431,7 +433,10 @@ impl Making<'_> {
                     }
                     let payload = payload
                         .iter()
-                        .map(|ty| self.ranked(ty, rank, size, depth + 1))
+                        .map(|ty| {
+                            let ty = ty.filled(&decl.type_params, args);
+                            self.ranked(&ty, rank, size, depth + 1)
+                        })
                         .collect::<Option<_>>()?;
                     Some(Expr::Call(Box::new(made), payload))
                 })?

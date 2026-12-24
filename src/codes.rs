@@ -54,7 +54,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
         SYNTAX,
         &["* can only be used *", "* can only be written *"],
     ),
-    ("K106", SYNTAX, &["* is listed twice", "* is defined twice"]),
+    (
+        "K106",
+        SYNTAX,
+        &["* is listed twice*", "* is defined twice"],
+    ),
     ("K107", SYNTAX, &["only * can be assigned to"]),
     (
         "K108",
@@ -194,6 +198,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &["* holds * value*, write *", "* holds * value*, got *"],
     ),
     ("K314", ANY, &["costs can only *", "costs needs *"]),
+    ("K315", ANY, &["'*' expects * type*, got *"]),
     (
         "K401",
         ANY,
