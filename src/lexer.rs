@@ -230,17 +230,10 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
                 pos = end;
             }
             c if c.is_ascii_digit() => {
-                let start = pos;
-                while pos < chars.len() && (chars[pos].is_ascii_digit() || chars[pos] == '.') {
-                    pos += 1;
-                }
-                let text: String = chars[start..pos].iter().collect();
-                match text.parse::<f64>() {
-                    Ok(value) => tokens.push((Token::Number(value), line)),
-                    Err(_) => {
-                        return Err(Error::new(line, format!("'{text}' is not a valid number")));
-                    }
-                }
+                let text = number_text(&chars[pos..]);
+                pos += text.chars().count();
+                let value = read_number(&text).map_err(|message| Error::new(line, message))?;
+                tokens.push((Token::Number(value), line));
             }
             c if c.is_alphabetic() || c == '_' => {
                 let start = pos;
@@ -285,6 +278,77 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
     }
 
     Ok((tokens, spans))
+}
+
+fn number_text(chars: &[char]) -> String {
+    let radix = matches!(chars, ['0', 'x' | 'b' | 'o', ..]);
+    let mut end = 0;
+    while let Some(&c) = chars.get(end) {
+        let sign = matches!(c, '+' | '-') && !radix && matches!(chars[end - 1], 'e' | 'E');
+        if !(c.is_alphanumeric() || matches!(c, '_' | '.') || sign) {
+            break;
+        }
+        end += 1;
+    }
+    chars[..end].iter().collect()
+}
+
+fn read_number(text: &str) -> Result<f64, String> {
+    let digits = text.replace('_', "");
+    let radix = match text.get(..2) {
+        Some("0x") => Some((16, "a hexadecimal")),
+        Some("0o") => Some((8, "an octal")),
+        Some("0b") => Some((2, "a binary")),
+        _ => None,
+    };
+    let is_digit = |c: char| c.is_digit(radix.map_or(10, |(radix, _)| radix));
+    let body = &text[if radix.is_some() { 2 } else { 0 }..];
+    if let Some((_, kind)) = radix {
+        if let Some(wrong) = body.chars().find(|&c| c != '_' && !is_digit(c)) {
+            return Err(format!(
+                "'{text}' is not a valid number, '{wrong}' is not {kind} digit"
+            ));
+        }
+        if digits.len() == 2 {
+            return Err(format!(
+                "'{text}' is not a valid number, it needs a digit after '{}'",
+                &text[..2]
+            ));
+        }
+    }
+    if !body
+        .split('_')
+        .zip(body.split('_').skip(1))
+        .all(|(before, after)| before.ends_with(is_digit) && after.starts_with(is_digit))
+    {
+        return Err(format!(
+            "'{text}' is not a valid number, '_' can only stand between two digits"
+        ));
+    }
+    if let Some((radix, _)) = radix {
+        return u128::from_str_radix(&digits[2..], radix)
+            .map(|value| value as f64)
+            .map_err(|_| format!("'{text}' is not a valid number, it is too large"));
+    }
+    if digits.ends_with(['e', 'E', '+', '-']) {
+        return Err(format!(
+            "'{text}' is not a valid number, it needs a digit at the end"
+        ));
+    }
+    match digits.parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        Ok(_) => Err(format!("'{text}' is not a valid number, it is too large")),
+        Err(_) => match text.split_once(|c: char| c.is_alphabetic()) {
+            Some((number, _)) if number.ends_with('.') => {
+                let name = &text[number.len()..];
+                let number = number.trim_end_matches('.');
+                Err(format!(
+                    "'{text}' is not a valid number, write ({number}).{name}"
+                ))
+            }
+            _ => Err(format!("'{text}' is not a valid number")),
+        },
+    }
 }
 
 fn lex_string(
@@ -384,6 +448,75 @@ mod tests {
             tokens("2 + 3.5"),
             vec![Token::Number(2.0), Token::Plus, Token::Number(3.5)]
         );
+    }
+
+    #[test]
+    fn reads_every_way_to_write_a_number() {
+        for (text, value) in [
+            ("007", 7.0),
+            ("1.", 1.0),
+            ("1_000_000", 1e6),
+            ("1_0.2_5", 10.25),
+            ("0xff", 255.0),
+            ("0xFF_ff", 65535.0),
+            ("0b1010", 10.0),
+            ("0o17", 15.0),
+            ("1e3", 1000.0),
+            ("2.5E+3", 2500.0),
+            ("1e-9", 1e-9),
+            ("0e5", 0.0),
+            ("9007199254740993", 9_007_199_254_740_992.0),
+            ("0x20000000000001", 9_007_199_254_740_992.0),
+            ("0xffff_ffff_ffff_ffff_ffff", 2f64.powi(80)),
+        ] {
+            assert_eq!(tokens(text), [Token::Number(value)], "{text}");
+        }
+        assert_eq!(
+            tokens("1e3-0xe-1"),
+            [
+                Token::Number(1000.0),
+                Token::Minus,
+                Token::Number(14.0),
+                Token::Minus,
+                Token::Number(1.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_a_number() {
+        for (text, why) in [
+            ("1__0", ", '_' can only stand between two digits"),
+            ("1_", ", '_' can only stand between two digits"),
+            ("1_.5", ", '_' can only stand between two digits"),
+            ("1._5", ", '_' can only stand between two digits"),
+            ("1e_5", ", '_' can only stand between two digits"),
+            ("0x_ff", ", '_' can only stand between two digits"),
+            ("0x", ", it needs a digit after '0x'"),
+            ("0b_", ", it needs a digit after '0b'"),
+            ("0b12", ", '2' is not a binary digit"),
+            ("0o8", ", '8' is not an octal digit"),
+            ("0xfg", ", 'g' is not a hexadecimal digit"),
+            ("0x1.8", ", '.' is not a hexadecimal digit"),
+            ("1e", ", it needs a digit at the end"),
+            ("1e-", ", it needs a digit at the end"),
+            ("1e999", ", it is too large"),
+            (
+                "0x1_0000_0000_0000_0000_0000_0000_0000_0000",
+                ", it is too large",
+            ),
+            ("1.2.3", ""),
+            ("5px", ""),
+            ("0X1", ""),
+            ("2.pow", ", write (2).pow"),
+        ] {
+            let error = lex(&format!("\n{text}")).unwrap_err();
+            assert_eq!(
+                error.message,
+                format!("'{text}' is not a valid number{why}")
+            );
+            assert_eq!(error.line, 2);
+        }
     }
 
     #[test]

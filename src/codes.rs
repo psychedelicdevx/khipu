@@ -28,7 +28,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         "K101",
         SYNTAX,
         &[
-            "* is not a valid number",
+            "* is not a valid number*",
             "unexpected character *",
             "unknown escape *",
         ],
