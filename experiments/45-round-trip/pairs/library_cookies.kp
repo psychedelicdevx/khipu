@@ -42,7 +42,7 @@ fn cookie_parse(header: string) -> list<Pair>? {
         if sign != none {
             let name = part.slice(0, sign ?? 0).trim()
             let value = without_quotes(part.slice((sign ?? 0) + 1, part.len()).trim())
-            if name != "" && !found.any(fn(p: Pair) -> bool { return p.name == name }) {
+            if is_name(name) && is_cookie_value(value) && !found.any(fn(p: Pair) -> bool { return p.name == name }) {
                 push(found, Pair { name: name, value: value })
             }
         }
