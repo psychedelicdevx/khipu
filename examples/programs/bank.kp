@@ -39,3 +39,22 @@ fn money(cents: number) -> string
     }
     return "${(cents / 100).floor()}.${rest}"
 }
+
+fn deposited(balance: number, cents: number) -> number
+    requires is_amount(balance) && is_amount(cents)
+    ensures result >= balance && result - cents == balance
+{
+    return balance + cents
+}
+
+fn withdrawn(balance: number, cents: number) -> number
+    requires is_amount(balance) && is_amount(cents)
+    requires cents <= balance
+    ensures is_amount(result) && result + cents == balance
+{
+    return balance - cents
+}
+
+test "nobody takes more than there is" fails "requires cents <= balance" {
+    withdrawn(100, 101)
+}
