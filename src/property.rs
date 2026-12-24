@@ -964,9 +964,6 @@ fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
         | Node::Pattern(Pattern::Bind(name)) => {
             bound.insert(name);
         }
-        Node::Pattern(Pattern::Variant { bindings, .. }) => {
-            bound.extend(bindings.iter().map(String::as_str));
-        }
         _ => {}
     }
 }
@@ -1019,6 +1016,14 @@ fn visit_stmt<'a>(stmt: &'a Stmt, see: &mut dyn FnMut(Node<'a>) -> bool) {
     }
 }
 
+fn visit_pattern<'a>(pattern: &'a Pattern, see: &mut dyn FnMut(Node<'a>) -> bool) {
+    if see(Node::Pattern(pattern)) {
+        for part in pattern.parts() {
+            visit_pattern(part, see);
+        }
+    }
+}
+
 pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
     if !see(Node::Expr(expr)) {
         return;
@@ -1053,7 +1058,7 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bo
         Expr::Match(value, arms) => {
             visit_expr(value, see);
             for Arm { pattern, body, .. } in arms {
-                see(Node::Pattern(pattern));
+                visit_pattern(pattern, see);
                 match body {
                     ArmBody::Expr(value) => visit_expr(value, see),
                     ArmBody::Block(body) => visit_block(body, see),

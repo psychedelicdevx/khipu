@@ -41,6 +41,7 @@ pub enum Token {
     GreaterEqual,
     AndAnd,
     OrOr,
+    Pipe,
     QuestionQuestion,
     QuestionDot,
     Question,
@@ -98,6 +99,7 @@ impl std::fmt::Display for Token {
             Token::GreaterEqual => ">=",
             Token::AndAnd => "&&",
             Token::OrOr => "||",
+            Token::Pipe => "|",
             Token::QuestionQuestion => "??",
             Token::QuestionDot => "?.",
             Token::Question => "?",
@@ -203,6 +205,7 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
             '>' => Some(Token::Greater),
             '!' => Some(Token::Bang),
             '?' => Some(Token::Question),
+            '|' => Some(Token::Pipe),
             '\n' => Some(Token::Newline),
             _ => None,
         };

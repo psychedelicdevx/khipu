@@ -1,3 +1,5 @@
+mod patterns;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -126,9 +128,10 @@ pub enum Pattern {
     Variant {
         enum_name: Option<String>,
         variant: String,
-        bindings: Vec<String>,
+        inner: Vec<Pattern>,
         at: usize,
     },
+    Or(Vec<Pattern>),
 }
 
 #[derive(Debug, Clone)]
@@ -1395,70 +1398,6 @@ impl Parser {
             }
         }
         Ok(Expr::Match(Box::new(scrutinee), arms))
-    }
-
-    fn pattern(&mut self) -> Result<Pattern, Error> {
-        match self.advance() {
-            Some(Token::Ident(name)) if name == "_" => Ok(Pattern::Wildcard),
-            Some(Token::Number(n)) => Ok(Pattern::Literal(Expr::Number(n))),
-            Some(Token::Minus) => match self.advance() {
-                Some(Token::Number(n)) => Ok(Pattern::Literal(Expr::Number(-n))),
-                _ => Err(self.error("expected a number after '-' in a pattern".to_string())),
-            },
-            Some(Token::Str(text)) => Ok(Pattern::Literal(Expr::Str(text))),
-            Some(Token::True) => Ok(Pattern::Literal(Expr::Bool(true))),
-            Some(Token::False) => Ok(Pattern::Literal(Expr::Bool(false))),
-            Some(Token::NoneKeyword) => Ok(Pattern::Literal(Expr::None)),
-            Some(Token::Ident(name)) => {
-                if self.peek() == Some(&Token::Dot) {
-                    let owner = self.mention(Role::Use);
-                    self.pos += 1;
-                    let variant = self.identifier()?;
-                    let at = self.mention(Role::Member(Some(owner)));
-                    let bindings = self.pattern_bindings()?;
-                    Ok(Pattern::Variant {
-                        enum_name: Some(name),
-                        variant,
-                        bindings,
-                        at,
-                    })
-                } else if name.starts_with(char::is_uppercase) {
-                    let at = self.mention(Role::Member(None));
-                    let bindings = self.pattern_bindings()?;
-                    Ok(Pattern::Variant {
-                        enum_name: None,
-                        variant: name,
-                        bindings,
-                        at,
-                    })
-                } else {
-                    self.mention(Role::Let);
-                    Ok(Pattern::Bind(name))
-                }
-            }
-            Some(token) => Err(self.error(format!("expected a pattern, got {token}"))),
-            None => Err(self.error("expected a pattern, got end of input".to_string())),
-        }
-    }
-
-    fn pattern_bindings(&mut self) -> Result<Vec<String>, Error> {
-        let mut bindings = Vec::new();
-        if self.peek() != Some(&Token::LeftParen) {
-            return Ok(bindings);
-        }
-        self.pos += 1;
-        loop {
-            bindings.push(self.identifier()?);
-            self.mention(Role::Let);
-            match self.advance() {
-                Some(Token::Comma) => {}
-                Some(Token::RightParen) => return Ok(bindings),
-                Some(token) => {
-                    return Err(self.error(format!("expected ',' or ')', got {token}")));
-                }
-                None => return Err(self.error("pattern is never closed".to_string())),
-            }
-        }
     }
 
     fn parse_type(&mut self) -> Result<Type, Error> {

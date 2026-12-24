@@ -177,7 +177,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K311",
         ANY,
-        &["this match is on *", "* holds * but the pattern names *"],
+        &[
+            "this match is on *",
+            "the value here is *",
+            "* holds * but the pattern names *",
+        ],
     ),
     (
         "K312",
@@ -186,6 +190,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "match on * is missing *",
             "match on * needs *",
             "no match arm for *",
+            "this arm can never be reached, *",
         ],
     ),
     (
