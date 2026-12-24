@@ -1,5 +1,5 @@
 use super::testing::free_port;
-use crate::testing::{error, error_within, number, run, string};
+use crate::testing::{boolean, error, error_within, number, run, string};
 use crate::value::Value;
 
 #[test]
@@ -87,6 +87,13 @@ fn the_http_natives_name_the_call_that_failed() {
         super::serve_tls(&tls).unwrap_err(),
         "Http.serve_tls needs a function to handle requests"
     );
+}
+
+#[test]
+fn a_number_comes_back_from_json_as_it_was() {
+    assert!(boolean(
+        "range(1, 200).all(fn(n) { return range(1, 200).all(fn(d) { return Json.parse(Json.stringify(n / d)) == n / d }) })"
+    ));
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::compiler::Proto;
-use crate::native::Tier;
+use crate::native::{Tier, Woven};
 
 use crate::parser::{Block, Expr as Ast, Op, Stmt as AstStmt, Type};
 
@@ -52,6 +52,11 @@ impl Builtins {
         range: true,
         len: true,
         push: true,
+    };
+    const NONE: Builtins = Builtins {
+        range: false,
+        len: false,
+        push: false,
     };
 }
 
@@ -339,6 +344,7 @@ pub struct LoopSource {
     pub stmt: AstStmt,
     pub vars: Vec<(String, Place)>,
     pub tier: Cell<Tier>,
+    pub woven: Cell<Woven>,
 }
 
 impl LoopSource {
@@ -791,9 +797,24 @@ pub fn lower_loop(
     callees: &dyn Fn(&str) -> Option<(u32, Signature)>,
     outer: &Outer,
 ) -> Lowered<Kernel> {
+    lower_copies(source, kinds, 1, callees, outer, |mut copies, _| {
+        let mut body = copies.remove(0);
+        body.push(Stmt::Return(Expr::Num(0.0)));
+        Ok((body, 0))
+    })
+}
+
+fn lower_copies(
+    source: &LoopSource,
+    kinds: &[Kind],
+    copies: usize,
+    callees: &dyn Fn(&str) -> Option<(u32, Signature)>,
+    outer: &Outer,
+    join: impl FnOnce(Vec<Vec<Stmt>>, u32) -> Lowered<(Vec<Stmt>, usize)>,
+) -> Lowered<Kernel> {
     let structs = outer.layouts.borrow().clone();
     let signature = Signature {
-        params: kinds.to_vec(),
+        params: kinds.repeat(copies),
         returns: Kind::Num,
     };
     valid_signature(&signature, &structs)?;
@@ -834,33 +855,38 @@ pub fn lower_loop(
     if struct_lists > 1 {
         return unsupported("two lists of structs, which may share an instance");
     }
-    for ((name, _), kind) in source.vars.iter().zip(kinds) {
-        let base = match *kind {
-            Kind::List(elem @ (Elem::List | Elem::Struct(_))) => {
-                let base = lowering.declare_list(name, elem);
-                lowering.readonly.push(base);
-                base
-            }
-            Kind::List(elem) => {
-                let base = lowering.declare_list(name, elem);
-                lowering.owned.push(base);
-                base
-            }
-            Kind::Struct(index) => lowering.declare_struct(name, index as usize),
-            Kind::Closure => u32::MAX,
-            kind => lowering.declare(name, kind),
-        };
-        lowering.param_bases.push(base);
+    let mut bodies = Vec::with_capacity(copies);
+    for _ in 0..copies {
+        lowering.scopes = vec![HashMap::new()];
+        for ((name, _), kind) in source.vars.iter().zip(kinds) {
+            let base = match *kind {
+                Kind::List(elem @ (Elem::List | Elem::Struct(_))) => {
+                    let base = lowering.declare_list(name, elem);
+                    lowering.readonly.push(base);
+                    base
+                }
+                Kind::List(elem) => {
+                    let base = lowering.declare_list(name, elem);
+                    lowering.owned.push(base);
+                    base
+                }
+                Kind::Struct(index) => lowering.declare_struct(name, index as usize),
+                Kind::Closure => u32::MAX,
+                kind => lowering.declare(name, kind),
+            };
+            lowering.param_bases.push(base);
+        }
+        bodies.push(lowering.statement(&source.stmt)?);
     }
-    let mut body = lowering.statement(&source.stmt)?;
-    body.push(Stmt::Return(Expr::Num(0.0)));
+    let (body, added) = join(bodies, lowering.locals.len() as u32)?;
+    lowering.locals.extend(vec![Kind::Num; added]);
     Ok(Kernel {
         name: source.key(),
         called: None,
         signature,
         locals: lowering.locals,
         body,
-        loop_vars: kinds.len(),
+        loop_vars: kinds.len() * copies,
         leaves: false,
         structs: lowering.kernel_structs,
         layouts: Vec::new(),
@@ -871,6 +897,168 @@ pub fn lower_loop(
         returned: None,
         closures: Vec::new(),
     })
+}
+
+pub const ROUND: u32 = 100_000;
+
+pub fn weave(source: &LoopSource, kinds: &[Kind], copies: usize) -> Lowered<Kernel> {
+    if !kinds
+        .iter()
+        .all(|kind| matches!(kind, Kind::Num | Kind::Bool))
+    {
+        return unsupported("a woven loop with more than numbers and bools");
+    }
+    let outer = Outer::new(Builtins::NONE, &|_| None, &[]);
+    let kernel = lower_copies(source, kinds, copies, &|_| None, &outer, |bodies, free| {
+        let (left, going) = (free, free + 1);
+        let mut condition = compare(Cmp::Gt, Expr::Local(left), Expr::Num(0.0));
+        let mut turn = Vec::new();
+        let mut after = Vec::new();
+        for (copy, body) in bodies.into_iter().enumerate() {
+            let Ok([Stmt::While(more, body)]) = <[Stmt; 1]>::try_from(body) else {
+                return unsupported("a woven loop that is not a plain while");
+            };
+            if Pace::of(&more, &body).is_none() {
+                return unsupported("a woven loop with more than sums in its body");
+            }
+            let bit = f64::from(1 << copy);
+            after.push(Stmt::If(more.clone(), vec![add(going, bit)], Vec::new()));
+            condition = both(condition, more);
+            turn.extend(body);
+        }
+        turn.push(add(left, -1.0));
+        let mut body = vec![
+            Stmt::Set(left, Expr::Num(f64::from(ROUND))),
+            Stmt::While(condition, turn),
+        ];
+        body.extend(after);
+        body.push(Stmt::Return(Expr::Arith(
+            Arith::Add,
+            Box::new(Expr::Local(going)),
+            Box::new(Expr::Arith(
+                Arith::Mul,
+                Box::new(Expr::Local(left)),
+                Box::new(Expr::Num(16.0)),
+            )),
+        )));
+        Ok((body, 2))
+    })?;
+    Ok(Kernel {
+        name: format!("{}\u{0}x{copies}", kernel.name),
+        ..kernel
+    })
+}
+
+#[must_use]
+pub fn worth_weaving(source: &LoopSource, kinds: &[Kind]) -> Option<usize> {
+    let kernel = weave(source, kinds, 1).ok()?;
+    let Stmt::While(more, body) = &kernel.body[1] else {
+        return None;
+    };
+    let pace = Pace::of(more, body)?;
+    let most = 16 / kinds.len().max(1);
+    [4, 2]
+        .into_iter()
+        .find(|copies| *copies <= most && pace.gain(*copies) >= 0.375 * *copies as f64 + 0.75)
+}
+
+fn add(slot: u32, by: f64) -> Stmt {
+    let sum = Expr::Arith(
+        Arith::Add,
+        Box::new(Expr::Local(slot)),
+        Box::new(Expr::Num(by)),
+    );
+    Stmt::Set(slot, sum)
+}
+
+struct Pace {
+    ready: HashMap<u32, f64>,
+    work: f64,
+    chain: f64,
+}
+
+impl Pace {
+    const WIDTH: f64 = 8.0;
+    const TURNS: usize = 16;
+
+    fn of(condition: &Expr, body: &[Stmt]) -> Option<Pace> {
+        let mut pace = Pace {
+            ready: HashMap::new(),
+            work: 0.0,
+            chain: 0.0,
+        };
+        let mut halfway = 0.0;
+        for turn in 0..2 * Self::TURNS {
+            if turn == Self::TURNS {
+                halfway = pace.last();
+            }
+            pace.work = 0.0;
+            pace.expression(condition)?;
+            pace.block(body)?;
+        }
+        pace.chain = (pace.last() - halfway) / Self::TURNS as f64;
+        Some(pace)
+    }
+
+    fn last(&self) -> f64 {
+        self.ready.values().copied().fold(0.0, f64::max)
+    }
+
+    fn gain(&self, copies: usize) -> f64 {
+        let (copies, slots) = (copies as f64, self.work / Self::WIDTH);
+        copies * self.chain.max(slots) / self.chain.max(copies * slots).max(1.0)
+    }
+
+    fn block(&mut self, block: &[Stmt]) -> Option<()> {
+        for stmt in block {
+            match stmt {
+                Stmt::Set(slot, value) => {
+                    let ready = self.expression(value)?;
+                    self.ready.insert(*slot, ready);
+                }
+                Stmt::If(condition, then, otherwise) => {
+                    self.expression(condition)?;
+                    let (ready, work) = (self.ready.clone(), self.work);
+                    self.block(then)?;
+                    let taken = std::mem::replace(&mut self.ready, ready);
+                    let longer = std::mem::replace(&mut self.work, work);
+                    self.block(otherwise)?;
+                    self.work = self.work.max(longer);
+                    for (slot, ready) in taken {
+                        let known = self.ready.entry(slot).or_default();
+                        *known = known.max(ready);
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    fn expression(&mut self, expr: &Expr) -> Option<f64> {
+        let (ready, latency, work) = match expr {
+            Expr::Num(_) | Expr::Bool(_) => (0.0, 0.0, 0.0),
+            Expr::Local(slot) => (self.ready.get(slot).copied().unwrap_or(0.0), 0.0, 0.0),
+            Expr::Neg(value) | Expr::Not(value) => (self.expression(value)?, 2.0, 1.0),
+            Expr::Arith(op, left, right) => {
+                let ready = self.expression(left)?.max(self.expression(right)?);
+                let (latency, work) = match op {
+                    Arith::Add | Arith::Sub => (3.0, 1.0),
+                    Arith::Mul => (4.0, 1.0),
+                    Arith::Div => (10.0, 2.0),
+                    Arith::Rem => (24.0, 36.0),
+                };
+                (ready, latency, work)
+            }
+            Expr::Compare(_, _, left, right) | Expr::And(left, right) | Expr::Or(left, right) => {
+                let ready = self.expression(left)?.max(self.expression(right)?);
+                (ready, 2.0, 2.0)
+            }
+            _ => return None,
+        };
+        self.work += work;
+        Some(ready + latency)
+    }
 }
 
 #[must_use]

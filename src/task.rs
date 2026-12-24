@@ -374,6 +374,7 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
                     stmt: source.stmt.clone(),
                     vars: source.vars.clone(),
                     tier: std::cell::Cell::default(),
+                    woven: std::cell::Cell::default(),
                 })
             })
             .collect(),
@@ -712,6 +713,7 @@ impl Unpacker {
 
 pub const BLOCKED: &str = "\u{0}blocked";
 pub const YIELDED: &str = "\u{0}yielded";
+pub const MEETS: &str = "\u{0}meets";
 
 struct World {
     live: usize,
@@ -1074,12 +1076,45 @@ struct Job {
 struct Pool {
     jobs: VecDeque<Job>,
     idle: Vec<usize>,
+    coming: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Pool {
+    fn partner(&mut self, first: &Task, waiting: usize) -> Option<Job> {
+        let (_, copies) = first.vm.at_loop()?;
+        let spare = if waiting == 1 && !first.outlived {
+            self.coming
+        } else {
+            workers().len()
+        };
+        let fits = waiting < copies
+            && (copies == 4 || !first.outlived)
+            && self.idle.is_empty()
+            && self.jobs.len() > spare
+            && self.jobs[0].code() == first.code;
+        fits.then(|| self.jobs.pop_front()).flatten()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Job {
+    fn code(&self) -> usize {
+        match self.values.roots.first() {
+            Some(Slot::Node(at)) => match &self.values.nodes[*at] {
+                Node::Function(proto, ..) => Arc::as_ptr(proto) as usize,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     jobs: VecDeque::new(),
     idle: Vec::new(),
+    coming: 0,
 });
 
 #[derive(Default)]
@@ -1239,7 +1274,9 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
             program,
             request: crate::log::current(),
         });
-        pool.idle.pop()
+        let idle = pool.idle.pop();
+        pool.coming += usize::from(idle.is_some());
+        idle
     };
     match idle {
         Some(index) => {
@@ -1260,17 +1297,26 @@ struct Task {
     program: Program,
     request: Option<Arc<str>>,
     failed: Option<Error>,
+    code: usize,
+    outlived: bool,
+    alone: u32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Desk {
     ready: VecDeque<Box<Task>>,
+    waiting: VecDeque<Box<Task>>,
     parked: HashMap<u64, Box<Task>>,
+    resumed: u32,
     yielded: bool,
     paused: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const PATIENCE: u32 = 8;
+#[cfg(not(target_arch = "wasm32"))]
+const ALONE: u32 = 4;
 #[cfg(not(target_arch = "wasm32"))]
 const MOST_AT_ONCE: usize = 4;
 
@@ -1281,6 +1327,7 @@ thread_local! {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn start(job: Job) -> Option<Box<Task>> {
+    let code = job.code();
     let mut values = unpack(job.values);
     let function = values.remove(0);
     let mut vm = crate::vm::Vm::task(&job.dir);
@@ -1295,6 +1342,9 @@ fn start(job: Job) -> Option<Box<Task>> {
         program: job.program,
         request: job.request,
         failed: None,
+        code,
+        outlived: false,
+        alone: 0,
     }))
 }
 
@@ -1358,6 +1408,74 @@ pub fn unfinished(within: std::time::Duration) -> Unfinished {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+impl Desk {
+    fn others(&self) -> bool {
+        !self.ready.is_empty() || !self.waiting.is_empty()
+    }
+
+    fn meeting(&mut self) -> VecDeque<Box<Task>> {
+        let mut met = VecDeque::<Box<Task>>::with_capacity(4);
+        for task in std::mem::take(&mut self.waiting) {
+            let fits = match (
+                met.front().and_then(|first| first.vm.at_loop()),
+                task.vm.at_loop(),
+            ) {
+                (None, _) => true,
+                (Some((first, most)), Some((source, _))) => {
+                    met.len() < most && Rc::ptr_eq(first, source)
+                }
+                _ => false,
+            };
+            if fits {
+                met.push_back(task);
+            } else {
+                self.waiting.push_back(task);
+            }
+        }
+        let copies = 1 << met.len().ilog2();
+        for task in met.drain(copies..).rev() {
+            self.waiting.push_front(task);
+        }
+        met
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn weave() {
+    let mut met = DESK.with_borrow_mut(|desk| {
+        desk.resumed = 0;
+        let mut met = desk.meeting();
+        let last = met.len() == 1
+            && !desk.paused
+            && desk.ready.is_empty()
+            && desk.waiting.is_empty()
+            && desk.parked.is_empty()
+            && lock(&POOL).jobs.is_empty();
+        met[0].alone = if last { met[0].alone + 1 } else { 0 };
+        met
+    });
+    let mut vms: Vec<_> = met.iter_mut().map(|task| &mut task.vm).collect();
+    let going = crate::vm::Vm::weave(&mut vms).unwrap_or(0);
+    if going != (1 << met.len()) - 1 {
+        for task in &mut met {
+            task.outlived = true;
+        }
+    }
+    let mut left = Vec::with_capacity(4);
+    DESK.with_borrow_mut(|desk| {
+        for (at, task) in met.into_iter().enumerate() {
+            if going & (1 << at) == 0 {
+                desk.ready.push_back(task);
+            } else {
+                left.push(task);
+            }
+        }
+        desk.yielded = !left.is_empty();
+        desk.ready.extend(left);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run_worker(index: usize) {
     let me = &workers()[index];
     loop {
@@ -1377,14 +1495,17 @@ fn run_worker(index: usize) {
                 .wait(inbox)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        lock(&POOL).idle.retain(|worker| *worker != index);
+        let mut pool = lock(&POOL);
+        let before = pool.idle.len();
+        pool.idle.retain(|worker| *worker != index);
+        pool.coming -= usize::from(pool.idle.len() == before);
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn turn(index: usize) -> bool {
     let me = &workers()[index];
-    let hungry = DESK.with_borrow_mut(|desk| {
+    let (job, meets) = DESK.with_borrow_mut(|desk| {
         let mut inbox = lock(&me.inbox);
         inbox.poked = false;
         for task in inbox.woken.drain(..) {
@@ -1392,10 +1513,26 @@ fn turn(index: usize) -> bool {
                 desk.ready.push_back(task);
             }
         }
+        drop(inbox);
         let yielded = std::mem::take(&mut desk.yielded);
-        desk.ready.is_empty() || yielded && desk.ready.len() < MOST_AT_ONCE
+        let job = match desk.waiting.front() {
+            Some(first) if desk.ready.is_empty() => lock(&POOL).partner(first, desk.waiting.len()),
+            _ if desk.ready.is_empty()
+                || yielded && desk.ready.len() + desk.waiting.len() < MOST_AT_ONCE =>
+            {
+                lock(&POOL).jobs.pop_front()
+            }
+            _ => None,
+        };
+        let meets = job.is_none()
+            && !desk.waiting.is_empty()
+            && (desk.ready.is_empty() || desk.resumed >= PATIENCE);
+        (job, meets)
     });
-    let job = hungry.then(|| lock(&POOL).jobs.pop_front()).flatten();
+    if meets {
+        weave();
+        return true;
+    }
     let began = job.is_some();
     if let Some(task) = job.and_then(start) {
         DESK.with_borrow_mut(|desk| desk.ready.push_back(task));
@@ -1403,11 +1540,16 @@ fn turn(index: usize) -> bool {
     let Some(mut task) = DESK.with_borrow_mut(|desk| {
         let task = desk.ready.pop_front();
         me.more
-            .store(desk.paused || !desk.ready.is_empty(), Ordering::Relaxed);
+            .store(desk.paused || desk.others(), Ordering::Relaxed);
+        desk.resumed += 1;
         task
     }) else {
         return began;
     };
+    task.vm.meets = task.alone < ALONE;
+    if !task.vm.meets {
+        task.alone = 0;
+    }
     me.wish.clear();
     CURRENT.set(Some((index, task.id)));
     RUNNING.set(Some(Arc::clone(&task.program)));
@@ -1426,8 +1568,12 @@ fn turn(index: usize) -> bool {
         Err(error) if error.message == BLOCKED => park(task),
         Err(error) if error.message == YIELDED => DESK.with_borrow_mut(|desk| {
             desk.yielded = true;
+            desk.resumed = PATIENCE;
             desk.ready.push_back(task);
         }),
+        Err(error) if error.message == MEETS => {
+            DESK.with_borrow_mut(|desk| desk.waiting.push_back(task));
+        }
         Err(error) if task.done.is_none() && crate::record::failing(task.id, index).is_err() => {
             task.failed = Some(error);
             park(task);
@@ -1560,7 +1706,7 @@ pub fn pause() {
     let waiting = DESK.with_borrow_mut(|desk| {
         desk.paused = true;
         desk.yielded = true;
-        desk.ready.len() + lock(&me.inbox).woken.len()
+        desk.ready.len() + desk.waiting.len() + lock(&me.inbox).woken.len()
     });
     for _ in 0..=waiting {
         if !turn(index) {
@@ -1569,7 +1715,7 @@ pub fn pause() {
     }
     let more = DESK.with_borrow_mut(|desk| {
         desk.paused = false;
-        !desk.ready.is_empty()
+        desk.others()
     });
     me.more.store(more, Ordering::Relaxed);
     me.wish.clear();

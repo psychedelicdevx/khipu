@@ -133,6 +133,21 @@ fn a_kernel_fault_inside_a_spawned_task_is_the_task_error() {
 }
 
 #[test]
+fn a_loop_without_an_end_leaves_the_other_tasks_their_turns() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-endless-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("endless.kp"),
+        "let results = channel()\nfn walk(turns: number) {\n    let total = 0\n    let i = 0\n    while i < turns {\n        total = (total + i) % 1000003\n        i = i + 1\n    }\n    let own = channel()\n    spawn(fn() {\n        send(own, total)\n    })\n    send(results, receive(own))\n}\nlet tasks = Process.args()[0].to_number() ?? 0\nfor _ in range(tasks) {\n    spawn(walk, 1 / 0)\n}\nfor _ in range(100) {\n    spawn(walk, 300000)\n}\nlet sum = 0\nfor _ in range(100) {\n    sum = sum + receive(results)\n}\nprint(sum)\n",
+    )
+    .unwrap();
+    let few = std::thread::available_parallelism().map_or(4, std::num::NonZero::get) / 2;
+    let (code, out, err) = khipu(&["endless.kp", &few.to_string()], &dir);
+    assert_eq!((code, out.as_str()), (0, "71500300\n"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-waiting-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

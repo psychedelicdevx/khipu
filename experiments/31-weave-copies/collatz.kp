@@ -1,0 +1,32 @@
+let TASKS = 40
+let TURNS = 5000000
+let results = channel()
+
+fn work(seed: number) {
+    let total = 0
+    let n = (2).pow(seed % 7 + 40) + seed
+    let i = 0
+    let turns = TURNS / seed
+    while i < turns {
+        if n % 2 == 0 {
+            n = n / 2
+        } else {
+            n = 3 * n + 1
+        }
+        if n == 1 {
+            n = seed + i
+            total = total + 1
+        }
+        i = i + 1
+    }
+    send(results, total)
+}
+
+for seed in range(1, TASKS + 1) {
+    spawn(work, seed)
+}
+let sum = 0
+for _ in range(TASKS) {
+    sum = sum + receive(results)
+}
+print(sum)

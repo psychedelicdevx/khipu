@@ -76,13 +76,13 @@ The compiler adds three globals that the bytecode of a function with a loop may 
 
 ### Where a task runs
 
-A worker loops in `run_worker`, and one step of the loop is `turn`. It drains the inbox, moving every woken task that is parked into `ready`. If `ready` is empty it takes the next job from `POOL` and starts it. It also does so when a task has just given up its turn and fewer than `MOST_AT_ONCE`, 4, are ready: a task that has given way can run again at once, so without this rule a new task would wait until every long one had ended. Then it resumes the first ready task. When there was nothing to do, the worker puts itself on the idle list and sleeps on its `signal` until a task is woken or it is poked.
+A worker loops in `run_worker`, and one step of the loop is `turn`. It drains the inbox, moving every woken task that is parked into `ready`. If `ready` is empty and no task waits at a loop to be woven (see [Loops woven together](#loops-woven-together)), it takes the next job from `POOL` and starts it. It also does so when a task has just given up its turn and fewer than `MOST_AT_ONCE`, 4, can run: a task that has given way can run again at once, so without this rule a new task would wait until every long one had ended. Then it resumes the first ready task. When there was nothing to do, the worker puts itself on the idle list and sleeps on its `signal` until a task is woken or it is poked.
 
-`start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks that it was given a closure and the number of arguments; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker that is busy with 4 or more tasks takes no new one.
+`start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks that it was given a closure and the number of arguments; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker that is busy with 4 or more tasks takes no new one, unless it is a partner for a task at a loop.
 
 Before resuming a task the worker sets two thread-locals, `CURRENT` to the worker and task numbers and `RUNNING` to the task's `Program`, and clears both afterwards. Everything a task does that touches the scheduler, `spawn`, `receive`, `select`, reads them, so a task spawned from a task belongs to the same program as its spawner.
 
-`Vm::resume` returns in one of three ways. The error `BLOCKED` means the task is waiting on a channel, and the worker puts it in `parked`. The error `YIELDED` means its time slice is over, and it goes to the back of `ready`. Anything else means the task finished, by returning or by failing, and goes to `finish`.
+`Vm::resume` returns in one of four ways. The error `BLOCKED` means the task is waiting on a channel, and the worker puts it in `parked`. The error `YIELDED` means its time slice is over, and it goes to the back of `ready`. The error `MEETS` means it has come to a loop that can be woven, and it goes to `waiting`. Anything else means the task finished, by returning or by failing, and goes to `finish`.
 
 ### Taking turns
 
@@ -340,6 +340,19 @@ print(sum)
 
 Each task's `while` loop runs as a kernel on its worker. The function as a whole stays on the bytecode, since a preemptive VM never enters a function kernel, and its `send` queues the value for the top level's `receive` as described in [Waiting on a channel](#waiting-on-a-channel).
 
+## Loops woven together
+
+A loop that waits for its own last result in every turn leaves most of the core idle. When tasks of one function wait in the queue, a worker runs the same loop of two or four of them in one kernel, and all of them take little longer than one. [Experiment 31](../experiments/31-weave-copies.md) has the measurements. [The chapter on native code](jit.md#woven-loops) says which loops qualify and what the kernel looks like; this is what the worker does.
+
+1. A task comes to `Code::Loop` with `Vm::meets` set, and `native::weaves` says that the loop is worth it. The VM saves the frame one instruction back, as for a blocking built-in, and returns `MEETS`. The worker puts the task in `waiting`.
+2. When nothing is ready, `Pool::partner` may take one more job from the front of the queue. It must be of the same function, no worker may be idle, and more jobs must be queued than workers are on their way to fetch one (`coming`). A third or fourth task is taken only if there are at least as many jobs left as workers, so that a short queue is shared out. The new task runs on the bytecode until it comes to the loop too, blocks or ends.
+3. `weave` takes the tasks in `waiting` that are at the same loop as the first, two or four of them or the first alone, and `Vm::weave` runs them. It reads each task's variables from its frame and writes them back afterwards. No task's code runs meanwhile, so nothing in `World` or on the tape of a recording changes. A task that is at its loop is live and not blocked.
+4. The kernel returns when one of the loops ends, or after a round of 100,000 turns. A task whose loop has ended goes on behind the loop. The others are at the head of their loop with their variables as they are, which is all the state such a loop has. They come to `Code::Loop` again and can be woven with somebody else.
+
+The rounds are why a loop that never ends does not hold the tasks it was woven with. A task that is the only one on its worker while the queue is empty has nobody to wait for, and after four rounds alone it runs its loop as an ordinary kernel, which [gives way](#loops-inside-tasks) when somebody comes. It then leaves the loop with all its state in its variables, so it can be woven the next time.
+
+A task that is still at its loop when a partner's has ended is marked `outlived`: the tasks of this function are not equally long. If the last task to end is also the longest, sharing the core with others makes the program end later. Such a task gets another partner only when the queue is long and the loop is one of those that gain most.
+
 ## Reviewing a change to `src/task.rs`
 
 A change to the scheduler is safe when every one of these still holds. Each comes from a bug that was found, or from the reasoning above.
@@ -357,6 +370,8 @@ A change to the scheduler is safe when every one of these still holds. Each come
 - **Nothing holds `DESK` or a lock while a task runs.** `pause` calls `turn` from inside a task's native code, so whatever the outer `turn` still held would be taken twice.
 - **A calculation runs on top of a paused one only if it can leave.** `Native::leaves` says so. A loop that pauses there would bury the one below it.
 - **Whatever reads a global is in `Proto::globals`.** A task has no other globals. An instruction gets its slot from `Compiler::global`, which sees to it. Code in Rust that looks a global up by name, as the HTTP server does for `Request`, must pack that value as a root of its own.
+- **A task in `waiting` is resumed soon.** It is live, so while it waits no deadlock is reported. `weave` runs as soon as nothing is ready, after a task that yields, and after `PATIENCE` tasks at the latest.
+- **`coming` is the number of workers taken off `idle` by `enqueue` that have not looked at the queue yet.** Each takes itself off again when it wakes.
 - **What crosses threads is a `Graph`.** A new kind of value needs a `Node` or `Slot` in `pack` and `unpack`, packed once per address so sharing and cycles survive. An `Rc` must never reach a `Slot`.
 
 The tests that pin this behaviour are in `src/task/tests.rs` (`runs_tasks_that_talk_over_channels` includes the deadlock cases, `a_copied_function_takes_only_the_globals_it_reaches` and `a_task_finds_every_global_its_functions_use` the two sides of what a task gets, `a_closed_channel_drains_then_gives_none`, `a_task_waiting_on_a_channel_is_named_when_the_program_ends`), `src/interpreter/tests.rs` (`tasks_take_turns_inside_deep_recursion`), `src/native/tests.rs` (`native_loops_run_inside_spawned_tasks_like_the_interpreter`) and `tests/cli.rs` (`a_kernel_fault_inside_a_spawned_task_is_the_task_error`, `a_program_that_ends_with_tasks_waiting_on_a_channel_names_them`). A change that alters a count or a wake-up should be run with the whole library suite many times under load, as #31 was, since the races it guards against do not show in a single run.

@@ -2009,6 +2009,7 @@ mod tests {
                 .map(|(at, (name, _))| (name.to_string(), crate::kernel::Place::Local(at as u32)))
                 .collect(),
             tier: std::cell::Cell::new(crate::native::Tier::default()),
+            woven: std::cell::Cell::default(),
         };
         let kinds: Vec<Kind> = vars.iter().map(|(_, kind)| *kind).collect();
         crate::kernel::group_loop(

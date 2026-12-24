@@ -403,7 +403,7 @@ These blocks are the smaller part of it. The generated code loads and stores thr
 
 ## Loops inside tasks
 
-How a loop in a task compiles, and how it gives way to the worker's other tasks, is described in [the chapter on the scheduler](scheduler.md#loops-inside-tasks). What matters here is which gate applies where. A function's kernel needs `!self.preemptive`, and a loop's needs `!self.budgeted`:
+How a loop in a task compiles, and how it gives way to the worker's other tasks, is described in [the chapter on the scheduler](scheduler.md#loops-inside-tasks). What matters here is which gate applies where. A function's kernel needs `!self.preemptive`, and a loop's, woven or not, needs `!self.budgeted`:
 
 | VM | `preemptive` | `budgeted` | Functions | Loops |
 |---|---|---|---|---|
@@ -433,6 +433,32 @@ The loads are marked volatile. Without that Cranelift would see that nothing in 
 Leaving is an ordinary exit: the loop's variables are written back, and `run_loop` answers `Some(true)` in place of `Some(false)`. A `while` has no other state. A `for` has its position and its end, which the program cannot see, so it stores them in `Turns`; when the loop is entered again `Stmt::Begin` takes them from there instead of working out the range, which would run the program's own expressions a second time. A position beyond 2^53 has no exact number, and such a loop goes on without leaving.
 
 A loop over a list of lists or of structs does not leave, since entering it again would build its table from the whole list. It pauses instead.
+
+## Woven loops
+
+Several tasks at the same loop can run it in one kernel, `weave` in `src/kernel.rs`. When the worker does this is described in [the chapter on the scheduler](scheduler.md#loops-woven-together). The body of the loop is lowered once for each copy, each time with variables of its own, and the copies are put one after the other into one loop:
+
+```text
+ left = 100000
+ while left > 0 && condition of A && condition of B {
+     body of A
+     body of B
+     left = left - 1
+ }
+ return which conditions still hold, and left
+```
+
+The result is an ordinary `Kernel`, so `src/jit.rs` knows nothing about it. It takes the variables of all copies, which must fit in the 16 slots of the buffer, and writes them back like those of any loop.
+
+It stops before a turn in which any copy would not run, so every copy has always done whole turns, in its own order and with its own values. No result is computed in another way than alone. A copy that is not finished goes on from its variables. That works because a `while` has no other state: its body declares its own names again in every turn. A `for` has a counter that is not one of the program's variables, so it is not woven. Neither is a `while` inside a loop that is compiled as a whole.
+
+What qualifies is narrow, so that a woven kernel has no way to fail: the variables are numbers and bools, and the body holds only assignments, `let` and `if`. There are no lists, calls, inner loops, `break`, `continue` or `return`. Nothing in such a loop can raise an error, so the question whose error it is does not come up.
+
+`worth_weaving` decides how many copies, from two numbers that `Pace` reads off the lowered body. The chain is how many cycles a turn needs to wait for the turn before, with a fixed latency for each operation. The work is how many instructions a turn has, divided by eight for what the core retires in a cycle. Copies gain as long as their work fits into the chain of one. A loop that should gain less than 1.5× with two copies is left alone. The numbers were measured on an Apple M5.
+
+`run_woven` in `src/native.rs` compiles a kernel for one, two and four copies when each is first needed. It keeps account of the turns each entry was good for. A loop that is entered again and again for a few turns loses more by coming together than it gains, and is not woven again on that worker.
+
+A woven kernel has none of [the checks that let a loop give way](#the-checks-that-let-a-loop-give-way). `weave` compiles and runs it between two tasks, when `CURRENT` is empty, so `task::wish()` answers `None`. The count of turns in the loop does their work.
 
 ## WebAssembly
 
