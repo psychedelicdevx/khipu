@@ -520,6 +520,8 @@ What grows:
 
 Lists and strings are tried in mixed order, in order, in reverse and with every item the same. When only one of the last three fails, the message ends with it, as in `, on items in order`. A parameter that is a function gets one that does no work of its own.
 
+`len(text)`, `text[i]` and `text.slice(a, b)` count the characters of a string they have to pass. The positions of the last four strings are remembered, so a loop over the positions of a string costs its length, not its square, while a single `len(text)` or `text[len(text) - 1]` still costs the length: it does not keep `costs 1`.
+
 A function that kept its cost is listed as `✓ total: costs len(xs), up to a size of 4096`. One that cannot be called with random arguments [cannot be measured](#random-calls) either, and neither can one whose calls fail or are refused by `requires` before four sizes are done; both are listed with the reason, as in `- save: costs not measured, it uses File`.
 
 What the count does not see: how long a turn takes, memory and its caches, waiting, and a class that shows only on inputs larger than these or of another kind, such as the one bad order of a sort. A sort at the end of a function that already does twenty turns or more for each item is not seen either. A function that keeps its cost can still be slow.

@@ -132,7 +132,11 @@ An instance can be lazy. `Instance::lazy` takes a function that makes a field fr
 
 ## Strings and bytes
 
-A string is an `Rc<String>`, UTF-8 text, and bytes are an `Rc<Vec<u8>>`. `len` of a string counts its characters by walking them, so it costs the length of the string. `text[i]` and `text.slice(a, b)` walk from the start to the place they are asked for, also when the text is all ASCII, since a string does not know that it is; a position counted from the end needs the count first. The same operations on bytes go straight to the place.
+A string is an `Rc<String>`, UTF-8 text, and bytes are an `Rc<Vec<u8>>`. The same operations on bytes go straight to the place, but a character takes one to four bytes, so `len`, `text[i]` and `text.slice(a, b)` have to walk the text to turn a count of characters into a byte.
+
+So that a loop over the positions of a text does not walk it again on every turn, each thread keeps what it found out about the last four texts of more than 64 bytes, in `src/places.rs`: how many characters the text has, once `len` or a position from the end has counted them, and at which byte every 64th character begins, as far as someone has asked. The next question starts from there and walks at most 63 characters. When the count equals the bytes, every character is one byte, and the position is the byte.
+
+What is kept holds the text by a `Weak`, which is what makes it safe to believe. The block of a string that was freed is not given out again while a `Weak` points to it, so the same address is the same string. And `Rc::make_mut`, the only way to change a string that is a value, moves the text out of a block that has one. `append_text` takes the entry out first and puts it back with the new characters counted, so a loop that asks for the `len` of the text it is building still appends in place, and still reads only what is new.
 
 A program cannot change a string, but the runtime does when nobody can tell. `+` calls `Rc::make_mut` on its left side: if this is the only pointer to the string, the right side is appended in place, and otherwise the text is copied first. `text = text + part` compiles to an update that does the same on the variable itself, and `text = text + a + b` joins the parts first and then does so too, so building a string in a loop appends to one buffer.
 
