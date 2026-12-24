@@ -1,0 +1,43 @@
+import { Value, show } from "values.kp"
+
+fn tokens(text: string) -> list<string>
+    example tokens("(a 12)") == ["(", "a", "12", ")"]
+    example tokens("(say \"a (b)\") ; done") == ["(", "say", "\"a (b)", ")"]
+{
+    let found: list<string> = []
+    let word = ""
+    let quoted = false
+    let remark = false
+    for mark in text + "\n" {
+        if remark {
+            remark = mark != "\n"
+        } else if quoted {
+            if mark == "\"" {
+                found.push(word)
+                word = ""
+                quoted = false
+            } else {
+                word = word + mark
+            }
+        } else if "()'; \n\t\"".contains(mark) {
+            if word != "" {
+                found.push(word)
+                word = ""
+            }
+            if mark == "\"" {
+                quoted = true
+                word = "\""
+            } else if mark == ";" {
+                remark = true
+            } else if "()'".contains(mark) {
+                found.push(mark)
+            }
+        } else {
+            word = word + mark
+        }
+    }
+    if quoted {
+        found.push(word)
+    }
+    return found
+}
