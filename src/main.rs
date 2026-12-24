@@ -121,6 +121,14 @@ fn main() {
                     }
                 }
             }
+            Some("-") => match io::read_to_string(io::stdin()) {
+                Ok(source) => run_source("-", &source, &args[2..], record.as_deref()),
+                Err(reason) => {
+                    complain(&format!("could not read the program: {reason}"));
+                    process::exit(1);
+                }
+            },
+            Some("-e") => run_source("-e", &args[2], &args[3..], record.as_deref()),
             Some(path) => run_file(path, &args[2..], record.as_deref()),
             None => repl(),
         })
@@ -154,6 +162,9 @@ fn understand(args: &mut Vec<String>) {
     match word.as_str() {
         "--help" | "-h" => help(None),
         "--version" | "-V" => println!("{}", cli::version()),
+        "-" => return,
+        "-e" if rest.is_empty() => misused("-e needs a program, such as 'print(1)'"),
+        "-e" => return,
         _ => {
             if let Some(command) = command {
                 let own = if command.passes_on() {
@@ -310,13 +321,16 @@ fn replay(args: &[String]) {
 }
 
 fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
-    let source = read(path);
-    if let Some(Err(message)) = record.map(|place| khipu::record::start(place, path, &source)) {
+    run_source(path, &read(path), program_args, record);
+}
+
+fn run_source(path: &str, source: &str, program_args: &[String], record: Option<&str>) {
+    if let Some(Err(message)) = record.map(|place| khipu::record::start(place, path, source)) {
         complain(&message);
         process::exit(1);
     }
     khipu::stdlib::set_args(program_args.to_vec());
-    run_program(path, &source);
+    run_program(path, source);
 }
 
 fn run_program(path: &str, source: &str) {

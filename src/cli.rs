@@ -34,6 +34,11 @@ const ALLOW: Flag = Flag {
     value: "list",
     about: "reach only what is listed, such as net=example.com,file=data or none",
 };
+const PROGRAM: Flag = Flag {
+    name: "-e",
+    value: "program",
+    about: "run a program written on the command line",
+};
 const RECORD: Flag = Flag {
     name: "--record",
     value: "file",
@@ -73,7 +78,7 @@ const KINDS: &[Flag] = &[
     },
 ];
 
-pub const FLAGS: &[Flag] = &[ALLOW, RECORD, JSON, HELP, VERSION];
+pub const FLAGS: &[Flag] = &[PROGRAM, ALLOW, RECORD, JSON, HELP, VERSION];
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -409,6 +414,7 @@ pub fn overview() -> String {
         "{}
 
 usage: khipu [options] <file.kp> [arguments]   run a program
+       khipu [options] - [arguments]           run one from standard input
        khipu <command> ...                     do one of the things below
        khipu                                   open the prompt
 

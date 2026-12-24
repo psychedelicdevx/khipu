@@ -133,6 +133,81 @@ fn the_command_line_explains_itself() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_program_can_come_from_the_command_line_from_a_pipe_or_from_a_script() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("khipu-script-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.kp"), "let word = \"found\"\n").unwrap();
+    let ok = |out: &str| (0, out.to_string(), String::new());
+
+    assert_eq!(khipu(&["-e", "print(1 + 2)"], &dir), ok("3\n"));
+    let source = "import { word } from \"lib.kp\"\nprint(word, Process.args())";
+    assert_eq!(
+        khipu(&["--allow", "none", "-e", source, "--json", "a.kp"], &dir),
+        ok("found [\"--json\", \"a.kp\"]\n")
+    );
+    let (code, _, err) = khipu(&["-e", "print(x)"], &dir);
+    assert_eq!(code, 1);
+    assert!(err.contains(" --> -e:1"), "{err}");
+    assert_eq!(
+        khipu(&["-e"], &dir),
+        (
+            2,
+            String::new(),
+            "error: -e needs a program, such as 'print(1)'\n".into()
+        )
+    );
+
+    let piped = |source: &str| {
+        use std::io::Write;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .args(["-", "--help"])
+            .current_dir(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (
+            out.status.code().unwrap(),
+            text(out.stdout),
+            text(out.stderr),
+        )
+    };
+    assert_eq!(piped(source), ok("found [\"--help\"]\n"));
+    let (code, _, err) = piped("let x = 1\nlet x: string = 2\n");
+    assert_eq!(code, 1);
+    assert!(err.contains(" --> -:2"), "{err}");
+
+    let script = format!("#!{}\nprint(Process.args())\n", env!("CARGO_BIN_EXE_khipu"));
+    let path = dir.join("tool");
+    std::fs::write(&path, &script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(&path).args(["--json", "b"]).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "[\"--json\", \"b\"]\n"
+    );
+    assert_eq!(khipu(&["fmt", "--check", "tool"], &dir), ok(""));
+    std::fs::write(dir.join("late.kp"), "print(1)\n#!/usr/bin/env khipu\n").unwrap();
+    assert!(
+        khipu(&["late.kp"], &dir).2.contains("late.kp:2"),
+        "a script line belongs on the first line"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_new_project_of_every_kind_passes_its_own_tests() {
     let dir = std::env::temp_dir().join(format!("khipu-new-{}", std::process::id()));

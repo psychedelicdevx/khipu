@@ -13,6 +13,8 @@ error: no command or file 'tset'; did you mean 'test'?
 
 Options of `khipu` stand before the file; every word after `main.kp` goes to the program, `--help` too. A command ends with status 0 when all went well, 1 when a program or a file has a mistake, and 2 when the command line has one, so a script can tell them apart. [The reference](../reference/09-errors.md#every-way-a-program-stops) has every case.
 
+A program need not be a file: `khipu -e 'print(1 + 2)'` runs what is written on the command line, and `khipu -` what comes from standard input. Errors call them `-e` and `-`, and imports start from the current folder. A file with `#!/usr/bin/env khipu` as its first line can be started by its own name after `chmod +x`, and needs no `.kp`.
+
 `khipu completions` prints a script that completes commands, options, error codes and `.kp` files:
 
 ```bash

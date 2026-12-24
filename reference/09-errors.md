@@ -257,7 +257,7 @@ A replay touches nothing outside: it writes no file, sends no request, runs no q
 
 ## Every way a program stops
 
-`khipu <file.kp>` and `khipu run`:
+`khipu <file.kp>`, `khipu -e <program>`, `khipu -` and `khipu run`:
 
 | How | Exit status | Standard error |
 |---|---|---|
