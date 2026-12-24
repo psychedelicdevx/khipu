@@ -1,6 +1,6 @@
 # Lists
 
-A list holds items in order, at positions from 0. `push`, `pop`, `insert`, `insert_sorted`, `remove`, `swap` and `fill` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
+A list holds items in order, at positions from 0. `push`, `pop`, `insert`, `insert_sorted`, `remove`, `swap`, `fill` and `shuffle` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
 
 ## len, is_empty
 
@@ -89,6 +89,31 @@ print(row)
 ```
 
 A list or record given to `fill` is one value at every position, not a copy for each. A position that is not there is the error reading it would be, `index 3 is out of range, the length is 3`.
+
+## shuffle, sample, pick
+
+```text
+fn list.shuffle<T>(self: list<T>)
+fn list.sample<T>(self: list<T>, count: number) -> list<T>
+fn list.pick<T>(self: list<T>) -> T?
+```
+
+`shuffle` puts the items of the list itself in a random order. The other two leave it alone: `sample` gives a new list of `count` of its items in a random order, each position at most once, or all of them when there are fewer, and `pick` gives one item, or `none` when the list is empty. They use the numbers of [`Math.random`](numbers.md#random-random_int), so they are not for passwords or prizes.
+
+```js
+let deck = range(1, 53).map(fn(n: number) -> number { return n })
+deck.shuffle()
+let hand = deck.sample(5)
+print(deck.len(), deck.sorted().first(), hand.len(), hand.unique().len(), deck.contains(deck.pick() ?? 0))
+```
+
+```output
+52 1 5 5 true
+```
+
+| Case | Error |
+|---|---|
+| a `sample` of fewer than 0 | `sample needs a whole number of 0 or more, got -1` |
 
 ## first, last
 

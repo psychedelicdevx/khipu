@@ -171,3 +171,28 @@ fn a_sorted_list_is_searched_and_added_to() {
         "can only sort numbers or strings, got string and number"
     );
 }
+
+#[test]
+fn chance_keeps_every_item_once() {
+    assert_eq!(
+        shown(
+            "let xs = range(200).map(fn(n: number) -> number { return n })\nlet before = xs.slice(0, 200)\nxs.shuffle()\n[xs == before, xs.sorted() == before]"
+        ),
+        "[false, true]"
+    );
+    assert_eq!(
+        shown("let xs = range(200).sample(300)\n[xs.len(), xs.unique().len()]"),
+        "[200, 200]"
+    );
+    assert_eq!(shown("range(9).sample(4).unique().len()"), "4");
+    assert_eq!(
+        shown(
+            "range(300).map(fn(_: number) -> number { return [1, 2, 3].pick() ?? 0 }).unique().len()"
+        ),
+        "3"
+    );
+    assert_eq!(
+        error("[1].sample(-1)").message,
+        "sample needs a whole number of 0 or more, got -1"
+    );
+}

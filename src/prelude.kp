@@ -285,6 +285,46 @@ fn list#fill<T>(self: list<T>, item: T)
     }
 }
 
+fn list#shuffle<T>(self: list<T>)
+    costs len(self)
+    example [1, 2].shuffle() == none
+{
+    let at = len(self) - 1
+    while at > 0 {
+        let other = math#("floor", random#() * (at + 1))
+        let kept = self[at]
+        self[at] = self[other]
+        self[other] = kept
+        at = at - 1
+    }
+}
+
+fn list#sample<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].sample(2).len() == 2
+{
+    let size = math2#("min", whole#("sample", count, 0), len(self))
+    let out = slice#(self, 0, len(self))
+    for at in range(size) {
+        let other = at + math#("floor", random#() * (len(self) - at))
+        let kept = out[at]
+        out[at] = out[other]
+        out[other] = kept
+    }
+    return slice#(out, 0, size)
+}
+
+fn list#pick<T>(self: list<T>) -> T?
+    costs 1
+    example [7].pick() == 7
+    example [].pick() == none
+{
+    if len(self) == 0 {
+        return none
+    }
+    return self[math#("floor", random#() * len(self))]
+}
+
 fn list#first<T>(self: list<T>) -> T?
     costs 1
     example [1, 2].first() == 1
