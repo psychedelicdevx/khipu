@@ -18,3 +18,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [rays.kp](rays.kp) | A ray tracer with light, shadow and mirrors, drawn in letters or to a picture file | small structs with methods, a picture drawn on every core | `rays.kp scene.ppm 1280` |
 | [lisp](lisp/main.kp) | A small Lisp: functions that keep their names, lists, loops written as calls | an enum for values, `match`, a program in four files | `lisp/main.kp program.lisp`, or `lisp/main.kp -` to type into it |
 | [sheet.kp](sheet.kp) | A spreadsheet: formulas, blocks of cells, and cells that need each other | a formula as an enum, a parser written as methods | `sheet.kp costs.txt`, with `;` between the cells |
+| [diff.kp](diff.kp) | Shows what changed between two files, as `diff -u` does | an `ensures` that rebuilds both files from the answer | `diff.kp old.txt new.txt` |
