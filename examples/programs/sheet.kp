@@ -1,0 +1,24 @@
+let digits = "0123456789."
+let capitals = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+fn tokens(text: string) -> list<string>
+    example tokens("A1+2.5 * (B2 - 3)") == ["A1", "+", "2.5", "*", "(", "B2", "-", "3", ")"]
+    example tokens("SUM(A1:A9)") == ["SUM", "(", "A1", ":", "A9", ")"]
+{
+    let found: list<string> = []
+    let word = ""
+    for mark in text + " " {
+        if (digits + capitals).contains(mark.upper()) {
+            word = word + mark.upper()
+        } else {
+            if word != "" {
+                found.push(word)
+                word = ""
+            }
+            if mark != " " {
+                found.push(mark)
+            }
+        }
+    }
+    return found
+}
