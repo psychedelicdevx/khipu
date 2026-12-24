@@ -159,3 +159,41 @@ test "a wide plan runs in a sound order" {
     })
     assert_eq(run(read_tasks(lines.join("\n")), 4).len(), 100)
 }
+
+fn bars(slots: list<Slot>, chain: list<string>) -> string {
+    let width = slots.map(fn(slot: Slot) -> number { return slot.name.len() }).max() ?? 0
+    let end = slots.map(fn(slot: Slot) -> number { return slot.end }).max() ?? 0
+    let scale = Math.max(1, end / 50)
+    let rows = slots.map(fn(slot: Slot) -> string {
+        let before = Math.round(slot.start / scale)
+        let mark = "-"
+        if chain.contains(slot.name) {
+            mark = "="
+        }
+        let gap = " ".repeat(width - slot.name.len() + 2 + before)
+        return "${slot.name}${gap}${mark.repeat(Math.round(slot.end / scale) - before)} ${slot.end}"
+    })
+    return rows.join("\n")
+}
+
+test "a bar starts where the one it waits for ends" {
+    let tasks = read_tasks("wash: 3\ncut: 2 wash")
+    let slots = earliest(tasks, ["wash", "cut"])
+    assert_eq(bars(slots, ["cut"]), "wash  --- 3\ncut      == 5")
+}
+
+let plan = "shop: 20\nwash: 5 shop\ncut: 10 wash\nboil: 8\npasta: 11 boil\nsauce: 25 cut\ntable: 4\neat: 30 pasta sauce table"
+let args = Process.args()
+if !args.is_empty() {
+    plan = File.read(args[0])
+}
+let tasks = read_tasks(plan)
+let order = order_of(tasks)
+if order.fault != none {
+    print(order.fault)
+    Process.exit(1)
+}
+let slots = earliest(tasks, order.names)
+print(bars(slots, longest_chain(tasks, slots)))
+print("one after the other it takes ${tasks.map(fn(task: Task) -> number { return task.seconds }).sum()}, side by side ${slots.map(fn(slot: Slot) -> number { return slot.end }).max()}")
+print("two workers finished them in this order: ${run(tasks, 2).join(", ")}")
