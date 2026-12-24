@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 
+use super::native::fits;
 use crate::testing::{error, number, run, string};
 
 struct Folder(PathBuf);
@@ -198,4 +199,75 @@ fn what_is_known_about_a_file() {
             )
         );
     }
+}
+
+#[test]
+fn a_pattern_fits_a_name() {
+    for (pattern, name, does) in [
+        ("*", "", true),
+        ("*", ".hidden", true),
+        ("*.kp", "main.kp", true),
+        ("*.kp", "main.kpx", false),
+        ("a*b*c", "axxbxxbc", true),
+        ("a*b*c", "axxbxxb", false),
+        ("?", "ü", true),
+        ("?", "", false),
+        ("m?in*", "main", true),
+        ("a", "ab", false),
+    ] {
+        assert_eq!(fits(pattern, name), does, "{pattern} {name}");
+    }
+    assert!(!fits(&"*a".repeat(50), &"a".repeat(49)));
+    assert!(!fits(&"*a".repeat(200), &format!("{}b", "a".repeat(5000))));
+}
+
+#[test]
+fn a_tree_is_walked_and_searched_without_following_links() {
+    let folder = Folder::new("walk");
+    for name in ["src/db", "src/web/old", "docs"] {
+        fs::create_dir_all(folder.0.join(name)).unwrap();
+    }
+    for name in [
+        "src/a.kp",
+        "src/db/a.kp",
+        "src/db/b.md",
+        "src/web/old/a.kp",
+        "docs/a.md",
+    ] {
+        fs::write(folder.0.join(name), "").unwrap();
+    }
+    symlink("..", folder.0.join("src/up")).unwrap();
+    let list = |call: &str| {
+        folder
+            .says(&format!("{call}.join(\" \")"))
+            .replace("AT/", "")
+    };
+    assert_eq!(
+        list("File.walk(at + \"/src\")"),
+        "src/a.kp src/db src/db/a.kp src/db/b.md src/up src/web src/web/old src/web/old/a.kp"
+    );
+    for (pattern, found) in [
+        ("*", "docs src"),
+        ("**/*.md", "docs/a.md src/db/b.md"),
+        ("src/*.kp", "src/a.kp"),
+        ("src/**/a.kp", "src/a.kp src/db/a.kp src/web/old/a.kp"),
+        ("**/old/**", "src/web/old/a.kp"),
+        ("**/**/old", "src/web/old"),
+        ("src/up/docs/*", "src/up/docs/a.md"),
+        ("s?c/d*", "src/db"),
+        ("docs/a.md", "docs/a.md"),
+        ("docs/no.md", ""),
+        ("docs/a.md/*", ""),
+        ("no/**", ""),
+    ] {
+        assert_eq!(
+            list(&format!("File.find(at + \"/{pattern}\")")),
+            found,
+            "{pattern}"
+        );
+    }
+    assert_eq!(
+        folder.fails("File.walk(at + \"/no\")"),
+        "cannot list AT/no: it does not exist"
+    );
 }

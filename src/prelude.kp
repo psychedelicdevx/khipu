@@ -752,6 +752,18 @@ struct File {
         return list_dir#(folder)
     }
 
+    fn walk(folder: string) -> list<string> uses File
+        example File.walk("src").contains("src/prelude.kp") == true
+    {
+        return walk_folder#(folder)
+    }
+
+    fn find(pattern: string) -> list<string> uses File
+        example File.find("src/**/prelude.*") == ["src/prelude.kp"]
+    {
+        return find_files#(pattern)
+    }
+
     fn info(path: string) -> FileInfo uses File
         example File.info("src/prelude.kp").kind == "file"
         example File.info("src").kind == "folder"

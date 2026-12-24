@@ -155,6 +155,35 @@ print(File.list(".").filter(fn(name: string) -> bool { return name.ends_with(".c
 | no such folder | `cannot list data: it does not exist` |
 | the path is a file | `cannot list a.csv: Not a directory (os error 20)` |
 
+## walk, find
+
+```text
+fn File.walk(folder: string) -> list<string> uses File
+fn File.find(pattern: string) -> list<string> uses File
+```
+
+`walk` gives the path of everything in a folder and in the folders inside it, each folder before what is in it. `find` gives the paths that fit a pattern, sorted. In a pattern `*` stands for any part of a name, `?` for one letter, and `**` between two `/` for any number of folders, none included. Everything else stands for itself, and hidden files count like others.
+
+```js
+File.make_folder("site/posts/2026")
+File.write("site/index.md", "# Home")
+File.write("site/posts/2026/july.md", "# July")
+print(File.walk("site"))
+print(File.find("site/**/*.md"))
+print(File.find("site/*.html"))
+```
+
+```output
+["site/index.md", "site/posts", "site/posts/2026", "site/posts/2026/july.md"]
+["site/index.md", "site/posts/2026/july.md"]
+[]
+```
+
+| Case | Error |
+|---|---|
+| no folder to walk | `cannot list data: it does not exist`; `find` gives `[]` |
+| a folder inside may not be read | `cannot list data/private: permission denied` |
+
 ## info
 
 ```text
