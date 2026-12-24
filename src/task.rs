@@ -1647,7 +1647,7 @@ fn turn(index: usize) -> bool {
     }
     let began = job.is_some();
     if let Some(task) = job.and_then(start) {
-        DESK.with_borrow_mut(|desk| desk.ready.push_back(task));
+        DESK.with_borrow_mut(|desk| desk.ready.push_front(task));
     }
     let Some(mut task) = DESK.with_borrow_mut(|desk| {
         let task = desk.ready.pop_front();

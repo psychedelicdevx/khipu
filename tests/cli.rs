@@ -242,9 +242,25 @@ for _ in range(20) {{
 "
     );
     std::fs::write(dir.join("way.kp"), program).unwrap();
+    let (ended, out, err) = within_a_minute(&dir, "way.kp");
+    let answers = out.lines().count();
+    let missing = ["a new task", "a waiting task"][answers % 2];
+    assert!(
+        ended,
+        "{name}: {missing} got no turn in 60 s, after {answers} answers\n{err}"
+    );
+    assert_eq!(
+        out,
+        "a new task\na waiting task\n".repeat(20),
+        "{name}: {err}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn within_a_minute(dir: &std::path::Path, file: &str) -> (bool, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
-        .arg("way.kp")
-        .current_dir(&dir)
+        .arg(file)
+        .current_dir(dir)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -257,19 +273,54 @@ for _ in range(20) {{
     }
     let _ = child.kill();
     let done = child.wait_with_output().unwrap();
-    let out = String::from_utf8_lossy(&done.stdout);
-    let err = String::from_utf8_lossy(&done.stderr);
-    let answers = out.lines().count();
-    let missing = ["a new task", "a waiting task"][answers % 2];
-    assert!(
-        ended,
-        "{name}: {missing} got no turn in 60 s, after {answers} answers\n{err}"
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (ended, text(&done.stdout), text(&done.stderr))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_task_that_holds_a_worker_with_a_loop_does_not_keep_new_tasks_waiting() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let made = Command::new("mkfifo").arg(dir.join("pipe")).status();
+    assert!(made.unwrap().success());
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let program = format!(
+        "let small = channel()
+fn tiny(n: number) {{
+    send(small, n)
+}}
+fn endless() {{
+    let i = 0
+    while true {{
+        i = i + 1
+        let text = [i, \"${{i}}\"]
+        if len(text) > 5 {{
+            print(text)
+        }}
+    }}
+}}
+fn hold() {{
+    File.read(\"pipe\")
+}}
+for _ in range({workers}) {{
+    spawn(endless)
+}}
+spawn(hold)
+for n in range(3000) {{
+    spawn(tiny, n)
+}}
+let total = 0
+for _ in range(3000) {{
+    total = total + receive(small)
+}}
+print(total)
+"
     );
-    assert_eq!(
-        out,
-        "a new task\na waiting task\n".repeat(20),
-        "{name}: {err}"
-    );
+    std::fs::write(dir.join("held.kp"), program).unwrap();
+    let (ended, out, err) = within_a_minute(&dir, "held.kp");
+    assert!(ended, "a new task got no turn in 60 s\n{err}");
+    assert_eq!(out, "4498500\n", "{err}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
