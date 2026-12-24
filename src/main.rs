@@ -241,11 +241,14 @@ fn run_program(path: &str, source: &str) {
         parse(source).and_then(|program| Interpreter::beside(files).run_main(&program))
     {
         khipu::record::ending(khipu::task::Unfinished::default());
+        khipu::log::catch_up();
         eprintln!("{}", error.report(path, source));
         process::exit(1);
     }
     let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
-    warn_of(khipu::record::ending(left), "the program");
+    let left = khipu::record::ending(left);
+    khipu::log::settle(std::time::Duration::from_secs(1));
+    warn_of(left, "the program");
 }
 
 fn warn_of(left: khipu::task::Unfinished, what: &str) {
@@ -637,10 +640,10 @@ fn test_files(paths: &[String]) {
             let first = khipu::task::next_id();
             let ran = interpreter.run(&vec![(line, Stmt::Expr(call))]);
             let ended = ran.is_ok();
-            let mut left = khipu::task::unfinished_since(first, FOR_THE_KNOWN, false);
+            let mut left = khipu::task::unfinished_since(first, FOR_THE_KNOWN, true);
             if left.running.iter().any(|name| !endless.contains(name)) {
                 let rest = AFTER_A_TEST - FOR_THE_KNOWN;
-                left = khipu::task::unfinished_since(first, rest, false);
+                left = khipu::task::unfinished_since(first, rest, true);
                 endless.extend(left.running.iter().cloned());
             }
             let mut errors = khipu::task::failures();
@@ -708,6 +711,7 @@ fn test_files(paths: &[String]) {
             test_failed(path, None, &error, None, &source);
         }
     }
+    khipu::log::settle(std::time::Duration::from_secs(1));
     if json {
         println!(
             "{}",

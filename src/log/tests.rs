@@ -1,6 +1,6 @@
 use serde_json::Value as Json;
 
-use super::{DEBUG, ERROR, INFO, WARN, enabled, field, fields, line, request_id, stamp};
+use super::{DEBUG, ERROR, INFO, WARN, asked, enabled, field, fields, request_id, stamp, written};
 use crate::testing::error;
 use crate::value::Value;
 
@@ -11,6 +11,18 @@ fn record(pairs: Vec<(&str, Value)>) -> Value {
             .map(|(name, value)| (std::rc::Rc::from(name), value))
             .collect(),
     )
+}
+
+fn line(
+    time: &str,
+    level: usize,
+    message: &str,
+    request: Option<&str>,
+    fields: &[(String, Json)],
+) -> String {
+    let mut out = Vec::new();
+    super::line(&mut out, time, level, message, request, &written(fields));
+    String::from_utf8(out).unwrap()
 }
 
 #[test]
@@ -41,6 +53,46 @@ fn a_line_is_one_json_object_with_the_fields_after_the_four_of_its_own() {
         outside,
         "{\"time\":\"t\",\"level\":\"error\",\"message\":\"m\"}\n"
     );
+}
+
+#[test]
+fn the_line_of_a_request_has_the_bytes_that_json_values_give() {
+    let mut state = 53u64;
+    let mut below = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    for turn in 0..20_000 {
+        let mut texts = [0, 1].map(|_| {
+            let length = if turn % 1000 == 0 { 9000 } else { below(40) };
+            (0..length)
+                .map(|_| match below(4) {
+                    0 => char::from(below(0x30) as u8),
+                    1 => ['"', '\\', '/', '\u{7f}', '\u{2028}', '\u{fffd}'][below(6) as usize],
+                    2 => char::from_u32(below(0x11_0000) as u32).unwrap_or('x'),
+                    _ => char::from(b'a' + below(26) as u8),
+                })
+                .collect::<String>()
+        });
+        let [method, path] = &mut texts;
+        let status = below(1000) as u16;
+        let size = below(40);
+        let ms = below(1 << size) as f64 / 1e3;
+        let mut fields = asked(method, path);
+        super::answered(&mut fields, status, ms);
+        assert_eq!(
+            String::from_utf8(fields).unwrap(),
+            format!(
+                ",\"method\":{},\"path\":{},\"status\":{},\"ms\":{}",
+                Json::from(method.as_str()),
+                Json::from(path.as_str()),
+                Json::from(status),
+                Json::from(ms)
+            )
+        );
+    }
 }
 
 #[test]

@@ -123,3 +123,71 @@ Without the log, the build of `together.patch` took 21.6 and 43.2 µs, so 1.7% i
 ## What would come next
 
 A decision about one promise: today a line is with the system a few microseconds after its answer, and whoever gives that up for a millisecond gets most of the 17% back. The lines a program writes with `Log.info` need not change for it.
+
+## The held lines, finished
+
+The verdict above stands for the rule that was written first. This is the version that breaks the one promise and keeps the others, built so that the decision can be made with its real numbers. It was made on 24 December 2026: a few percent of the processor time of every request are worth more than the last lines before a `kill -9`, so the lines are held.
+
+How it works, in `src/log.rs`:
+
+- The line of a request is written as text into a buffer that all threads share. If the last write was more than about a millisecond ago, it is written at once, as before. Otherwise it is held, and a thread that has been asleep until then writes all there is every millisecond, until a millisecond passes with nothing to write.
+- Only the lines of `Log.requests` are held. What the program logs, prints or reports as an error first writes what is held, so the order stays as it was.
+- At 4 KB the thread that brings the next line writes the buffer itself, so a slow or stuck reader stops the server, as before, and the memory does not grow.
+- A server that stops, a program that ends and a panic of Khipu write what is held. A terminal gets every line at once.
+
+It adds 149 lines to `src/` and takes 44 away, with 128 lines of tests. The text of the date, which the prototype kept for a second, is made anew for each line: keeping it saved nothing that could be measured.
+
+### What it costs
+
+Base `main` at e227fe0, 09:05 to 09:36, the same commands as above. *Without* is the same build with the log turned off. The share is against that.
+
+| | 1 connection | share | 16 connections | share |
+|---|---|---|---|---|
+| before, without | 20.7 (20.5–21.0) | | 41.0 (39.7–41.7) | |
+| before | 25.3 (24.7–25.7) | 18.1% | 50.0 (49.3–50.6) | 18.0% |
+| held, without | 20.7 (20.6–21.3) | | 40.4 (39.8–42.7) | |
+| **held** | 21.6 (21.4–21.7) | **4.2%** | 42.5 (41.7–43.8) | **4.9%** |
+
+Both are under 5%, but not by much. An earlier build of the same design, which still kept the date, had 5.7% and 3.2% in a run of its own at 07:00, so the honest figure is about 5%, from 18.
+
+`/hello` without the log, nine runs: 6.6 µs (6.6–6.7) before and 6.6 (6.5–6.6) now.
+
+As a user of the server would see it, `python3 people.py 7 day,notes before-,before,held`, where each connection asks from a process of its own. Requests a second and processor time for each:
+
+| | before | | held | | time |
+|---|---|---|---|---|---|
+| the day, 1 | 17,823 a second | 25.1 µs | 18,297 a second | 21.1 µs | 1.19× less |
+| the day, 16 | 46,142 (33,430–48,060) | 64.0 µs | 51,304 (42,167–55,333) | 56.9 µs | 1.12× less |
+| `/api/notes`, 1 | 12,580 | 31.6 µs | 12,855 | 29.2 µs | 1.08× less |
+| `/api/notes`, 16 | 52,466 | 67.4 µs | 53,836 | 57.8 µs | 1.17× less |
+
+The requests a second grow by 2 to 3%, since the line is written after the answer and Postgres and the client share the machine. The 11% of the day with 16 connections are inside its range. What is gained is processor time.
+
+### What each end loses
+
+`python3 check.py ends khipu 15`: 32 connections as fast as they can, about 100,000 requests a second, 15 ends of each kind. Lines of answers that a client has and the log has not:
+
+| Ended by | before, median | most | held, median | most |
+|---|---|---|---|---|
+| SIGTERM | 0 | 0 | 0 | 0 |
+| SIGINT | 0 | 0 | 0 | 0 |
+| `Process.exit` | 0 | 0 | 0 | 0 |
+| a run-time error in a task | 5 | 19 | 9 | 20 |
+| a panic of Khipu | | | 4 | 14 |
+| SIGABRT | 11 | 17 | 10 | 21 |
+| SIGKILL | 12 | 15 | 8 | 24 |
+
+At this load the 4 KB are full before the millisecond is over, so a kill loses hardly more than before. In the run at 07:00 it was 74 lines at most. The difference is larger on a server with less to do: with 1,000 requests a second it is the last line or two, where before it was almost always none. The panic was tried with the earlier build, and with a request that panics put in on purpose.
+
+### What else was checked
+
+- `check.py same`: the same 18,420 lines for 20,000 generated requests as `main`, but for the time and `ms`.
+- `check.py lost`: 100,000 requests over 32 connections, the same with a line of the program in each, 647,983 answers over 20 stops with SIGTERM and 9,984 into a slow pipe. Every line once, whole and in order.
+- `check.py rest`: none of 500 lines came to a terminal later than 0.5 ms after the answer. After 2,000 requests an idle server woke 97 times in 5 seconds, 96 before, which is its own clock. With a closed pipe 96,000 requests took it from 7.3 to 15.5 MB, 7.1 to 15.0 before. With a full pipe that nobody reads all 64 connections wait, at 7.2 MB, 7.1 before.
+- A test stops a busy server with SIGTERM, SIGINT and `Process.exit` and compares every line, those the handler logs and prints among them. It fails when the end does not wait for held lines, and when `print` does not write them first.
+
+### What is not covered
+
+- **Two programs that write into one full pipe.** Several lines go in one write of up to about 4 KB or a little more. A system promises to keep only a short write whole, 512 bytes on macOS and 4,096 on Linux, so when the pipe is full the lines of the other program can come in between. A single line was short enough for that before.
+- **SIGHUP and SIGQUIT** end a server without a word, as before, and now lose what is held like SIGKILL.
+- **Linux** was not measured.

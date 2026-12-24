@@ -220,6 +220,7 @@ pub fn hold() -> Option<MutexGuard<'static, Option<File>>> {
 fn write(tape: &mut Option<File>, line: &Json) {
     let Some(file) = tape else { return };
     if let Err(error) = file.write_all(format!("{line}\n").as_bytes()) {
+        crate::log::catch_up();
         eprintln!("error: cannot go on recording: {error}");
         std::process::exit(1);
     }
@@ -254,6 +255,7 @@ fn turn_for(task: u64, worker: Option<usize>, name: &str) -> Result<Json, String
             None if name == "request" => {}
             None => {
                 let _ = std::io::stdout().flush();
+                crate::log::catch_up();
                 eprintln!("the recording ends here, while the program was still running");
                 std::process::exit(0);
             }

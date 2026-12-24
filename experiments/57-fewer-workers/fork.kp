@@ -1,0 +1,32 @@
+let done = channel()
+
+fn spin(turns: number) -> number {
+    let x = 1
+    let i = 0
+    while i < turns {
+        x = (x * 48271 + i) % 2147483647
+        i = i + 1
+    }
+    return x
+}
+
+fn part(turns: number) {
+    spin(turns)
+    send(done, 1)
+}
+
+for size in [0, 1000, 3000, 10000, 30000, 100000] {
+    for width in [2, 10] {
+        let rounds = 300
+        print("begin")
+        for _ in range(rounds) {
+            for _ in range(width) {
+                spawn(part, size)
+            }
+            for _ in range(width) {
+                receive(done)
+            }
+        }
+        print("fork ${size} ${width}")
+    }
+}

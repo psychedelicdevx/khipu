@@ -1,0 +1,45 @@
+fn spin(turns: number) -> number {
+    let x = 1
+    let i = 0
+    while i < turns {
+        x = (x * 48271 + i) % 2147483647
+        i = i + 1
+    }
+    return x
+}
+
+fn answer(out: channel, turns: number) {
+    send(out, spin(turns))
+}
+
+fn by_task(turns: number) -> string {
+    let out = channel()
+    spawn(answer, out, turns)
+    return "${receive(out)}"
+}
+
+fn by_four(turns: number) -> string {
+    let out = channel()
+    for _ in range(4) {
+        spawn(answer, out, turns)
+    }
+    return "${receive(out) + receive(out) + receive(out) + receive(out)}"
+}
+
+fn handler(request: Request) -> Response {
+    if request.path == "/fast" {
+        return Response.text("hello")
+    }
+    if request.path == "/slow" {
+        return Response.text("${spin(2700000)}")
+    }
+    if request.path == "/task" {
+        return Response.text(by_task(100))
+    }
+    if request.path == "/four" {
+        return Response.text(by_four(100))
+    }
+    return Response.text(by_task(2700000))
+}
+
+Http.serve((Process.env("PORT") ?? "8080").to_number() ?? 8080, handler)
