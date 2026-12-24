@@ -56,6 +56,77 @@ fn respects_precedence_and_parentheses() {
 }
 
 #[test]
+fn bit_operations_work_on_whole_numbers() {
+    for (source, value) in [
+        ("0b1100 & 0b1010", 8.0),
+        ("0b1100 | 0b1010", 14.0),
+        ("0b1100 ^ 0b1010", 6.0),
+        ("~5", -6.0),
+        ("~~5", 5.0),
+        ("-1 & 0xff", 255.0),
+        ("-7 >> 1", -4.0),
+        ("1 << 52", 4_503_599_627_370_496.0),
+        ("-1 << 53", -9_007_199_254_740_992.0),
+        ("~9007199254740991", -9_007_199_254_740_992.0),
+        ("~-9007199254740992", 9_007_199_254_740_991.0),
+        ("5 >> 53", 0.0),
+        ("1 | 6 ^ 3 & 2 << 1 + 0", 7.0),
+        ("8 >> 1 << 2 >> 1", 8.0),
+        ("if 6 & 3 == 2 { 1 } else { 0 }\n1", 1.0),
+        (
+            "let xs: list<list<number>> = [[6]]\nxs[0][0] &= 3\nxs[0][0] <<= 4\nxs[0][0] |= 1\nxs[0][0] ^= 3\nxs[0][0] >>= 1\nxs[0][0]",
+            17.0,
+        ),
+    ] {
+        assert_eq!(number(source), value, "{source}");
+    }
+    assert!(!boolean("4 & 1 == 1 || false"));
+}
+
+#[test]
+fn bit_operations_say_which_number_does_not_fit() {
+    let range = "-9007199254740992 to 9007199254740991";
+    for (source, message) in [
+        ("1.5 & 1", "'&' needs whole numbers, got 1.5".to_string()),
+        ("1 | 0 / 0", "'|' needs whole numbers, got NaN".to_string()),
+        ("~0.5", "'~' needs whole numbers, got 0.5".to_string()),
+        (
+            "9007199254740992 ^ 1",
+            format!("'^' needs numbers from {range}, got 9007199254740992"),
+        ),
+        (
+            "1 << 54",
+            "'<<' shifts by 0 to 53 places, got 54".to_string(),
+        ),
+        (
+            "1 >> -1",
+            "'>>' shifts by 0 to 53 places, got -1".to_string(),
+        ),
+        (
+            "3 << 52",
+            format!("3 << 52 does not fit, '<<' gives numbers from {range}"),
+        ),
+        (
+            "let a: any = true\na & 1",
+            "cannot use '&' on bool and number".to_string(),
+        ),
+        (
+            "let a: any = true\n~a",
+            "cannot use '~' on bool".to_string(),
+        ),
+        (
+            "true | false",
+            "cannot use '|' on bool and bool".to_string(),
+        ),
+        ("~\"a\"", "cannot use '~' on string".to_string()),
+    ] {
+        let failed = error(source);
+        assert_eq!(failed.message, message, "{source}");
+        assert!(failed.code().is_some(), "{message}");
+    }
+}
+
+#[test]
 fn runs_a_multi_line_program() {
     let source = "// set up\nlet x = 2 + 3\n\nlet y = x * 4 // twenty\ny";
     assert_eq!(number(source), 20.0);

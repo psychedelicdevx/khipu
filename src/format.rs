@@ -149,13 +149,17 @@ fn roles(tokens: &[Token], spans: &[(usize, usize)]) -> Vec<Role> {
         let tight = index > 0 && spans[index - 1].1 == spans[index].0;
         roles[index] = match token {
             Token::Minus | Token::Bang if !prev.is_some_and(is_value_end) => Role::Unary,
-            Token::Bang => Role::Unary,
+            Token::Bang | Token::Tilde => Role::Unary,
             Token::Less if tight && matches!(prev, Some(Token::Ident(_))) => {
                 generic += 1;
                 Role::GenericOpen
             }
             Token::Greater if generic > 0 => {
                 generic -= 1;
+                Role::GenericClose
+            }
+            Token::ShiftRight if generic > 1 => {
+                generic -= 2;
                 Role::GenericClose
             }
             Token::Question
@@ -396,6 +400,14 @@ mod tests {
                 })
         };
         assert_eq!(text(source), text(after));
+    }
+
+    #[test]
+    fn spaces_bit_operators_and_tells_a_shift_from_closed_types() {
+        assert_eq!(
+            format("let a=x&1|~ y^-1<<2>>3\na<<=1\na>>=1\nlet b:list<list<number>> =[[1]]\nfn f(a: list<list<number>>) -> list<list<T>>? {\n}\n").unwrap(),
+            "let a = x & 1 | ~y ^ -1 << 2 >> 3\na <<= 1\na >>= 1\nlet b: list<list<number>> = [[1]]\nfn f(a: list<list<number>>) -> list<list<T>>? {\n}\n"
+        );
     }
 
     #[test]

@@ -711,7 +711,8 @@ impl Emitter<'_> {
                 self.labels -= 1;
                 self.out.push(END);
             }
-            Expr::Struct(..)
+            Expr::Bits(..)
+            | Expr::Struct(..)
             | Expr::GetField(..)
             | Expr::ListLen(..)
             | Expr::TextLen(..)

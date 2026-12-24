@@ -422,6 +422,8 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "* needs *",
+            "'*' shifts by *",
+            "* does not fit, *",
             "'*' should *",
             "* should be *",
             "can only sort *",

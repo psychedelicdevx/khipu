@@ -857,6 +857,7 @@ pub fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     }
 
     match (op, a, b) {
+        (op, Number(x), Number(y)) if BIT_OPS.contains(&op) => bits(op, x, y).map(Number),
         (Op::Add, Number(x), Number(y)) => Ok(Number(x + y)),
         (Op::Add, Str(mut x), Str(y)) => {
             append_text(&mut x, &y);
@@ -879,7 +880,63 @@ pub fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     }
 }
 
+pub const BIT_OPS: [Op; 6] = [
+    Op::BitAnd,
+    Op::BitOr,
+    Op::BitXor,
+    Op::BitNot,
+    Op::ShiftLeft,
+    Op::ShiftRight,
+];
+pub const BIT_LIMIT: i64 = 1 << 53;
+
+pub fn bits(op: Op, x: f64, y: f64) -> Result<f64, String> {
+    let name = symbol(op);
+    let whole = |n: f64| {
+        let range = -BIT_LIMIT as f64..BIT_LIMIT as f64;
+        if n.fract() != 0.0 {
+            return Err(format!(
+                "'{name}' needs whole numbers, got {}",
+                Value::Number(n)
+            ));
+        }
+        if !range.contains(&n) {
+            return Err(format!(
+                "'{name}' needs numbers from {} to {}, got {}",
+                -BIT_LIMIT,
+                BIT_LIMIT - 1,
+                Value::Number(n)
+            ));
+        }
+        Ok(n as i64)
+    };
+    let (a, b) = (whole(x)?, whole(y)?);
+    if matches!(op, Op::ShiftLeft | Op::ShiftRight) && !(0..=53).contains(&b) {
+        return Err(format!("'{name}' shifts by 0 to 53 places, got {b}"));
+    }
+    Ok(match op {
+        Op::BitAnd => a & b,
+        Op::BitOr => a | b,
+        Op::ShiftRight => a >> b,
+        Op::ShiftLeft => {
+            let shifted = i128::from(a) << b;
+            if !(-i128::from(BIT_LIMIT)..i128::from(BIT_LIMIT)).contains(&shifted) {
+                return Err(format!(
+                    "{a} << {b} does not fit, '<<' gives numbers from {} to {}",
+                    -BIT_LIMIT,
+                    BIT_LIMIT - 1
+                ));
+            }
+            shifted as i64
+        }
+        _ => a ^ b,
+    } as f64)
+}
+
 fn mismatch(op: Op, a: &Value, b: &Value) -> String {
+    if op == Op::BitNot {
+        return format!("cannot use '~' on {}", a.type_name());
+    }
     format!(
         "cannot use '{}' on {} and {}",
         symbol(op),
@@ -896,6 +953,12 @@ pub fn symbol(op: Op) -> &'static str {
         Op::Mul => "*",
         Op::Div => "/",
         Op::Rem => "%",
+        Op::BitAnd => "&",
+        Op::BitOr => "|",
+        Op::BitXor => "^",
+        Op::BitNot => "~",
+        Op::ShiftLeft => "<<",
+        Op::ShiftRight => ">>",
         Op::Equal => "==",
         Op::NotEqual => "!=",
         Op::Less => "<",

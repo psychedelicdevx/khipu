@@ -844,6 +844,47 @@ fn updates_in_native_loops_give_what_the_interpreter_gives() {
 }
 
 #[test]
+fn bit_operations_in_native_loops_give_what_the_interpreter_gives() {
+    let before =
+        "let xs = [9007199254740991, -9007199254740992, 5, -7, 0, 1]\nlet ys = [3, 0, 53, 1, 2, 4]";
+    let body = "let mix = 1\n    for i in range(n) {\n        KEEP\n        mix = (mix ^ (mix << 13)) & 0xffffffff\n        mix ^= mix >> 17\n        mix = (mix ^ (mix << 5)) & 0xffffffff\n        ys[i] = (~xs[i] | ys[i]) ^ (xs[i] >> ys[i])\n        total += mix\n    }";
+    let answers = native_and_interpreted("bits", before, body, "\"${seen} ${ys}\"");
+    assert_eq!(answers[0], answers[1]);
+    for (name, code, message) in [
+        (
+            "fraction",
+            "(xs[i] / 2) & 1",
+            "'&' needs whole numbers, got 0.5",
+        ),
+        (
+            "large",
+            "~(xs[i] * 9007199254740991)",
+            "'~' needs numbers from",
+        ),
+        (
+            "far",
+            "1 << (xs[i] * 11)",
+            "'<<' shifts by 0 to 53 places, got 55",
+        ),
+        (
+            "back",
+            "1 >> -xs[i]",
+            "'>>' shifts by 0 to 53 places, got -1",
+        ),
+        ("wide", "xs[i] << 51", "5 << 51 does not fit"),
+        ("order", "0.5 & xs[9]", "index 9 is out of range"),
+    ] {
+        let before = "let xs = [0, 1, 5, 2, 3, 4]\nlet ys = [0, 0, 0, 0, 0, 0]";
+        let body = format!(
+            "for i in range(n) {{\n        KEEP\n        ys[i] = 1\n        total = total + ({code})\n    }}"
+        );
+        let answers = native_and_interpreted(&format!("bits_{name}"), before, &body, "\"\"");
+        assert!(answers[0].contains(message), "{name}: {}", answers[0]);
+        assert_eq!(answers[0], answers[1]);
+    }
+}
+
+#[test]
 fn conditions_in_native_loops_stop_where_the_interpreter_does() {
     let before = "let xs = [3, 1, 4, 1, 5, 9]\nlet ys = [2, 7, 1, 8, 2, 8]";
     let after = "\"${seen} ${xs}\"";

@@ -1977,6 +1977,7 @@ impl Checker {
         use Type::{Any, Bool, Number, Str};
         let symbol = crate::value::symbol(op);
         let mismatch = || match (left, right) {
+            (known, _) if op == Op::BitNot => format!("cannot use '~' on {known}"),
             (Any, known) | (known, Any) => format!("cannot use '{symbol}' on {known}"),
             _ => format!(
                 "cannot use '{symbol}' on {left} and {right}{}",
@@ -1996,7 +1997,16 @@ impl Checker {
                 }
                 _ => return self.fail(mismatch()),
             },
-            Op::Sub | Op::Mul | Op::Div | Op::Rem => match (left, right) {
+            Op::Sub
+            | Op::Mul
+            | Op::Div
+            | Op::Rem
+            | Op::BitAnd
+            | Op::BitOr
+            | Op::BitXor
+            | Op::BitNot
+            | Op::ShiftLeft
+            | Op::ShiftRight => match (left, right) {
                 (Number | Any, Number | Any) => Number,
                 _ => return self.fail(mismatch()),
             },

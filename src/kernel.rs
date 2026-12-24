@@ -7,6 +7,7 @@ use crate::compiler::Proto;
 use crate::native::{Tier, Woven};
 
 use crate::parser::{Block, Expr as Ast, Op, Stmt as AstStmt, Type};
+use crate::value::BIT_OPS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -94,7 +95,7 @@ pub struct Outer<'a> {
     layouts: RefCell<Vec<Layout>>,
     closures: &'a [ClosureVar],
     strings: bool,
-    contracts: bool,
+    native: bool,
 }
 
 impl<'a> Outer<'a> {
@@ -107,7 +108,7 @@ impl<'a> Outer<'a> {
             layouts: RefCell::new(structs.to_vec()),
             closures: &[],
             strings: false,
-            contracts: false,
+            native: false,
         }
     }
 
@@ -161,6 +162,7 @@ pub enum Expr {
     Not(Box<Expr>),
     IsWhole(Box<Expr>),
     Arith(Arith, Box<Expr>, Box<Expr>),
+    Bits(Op, Box<Expr>, Box<Expr>, u32),
     Compare(Cmp, Kind, Box<Expr>, Box<Expr>),
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
@@ -1293,7 +1295,8 @@ impl Effects {
             | Expr::IsWhole(inner)
             | Expr::IndexList(_, _, inner, _)
             | Expr::ItemField(_, inner, _, _) => self.expression(inner, known),
-            Expr::IndexRow(_, left, right, ..)
+            Expr::Bits(_, left, right, _)
+            | Expr::IndexRow(_, left, right, ..)
             | Expr::Arith(_, left, right)
             | Expr::Compare(_, _, left, right)
             | Expr::And(left, right)
@@ -1736,7 +1739,7 @@ impl Lowering<'_> {
                 Stmt::Push(base, elem, value)
             }
             AstStmt::Expr(Ast::Call(callee, _))
-                if self.outer.contracts
+                if self.outer.native
                     && matches!(&**callee, Ast::Variable(name) if name == "contract#") =>
             {
                 Stmt::BrokenContract
@@ -2041,6 +2044,9 @@ impl Lowering<'_> {
                 (Expr::Or(Box::new(left), Box::new(right)), Kind::Bool)
             }
             Ast::Binary(_, Op::Coalesce, _) => return unsupported("'??'"),
+            Ast::Binary(_, op, _) if BIT_OPS.contains(op) && !self.outer.native => {
+                return unsupported("bit operations");
+            }
             Ast::Binary(left, op @ (Op::Equal | Op::NotEqual), right) => {
                 let (left, kind) = self.expression(left)?;
                 if !matches!(kind, Kind::Num | Kind::Bool) {
@@ -2068,6 +2074,12 @@ impl Lowering<'_> {
                     Op::Mul => (Expr::Arith(Arith::Mul, left, right), Kind::Num),
                     Op::Div => (Expr::Arith(Arith::Div, left, right), Kind::Num),
                     Op::Rem => (Expr::Arith(Arith::Rem, left, right), Kind::Num),
+                    Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                    | Op::BitNot
+                    | Op::ShiftLeft
+                    | Op::ShiftRight => (Expr::Bits(*op, left, right, self.line), Kind::Num),
                     Op::Less => (Expr::Compare(Cmp::Lt, Kind::Num, left, right), Kind::Bool),
                     Op::LessEqual => (Expr::Compare(Cmp::Le, Kind::Num, left, right), Kind::Bool),
                     Op::Greater => (Expr::Compare(Cmp::Gt, Kind::Num, left, right), Kind::Bool),
@@ -2320,7 +2332,7 @@ pub fn group_of(
     globals: &GlobalKinds,
 ) -> Lowered<Vec<Kernel>> {
     let mut outer = Outer::new(builtins, globals, structs);
-    outer.contracts = true;
+    outer.native = true;
     let signature = assumed_signature(source, &outer)?;
     resolve_group(
         &|callees| lower(source, &signature, callees, &outer, true),
@@ -2341,7 +2353,7 @@ pub fn group_loop(
 ) -> Lowered<Vec<Kernel>> {
     let mut outer = Outer::new(builtins, globals, structs);
     outer.closures = closures;
-    outer.contracts = true;
+    outer.native = true;
     outer.strings = cfg!(not(target_arch = "wasm32"));
     let find = |name: &str| {
         closures

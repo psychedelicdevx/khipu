@@ -52,6 +52,12 @@ pub enum Token {
     Star,
     Slash,
     Percent,
+    Ampersand,
+    Pipe,
+    Caret,
+    Tilde,
+    ShiftLeft,
+    ShiftRight,
     LeftParen,
     RightParen,
     LeftBrace,
@@ -110,6 +116,12 @@ impl std::fmt::Display for Token {
             Token::Star => "*",
             Token::Slash => "/",
             Token::Percent => "%",
+            Token::Ampersand => "&",
+            Token::Pipe => "|",
+            Token::Caret => "^",
+            Token::Tilde => "~",
+            Token::ShiftLeft => "<<",
+            Token::ShiftRight => ">>",
             Token::LeftParen => "(",
             Token::RightParen => ")",
             Token::LeftBrace => "{",
@@ -195,11 +207,23 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>, Vec<Spa
             ('*', Some('=')) => Some(Token::Update(Op::Mul)),
             ('/', Some('=')) => Some(Token::Update(Op::Div)),
             ('%', Some('=')) => Some(Token::Update(Op::Rem)),
+            ('&', Some('=')) => Some(Token::Update(Op::BitAnd)),
+            ('|', Some('=')) => Some(Token::Update(Op::BitOr)),
+            ('^', Some('=')) => Some(Token::Update(Op::BitXor)),
+            ('<', Some('<')) => Some(Token::ShiftLeft),
+            ('>', Some('>')) => Some(Token::ShiftRight),
             _ => None,
         };
         if let Some(token) = double {
-            tokens.push((token, line));
             pos += 2;
+            let shift = match token {
+                Token::ShiftLeft => Some(Op::ShiftLeft),
+                Token::ShiftRight => Some(Op::ShiftRight),
+                _ => None,
+            };
+            let update = shift.filter(|_| chars.get(pos) == Some(&'='));
+            pos += usize::from(update.is_some());
+            tokens.push((update.map_or(token, Token::Update), line));
             continue;
         }
 
@@ -209,6 +233,10 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>, Vec<Spa
             '*' => Some(Token::Star),
             '/' => Some(Token::Slash),
             '%' => Some(Token::Percent),
+            '&' => Some(Token::Ampersand),
+            '|' => Some(Token::Pipe),
+            '^' => Some(Token::Caret),
+            '~' => Some(Token::Tilde),
             '(' => Some(Token::LeftParen),
             ')' => Some(Token::RightParen),
             '{' => Some(Token::LeftBrace),
@@ -698,6 +726,39 @@ mod tests {
             );
             assert_eq!(error.line, 2);
         }
+    }
+
+    #[test]
+    fn the_longest_operator_is_taken() {
+        assert_eq!(
+            tokens("a&&b&c||d|e^~f<<2>>1<=3 &= |= ^= <<= >>= >>"),
+            [
+                Token::Ident("a".to_string()),
+                Token::AndAnd,
+                Token::Ident("b".to_string()),
+                Token::Ampersand,
+                Token::Ident("c".to_string()),
+                Token::OrOr,
+                Token::Ident("d".to_string()),
+                Token::Pipe,
+                Token::Ident("e".to_string()),
+                Token::Caret,
+                Token::Tilde,
+                Token::Ident("f".to_string()),
+                Token::ShiftLeft,
+                Token::Number(2.0),
+                Token::ShiftRight,
+                Token::Number(1.0),
+                Token::LessEqual,
+                Token::Number(3.0),
+                Token::Update(Op::BitAnd),
+                Token::Update(Op::BitOr),
+                Token::Update(Op::BitXor),
+                Token::Update(Op::ShiftLeft),
+                Token::Update(Op::ShiftRight),
+                Token::ShiftRight,
+            ]
+        );
     }
 
     #[test]

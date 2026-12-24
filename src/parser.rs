@@ -203,6 +203,12 @@ pub enum Op {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
+    ShiftLeft,
+    ShiftRight,
     Equal,
     NotEqual,
     Less,
@@ -890,7 +896,7 @@ impl Parser {
     }
 
     fn comparison(&mut self) -> Result<Expr, Error> {
-        let mut left = self.term()?;
+        let mut left = self.bits(1)?;
         loop {
             let op = match self.peek() {
                 Some(Token::Less) => Op::Less,
@@ -900,7 +906,28 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
-            let right = self.operand(Self::term)?;
+            let right = self.operand(|parser| parser.bits(1))?;
+            left = Expr::Binary(Box::new(left), op, Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn bits(&mut self, loosest: u8) -> Result<Expr, Error> {
+        let mut left = self.term()?;
+        loop {
+            let (op, level) = match self.peek() {
+                Some(Token::Pipe) => (Op::BitOr, 1),
+                Some(Token::Caret) => (Op::BitXor, 2),
+                Some(Token::Ampersand) => (Op::BitAnd, 3),
+                Some(Token::ShiftLeft) => (Op::ShiftLeft, 4),
+                Some(Token::ShiftRight) => (Op::ShiftRight, 4),
+                _ => break,
+            };
+            if level < loosest {
+                break;
+            }
+            self.pos += 1;
+            let right = self.operand(|parser| parser.bits(level + 1))?;
             left = Expr::Binary(Box::new(left), op, Box::new(right));
         }
         Ok(left)
@@ -943,6 +970,9 @@ impl Parser {
             signs.push(match self.peek() {
                 Some(Token::Minus) => Expr::Negate,
                 Some(Token::Bang) => Expr::Not,
+                Some(Token::Tilde) => {
+                    |inner| Expr::Binary(inner, Op::BitNot, Box::new(Expr::Number(-1.0)))
+                }
                 _ => break,
             });
             self.advance();
@@ -1484,7 +1514,11 @@ impl Parser {
                     if self.peek() == Some(&Token::Less) {
                         self.pos += 1;
                         let inner = self.parse_type()?;
-                        self.expect(Token::Greater)?;
+                        if self.peek() == Some(&Token::ShiftRight) {
+                            self.tokens[self.pos].0 = Token::Greater;
+                        } else {
+                            self.expect(Token::Greater)?;
+                        }
                         Type::List(Box::new(inner))
                     } else {
                         Type::List(Box::new(Type::Any))

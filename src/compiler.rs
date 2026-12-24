@@ -57,6 +57,7 @@ pub enum Code {
     Mul,
     Div,
     Rem,
+    Bits(Op),
     Less,
     LessEqual,
     Greater,
@@ -1622,6 +1623,12 @@ impl Compiler<'_> {
                     Op::Mul => Code::Mul,
                     Op::Div => Code::Div,
                     Op::Rem => Code::Rem,
+                    Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                    | Op::BitNot
+                    | Op::ShiftLeft
+                    | Op::ShiftRight => Code::Bits(*op),
                     Op::Less => Code::Less,
                     Op::LessEqual => Code::LessEqual,
                     Op::Greater => Code::Greater,

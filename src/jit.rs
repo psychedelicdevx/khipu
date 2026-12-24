@@ -14,7 +14,9 @@ use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
 use crate::kernel::{self, Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt, offset};
 use crate::native::{LEFT, Turns};
+use crate::parser::Op;
 use crate::task::Wish;
+use crate::value::{BIT_LIMIT, BIT_OPS};
 
 pub use crate::native::MAX_DEPTH;
 
@@ -46,6 +48,7 @@ pub const TOO_DEEP: u32 = 1;
 pub const NOT_WHOLE: u32 = 2;
 pub const OUT_OF_RANGE: u32 = 3;
 pub const BROKEN_CONTRACT: u32 = 4;
+pub const BITS: u32 = 5;
 
 pub type Entry = unsafe extern "C" fn(*mut Context, *mut f64, *mut f64) -> f64;
 
@@ -1421,6 +1424,82 @@ impl<'a> Lowering<'a, '_> {
         self.b.ins().band(whole, small)
     }
 
+    fn whole_or_number(&mut self, expr: &Expr) -> Value {
+        match expr {
+            Expr::Num(n) if n.fract() == 0.0 && n.abs() < BIT_LIMIT as f64 => {
+                self.b.ins().iconst(types::I64, *n as i64)
+            }
+            Expr::Bits(op, left, right, line) => {
+                let left = self.whole_or_number(left);
+                let right = self.whole_or_number(right);
+                self.bits(*op, left, right, *line)
+            }
+            other => self.scalar(other),
+        }
+    }
+
+    fn bits(&mut self, op: Op, left: Value, right: Value, line: u32) -> Value {
+        let mut checks = Vec::new();
+        let [a, b] = [left, right].map(|value| {
+            if self.b.func.dfg.value_type(value) == types::I64 {
+                return value;
+            }
+            let whole = self.b.ins().fcvt_to_sint_sat(types::I64, value);
+            let back = self.b.ins().fcvt_from_sint(types::F64, whole);
+            checks.push(self.b.ins().fcmp(FloatCC::Equal, value, back));
+            checks.push(self.fits_bits(whole));
+            whole
+        });
+        let result = match op {
+            Op::BitAnd => self.b.ins().band(a, b),
+            Op::BitOr => self.b.ins().bor(a, b),
+            Op::ShiftLeft => self.b.ins().ishl(a, b),
+            Op::ShiftRight => self.b.ins().sshr(a, b),
+            _ => self.b.ins().bxor(a, b),
+        };
+        if matches!(op, Op::ShiftLeft | Op::ShiftRight) {
+            let most = self.b.ins().iconst(types::I64, 53);
+            checks.push(self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, b, most));
+        }
+        if op == Op::ShiftLeft {
+            let back = self.b.ins().sshr(result, b);
+            checks.push(self.b.ins().icmp(IntCC::Equal, back, a));
+            checks.push(self.fits_bits(result));
+        }
+        let Some(fine) = checks.into_iter().reduce(|x, y| self.b.ins().band(x, y)) else {
+            return result;
+        };
+        let bad = self.b.create_block();
+        let good = self.b.create_block();
+        self.b.set_cold_block(bad);
+        self.b.ins().brif(fine, good, &[], bad, &[]);
+        self.b.switch_to_block(bad);
+        self.b.seal_block(bad);
+        let place = BIT_OPS.iter().position(|known| *known == op);
+        self.fault(BITS + place.unwrap_or_default() as u32, line);
+        for (value, at) in [(left, 16), (right, 24)] {
+            let number = if self.b.func.dfg.value_type(value) == types::I64 {
+                self.b.ins().fcvt_from_sint(types::F64, value)
+            } else {
+                value
+            };
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), number, self.state, at);
+        }
+        let failed = failure_values(&mut self.b, &self.kernel.flat_returns());
+        self.b.ins().jump(self.propagate, &block_args(&failed));
+        self.b.switch_to_block(good);
+        self.b.seal_block(good);
+        result
+    }
+
+    fn fits_bits(&mut self, whole: Value) -> Value {
+        let above = self.b.ins().sshr_imm_u(whole, 53);
+        let sign = self.b.ins().sshr_imm_u(whole, 63);
+        self.b.ins().icmp(IntCC::Equal, above, sign)
+    }
+
     fn remainder(&mut self, left: Value, right: Value) -> Value {
         let zero = self.b.ins().f64const(0.0);
         let nonzero = self.b.ins().fcmp(FloatCC::NotEqual, right, zero);
@@ -1614,6 +1693,10 @@ impl<'a> Lowering<'a, '_> {
                     Arith::Div => self.b.ins().fdiv(left, right),
                     Arith::Rem => self.remainder(left, right),
                 }
+            }
+            Expr::Bits(..) => {
+                let bits = self.whole_or_number(expr);
+                self.b.ins().fcvt_from_sint(types::F64, bits)
             }
             Expr::Compare(cmp, Kind::Num, left, right) => {
                 let left = self.scalar(left);
