@@ -460,6 +460,57 @@ fn list#sorted_desc<T>(self: list<T>) -> list<T>
     return reversed#(sorted#(self))
 }
 
+fn list#is_sorted<T>(self: list<T>) -> bool
+    costs len(self)
+    example [1, 2, 2].is_sorted() == true
+    example [2, 1].is_sorted() == false
+{
+    for at in range(1, len(self)) {
+        if order#(self[at - 1], self[at]) > 0 {
+            return false
+        }
+    }
+    return true
+}
+
+fn list#binary_search<T>(self: list<T>, item: T) -> number?
+    costs log(len(self))
+    example [1, 3, 3, 7].binary_search(3) == 1
+    example [1, 3].binary_search(2) == none
+{
+    let low = 0
+    let high = len(self)
+    while low < high {
+        let middle = math#("floor", (low + high) / 2)
+        if order#(self[middle], item) < 0 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    if low < len(self) && self[low] == item {
+        return low
+    }
+    return none
+}
+
+fn list#insert_sorted<T>(self: list<T>, item: T)
+    costs len(self)
+    example [1, 3].insert_sorted(2) == none
+{
+    let low = 0
+    let high = len(self)
+    while low < high {
+        let middle = math#("floor", (low + high) / 2)
+        if order#(self[middle], item) > 0 {
+            high = middle
+        } else {
+            low = middle + 1
+        }
+    }
+    insert#(self, low, item)
+}
+
 fn list#join<T>(self: list<T>, separator: string) -> string
     example ["a", "b"].join(",") == "a,b"
 {

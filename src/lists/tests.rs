@@ -152,3 +152,22 @@ fn repeat_has_a_limit() {
         "repeat would make a list of more than 100 million items"
     );
 }
+
+#[test]
+fn a_sorted_list_is_searched_and_added_to() {
+    assert_eq!(
+        shown(
+            "let xs: list<number> = []\nfor n in [5, 1, 4, 1, 9] {\n    xs.insert_sorted(n)\n}\nxs"
+        ),
+        "[1, 1, 4, 5, 9]"
+    );
+    let found = "range(100).filter(fn(at: number) -> bool { return range(0, 100).binary_search(at) != at }).len()";
+    assert_eq!(shown(found), "0");
+    assert_eq!(shown("[\"a\", \"c\"].binary_search(\"b\")"), "none");
+    assert_eq!(shown("[].binary_search(1)"), "none");
+    assert_eq!(shown("[].is_sorted()"), "true");
+    assert_eq!(
+        error("let xs: list<any> = [\"a\"]\nxs.binary_search(1)").message,
+        "can only sort numbers or strings, got string and number"
+    );
+}

@@ -1,6 +1,6 @@
 # Lists
 
-A list holds items in order, at positions from 0. `push`, `pop`, `insert`, `remove`, `swap` and `fill` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
+A list holds items in order, at positions from 0. `push`, `pop`, `insert`, `insert_sorted`, `remove`, `swap` and `fill` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
 
 ## len, is_empty
 
@@ -343,6 +343,28 @@ print(scores.sort_by(fn(entry: list<any>) -> any { return [-entry[1], entry[0]] 
 | Case | Error |
 |---|---|
 | items or keys that are neither all numbers, all strings, nor all lists of these with the same type at each position | `can only sort numbers or strings, got number and string` |
+
+## is_sorted, binary_search, insert_sorted
+
+```text
+fn list.is_sorted<T>(self: list<T>) -> bool
+fn list.binary_search<T>(self: list<T>, item: T) -> number?
+fn list.insert_sorted<T>(self: list<T>, item: T)
+```
+
+`is_sorted` says whether the items are in the order `sorted` would give. The other two need a list that is: `binary_search` finds the position of the first equal item or `none`, looking at about 20 items of a million, where `index_of` looks at them all, and `insert_sorted` puts an item in its place, after those equal to it. On a list that is not in order they give a wrong answer, not an error.
+
+```js
+let scores = [12, 40, 40, 77]
+print(scores.is_sorted(), scores.binary_search(40), scores.binary_search(50))
+scores.insert_sorted(50)
+print(scores)
+```
+
+```output
+true 1 none
+[12, 40, 40, 50, 77]
+```
 
 ## join
 
