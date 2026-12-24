@@ -100,3 +100,108 @@ test "a query is read" {
     assert_eq(read_query("where .name == \"a | b\""), [Step.Where([Step.Field("name")], "==", "a | b")])
     assert_eq(read_query(".a[x]"), [Step.Field("a"), Step.Wrong("[x] is not a place in a list")])
 }
+
+enum Kind {
+    Nothing
+    Truth
+    Number
+    Text
+    List
+    Record
+}
+
+fn kind_of(value: any) -> Kind {
+    if value == none {
+        return Kind.Nothing
+    }
+    return match Json.stringify(value)[0] {
+        "\"" => Kind.Text
+        "[" => Kind.List
+        "{" => Kind.Record
+        "t" => Kind.Truth
+        "f" => Kind.Truth
+        _ => Kind.Number
+    }
+}
+
+fn holds(left: any, sign: string, right: any) -> bool {
+    if sign == "==" || sign == "!=" {
+        return ([left] == [right]) == (sign == "==")
+    }
+    if kind_of(left) != Kind.Number || kind_of(right) != Kind.Number {
+        return false
+    }
+    return match sign {
+        "<" => left < right
+        "<=" => left <= right
+        ">" => left > right
+        _ => left >= right
+    }
+}
+
+fn step_into(value: any, step: Step) -> list<any> {
+    let kind = kind_of(value)
+    return match step {
+        Field(name) => match kind == Kind.Record && keys(value).contains(name) {
+            true => [value[name]]
+            false => []
+        }
+        Item(index) => match kind == Kind.List && index >= 0 && index < len(value) {
+            true => [value[index]]
+            false => []
+        }
+        Every => match kind {
+            List => value
+            Record => keys(value).map(fn(name: string) -> any { return value[name] })
+            _ => []
+        }
+        Where(path, sign, wanted) => match walk([value], path).any(fn(found: any) -> bool { return holds(found, sign, wanted) }) {
+            true => [value]
+            false => []
+        }
+        _ => []
+    }
+}
+
+fn walk(values: list<any>, steps: list<Step>) -> list<any> {
+    for step in steps {
+        values = match step {
+            Call(name) => call(name, values)
+            _ => values.reduce([], fn(all: list<any>, value: any) -> list<any> { return all.concat(step_into(value, step)) })
+        }
+    }
+    return values
+}
+
+fn call(name: string, values: list<any>) -> list<any> {
+    let numbers: list<number> = values.filter(fn(value: any) -> bool { return kind_of(value) == Kind.Number })
+    return match name {
+        "count" => [values.len()]
+        "sum" => [numbers.sum()]
+        "min" => [numbers.min()]
+        "max" => [numbers.max()]
+        "first" => values.slice(0, 1)
+        "keys" => values.filter(fn(value: any) -> bool { return kind_of(value) == Kind.Record }).map(fn(value: any) -> any { return keys(value) })
+        _ => []
+    }
+}
+
+let shop = { name: "corner", open: true, goods: [{ name: "tea", price: 3 }, { name: "cup", price: 9 }, { name: "pot" }] }
+
+fn ask(query: string) -> list<any> {
+    return walk([shop], read_query(query))
+}
+
+test "paths" {
+    assert_eq(ask(".goods[1].name"), ["cup"])
+    assert_eq(ask(".goods[].name"), ["tea", "cup", "pot"])
+    assert_eq(ask(".goods[7].name"), [])
+    assert_eq(ask(".nothing.at.all"), [])
+}
+
+test "conditions and sums" {
+    assert_eq(ask(".goods[] | where .price > 3 | .name"), ["cup"])
+    assert_eq(ask(".goods[] | where .name != \"tea\" | count"), [2])
+    assert_eq(ask(".goods[].price | sum"), [12])
+    assert_eq(ask("keys"), [["name", "open", "goods"]])
+}
