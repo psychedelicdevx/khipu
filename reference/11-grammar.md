@@ -29,7 +29,7 @@ statement  = let | assignment | if | while | for | "break" | "continue" | return
            | function | struct | enum | import | test | select | expression ;
 
 let        = "let" name [ ":" type ] "=" expression ;
-assignment = target "=" expression ;
+assignment = target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression ;
 target     = name | postfix "." name | postfix index | "(" target ")" ;
 
 if         = "if" condition block [ "else" ( block | if ) ] ;
