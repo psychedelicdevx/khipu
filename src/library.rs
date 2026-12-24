@@ -244,7 +244,9 @@ fn types<'a>(all: impl Iterator<Item = &'a Type>, see: &mut dyn FnMut(&str)) {
             Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
                 see(&name.text)
             }
-            Type::List(inner) | Type::Optional(inner) => types([&**inner].into_iter(), see),
+            Type::List(inner) | Type::Optional(inner) | Type::Alias(_, inner) => {
+                types([&**inner].into_iter(), see);
+            }
             Type::Function(params, returns) => {
                 types(params.iter(), see);
                 types([&**returns].into_iter(), see);

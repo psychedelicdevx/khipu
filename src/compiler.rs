@@ -1174,7 +1174,7 @@ impl Compiler<'_> {
                         .chain(
                             decl.fields
                                 .iter()
-                                .filter(|(_, ty)| matches!(ty, Type::Optional(_)))
+                                .filter(|(_, ty)| matches!(ty.plain(), Type::Optional(_)))
                                 .map(|(field, _)| (field.clone(), Expr::None)),
                         )
                         .collect(),

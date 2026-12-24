@@ -542,7 +542,7 @@ impl Vm {
                     matches!(
                         value,
                         Value::Function(_) | Value::StructDef(_) | Value::EnumDef(_)
-                    )
+                    ) || crate::arguments::missing(value)
                 };
                 let hidden = match value {
                     Value::Cell(cell) => defined(&cell.borrow()),

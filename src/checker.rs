@@ -15,7 +15,7 @@ use crate::error::{Error, Stage};
 use crate::library::{Loaded, broken};
 use crate::parser::{
     Arm, ArmBody, Block, EnumDecl, Expr, Import, Name, Op, Pattern, Stmt, StructDecl, Type,
-    contract_text, requirements,
+    contract_text, named_type, requirements,
 };
 use crate::property::{Node, visit_block};
 use crate::value::expected;
@@ -70,6 +70,7 @@ impl StructInfo {
 #[derive(Clone)]
 struct Saved {
     globals: HashMap<String, Type>,
+    shapes: Vec<HashMap<String, Shape>>,
     structs: HashMap<Name, StructInfo>,
     enums: HashMap<Name, Vec<(String, Vec<Type>)>>,
 }
@@ -253,6 +254,7 @@ impl Checker {
         self.learn(library);
         let saved = Saved {
             globals: self.scopes[0].clone(),
+            shapes: self.shapes.clone(),
             structs: self.structs.clone(),
             enums: self.enums.clone(),
         };
@@ -276,6 +278,7 @@ impl Checker {
         if result.is_err() {
             self.scopes.truncate(1);
             self.scopes[0] = saved.globals;
+            self.shapes = saved.shapes;
             self.structs = saved.structs;
             self.enums = saved.enums;
             self.functions.clear();
@@ -338,6 +341,9 @@ impl Checker {
                 .collect();
             names.sort_by_key(|(name, _)| *name);
             for (name, ty) in names {
+                if matches!(ty, Type::Alias(own, _) if *own.text == **name) {
+                    continue;
+                }
                 let builtin = depth == 0
                     && matches!(
                         (ty, expected),
@@ -482,6 +488,15 @@ impl Checker {
     }
 
     fn variable(&self, name: &str) -> Result<Type, Error> {
+        match self.found(name)? {
+            Type::Alias(own, _) if *own.text == *name => {
+                self.fail(format!("'{name}' is a type, not a value"))
+            }
+            found => Ok(found),
+        }
+    }
+
+    fn found(&self, name: &str) -> Result<Type, Error> {
         let local = self.scopes[1..]
             .iter()
             .rev()
@@ -516,8 +531,22 @@ impl Checker {
                     return self.fail(format!("unknown type '{name}'"));
                 }
             }
+            Type::Alias(name, _)
+                if self
+                    .generics
+                    .iter()
+                    .any(|all| all.iter().any(|one| **one == *name.text)) =>
+            {
+                Type::Param(name.text.to_string())
+            }
+            Type::Alias(name, inner) => Type::Alias(name.clone(), Box::new(self.resolve(inner)?)),
             Type::List(inner) => Type::List(Box::new(self.resolve(inner)?)),
-            Type::Optional(inner) => Type::Optional(Box::new(self.resolve(inner)?)),
+            Type::Optional(inner) => match self.resolve(inner)? {
+                inner if matches!(inner.plain(), Type::Optional(_) | Type::Any | Type::None) => {
+                    inner
+                }
+                inner => Type::Optional(Box::new(inner)),
+            },
             Type::Function(params, returns) => Type::Function(
                 params
                     .iter()
@@ -535,11 +564,9 @@ impl Checker {
             .iter()
             .rev()
             .find_map(|scope| match scope.get(name) {
-                Some(ty @ (Type::StructDef(found) | Type::EnumDef(found)))
-                    if *found.text == *name =>
-                {
-                    Some(ty.clone())
-                }
+                Some(
+                    ty @ (Type::StructDef(found) | Type::EnumDef(found) | Type::Alias(found, _)),
+                ) if *found.text == *name => Some(ty.clone()),
                 _ => None,
             })
             .or_else(|| {
@@ -702,6 +729,10 @@ impl Checker {
         }
         for (line, stmt) in block {
             self.line = *line;
+            self.name_type(stmt)?;
+        }
+        for (line, stmt) in block {
+            self.line = *line;
             match stmt {
                 Stmt::Struct(decl) => self.register_struct(decl)?,
                 Stmt::Enum(decl) => self.register_enum(decl)?,
@@ -709,6 +740,15 @@ impl Checker {
             }
         }
         Ok(())
+    }
+
+    fn name_type(&mut self, stmt: &Stmt) -> Result<bool, Error> {
+        let Some((name, ty)) = named_type(stmt) else {
+            return Ok(false);
+        };
+        let ty = Type::Alias(name.clone(), Box::new(self.resolve(ty)?));
+        self.declare(&name.text, ty);
+        Ok(true)
     }
 
     fn signatures(&mut self, library: &Block) -> Result<(), Error> {
@@ -906,6 +946,9 @@ impl Checker {
     }
 
     fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
+        if self.name_type(stmt)? {
+            return Ok(());
+        }
         match stmt {
             Stmt::Let(name, None, function @ Expr::Function { .. }) if self.scopes.len() > 1 => {
                 self.given_back = None;
@@ -937,7 +980,7 @@ impl Checker {
             }
             Stmt::Assign(name, expr) => {
                 let expected = match self.variable(name) {
-                    Err(_) if !self.later.contains_key(name) => {
+                    Err(_) if !self.later.contains_key(name) && self.found(name).is_err() => {
                         return self.fail(format!(
                             "'{name}' is not defined, use 'let {name} = ...' first"
                         ));
@@ -1210,7 +1253,7 @@ impl Checker {
         }
 
         if let Some(expected) = &returns
-            && !matches!(expected, Type::Any | Type::None | Type::Optional(_))
+            && !matches!(expected.plain(), Type::Any | Type::None | Type::Optional(_))
             && !always_returns(body)
         {
             return self.fail(format!(
@@ -1319,13 +1362,14 @@ impl Checker {
     }
 
     fn expression(&mut self, expr: &Expr) -> Result<Type, Error> {
-        let wanted = self.wanted.take();
+        let wanted = self.wanted.take().map(plainly);
         match expr {
             Expr::Index(..) | Expr::Field(..) | Expr::OptionalField(..) => self.member(expr),
             Expr::Negate(_) | Expr::Not(_) | Expr::Binary(..) => self.operation(expr, wanted),
             Expr::Call(callee, args) => self.call(callee, args),
             _ => self.other(expr, wanted),
         }
+        .map(plainly)
     }
 
     #[inline(never)]
@@ -1808,7 +1852,7 @@ impl Checker {
         args: &[Expr],
         shape: Option<&Shape>,
     ) -> Result<Type, Error> {
-        match callee {
+        match plainly(callee) {
             Type::Function(params, returns) => {
                 self.check_args(name, &params, &returns, args, shape)
             }
@@ -1896,7 +1940,7 @@ impl Checker {
             }
         }
         for (field, ty) in &info.fields {
-            if !matches!(ty, Type::Optional(_))
+            if !matches!(ty.plain(), Type::Optional(_))
                 && !info.defaults.contains(field)
                 && !fields.iter().any(|(given, _)| given == field)
             {
@@ -2185,6 +2229,13 @@ fn contracts(body: &Block) -> Vec<String> {
     found
 }
 
+fn plainly(ty: Type) -> Type {
+    match ty {
+        Type::Alias(_, inner) => plainly(*inner),
+        other => other,
+    }
+}
+
 fn widen(ty: Type) -> Type {
     match ty {
         Type::None => Type::Any,
@@ -2211,7 +2262,7 @@ fn comparable(left: &Type, right: &Type) -> bool {
     if loose(left) || loose(right) {
         return true;
     }
-    match (strip(left), strip(right)) {
+    match (strip(left).plain(), strip(right).plain()) {
         (Type::Function(..), Type::Function(..)) => false,
         (Type::List(_), Type::List(_)) => true,
         (left, right) => left == right,
@@ -2220,7 +2271,7 @@ fn comparable(left: &Type, right: &Type) -> bool {
 
 #[must_use]
 pub fn assignable(actual: &Type, expected: &Type) -> bool {
-    match (actual, expected) {
+    match (actual.plain(), expected.plain()) {
         (Type::Any, _) | (_, Type::Any) => true,
         (Type::None, Type::Optional(_)) => true,
         (Type::Optional(actual), Type::Optional(expected)) => assignable(actual, expected),
@@ -2241,7 +2292,7 @@ pub fn assignable(actual: &Type, expected: &Type) -> bool {
 }
 
 fn unify(param: &Type, actual: &Type, bindings: &mut HashMap<String, Type>) -> bool {
-    match (param, actual) {
+    match (param.plain(), actual.plain()) {
         (Type::Param(name), actual) => {
             if let Some(bound) = bindings.get(name) {
                 let bound = bound.clone();

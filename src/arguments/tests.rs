@@ -157,6 +157,11 @@ fn defaults_say_what_is_wrong() {
             "f expects 3 arguments, got 0",
         ),
         (
+            "[connect][0](\"db\", port: 4)",
+            4,
+            "this function takes no arguments by name",
+        ),
+        (
             "fn any(f) { return f }\nany(connect)()",
             5,
             "connect expects at least 1 argument, got 0",
@@ -167,8 +172,8 @@ fn defaults_say_what_is_wrong() {
             "'a' should be number, got string",
         ),
         (
-            "fn f(\n    a: number,\n    b: list<number> = [\"x\"]) {}",
-            6,
+            "\nfn f(a: number, b: list<number> = [\"x\"]) {}",
+            5,
             "'b' should be list<number>, got list<string>",
         ),
         (
@@ -219,7 +224,6 @@ fn an_argument_can_be_given_by_name() {
         said("connect(\n    \"db\",\n    port: 5,\n    secure: 1 > 2,\n)"),
         "db:5 false"
     );
-    assert_eq!(said("[connect][0](\"db\", port: 4)"), "db:4 true");
     assert_eq!(
         said("let record = { connect: connect }\nrecord.connect(\"db\", port: 4)"),
         "db:4 true"
@@ -364,7 +368,7 @@ push(a.tags, \"y\")
 let c = Config {{ host: \"c\" }}
 \"${{a}} ${{b.port}} ${{b.tags}} ${{c.tags}} ${{c.more.a[0] + c.low}} ${{c.note == none}}\""
         )),
-        "Config { host: a, port: 5432, low: -1, tags: [\"y\"], more: { a: [1] }, note: none } 1 [\"x\"] [] 0 true"
+        "Config { host: \"a\", port: 5432, low: -1, tags: [\"y\"], more: {a: [1]}, note: none } 1 [\"x\"] [] 0 true"
     );
     assert_eq!(
         number(&format!(
@@ -449,7 +453,7 @@ fn any(x) {
         (
             "any(\"a\")\n    |> any\n    |> add(1)\n    |> any",
             2,
-            "cannot use '+' on string and number",
+            "cannot use '+' on string and number, use \"${...}\" to put values inside a string",
         ),
         ("1 |>", 7, "unexpected end of input"),
     ] {

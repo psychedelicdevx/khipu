@@ -546,6 +546,7 @@ pub fn kind_of(
     match ty {
         None | Some(Type::Number) => Ok(Kind::Num),
         Some(Type::Bool) => Ok(Kind::Bool),
+        Some(Type::Alias(_, inner)) => kind_of(Some(inner), structs),
         Some(Type::Named(name)) => structs
             .iter()
             .position(|(known, _)| known == name)
@@ -553,10 +554,10 @@ pub fn kind_of(
             .ok_or(Rejected::Unsupported(
                 "a struct with a field that is not a number or bool",
             )),
-        Some(Type::List(inner)) if matches!(inner.as_ref(), Type::Number) => {
+        Some(Type::List(inner)) if matches!(inner.plain(), Type::Number) => {
             Ok(Kind::List(Elem::Num))
         }
-        Some(Type::List(inner)) if matches!(inner.as_ref(), Type::Bool) => {
+        Some(Type::List(inner)) if matches!(inner.plain(), Type::Bool) => {
             Ok(Kind::List(Elem::Bool))
         }
         Some(_) => Err(Rejected::Unsupported("a type other than number or bool")),
@@ -640,14 +641,14 @@ pub fn assumed_signature(source: &Source, outer: &Outer) -> Result<Signature, Re
         .iter()
         .map(|ty| kind_of(ty.as_ref(), &structs))
         .collect::<Result<Vec<_>, _>>()?;
-    let returns = match &source.returns {
+    let returns = match source.returns.as_ref().map(Type::plain) {
         Some(Type::None) => Kind::None,
         None if !returns_value(&source.body) => Kind::None,
         None => match returned_record(source) {
             Some(layout) => Kind::Struct(outer.layout(layout)),
             None => Kind::Num,
         },
-        ty => kind_of(ty.as_ref(), &structs)?,
+        ty => kind_of(ty, &structs)?,
     };
     let signature = Signature {
         params,
@@ -2526,7 +2527,7 @@ pub fn struct_layouts(program: &Block) -> Vec<(String, Vec<(String, Kind)>)> {
             let mut fields = Vec::new();
             let mut flat = true;
             for (name, ty) in &decl.fields {
-                if matches!(ty, Type::List(_)) {
+                if matches!(ty.plain(), Type::List(_)) {
                     flat = false;
                     continue;
                 }

@@ -1,6 +1,7 @@
 mod arguments;
 mod pipe;
 mod ranges;
+mod types;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use crate::compiler::Check;
 use crate::cost::{Amount, Costs};
 use crate::error::Error;
 use crate::lexer::{StringPart, Token, scan};
+pub use types::named_type;
 
 pub type Block = Vec<(usize, Stmt)>;
 
@@ -51,10 +53,19 @@ pub enum Type {
     StructDef(Name),
     Enum(Name),
     EnumDef(Name),
+    Alias(Name, Box<Type>),
     Channel,
 }
 
 impl Type {
+    #[must_use]
+    pub fn plain(&self) -> &Type {
+        match self {
+            Type::Alias(_, inner) => inner.plain(),
+            other => other,
+        }
+    }
+
     #[must_use]
     pub fn renamed(&self, name: &impl Fn(&Name) -> Option<Name>) -> Type {
         let named = |found: &Name, make: fn(Name) -> Type| name(found).map_or(Type::Any, make);
@@ -63,6 +74,13 @@ impl Type {
             Type::StructDef(found) => named(found, Type::StructDef),
             Type::Enum(found) => named(found, Type::Enum),
             Type::EnumDef(found) => named(found, Type::EnumDef),
+            Type::Alias(found, inner) => {
+                let inner = inner.renamed(name);
+                match name(found) {
+                    Some(found) => Type::Alias(found, Box::new(inner)),
+                    None => inner,
+                }
+            }
             Type::List(inner) => Type::List(Box::new(inner.renamed(name))),
             Type::Optional(inner) => match inner.renamed(name) {
                 Type::Any => Type::Any,
@@ -96,7 +114,11 @@ impl std::fmt::Display for Type {
             }
             Type::Optional(inner) => write!(f, "{inner}?"),
             Type::Named(name) | Type::Param(name) => write!(f, "{name}"),
-            Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
+            Type::Struct(name)
+            | Type::StructDef(name)
+            | Type::Enum(name)
+            | Type::EnumDef(name)
+            | Type::Alias(name, _) => {
                 write!(f, "{name}")
             }
         }
@@ -284,6 +306,7 @@ pub struct Parser {
     examples: Block,
     nesting: usize,
     height: usize,
+    types: types::Types,
 }
 
 pub const MAX_NESTING: usize = 200;
@@ -315,10 +338,12 @@ impl Parser {
             examples: Vec::new(),
             nesting: 0,
             height: 0,
+            types: types::Types::default(),
         }
     }
 
     pub fn parse_program(&mut self) -> Result<Block, Error> {
+        self.read_types();
         self.statements(None)
             .map_err(|error| error.found_by(crate::error::Stage::Syntax))
     }
@@ -472,6 +497,7 @@ impl Parser {
                 }
                 Ok(Stmt::Let(name, annotation, value))
             }
+            Some(Token::Ident(_)) if self.names_a_type(self.pos) => self.type_statement(),
             Some(Token::Fn) if matches!(self.peek_next(), Some(Token::Ident(_))) => {
                 self.pos += 1;
                 let name = self.identifier()?;
@@ -1512,7 +1538,7 @@ impl Parser {
                             "'{name}.{inner}' cannot be a type, import the name itself: import {{ {inner} }} from \"...\""
                         )));
                     }
-                    Type::Named(name)
+                    self.type_of_name(name)
                 }
             },
             Some(Token::NoneKeyword) => Type::None,

@@ -212,7 +212,7 @@ impl File {
                     *symbol.name == *name.text && matches!(symbol.role, Role::Struct | Role::Enum)
                 })
                 .map_or(Target::Nothing, Target::Member),
-            Some(Type::Optional(inner)) => self.member_of(Some(inner)),
+            Some(Type::Optional(inner) | Type::Alias(_, inner)) => self.member_of(Some(inner)),
             None | Some(Type::Any | Type::Param(_)) => Target::Unknown,
             Some(_) => Target::Nothing,
         }

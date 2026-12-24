@@ -175,7 +175,7 @@ impl World<'_> {
     }
 
     fn places(&self, path: &str, ty: &Type, depth: usize, found: &mut Vec<Place>) {
-        match ty {
+        match ty.plain() {
             Type::Number if depth == 0 => found.push(Place {
                 path: path.to_string(),
                 number: true,
@@ -340,7 +340,7 @@ impl Making<'_> {
         const LETTERS: &[u8] = b" ,0123456789abcdefghijklmnopqrst";
         if let Some(&size) = sizes.get(path) {
             let ranks = shape.ranks(size);
-            return Some(match ty {
+            return Some(match ty.plain() {
                 Type::Number => number(size as f64),
                 Type::Str => {
                     let letter = |rank: usize| char::from(LETTERS[rank * LETTERS.len() / size]);
@@ -356,7 +356,7 @@ impl Making<'_> {
             });
         }
         let inside = format!("{path}.");
-        match ty {
+        match ty.plain() {
             Type::Named(name) if sizes.keys().any(|path| path.starts_with(&inside)) => {
                 let decl = *self.world.structs.get(name.as_str())?;
                 let fields = decl
@@ -376,7 +376,7 @@ impl Making<'_> {
 
     fn ranked(&mut self, ty: &Type, rank: usize, size: usize, depth: usize) -> Option<Expr> {
         let step = rank * (SPREAD / size);
-        Some(match ty {
+        Some(match ty.plain() {
             Type::Number => number((step + 1) as f64),
             Type::Bool => Expr::Bool(rank.is_multiple_of(2)),
             Type::Str => Expr::Str(format!("k{step:06}")),

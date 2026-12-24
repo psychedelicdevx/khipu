@@ -371,7 +371,7 @@ impl<'a> World<'a> {
 
     fn simpler(&self, ty: &Type, value: &Expr) -> Vec<Expr> {
         let again = |ty: &Type, value: &Expr| self.simpler(ty, value);
-        match (ty, value) {
+        match (ty.plain(), value) {
             (Type::Optional(_), Expr::None) => Vec::new(),
             (Type::Optional(inner), _) => {
                 let mut found = vec![Expr::None];
@@ -636,7 +636,7 @@ impl Making<'_> {
     }
 
     fn value(&mut self, ty: &Type, depth: usize) -> Option<Expr> {
-        Some(match ty {
+        Some(match ty.plain() {
             Type::Number => self.number(),
             Type::Bool => Expr::Bool(self.rng.below(2) == 0),
             Type::Str => Expr::Str(self.string()),
@@ -708,7 +708,7 @@ impl Making<'_> {
     }
 
     fn keep(&mut self, ty: &Type, value: &Expr) {
-        match (ty, value) {
+        match (ty.plain(), value) {
             (Type::Optional(inner), _) => self.keep(inner, value),
             (Type::List(inner), Expr::List(items)) => {
                 for item in items {
