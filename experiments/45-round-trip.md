@@ -166,7 +166,7 @@ In code that Experiment 38 had tested with 10,000 values and texts:
 
 In Khipu:
 
-- `Json.parse(Json.stringify(83 / 9)) == 83 / 9` is false. The number comes back one step away. It happens for 3,977 of 39,601 fractions `n / d` with both under 200. `stringify` writes the right digits and `to_number()` reads them back, so the fault is in how `Json.parse` reads a number. Not changed here.
+- `Json.parse(Json.stringify(83 / 9)) == 83 / 9` is false. The number comes back one step away. It happens for 3,977 of 39,601 fractions `n / d` with both under 200. `stringify` writes the right digits and `to_number()` reads them back, so the fault was in how `Json.parse` reads a number. It has been fixed since, apart from this experiment, and the contract in `library.kp` and all of the changed texts below hold now.
 - `khipu test` refused to call a function with a local variable named `number`, `string` or `list`. Fixed.
 - `ensures result * b == a`, the first contract in the book, the tour and `examples/contracts.kp`, is wrong: `1 / 161 * 161` is `0.9999999999999999`. A hundred calls did not show it and a thousand do. The three now allow for rounding.
 - `khipu fmt` takes a clause that starts with `(` for a call: `requires (a ?? 0) > 0` becomes `requires(a ?? 0) > 0` and loses its indentation. It still means the same. Not changed here.
