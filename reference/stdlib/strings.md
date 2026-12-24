@@ -160,6 +160,32 @@ print("añb".chars())
 ["a", "ñ", "b"]
 ```
 
+## codes, code_at, from_code
+
+```text
+fn string.codes(self: string) -> list<number>
+fn string.code_at(self: string, index: number) -> number
+fn from_code(code: number) -> string
+```
+
+The Unicode number, or code point, of every character and of the one at a position; and the character that has a number. `from_code` is a function of its own.
+
+```js
+print("añ".codes(), "añ".code_at(1), from_code(241))
+let shifted = "khipu".codes().map(fn(code: number) -> string { return from_code(code + 1) })
+print(shifted.join(""))
+```
+
+```output
+[97, 241] 241 ñ
+lijqv
+```
+
+| Case | Error |
+|---|---|
+| a position past the end | `index 5 is out of range, the length is 2` |
+| a number no character has | `from_code needs the number of a Unicode character, got 55296` |
+
 ## contains, starts_with, ends_with
 
 ```text

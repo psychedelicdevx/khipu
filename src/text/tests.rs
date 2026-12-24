@@ -69,3 +69,19 @@ fn only_first_letters_change() {
         "Don't Stop, 2nd NASA"
     );
 }
+
+#[test]
+fn a_character_and_its_number() {
+    assert_eq!(string("\"aé😀\".codes().map(from_code).join(\"\")"), "aé😀");
+    let past = error("let s = \"ab\"\ns.code_at(2)");
+    assert_eq!(
+        (past.line, past.message.as_str()),
+        (2, "index 2 is out of range, the length is 2")
+    );
+    for code in ["55296", "1114112", "-1", "1.5"] {
+        assert_eq!(
+            error(&format!("from_code({code})")).message,
+            format!("from_code needs the number of a Unicode character, got {code}")
+        );
+    }
+}

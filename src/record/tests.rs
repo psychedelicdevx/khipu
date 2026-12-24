@@ -76,6 +76,8 @@ const FREE: &[&str] = &[
     "padding#",
     "title#",
     "made_of#",
+    "codes#",
+    "from_code#",
 ];
 
 #[test]

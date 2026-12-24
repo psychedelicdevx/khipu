@@ -93,6 +93,24 @@ fn string#chars(self: string) -> list<string>
     return chars#(self)
 }
 
+fn string#codes(self: string) -> list<number>
+    example "aé".codes() == [97, 233]
+{
+    return codes#(self)
+}
+
+fn string#code_at(self: string, index: number) -> number
+    example "aé".code_at(1) == 233
+{
+    return codes#(self[index])[0]
+}
+
+fn from_code(code: number) -> string
+    example from_code(233) == "é"
+{
+    return from_code#(code)
+}
+
 fn string#contains(self: string, part: string) -> bool
     example "abc".contains("b") == true
 {

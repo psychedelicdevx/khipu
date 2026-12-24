@@ -1,4 +1,4 @@
-use crate::value::{Native, Value, expect_number as number, expect_text as text};
+use crate::value::{List, Native, Value, charge, expect_number as number, expect_text as text};
 
 pub static NATIVES: &[Native] = &[
     native("trim_start#", trim_start),
@@ -10,6 +10,8 @@ pub static NATIVES: &[Native] = &[
     native("padding#", padding),
     native("title#", title),
     native("made_of#", made_of),
+    native("codes#", codes),
+    native("from_code#", from_code),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -109,6 +111,22 @@ fn made_of(args: &[Value]) -> Result<Value, String> {
         "is_upper" => has(char::is_uppercase) && !has(char::is_lowercase),
         _ => has(char::is_lowercase) && !has(char::is_uppercase),
     }))
+}
+
+fn codes(args: &[Value]) -> Result<Value, String> {
+    let codes = text(&args[0], "codes")?.chars();
+    let codes: Vec<f64> = codes.map(|c| f64::from(u32::from(c))).collect();
+    charge(codes.len());
+    Ok(Value::from_list(List::Numbers(codes)))
+}
+
+fn from_code(args: &[Value]) -> Result<Value, String> {
+    let code = number(&args[0], "from_code")?;
+    (code.fract() == 0.0 && (0.0..=1_114_111.0).contains(&code))
+        .then(|| char::from_u32(code as u32))
+        .flatten()
+        .map(|c| Value::text(c.to_string()))
+        .ok_or_else(|| format!("from_code needs the number of a Unicode character, got {code}"))
 }
 
 #[cfg(test)]
