@@ -9,7 +9,7 @@ fn shared_lengths(old: list<string>, new: list<string>) -> list<list<number>>
 {
     let width = new.len() + 1
     let table = range(old.len() + 1).map(fn(_: number) -> list<number> {
-        return range(width).map(fn(_: number) -> number { return 0 })
+        return [0].repeat(width)
     })
     for i in old.len() - 1..=0 by -1 {
         for j in new.len() - 1..=0 by -1 {
