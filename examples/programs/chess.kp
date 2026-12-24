@@ -1,0 +1,113 @@
+let pawn = 1
+let knight = 2
+let bishop = 3
+let rook = 4
+let queen = 5
+let king = 6
+let edge = 9
+let letters = ".pnbrqk"
+
+struct Position {
+    board: list<number>
+    side: number
+    castling: string
+    passed: number
+}
+
+fn square(name: string) -> number
+    requires name.len() == 2
+    example square("a8") == 21
+    example square("h1") == 98
+{
+    let file = "abcdefgh".index_of(name[0]) ?? 0
+    let rank = name[1].to_number() ?? 1
+    return 21 + file + (8 - rank) * 10
+}
+
+fn name_of(place: number) -> string
+    example name_of(21) == "a8"
+    example name_of(square("e4")) == "e4"
+{
+    return "abcdefgh".slice(place % 10 - 1, place % 10) + "${10 - (place / 10).floor()}"
+}
+
+fn row_width(row: string) -> number {
+    let width = 0
+    for mark in row {
+        if letters.slice(1, 7).contains(mark.lower()) {
+            width = width + 1
+        } else {
+            width = width + (mark.to_number() ?? 100)
+        }
+    }
+    return width
+}
+
+fn is_fen(text: string) -> bool
+    example is_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+    example is_fen("4k3/8/8/8/8/8/8/4K4 w - - 0 1") == false
+{
+    let fields = text.split(" ")
+    if fields.len() < 4 || !["w", "b"].contains(fields[1]) {
+        return false
+    }
+    let rows = fields[0].split("/")
+    let passed = fields[3]
+    return rows.len() == 8 && rows.all(fn(row: string) -> bool { return row_width(row) == 8 }) && (passed == "-" || passed.len() == 2)
+}
+
+fn read_fen(fen: string) -> Position
+    requires is_fen(fen)
+    ensures result.board.len() == 120
+{
+    let fields = fen.split(" ")
+    let board = range(120).map(fn(_: number) -> number { return edge })
+    let place = 21
+    for mark in fields[0] {
+        let empty = mark.to_number() ?? 0
+        if mark == "/" {
+            place = place + 2
+        } else if empty > 0 {
+            for _ in range(empty) {
+                board[place] = 0
+                place = place + 1
+            }
+        } else {
+            let piece = letters.index_of(mark.lower()) ?? 0
+            if mark == mark.lower() {
+                piece = -piece
+            }
+            board[place] = piece
+            place = place + 1
+        }
+    }
+    let passed = 0
+    if fields[3] != "-" {
+        passed = square(fields[3])
+    }
+    let side = match fields[1] {
+        "w" => 1
+        _ => -1
+    }
+    return Position { board: board, side: side, castling: fields[2], passed: passed }
+}
+
+fn show(position: Position) -> string {
+    return range(2, 10).map(fn(row: number) -> string {
+        return position.board.slice(row * 10 + 1, row * 10 + 9).map(fn(piece: number) -> string {
+            if piece > 0 {
+                return letters[piece].upper()
+            }
+            return letters[-piece]
+        }).join(" ")
+    }).join("\n")
+}
+
+let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+test "the first position" {
+    let position = read_fen(start)
+    assert_eq(position.board[square("e1")], king)
+    assert_eq(position.board[square("d8")], -queen)
+    assert_eq(show(position).split("\n")[7], "R N B Q K B N R")
+}
