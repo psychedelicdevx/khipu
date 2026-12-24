@@ -146,6 +146,43 @@ print((3).min(5), Math.max(3, 5), (12).clamp(0, 10), (-2).clamp(0, 10), (5).clam
 3 5 10 0 1
 ```
 
+## gcd, lcm
+
+```text
+fn Math.gcd(a: number, b: number) -> number
+fn Math.lcm(a: number, b: number) -> number
+```
+
+The largest whole number that divides both, and the smallest that both divide. Signs are ignored.
+
+```js
+print(Math.gcd(12, 18), Math.lcm(4, 6), Math.gcd(0, 5))
+```
+
+```output
+6 12 5
+```
+
+| Case | Error |
+|---|---|
+| a number that is not whole | `gcd needs a whole number, got 1.5` |
+
+## lerp
+
+```text
+fn Math.lerp(from_value: number, to_value: number, share: number) -> number
+```
+
+The number that lies `share` of the way from one to the other: the first at 0, the second at 1, and beyond them outside that range.
+
+```js
+print(Math.lerp(10, 20, 0.25), Math.lerp(20, 10, 0.25), Math.lerp(10, 20, 1.5))
+```
+
+```output
+12.5 17.5 25
+```
+
 ## to_string
 
 ```text

@@ -134,3 +134,21 @@ fn bases_go_both_ways() {
         "to_base needs a whole number of at most 9007199254740991, got 0.5"
     );
 }
+
+#[test]
+fn divisors_and_multiples() {
+    assert_eq!(
+        shown(
+            "[Math.gcd(0, 5), Math.gcd(-12, 18), Math.gcd(0, 0), Math.lcm(0, 3), Math.lcm(-4, 6), Math.lcm(21, 6)]"
+        ),
+        "[5, 6, 0, 0, 12, 42]"
+    );
+    assert_eq!(
+        error("Math.gcd(1.5, 2)").message,
+        "gcd needs a whole number, got 1.5"
+    );
+    assert_eq!(
+        shown("[Math.lerp(3, 7, 0), Math.lerp(3, 7, 1), Math.lerp(3, 7, 2)]"),
+        "[3, 7, 11]"
+    );
+}
