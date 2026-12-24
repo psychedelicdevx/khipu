@@ -469,9 +469,31 @@ fn math(args: &[Value]) -> Result<Value, String> {
         "sin" => x.sin(),
         "cos" => x.cos(),
         "tan" => x.tan(),
-        "log" if x <= 0.0 => return Err(format!("log needs a number above 0, got {x}")),
+        "asin" | "acos" if x.abs() > 1.0 => {
+            return Err(format!("{name} needs a number from -1 to 1, got {x}"));
+        }
+        "asin" => x.asin(),
+        "acos" => x.acos(),
+        "atan" => x.atan(),
+        "sinh" => x.sinh(),
+        "cosh" => x.cosh(),
+        "tanh" => x.tanh(),
+        "asinh" => x.asinh(),
+        "acosh" if x < 1.0 => return Err(format!("acosh needs a number of 1 or more, got {x}")),
+        "acosh" => x.acosh(),
+        "atanh" if x.abs() >= 1.0 => {
+            return Err(format!("atanh needs a number between -1 and 1, got {x}"));
+        }
+        "atanh" => x.atanh(),
+        "log" | "log2" | "log10" if x <= 0.0 => {
+            return Err(format!("{name} needs a number above 0, got {x}"));
+        }
         "log" => x.ln(),
+        "log2" => x.log2(),
+        "log10" => x.log10(),
         "exp" => x.exp(),
+        "cbrt" => x.cbrt(),
+        "trunc" => x.trunc(),
         other => return Err(format!("unknown math function '{other}'")),
     };
     Ok(Value::Number(result))
@@ -484,6 +506,7 @@ fn math2(args: &[Value]) -> Result<Value, String> {
     let result = match name {
         "pow" => x.powf(y),
         "atan2" => x.atan2(y),
+        "hypot" => x.hypot(y),
         "min" => x.min(y),
         "max" => x.max(y),
         other => return Err(format!("unknown math function '{other}'")),

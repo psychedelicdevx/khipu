@@ -51,6 +51,7 @@ pub mod mcp;
 pub mod metrics;
 pub mod names;
 pub mod native;
+mod number;
 pub mod package;
 pub mod parser;
 mod places;

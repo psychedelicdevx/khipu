@@ -1138,6 +1138,12 @@ struct Math {
         return math#("sqrt", x)
     }
 
+    fn cbrt(x: number) -> number
+        example Math.cbrt(27) == 3
+    {
+        return math#("cbrt", x)
+    }
+
     fn pow(x: number, exponent: number) -> number
         example Math.pow(2, 3) == 8
     {
@@ -1200,16 +1206,88 @@ struct Math {
         return math#("tan", x)
     }
 
+    fn asin(x: number) -> number
+        example Math.asin(0) == 0
+    {
+        return math#("asin", x)
+    }
+
+    fn acos(x: number) -> number
+        example Math.acos(1) == 0
+    {
+        return math#("acos", x)
+    }
+
+    fn atan(x: number) -> number
+        example Math.atan(0) == 0
+    {
+        return math#("atan", x)
+    }
+
     fn atan2(y: number, x: number) -> number
         example Math.abs(Math.atan2(0, 1)) < 0.0001
     {
         return math2#("atan2", y, x)
     }
 
+    fn sinh(x: number) -> number
+        example Math.sinh(0) == 0
+    {
+        return math#("sinh", x)
+    }
+
+    fn cosh(x: number) -> number
+        example Math.cosh(0) == 1
+    {
+        return math#("cosh", x)
+    }
+
+    fn tanh(x: number) -> number
+        example Math.tanh(0) == 0
+    {
+        return math#("tanh", x)
+    }
+
+    fn asinh(x: number) -> number
+        example Math.asinh(0) == 0
+    {
+        return math#("asinh", x)
+    }
+
+    fn acosh(x: number) -> number
+        example Math.acosh(1) == 0
+    {
+        return math#("acosh", x)
+    }
+
+    fn atanh(x: number) -> number
+        example Math.atanh(0) == 0
+    {
+        return math#("atanh", x)
+    }
+
+    fn hypot(x: number, y: number) -> number
+        example Math.hypot(3, 4) == 5
+    {
+        return math2#("hypot", x, y)
+    }
+
     fn log(x: number) -> number
         example Math.abs(Math.log(1)) < 0.0001
     {
         return math#("log", x)
+    }
+
+    fn log2(x: number) -> number
+        example Math.log2(8) == 3
+    {
+        return math#("log2", x)
+    }
+
+    fn log10(x: number) -> number
+        example Math.log10(1000) == 3
+    {
+        return math#("log10", x)
     }
 
     fn exp(x: number) -> number

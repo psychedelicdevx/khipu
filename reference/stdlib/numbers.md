@@ -4,21 +4,22 @@ A number is a 64-bit float, the only number type there is. Whole numbers are exa
 
 A result too large for a float is `inf`, and one that has no answer is `NaN`; neither stops the program. The table for each function says where it stops instead.
 
-## sqrt
+## sqrt, cbrt
 
 ```text
 fn number.sqrt(self: number) -> number
 fn Math.sqrt(x: number) -> number
+fn Math.cbrt(x: number) -> number
 ```
 
-The square root.
+The square root, and the cube root, which a number below 0 has too.
 
 ```js
-print((16).sqrt(), Math.sqrt(2))
+print((16).sqrt(), Math.sqrt(2), Math.cbrt(-27))
 ```
 
 ```output
-4 1.4142135623730951
+4 1.4142135623730951 -3
 ```
 
 | Case | Error |
@@ -142,42 +143,95 @@ print(Math.pi(), Math.e())
 3.141592653589793 2.718281828459045
 ```
 
-## sin, cos, tan, atan2
+## sin, cos, tan, asin, acos, atan, atan2
 
 ```text
 fn Math.sin(x: number) -> number
 fn Math.cos(x: number) -> number
 fn Math.tan(x: number) -> number
+fn Math.asin(x: number) -> number
+fn Math.acos(x: number) -> number
+fn Math.atan(x: number) -> number
 fn Math.atan2(y: number, x: number) -> number
 ```
 
-Trigonometry in radians; multiply degrees by `Math.pi() / 180`. `atan2` gives the angle of the point `x`, `y` from the origin, between -π and π, and takes `y` first.
+Trigonometry in radians; multiply degrees by `Math.pi() / 180`. The three that begin with `a` give the angle back. `atan2` gives the angle of the point `x`, `y` from the origin, between -π and π, and takes `y` first.
 
 ```js
 print(Math.sin(0), Math.cos(0), Math.tan(0))
 print(Math.atan2(1, 1) * 180 / Math.pi())
+print(Math.acos(0) == Math.pi() / 2)
 ```
 
 ```output
 0 1 0
 45
+true
 ```
 
-## log, exp
+| Case | Error |
+|---|---|
+| `asin` or `acos` of a number outside -1 to 1 | `asin needs a number from -1 to 1, got 2` |
+
+## sinh, cosh, tanh, asinh, acosh, atanh
 
 ```text
-fn Math.log(x: number) -> number
-fn Math.exp(x: number) -> number
+fn Math.sinh(x: number) -> number
+fn Math.cosh(x: number) -> number
+fn Math.tanh(x: number) -> number
+fn Math.asinh(x: number) -> number
+fn Math.acosh(x: number) -> number
+fn Math.atanh(x: number) -> number
 ```
 
-The natural logarithm, and e to a power. For another base, divide: `Math.log(x) / Math.log(10)`.
+The hyperbolic functions and the ones that undo them.
 
 ```js
-print(Math.log(1), Math.exp(0), (Math.log(1000) / Math.log(10)).round())
+print(Math.sinh(0), Math.cosh(0), Math.tanh(100), Math.acosh(1))
 ```
 
 ```output
-0 1 3
+0 1 1 0
+```
+
+| Case | Error |
+|---|---|
+| `acosh` of a number below 1 | `acosh needs a number of 1 or more, got 0` |
+| `atanh` of -1, 1 or anything outside | `atanh needs a number between -1 and 1, got 1` |
+
+## hypot
+
+```text
+fn Math.hypot(x: number, y: number) -> number
+```
+
+The length of the line from the origin to the point `x`, `y`: the square root of `x * x + y * y`, without the overflow that has for very large numbers.
+
+```js
+print(Math.hypot(3, 4))
+```
+
+```output
+5
+```
+
+## log, log2, log10, exp
+
+```text
+fn Math.log(x: number) -> number
+fn Math.log2(x: number) -> number
+fn Math.log10(x: number) -> number
+fn Math.exp(x: number) -> number
+```
+
+The natural logarithm, the ones to base 2 and 10, and e to a power. For another base, divide: `Math.log(x) / Math.log(3)`.
+
+```js
+print(Math.log(1), Math.log2(1024), Math.log10(1000), Math.exp(0))
+```
+
+```output
+0 10 3 1
 ```
 
 | Case | Error |
