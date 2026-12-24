@@ -1,0 +1,24 @@
+struct Task {
+    name: string
+    seconds: number
+    needs: list<string>
+}
+
+fn read_tasks(text: string) -> list<Task> {
+    return text.lines().filter(fn(line: string) -> bool { return line.contains(":") }).map(fn(line: string) -> Task {
+        let sides = line.split(":")
+        let words = sides[1].trim().split(" ").filter(fn(word: string) -> bool { return word != "" })
+        return Task {
+            name: sides[0].trim(),
+            seconds: (words.first() ?? "0").to_number() ?? 0,
+            needs: words.slice(1, words.len()),
+        }
+    })
+}
+
+test "a plan is read" {
+    assert_eq(read_tasks("cook: 20 wash cut\n\nwash: 5"), [
+        Task { name: "cook", seconds: 20, needs: ["wash", "cut"] },
+        Task { name: "wash", seconds: 5, needs: [] },
+    ])
+}
