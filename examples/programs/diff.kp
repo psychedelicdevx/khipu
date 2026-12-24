@@ -167,3 +167,22 @@ test "changes far apart are shown apart" {
         "@@ -17,3 +17,2 @@\n line 17\n-line 18\n line 19",
     ])
 }
+
+let args = Process.args()
+if args.len() == 2 {
+    let found = hunks(compare(File.lines(args[0]), File.lines(args[1])), 3)
+    if !found.is_empty() {
+        print("--- ${args[0]}")
+        print("+++ ${args[1]}")
+        for hunk in found {
+            print(hunk.show())
+        }
+        Process.exit(1)
+    }
+} else {
+    let old = ["let total = 0", "for n in prices {", "    total = total + n", "}", "print(total)"]
+    let new = ["let total = 0", "for price in prices {", "    total = total + price", "}", "print(total)", "print(\"done\")"]
+    for hunk in hunks(compare(old, new), 3) {
+        print(hunk.show())
+    }
+}
