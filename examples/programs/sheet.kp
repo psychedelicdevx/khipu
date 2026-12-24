@@ -28,9 +28,7 @@ fn is_cell(name: string) -> bool
     example is_cell("SUM") == false
     example is_cell("12") == false
 {
-    return name.len() >= 2 && capitals.contains(name[0]) && name[1..].chars().all(fn(mark: string) -> bool {
-        return "0123456789".contains(mark)
-    })
+    return name.len() >= 2 && capitals.contains(name[0]) && name[1..].is_digit()
 }
 
 fn cell_name(column: number, row: number) -> string
@@ -353,7 +351,7 @@ fn pad(text: string, width: number) -> string
     requires width >= 0 && width < 1000 && width % 1 == 0
     ensures result.len() >= width
 {
-    return text + " ".repeat((width - text.len()).max(0))
+    return text.pad_end(width, " ")
 }
 
 fn table(rows: list<list<string>>) -> string {
