@@ -31,3 +31,10 @@ fn splitting_with_a_limit() {
         "split_limit needs a whole number of 1 or more, got 0"
     );
 }
+
+#[test]
+fn a_part_is_counted_without_overlap() {
+    assert_eq!(shown("\"aaaa\".count(\"aa\")"), "2");
+    assert_eq!(shown("\"abc\".count(\"\")"), "0");
+    assert_eq!(shown("\"ééé\".last_index_of(\"é\")"), "2");
+}

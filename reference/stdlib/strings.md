@@ -195,20 +195,24 @@ print("a-b-c".replace("-", "+"), "aaa".replace("aa", "b"), "abc".replace("", "-"
 a+b+c ba abc
 ```
 
-## index_of
+## index_of, last_index_of, count
 
 ```text
 fn string.index_of(self: string, part: string) -> number?
+fn string.last_index_of(self: string, part: string) -> number?
+fn string.count(self: string, part: string) -> number
 ```
 
-The position of the first character of the first match, or `none`. An empty part is found at 0.
+The position of the first character of the first match and of the last one, or `none`; and how many matches there are, read from the left without overlap. An empty part is found by `index_of` at 0 and by `last_index_of` at the end, and `count` does not count it.
 
 ```js
-print("héllo".index_of("l"), "héllo".index_of("z"))
+print("héllo".index_of("l"), "héllo".last_index_of("l"), "héllo".index_of("z"))
+print("banana".count("an"), "aaaa".count("aa"), "abc".count(""))
 ```
 
 ```output
-2 none
+2 3 none
+2 2 0
 ```
 
 ## slice

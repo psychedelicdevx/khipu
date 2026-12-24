@@ -5,6 +5,8 @@ pub static NATIVES: &[Native] = &[
     native("trim_end#", trim_end),
     native("split_limit#", split_limit),
     native("words#", words),
+    native("count#", count),
+    native("last_index_of#", last_index_of),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -42,6 +44,23 @@ fn split_limit(args: &[Value]) -> Result<Value, String> {
 fn words(args: &[Value]) -> Result<Value, String> {
     let words = text(&args[0], "words")?.split_whitespace();
     Ok(Value::list(words.map(Value::str).collect()))
+}
+
+fn count(args: &[Value]) -> Result<Value, String> {
+    let whole = text(&args[0], "count")?;
+    let part = text(&args[1], "count")?;
+    if part.is_empty() {
+        return Ok(Value::Number(0.0));
+    }
+    Ok(Value::Number(whole.matches(part).count() as f64))
+}
+
+fn last_index_of(args: &[Value]) -> Result<Value, String> {
+    let whole = text(&args[0], "last_index_of")?;
+    let found = whole.rfind(text(&args[1], "last_index_of")?);
+    Ok(found.map_or(Value::None, |byte| {
+        Value::Number(whole[..byte].chars().count() as f64)
+    }))
 }
 
 #[cfg(test)]

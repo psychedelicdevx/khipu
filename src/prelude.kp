@@ -134,6 +134,19 @@ fn string#index_of(self: string, part: string) -> number?
     return index_of#(self, part)
 }
 
+fn string#last_index_of(self: string, part: string) -> number?
+    example "a/b/c".last_index_of("/") == 3
+    example "abc".last_index_of("/") == none
+{
+    return last_index_of#(self, part)
+}
+
+fn string#count(self: string, part: string) -> number
+    example "banana".count("an") == 2
+{
+    return count#(self, part)
+}
+
 fn string#slice(self: string, start: number, end: number) -> string
     example "abcd".slice(1, 3) == "bc"
 {

@@ -71,6 +71,8 @@ const FREE: &[&str] = &[
     "trim_end#",
     "split_limit#",
     "words#",
+    "count#",
+    "last_index_of#",
 ];
 
 #[test]
