@@ -670,6 +670,19 @@ mod tests {
     }
 
     #[test]
+    fn knows_what_a_map_holds() {
+        let source = "let ages = [\"ann\": 31]\nlet seen = Set.from([1])\nages.get\nseen.add\n";
+        let document = Document::new(source.to_string(), Files::default());
+        let shown = |line, column| document.hover(line, column).unwrap();
+        assert_eq!(shown(0, 5), "```khipu\nages: map<string, number>\n```");
+        assert_eq!(shown(1, 5), "```khipu\nseen: set<number>\n```");
+        assert_eq!(shown(2, 6), "```khipu\nget: fn(K) -> V?\n```");
+        assert_eq!(shown(3, 6), "```khipu\nadd: fn(T) -> bool\n```");
+        let items = document.completions(2, 5);
+        assert!(items.iter().any(|item| item["label"] == "get_or"));
+    }
+
+    #[test]
     fn formats_the_whole_document() {
         let edits = Document::new("let  a=1\n".to_string(), Files::default())
             .formatted()
