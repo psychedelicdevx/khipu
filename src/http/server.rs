@@ -1050,7 +1050,6 @@ pub fn skip_serving(skip: bool) {
     SKIPPED.set(skip);
 }
 
-const WORKER_STACK: usize = 16 * 1024 * 1024;
 const WORKERS_PER_CORE: usize = 2;
 const MIN_WORKERS: usize = 4;
 const MAX_WORKERS: usize = 64;
@@ -1133,7 +1132,7 @@ fn start_pool(
         let seat = Seat::reserve();
         std::thread::Builder::new()
             .name("khipu-http".to_string())
-            .stack_size(WORKER_STACK)
+            .stack_size(crate::STACK_SIZE)
             .spawn(move || http_worker(task, &seat, packed, jobs, hub))
             .expect("could not start a request worker");
     }
@@ -1155,7 +1154,7 @@ fn replay_pool(handler: &Value, limits: Limits, port: u16, scheme: &str) -> Resu
             let seat = Seat::reserve();
             std::thread::Builder::new()
                 .name("khipu-http".to_string())
-                .stack_size(WORKER_STACK)
+                .stack_size(crate::STACK_SIZE)
                 .spawn(move || replay_worker(task, &seat, packed, &hub))
                 .expect("could not start a request worker");
         }

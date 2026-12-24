@@ -12,8 +12,6 @@ use khipu::property::{Cost, Measured, Outcome};
 use khipu::{format, lexer, lsp, parser, property};
 use serde_json::json;
 
-const STACK_SIZE: usize = 256 * 1024 * 1024;
-
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
@@ -37,7 +35,7 @@ fn main() {
     });
 
     let khipu = thread::Builder::new()
-        .stack_size(STACK_SIZE)
+        .stack_size(khipu::STACK_SIZE)
         .spawn(move || match args.get(1).map(String::as_str) {
             Some("fmt") => format_files(&args[2..]),
             Some("test") => test_files(&args[2..]),

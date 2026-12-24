@@ -202,6 +202,20 @@ fn khipu_test_does_not_start_the_server_a_file_ends_in() {
 }
 
 #[test]
+fn a_task_drops_a_long_chain_of_records() {
+    let dir = std::env::temp_dir().join(format!("khipu-task-chain-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("chain.kp"),
+        "fn chain(n: number, done) {\n    let head = none\n    for i in range(n) {\n        head = { next: head }\n    }\n    head = none\n    send(done, n)\n}\nlet done = channel()\nspawn(chain, 200000, done)\nprint(receive(done))\n",
+    )
+    .unwrap();
+    let (code, out, err) = khipu(&["chain.kp"], &dir);
+    assert_eq!((code, out.as_str()), (0, "200000\n"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn check_and_json_give_what_a_tool_can_read() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-json-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
