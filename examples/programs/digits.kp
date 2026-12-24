@@ -184,3 +184,15 @@ test "learning helps" {
     assert(before < 0.3, "it knew ${before} before")
     assert(after > 0.9, "it knows ${after} now")
 }
+
+let rounds = (Process.args().first() ?? "6000").to_number() ?? 6000
+let chance = Chance { seed: 2026 }
+let network = new_network(32, chance)
+for part in range(1, 4) {
+    train(network, (rounds / 3).floor(), chance, 0.03)
+    print("after ${part * (rounds / 3).floor()} drawings it reads ${(score(network, 500, chance, 0.03) * 100).round()} of 100 right")
+}
+let drawing = draw(4, chance, 0.03)
+print(show(drawing))
+let found = network.read(drawing)
+print("this is a ${network.best(drawing)}, says the network, ${((found.max() ?? 0) * 100).round()}% sure")
