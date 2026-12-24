@@ -1608,10 +1608,11 @@ impl Vm {
                         continue 'frames;
                     }
                     Code::Loop(index, exit) => {
-                        if self.budgeted || proto.loops.get(index as usize).is_none() {
+                        let Some(source) = proto.loops.get(index as usize).filter(|source| {
+                            !self.budgeted && (self.meets || !crate::native::refused(source))
+                        }) else {
                             continue;
-                        }
-                        let source = &proto.loops[index as usize];
+                        };
                         let Some(mut values) = self.loop_values(&closure, base, source) else {
                             continue;
                         };
