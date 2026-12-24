@@ -7,6 +7,7 @@ pub static NATIVES: &[Native] = &[
     native("words#", words),
     native("count#", count),
     native("last_index_of#", last_index_of),
+    native("padding#", padding),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -61,6 +62,22 @@ fn last_index_of(args: &[Value]) -> Result<Value, String> {
     Ok(found.map_or(Value::None, |byte| {
         Value::Number(whole[..byte].chars().count() as f64)
     }))
+}
+
+fn padding(args: &[Value]) -> Result<Value, String> {
+    let what = text(&args[0], "padding")?;
+    let fill = text(&args[1], what)?;
+    let count = number(&args[2], what)?;
+    if fill.is_empty() {
+        return Err(format!(
+            "{what} needs a string to fill with, got an empty one"
+        ));
+    }
+    if count * fill.len() as f64 > f64::from(1 << 30) {
+        return Err(format!("{what} would make a string longer than 1 GB"));
+    }
+    let filled: String = fill.chars().cycle().take(count.max(0.0) as usize).collect();
+    Ok(Value::text(filled))
 }
 
 #[cfg(test)]

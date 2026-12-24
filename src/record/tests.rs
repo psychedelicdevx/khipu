@@ -73,6 +73,7 @@ const FREE: &[&str] = &[
     "words#",
     "count#",
     "last_index_of#",
+    "padding#",
 ];
 
 #[test]

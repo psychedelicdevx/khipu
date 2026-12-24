@@ -159,6 +159,27 @@ fn string#repeat(self: string, count: number) -> string
     return repeat#(self, count)
 }
 
+fn string#pad_start(self: string, width: number, fill: string) -> string
+    example "7".pad_start(3, "0") == "007"
+    example "1234".pad_start(3, "0") == "1234"
+{
+    return padding#("pad_start", fill, whole#("pad_start", width, 0) - len(self)) + self
+}
+
+fn string#pad_end(self: string, width: number, fill: string) -> string
+    example "ab".pad_end(5, ".") == "ab..."
+{
+    return self + padding#("pad_end", fill, whole#("pad_end", width, 0) - len(self))
+}
+
+fn string#center(self: string, width: number, fill: string) -> string
+    example "ab".center(5, "*") == "*ab**"
+{
+    let missing = whole#("center", width, 0) - len(self)
+    let left = math#("floor", missing / 2)
+    return padding#("center", fill, left) + self + padding#("center", fill, missing - left)
+}
+
 fn string#to_number(self: string) -> number?
     example "12.5".to_number() == 12.5
 {

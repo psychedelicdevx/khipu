@@ -258,6 +258,35 @@ ababab []
 | a count that is not whole | `repeat needs a whole number, got 1.5` |
 | a result over 1 GB | `repeat would make a string longer than 1 GB` |
 
+## pad_start, pad_end, center
+
+```text
+fn string.pad_start(self: string, width: number, fill: string) -> string
+fn string.pad_end(self: string, width: number, fill: string) -> string
+fn string.center(self: string, width: number, fill: string) -> string
+```
+
+The string made `width` characters long by repeating `fill` before it, after it or on both sides. `center` puts the odd one at the end. A string that is that long already comes back as it was; nothing is cut.
+
+```js
+print("7".pad_start(3, "0"), "1234".pad_start(3, "0"), "[" + "title".center(10, " ") + "]")
+for row in [["tea", "3.50"], ["coffee", "12.00"]] {
+    print(row[0].pad_end(10, ".") + row[1].pad_start(6, "."))
+}
+```
+
+```output
+007 1234 [  title   ]
+tea.........3.50
+coffee.....12.00
+```
+
+| Case | Error |
+|---|---|
+| an empty `fill` | `pad_start needs a string to fill with, got an empty one` |
+| a width below 0 | `pad_end needs a whole number of 0 or more, got -1` |
+| a result over 1 GB | `center would make a string longer than 1 GB` |
+
 ## to_number
 
 ```text

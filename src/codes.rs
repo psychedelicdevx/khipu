@@ -422,7 +422,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "* should be *",
             "can only sort *",
             "select can only receive *",
-            "repeat would make *",
+            "* would make a *",
             "unknown HTTP method '*'",
         ],
     ),

@@ -38,3 +38,24 @@ fn a_part_is_counted_without_overlap() {
     assert_eq!(shown("\"abc\".count(\"\")"), "0");
     assert_eq!(shown("\"ééé\".last_index_of(\"é\")"), "2");
 }
+
+#[test]
+fn padding_counts_characters() {
+    assert_eq!(string("\"é\".pad_start(4, \"ab\")"), "abaé");
+    assert_eq!(string("\"é\".pad_end(4, \"ñ\")"), "éñññ");
+    assert_eq!(string("\"abc\".center(2, \"-\")"), "abc");
+    assert_eq!(string("\"abc\".center(3, \"-\")"), "abc");
+    for (call, message) in [
+        (
+            "pad_start(3, \"\")",
+            "pad_start needs a string to fill with, got an empty one",
+        ),
+        ("center(1.5, \"-\")", "center needs a whole number, got 1.5"),
+        (
+            "pad_end(9999999999, \"-\")",
+            "pad_end would make a string longer than 1 GB",
+        ),
+    ] {
+        assert_eq!(error(&format!("\"a\".{call}")).message, message);
+    }
+}
