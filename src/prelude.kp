@@ -770,6 +770,37 @@ struct Url {
     }
 }
 
+struct Uuid {
+    fn parse(text: string) -> string?
+        example Uuid.parse("{F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6}") == "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+        example Uuid.parse("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[0]
+    }
+
+    fn is_valid(text: string) -> bool
+        example Uuid.is_valid("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == true
+        example Uuid.is_valid("f81d4fae") == false
+    {
+        return uuid_parse#(text) != none
+    }
+
+    fn version(text: string) -> number?
+        example Uuid.version("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == 1
+        example Uuid.version("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[1]
+    }
+}
+
 struct Html {
     fn escape(text: string) -> string
         example Html.escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"

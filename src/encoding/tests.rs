@@ -192,3 +192,31 @@ Url.decode(Url.encode(text)) == text && Url.encode(text) == \"a%20b%2F%C3%A7%26%
 Url.parse_query(Url.build_query(pairs)) == pairs"
     ));
 }
+
+#[test]
+fn uuids_are_read_in_their_usual_forms() {
+    let plain = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6";
+    for form in [
+        plain.to_string(),
+        plain.to_uppercase(),
+        format!("{{{plain}}}"),
+        format!("urn:uuid:{plain}"),
+        plain.replace('-', ""),
+    ] {
+        assert_eq!(
+            string(&format!("Uuid.parse(\"{form}\") ?? \"none\"")),
+            plain
+        );
+    }
+    for wrong in [
+        "",
+        "{f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
+        "f81d4fae-7dec-11d0-a765-00a0c91e6bf",
+        "f81d4fae7-dec-11d0-a765-00a0c91e6bf6",
+        "g81d4fae-7dec-11d0-a765-00a0c91e6bf6",
+    ] {
+        assert!(boolean(&format!(
+            "Uuid.is_valid(\"{wrong}\") == false && Uuid.version(\"{wrong}\") == none"
+        )));
+    }
+}
