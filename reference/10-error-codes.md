@@ -514,6 +514,8 @@ fn greet(user: User?) -> string {
 }
 ```
 
+A check that leaves works as well: after `if user == none { return "stranger" }`, `user.name` is fine. [When a check counts](02-types.md#after-a-check-for-none) is in the page on types.
+
 ### K210: reading or setting a field of something without fields
 
 Only structs and records have fields.
