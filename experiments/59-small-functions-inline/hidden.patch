@@ -1,0 +1,13 @@
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 8c3f296..a95626d 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -240,7 +240,7 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
+                 while pos < chars.len()
+                     && (chars[pos].is_alphanumeric()
+                         || chars[pos] == '_'
+-                        || (hidden && chars[pos] == '#'))
++                        || ((hidden || true) && chars[pos] == '#'))
+                 {
+                     pos += 1;
+                 }

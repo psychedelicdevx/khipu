@@ -1,0 +1,77 @@
+let items: list<record> = []
+for i in range(50) {
+    push(items, { id: i, name: "item ${i}", price: i * 1.5, tags: ["new", "sale"] })
+}
+
+fn show(request: Request, params: list<list<string>>) -> Response {
+    return Response.error(500, "never called")
+}
+
+fn create(request: Request, params: list<list<string>>) -> Response {
+    return Response.error(501, "never called")
+}
+
+fn greet(request: Request, params: list<list<string>>) -> Response {
+    return Response.error(502, "never called")
+}
+
+let routes = [
+    Route { method: "GET", pattern: "/greet", handler: greet },
+    Route { method: "GET", pattern: "/items/:id", handler: show },
+    Route { method: "POST", pattern: "/items", handler: create },
+]
+
+let requests = [
+    Request { method: "GET", path: "/greet", query: "", query_params: { name: "Ada & Bob" }, headers: { accept: "*/*" }, body: "", bytes: string_bytes#("") },
+    Request { method: "GET", path: "/items/20", query: "", query_params: {}, headers: { accept: "*/*" }, body: "", bytes: string_bytes#("") },
+    Request { method: "POST", path: "/items", query: "", query_params: {}, headers: { accept: "*/*" }, body: "{\"name\": \" lamp \", \"price\": 12.5, \"tags\": [\"new\"]}", bytes: string_bytes#("") },
+    Request { method: "GET", path: "/nothing", query: "", query_params: {}, headers: { accept: "*/*" }, body: "", bytes: string_bytes#("") },
+]
+
+let size = 0
+for i in range(100000) {
+    let request = requests[i % 4]
+    let response: any = none
+    for route in routes {
+        if route.method != request.method && route.method != "*" {
+            continue
+        }
+        let found = match_path#(route.pattern, request.path)
+        if found != none {
+            metrics_route#(route.pattern)
+            let params = found ?? []
+            let handler = route.handler
+            if handler == greet {
+                let who = replace#(replace#(replace#(replace#(replace#(request.query_params.name, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;"), "'", "&#39;")
+                response = Response { status: 200, body: "<h1>Hello ${who}</h1><p>${len(items)} items</p>", headers: { "content-type": "text/html; charset=utf-8" } }
+            } else if handler == show {
+                let id = to_number#(params[0][1]) ?? -1
+                for item in items {
+                    if item.id == id {
+                        response = Response { status: 200, body: json_stringify#(item), headers: { "content-type": "application/json" } }
+                        break
+                    }
+                }
+                if response == none {
+                    response = Response { status: 404, body: "no item ${id}", headers: { "content-type": "text/plain; charset=utf-8" } }
+                }
+            } else if handler == create {
+                let form = json_parse#(request.body)
+                let name = trim#(form.name)
+                if len(name) == 0 || form.price < 0 {
+                    response = Response { status: 400, body: "an item needs a name and a price", headers: { "content-type": "text/plain; charset=utf-8" } }
+                } else {
+                    response = Response { status: 200, body: json_stringify#({ id: len(items), name: name, price: form.price, tags: form.tags }), headers: { "content-type": "application/json" } }
+                }
+            } else {
+                response = handler(request, params)
+            }
+            break
+        }
+    }
+    if response == none {
+        response = Response { status: 404, body: "not found", headers: { "content-type": "text/plain; charset=utf-8" } }
+    }
+    size = size + response.status + len(response.body)
+}
+print(size)

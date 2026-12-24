@@ -1,0 +1,21 @@
+let text = "the quick brown fox jumps over the lazy dog while the slow red hen sleeps in the warm sun ".repeat(60)
+
+let last: list<list> = []
+for _ in range(500) {
+    let table: list<list> = []
+    for word in split#(trim#(text), " ") {
+        let found = false
+        for entry in table {
+            if entry[0] == word {
+                entry[1] = entry[1] + 1
+                found = true
+                break
+            }
+        }
+        if !found {
+            push(table, [word, 1])
+        }
+    }
+    last = table
+}
+print(last)
