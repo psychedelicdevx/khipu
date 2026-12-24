@@ -1,4 +1,4 @@
-"""appends.py <runs> <old khipu> <new khipu> times a text that grows by several parts a turn, for 160,000 and 320,000 turns."""
+"""appends.py <runs> <old khipu> <new khipu> [line...] times a text that grows by several parts a turn, for 160,000 and 320,000 turns."""
 
 import statistics
 import subprocess
@@ -23,6 +23,7 @@ print(build(TURNS))
 LINES = ["out = out + a + b", 'out = out + a + ","', 'out = out + "<li>" + same(a) + "</li>"']
 
 runs, builds = int(sys.argv[1]), sys.argv[2:4]
+LINES = [LINES[int(at)] for at in sys.argv[4:]] or LINES
 for line in LINES:
     for turns in (160_000, 320_000):
         took, answers = [[], []], set()

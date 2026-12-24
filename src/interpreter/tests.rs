@@ -1335,7 +1335,8 @@ fn a_chain_fails_at_the_operand_that_is_not_text_and_runs_none_after_it() {
 #[test]
 fn a_variable_added_to_itself_and_more_is_read_first() {
     for (kind, before, after) in [
-        ("global", "", "x"),
+        ("top", "", "x"),
+        ("global", "", "fn read() -> any {\nreturn x\n}\nread()"),
         ("local", "fn run() -> any {\n", "return x\n}\nrun()"),
     ] {
         let given = |body: &str| {
@@ -1364,8 +1365,12 @@ fn a_variable_added_to_itself_and_more_is_read_first() {
                 "sasb1c",
             ),
             (
-                "let x: any = \"s\"\nlet a: any = \"b\"\nx = x + a + match a { held => held + a } + a",
-                "sbbbb",
+                "let x: any = \"s\"\nlet a: any = \"b\"\nx = x + a + match 7 { 7 => \"7\" + a, held => held } + a",
+                "sb7bb",
+            ),
+            (
+                "let x: any = 1\nlet a: any = 2\nx = x + match 7 { 7 => 9, held => held } + match 8 { 8 => 10, held => held }",
+                "20",
             ),
             (
                 "let x: any = \"s\"\nlet f = fn(n: any) -> any { return n }\nx = x + f(\"a\") + f(\"b\") + f(\"c\")",
