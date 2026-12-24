@@ -1,4 +1,4 @@
-import ctypes, json, os, random, secrets, shutil, signal, socket, socketserver, statistics, subprocess, sys, tempfile, threading, time
+import contextlib, ctypes, json, os, random, secrets, shutil, signal, socket, socketserver, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -8,6 +8,7 @@ STORE = {}
 PROGRAMS = {
     "backend": os.path.join(ROOT, "examples/backend/main.kp"),
     "again": os.path.join(ROOT, "examples/backend/main.kp"),
+    "quiet": os.path.join(ROOT, "examples/backend/main.kp"),
     "floor": os.path.join(HERE, "floor.kp"),
 }
 libc = ctypes.CDLL(None)
@@ -118,12 +119,17 @@ def psql(text):
                    check=True, env={**os.environ, "PGPASSWORD": SECRET}, stderr=subprocess.DEVNULL)
 
 
-def run(binary, program, requests, connections):
+def run(binary, program, requests, connections, watch=None):
     psql("drop table if exists notes; drop table if exists users")
     STORE.clear()
     with tempfile.TemporaryDirectory() as folder:
+        source = open(PROGRAMS[program]).read()
+        if program == "quiet":
+            source = source.replace("Log.requests(true)", "Log.requests(false)")
+        with open(os.path.join(folder, "server.kp"), "w") as file:
+            file.write(source)
         with open(os.path.join(folder, "errors"), "w") as errors:
-            server = subprocess.Popen([binary, PROGRAMS[program]], stdout=subprocess.DEVNULL, stderr=errors, env={
+            server = subprocess.Popen([binary, os.path.join(folder, "server.kp")], stdout=subprocess.DEVNULL, stderr=errors, env={
                 **os.environ, "PORT": str(PORT), "AUDIT_DB": os.path.join(folder, "audit.sqlite"),
                 "JWT_SECRET": "k" * 40, "SESSION_KEY": "a" * 43 + "=",
                 "KHIPU_POSTGRES_URL": f"postgres://khipu:{SECRET}@127.0.0.1:{POSTGRES}/postgres?sslmode=disable",
@@ -150,12 +156,15 @@ def run(binary, program, requests, connections):
             clients = [Client() for _ in turns]
             answers = [[] for _ in turns]
             threads = [threading.Thread(target=lambda n=n: answers[n].extend(clients[n].ask(one) for one in turns[n])) for n in range(connections)]
+            finish = watch(server.pid) if watch else None
             before = spent(server.pid)
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join()
             used = (spent(server.pid) - before) / len(requests)
+            if finish:
+                finish()
             assert sum(map(len, answers)) == len(requests), open(os.path.join(folder, "errors")).read()[:2000]
             return used, [[answer[0] for answer in each] for each in answers], open(os.path.join(folder, "errors")).read()
         finally:
@@ -189,8 +198,9 @@ def compare(binary, name, requests, connections, rounds, programs):
 
 SECRET = secrets.token_hex(12)
 
-if __name__ == "__main__":
-    binary, what, rounds, count = os.path.abspath(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+
+@contextlib.contextmanager
+def services():
     redis = Redises(("127.0.0.1", REDIS), Redis)
     threading.Thread(target=redis.serve_forever, daemon=True).start()
     folder = tempfile.mkdtemp()
@@ -204,15 +214,26 @@ if __name__ == "__main__":
     subprocess.run(["pg_ctl", "-D", data, "-w", "-o", f"-p {POSTGRES} -h 127.0.0.1 -k {folder}", "-l", os.path.join(folder, "log"), "start"],
                    check=True, stdout=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
     try:
-        if what == "day":
-            for passwords, name in ((True, "day"), (False, "day without passwords")):
-                for connections in (1, 16):
-                    compare(binary, name, day(count, 1, passwords), connections, rounds, ["backend", "again", "floor"])
-        else:
-            for kind in ("home", "me", "notes", "add", "audit", "health", "missing", "stranger", "signin"):
-                draw = random.Random(2)
-                compare(binary, kind, [request(kind, draw, turn) for turn in range(100 if kind == "signin" else count)], 1, rounds, ["backend", "floor"])
+        yield
     finally:
         subprocess.run(["pg_ctl", "-D", data, "-m", "fast", "-w", "stop"], stdout=subprocess.DEVNULL)
         shutil.rmtree(folder)
         redis.shutdown()
+
+
+if __name__ == "__main__":
+    binary, what, rounds, count = os.path.abspath(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+    with services():
+        if what == "day":
+            for passwords, name in ((True, "day"), (False, "day without passwords")):
+                for connections in (1, 16):
+                    compare(binary, name, day(count, 1, passwords), connections, rounds, ["backend", "again", "floor"])
+        elif what == "log":
+            for connections in (1, 16):
+                compare(binary, "day without passwords", day(count, 1, False), connections, rounds, ["backend", "quiet"])
+                draw = random.Random(2)
+                compare(binary, "notes", [request("notes", draw, turn) for turn in range(count)], connections, rounds, ["backend", "quiet"])
+        else:
+            for kind in ("home", "me", "notes", "add", "audit", "health", "missing", "stranger", "signin"):
+                draw = random.Random(2)
+                compare(binary, kind, [request(kind, draw, turn) for turn in range(100 if kind == "signin" else count)], 1, rounds, ["backend", "floor"])
