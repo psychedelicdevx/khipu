@@ -19,6 +19,7 @@ pub static NATIVES: &[Native] = &[
     native("graphemes#", graphemes_native),
     native("reversed_text#", reversed),
     native("natural_key#", natural_key),
+    native("distance#", distance),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -169,6 +170,31 @@ fn natural_key(args: &[Value]) -> Result<Value, String> {
     }
     out.push_str(rest);
     Ok(Value::text(out))
+}
+
+const LONGEST_COMPARED: usize = 10_000;
+
+fn distance(args: &[Value]) -> Result<Value, String> {
+    let a: Vec<char> = text(&args[0], "distance")?.chars().collect();
+    let b: Vec<char> = text(&args[1], "distance")?.chars().collect();
+    let longest = a.len().max(b.len());
+    if longest > LONGEST_COMPARED {
+        return Err(format!(
+            "distance needs strings of at most {LONGEST_COMPARED} characters, got {longest}"
+        ));
+    }
+    charge(a.len() * b.len());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (at, x) in a.iter().enumerate() {
+        let mut corner = at;
+        row[0] = at + 1;
+        for (at, y) in b.iter().enumerate() {
+            let kept = corner + usize::from(x != y);
+            corner = row[at + 1];
+            row[at + 1] = kept.min(corner + 1).min(row[at] + 1);
+        }
+    }
+    Ok(Value::Number(row[b.len()] as f64))
 }
 
 #[cfg(test)]

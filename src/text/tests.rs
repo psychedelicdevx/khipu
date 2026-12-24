@@ -141,3 +141,22 @@ fn numbers_inside_text_sort_by_size() {
         .collect();
     assert!(keys.is_sorted(), "{keys:?}");
 }
+
+#[test]
+fn the_distance_between_strings() {
+    for (a, b, edits) in [
+        ("", "", 0),
+        ("", "abc", 3),
+        ("abc", "", 3),
+        ("flaw", "lawn", 2),
+        ("ñandú", "nandu", 2),
+        ("same", "same", 0),
+    ] {
+        let call = format!("\"{a}\".distance(\"{b}\")");
+        assert_eq!(shown(&call), edits.to_string(), "{call}");
+    }
+    assert_eq!(
+        error("\"a\".repeat(10001).distance(\"b\")").message,
+        "distance needs strings of at most 10000 characters, got 10001"
+    );
+}

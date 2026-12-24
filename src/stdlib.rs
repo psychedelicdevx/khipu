@@ -485,6 +485,7 @@ fn math2(args: &[Value]) -> Result<Value, String> {
         "pow" => x.powf(y),
         "atan2" => x.atan2(y),
         "min" => x.min(y),
+        "max" => x.max(y),
         other => return Err(format!("unknown math function '{other}'")),
     };
     Ok(Value::Number(result))

@@ -55,6 +55,23 @@ fn string#natural_key(self: string) -> string
     return natural_key#(self)
 }
 
+fn string#distance(self: string, other: string) -> number
+    example "kitten".distance("sitting") == 3
+{
+    return distance#(self, other)
+}
+
+fn string#similarity(self: string, other: string) -> number
+    example "abcd".similarity("abce") == 0.75
+    example "".similarity("") == 1
+{
+    let longest = math2#("max", len(self), len(other))
+    if longest == 0 {
+        return 1
+    }
+    return 1 - distance#(self, other) / longest
+}
+
 fn string#trim(self: string) -> string
     example " a ".trim() == "a"
 {

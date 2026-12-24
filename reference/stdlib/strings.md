@@ -93,6 +93,31 @@ print(files.sort_by(fn(name: string) -> any { return name.lower().natural_key() 
 ["File1", "file1", "file2", "file10"]
 ```
 
+## distance, similarity
+
+```text
+fn string.distance(self: string, other: string) -> number
+fn string.similarity(self: string, other: string) -> number
+```
+
+`distance` is the least number of characters to add, take away or change to make one string into the other (the Levenshtein distance). `similarity` puts that on a scale from 0, nothing in common, to 1, the same. The time grows with the two lengths multiplied.
+
+```js
+print("kitten".distance("sitting"), "abcd".similarity("abce"))
+let known = ["build", "check", "test"]
+let typed = "chekc"
+print(known.min_by(fn(name: string) -> any { return name.distance(typed) }))
+```
+
+```output
+3 0.75
+check
+```
+
+| Case | Error |
+|---|---|
+| a string over 10000 characters | `distance needs strings of at most 10000 characters, got 10001` |
+
 ## trim, trim_start, trim_end
 
 ```text
