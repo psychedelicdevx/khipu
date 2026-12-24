@@ -126,3 +126,22 @@ test "a puzzle that breaks the rules has no solution" {
 test "a cell with nothing left to put has no solution" {
     assert_eq(solve("12345678." + "........9" + ".".repeat(63)), none)
 }
+
+let hard = "4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......"
+
+let puzzles = Process.args()
+if puzzles.is_empty() {
+    puzzles = [hard]
+}
+for puzzle in puzzles {
+    if puzzle.len() != 81 {
+        print("a puzzle has 81 characters, digits and dots, and this has ${puzzle.len()}")
+        continue
+    }
+    let answer = solve(puzzle)
+    if answer == none {
+        print("no solution")
+    } else {
+        print(show(answer ?? []))
+    }
+}
