@@ -91,17 +91,26 @@ fn known<T>(text: &Rc<String>, ask: impl FnOnce(&mut Places) -> T) -> T {
     })
 }
 
+#[inline]
 pub fn count(text: &Rc<String>) -> usize {
-    let counted = || {
-        charge(text.len());
-        text.chars().count()
-    };
-    if text.len() <= STEP {
-        return counted();
+    if text.len() > STEP {
+        return known_count(text);
     }
-    known(text, |places| *places.count.get_or_insert_with(counted))
+    charge(text.len());
+    text.chars().count()
 }
 
+#[inline(never)]
+fn known_count(text: &Rc<String>) -> usize {
+    known(text, |places| {
+        *places.count.get_or_insert_with(|| {
+            charge(text.len());
+            text.chars().count()
+        })
+    })
+}
+
+#[inline]
 pub fn char_at(text: &Rc<String>, at: usize) -> Option<char> {
     if at < STEP {
         return text.chars().nth(at);
@@ -109,6 +118,7 @@ pub fn char_at(text: &Rc<String>, at: usize) -> Option<char> {
     text[bytes_of(text, at, at).0..].chars().next()
 }
 
+#[inline(never)]
 pub fn bytes_of(text: &Rc<String>, start: usize, end: usize) -> (usize, usize) {
     let walked = || {
         let from = walk(text, 0, start);
