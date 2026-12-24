@@ -237,6 +237,153 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
 }
 
 #[test]
+fn a_failure_inside_khipu_exits_with_1_and_says_where() {
+    let dir = std::env::temp_dir().join(format!("khipu-panic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("many.kp"),
+        "fn many(done) {\n    for i in range(100000) {\n        print(i)\n    }\n    send(done, 1)\n}\nlet done = channel()\nspawn(many, done)\nreceive(done)\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .arg("many.kp")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let ended = (0..600).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.try_wait().unwrap().is_some()
+    });
+    if !ended {
+        child.kill().unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(ended, "khipu was still running a minute after the panic");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("failed printing to stdout"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn khipu_test_does_not_start_the_server_a_file_ends_in() {
+    let dir = std::env::temp_dir().join(format!("khipu-test-serve-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.kp"),
+        "fn hello(request) {\n    return Response.text(\"hi\")\n}\ntest \"sums\" {\n    assert_eq(1 + 1, 2)\n}\nHttp.serve(18765, hello)\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .args(["test", "app.kp"])
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ended = (0..600).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.try_wait().unwrap().is_some()
+    });
+    if !ended {
+        child.kill().unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(ended, "khipu test was still serving after a minute");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed, 0 failed"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not serving http on port 18765"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_task_drops_a_long_chain_of_records() {
+    let dir = std::env::temp_dir().join(format!("khipu-task-chain-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("chain.kp"),
+        "fn chain(n: number, done) {\n    let head = none\n    for i in range(n) {\n        head = { next: head }\n    }\n    head = none\n    send(done, n)\n}\nlet done = channel()\nspawn(chain, 200000, done)\nprint(receive(done))\n",
+    )
+    .unwrap();
+    let (code, out, err) = khipu(&["chain.kp"], &dir);
+    assert_eq!((code, out.as_str()), (0, "200000\n"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_exit_in_a_request_waits_for_the_other_requests_and_not_for_its_own() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+    let dir = std::env::temp_dir().join(format!("khipu-exit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+    let behind = slow.local_addr().unwrap().port();
+    let through_a_task =
+        "let done = channel()\n        spawn(fn() { Process.exit(3) })\n        receive(done)";
+    for (leaves, other) in [
+        ("Process.exit(3)", false),
+        ("Process.exit(3)", true),
+        (through_a_task, false),
+    ] {
+        let port = port::free_port();
+        std::fs::write(
+            dir.join("main.kp"),
+            format!(
+                "fn handle(request) {{\n    if request.path == \"/exit\" {{\n        {leaves}\n    }}\n    return Response.text(Http.get(\"http://127.0.0.1:{behind}/\").body)\n}}\nHttp.serve({port}, handle)\n"
+            ),
+        )
+        .unwrap();
+        let mut server = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .arg("main.kp")
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let get = |path: &str| {
+            let mut stream = (0..500)
+                .find_map(|_| {
+                    TcpStream::connect(("127.0.0.1", port))
+                        .inspect_err(|_| std::thread::sleep(Duration::from_millis(20)))
+                        .ok()
+                })
+                .unwrap();
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+            stream
+        };
+        let waiting = other.then(|| {
+            let client = get("/slow");
+            let (upstream, _) = slow.accept().unwrap();
+            (client, upstream)
+        });
+        let asked = Instant::now();
+        let _leaving = get("/exit");
+        if let Some((mut client, mut upstream)) = waiting {
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(server.try_wait().unwrap().is_none());
+            let _ = upstream.read(&mut [0; 1024]).unwrap();
+            upstream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\nlate")
+                .unwrap();
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(answer.ends_with("late"), "{answer}");
+        }
+        let status = server.wait().unwrap();
+        assert_eq!(status.code(), Some(3), "{leaves}");
+        assert!(asked.elapsed() < Duration::from_secs(3), "{leaves}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn check_and_json_give_what_a_tool_can_read() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-json-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

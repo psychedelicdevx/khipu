@@ -110,7 +110,7 @@ The loop is one group of two kernels. `total` is the loop's only variable. `i` a
 
 ## When something is compiled
 
-A function is counted. `entry` is asked on every call of a Khipu function that the VM makes outside a preemptive VM, and compiles after 1,024 calls, 64 in the unit tests, or at once if the body has a loop:
+A function is counted. `entry` is asked on every call of a Khipu function that the VM makes outside a preemptive VM, and compiles on the 1,024th call, or on the first if the body has a loop:
 
 ```excerpt src/native.rs
     let source = proto.source.as_ref()?;
@@ -399,7 +399,7 @@ These blocks are the smaller part of it. The generated code loads and stores thr
 - **A cached data pointer is never stale.** Only `push` can move a list's memory. It is allowed only where the kernel that caches the pointer is the one that pushes, and no kernel that was passed a list can grow it. No interpreter code runs during a kernel, so nothing else can.
 - **A bool in memory is 0 or 1.** A kernel stores bytes directly into a `Vec<bool>`, where any other byte would be undefined behaviour. Every bool in the IR comes from a constant, a comparison, or an operation on two such values, and `!` is an exclusive or with 1.
 - **Buffers do not overlap where it matters.** `call` passes one buffer for both arguments and results, which is sound because the wrapper reads every argument before it stores a result. `run_loop` passes two, because a loop's kernel writes its variables back into the argument buffer at its exit, and the wrapper stores its result after that.
-- **The stack is large enough for `MAX_DEPTH` kernels.** This one is assumed, not checked: nothing in a kernel looks at the stack pointer, and the depth count is what stops recursion, whatever the size of a frame. The top level runs on a 256 MiB stack, HTTP workers on 16 MiB, and tasks on 32 MiB, since a worker may run other tasks on top of a paused calculation.
+- **The stack is large enough for `MAX_DEPTH` kernels.** This one is assumed, not checked: nothing in a kernel looks at the stack pointer, and the depth count is what stops recursion, whatever the size of a frame. The top level, HTTP workers and the workers of tasks all have a stack of 256 MiB, which for a task is also enough for the others that its worker may run on top of a paused calculation.
 
 ## Loops inside tasks
 

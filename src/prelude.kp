@@ -54,18 +54,21 @@ fn string#contains(self: string, part: string) -> bool
 
 fn string#starts_with(self: string, part: string) -> bool
     example "abc".starts_with("ab") == true
+    example "abc".starts_with("b") == false
 {
     return starts_with#(self, part)
 }
 
 fn string#ends_with(self: string, part: string) -> bool
     example "abc".ends_with("bc") == true
+    example "abc".ends_with("b") == false
 {
     return ends_with#(self, part)
 }
 
 fn string#replace(self: string, old: string, new: string) -> string
     example "a-b".replace("-", "+") == "a+b"
+    example "ab".replace("", "+") == "ab"
 {
     return replace#(self, old, new)
 }
@@ -162,12 +165,14 @@ fn number#ceil(self: number) -> number
 
 fn number#round(self: number) -> number
     example (2.5).round() == 3
+    example (2.4).round() == 2
 {
     return math#("round", self)
 }
 
 fn number#abs(self: number) -> number
     example (-2.5).abs() == 2.5
+    example (2.5).abs() == 2.5
 {
     return math#("abs", self)
 }
@@ -236,6 +241,12 @@ fn list#pop<T>(self: list<T>) -> T?
     return pop#(self)
 }
 
+test "pop takes the item out of the list" {
+    let items = [1, 2]
+    assert_eq(items.pop(), 2)
+    assert_eq(items.len(), 1)
+}
+
 fn list#insert<T>(self: list<T>, index: number, item: T)
     costs len(self)
     example [1, 2].insert(1, 9) == none
@@ -250,9 +261,16 @@ fn list#remove<T>(self: list<T>, index: number) -> T
     return remove#(self, index)
 }
 
+test "remove takes the item out of the list" {
+    let items = [1, 2]
+    assert_eq(items.remove(0), 1)
+    assert_eq(items.len(), 1)
+}
+
 fn list#first<T>(self: list<T>) -> T?
     costs 1
     example [1, 2].first() == 1
+    example [].first() == none
 {
     return first#(self)
 }
@@ -281,6 +299,7 @@ fn list#index_of<T>(self: list<T>, item: T) -> number?
 fn list#slice<T>(self: list<T>, start: number, end: number) -> list<T>
     costs len(self)
     example [1, 2, 3].slice(1, 3).len() == 2
+    example [1, 2, 3].slice(1, 3)[0] == 2
 {
     return slice#(self, start, end)
 }
@@ -302,6 +321,7 @@ fn list#reversed<T>(self: list<T>) -> list<T>
 fn list#sorted<T>(self: list<T>) -> list<T>
     costs len(self) * log(len(self))
     example [2, 1].sorted()[0] == 1
+    example [1, 2].sorted()[0] == 1
 {
     return sorted#(self)
 }
@@ -322,6 +342,7 @@ fn list#sum(self: list<number>) -> number
 fn list#min(self: list<number>) -> number?
     costs len(self)
     example [3, 1].min() == 1
+    example [1, 3].min() == 1
 {
     return min#(self)
 }
@@ -329,6 +350,7 @@ fn list#min(self: list<number>) -> number?
 fn list#max(self: list<number>) -> number?
     costs len(self)
     example [3, 1].max() == 3
+    example [1, 3].max() == 3
 {
     return max#(self)
 }
@@ -383,6 +405,7 @@ fn list#find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
 fn list#any<T>(self: list<T>, test: fn(T) -> bool) -> bool
     costs len(self)
     example [1, 2].any(fn(v) { return v == 2 }) == true
+    example [1, 2].any(fn(v) { return v > 2 }) == false
 {
     for item in self {
         if test(item) {
@@ -395,6 +418,7 @@ fn list#any<T>(self: list<T>, test: fn(T) -> bool) -> bool
 fn list#all<T>(self: list<T>, test: fn(T) -> bool) -> bool
     costs len(self)
     example [1, 2].all(fn(v) { return v > 0 }) == true
+    example [1, 2].all(fn(v) { return v > 1 }) == false
 {
     for item in self {
         if !test(item) {
@@ -455,6 +479,7 @@ struct Math {
 
     fn abs(x: number) -> number
         example Math.abs(-2) == 2
+        example Math.abs(2) == 2
     {
         return math#("abs", x)
     }
@@ -473,6 +498,7 @@ struct Math {
 
     fn round(x: number) -> number
         example Math.round(2.5) == 3
+        example Math.round(2.4) == 2
     {
         return math#("round", x)
     }
@@ -1010,6 +1036,7 @@ struct Auth {
 
     fn equal(a: string, b: string) -> bool
         example Auth.equal("abc", "abc") == true
+        example Auth.equal("abc", "b") == false
     {
         return auth_equal#(a, b)
     }

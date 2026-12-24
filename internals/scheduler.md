@@ -50,7 +50,7 @@ struct World {
 
 `live` goes up before the job can be seen by any worker, so no worker can finish a task whose start was never counted, and the top level cannot see `blocked >= live` while a job sits in the queue.
 
-The workers are started by `workers()` the first time `enqueue` runs: one per core that `std::thread::available_parallelism` reports, or 4 when it reports none, each named `khipu-worker-N` with a 32 MiB stack. With them starts one thread named `khipu-clock`, described under [Loops inside tasks](#loops-inside-tasks). They live as long as the process.
+The workers are started by `workers()` the first time `enqueue` runs: one per core that `std::thread::available_parallelism` reports, or 4 when it reports none, each named `khipu-worker-N` with a 256 MiB stack. With them starts one thread named `khipu-clock`, described under [Loops inside tasks](#loops-inside-tasks). They live as long as the process.
 
 ### What is copied
 

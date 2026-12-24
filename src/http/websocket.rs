@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use super::request::{find_head_end, valid_header_name};
 use super::response::SharedStream;
 use super::server::{
-    ACTIVE, Entry, Hub, Limits, MAX_REQUEST_HEAD, REQUEST_TIMEOUT, Ticket, lock, read_into,
-    send_all,
+    ACTIVE, Answering, Entry, Hub, Limits, MAX_REQUEST_HEAD, REQUEST_TIMEOUT, Ticket, lock,
+    read_into, send_all,
 };
 use super::tls::{Patient, Stream, client_tls};
 use super::{headers, text};
@@ -526,6 +526,7 @@ pub(super) fn websocket(
     });
     let Some(socket) = made else { return };
     ACTIVE.fetch_add(1, Ordering::SeqCst);
+    let answering = crate::log::current().map(Answering::new);
     let mut open = Open {
         socket: Arc::clone(&socket),
         channel: Arc::clone(&channel),
@@ -538,6 +539,7 @@ pub(super) fn websocket(
         let status: u16 = if ok { 1000 } else { 1011 };
         socket.shut(Some(&status.to_be_bytes()), true);
         ACTIVE.fetch_sub(1, Ordering::SeqCst);
+        drop(answering);
     });
     let _ = crate::record::ordered("socket", |recorded| {
         let task = crate::task::numbered(recorded);

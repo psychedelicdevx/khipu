@@ -201,7 +201,7 @@ pub fn module(kernels: &[Kernel]) -> Result<(Vec<u8>, Vec<Export>), String> {
     Ok((out, exports))
 }
 
-fn unsupported_kernel(kernel: &Kernel) -> bool {
+pub(crate) fn unsupported_kernel(kernel: &Kernel) -> bool {
     fn in_block(kernel: &Kernel, block: &[Stmt]) -> bool {
         block.iter().any(|stmt| match stmt {
             Stmt::MakeStruct(..)
