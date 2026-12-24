@@ -34,7 +34,7 @@ target     = name | postfix "." name | postfix index | "(" target ")" ;
 
 if         = "if" condition block [ "else" ( block | if ) ] ;
 while      = "while" condition block ;
-for        = "for" name "in" condition block ;
+for        = "for" name [ "," name ] "in" condition block ;
 return     = "return" [ expression ] ;
 
 import     = "import" ( name | "{" names "}" ) "from" string ;
@@ -93,7 +93,9 @@ plain      = name
 From the operator that binds loosest to the one that binds tightest. Those between two values group to the left.
 
 ```ebnf
-expression = or { "??" or } ;
+expression = coalesce [ range ] ;
+range      = ( ".." | "..=" ) coalesce [ "by" coalesce ] ;
+coalesce   = or { "??" or } ;
 or         = and { "||" and } ;
 and        = equality { "&&" equality } ;
 equality   = comparison { ( "==" | "!=" ) comparison } ;
@@ -107,7 +109,8 @@ primary    = number | string | "true" | "false" | "none" | "?" | name
            | list | record | literal | group | match | closure ;
 
 arguments  = "(" items ")" ;
-index      = "[" expression "]" ;
+index      = "[" ( coalesce | slice ) "]" ;
+slice      = [ coalesce ] ( ".." [ coalesce ] | "..=" coalesce ) ;
 list       = "[" items "]" ;
 items      = lines [ expression lines { "," lines expression lines } [ "," lines ] ] ;
 group      = "(" expression ")" ;
@@ -137,7 +140,7 @@ These are made of characters, with nothing between them.
 
 ```text
 name          = ( letter | "_" ) { letter | digit | "_" } ;    not one of the keywords
-number        = digit { digit | "." } ;                        with one "." at most
+number        = digit { digit | "." } ;                        with one "." at most, and none before another "."
 string        = '"' { character | escape | interpolation } '"' ;
 escape        = "\" ( "n" | "t" | '"' | "\" | "$" ) ;
 interpolation = "${" expression "}" ;                          on one line
@@ -145,7 +148,7 @@ newline       = the end of a line ;
 comment       = "//" { character } ;                           up to the end of the line
 ```
 
-The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
+The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `by`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
 
 A `string` after `import`, `test` and `fails`, in a pattern and as the name of a field cannot have an `interpolation`.
 
