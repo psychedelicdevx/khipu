@@ -1,0 +1,180 @@
+fn fib(n: number) -> number
+    requires n >= 0 && n <= 40 && n == n.floor()
+    ensures result >= 0
+{
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn moves(discs: number) -> number
+    requires discs >= 0 && discs <= 30 && discs == discs.floor()
+    ensures result == Math.pow(2, discs) - 1
+{
+    if discs == 0 {
+        return 0
+    }
+    return moves(discs - 1) + 1 + moves(discs - 1)
+}
+
+fn count_up(n: number) -> number
+    requires n >= 0 && n < 4000000000
+    ensures result >= n
+{
+    let i = 0
+    while i < n {
+        i = i + 1
+    }
+    return i
+}
+
+fn pairs_below(n: number) -> number
+    requires n >= 0 && n < 100000 && n == n.floor()
+    ensures result == n * n
+{
+    let count = 0
+    for a in range(n) {
+        for b in range(n) {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+fn triples_below(n: number) -> number
+    requires n >= 0 && n < 5000 && n == n.floor()
+    ensures result == n * n * n
+{
+    let count = 0
+    for a in range(n) {
+        for b in range(n) {
+            for c in range(n) {
+                count = count + 1
+            }
+        }
+    }
+    return count
+}
+
+fn is_prime(n: number) -> bool
+    requires n >= 2 && n < 4000000000 && n == n.floor()
+    ensures !result || n == 2 || n % 2 == 1
+{
+    let by = 2
+    while by < n {
+        if n % by == 0 {
+            return false
+        }
+        by = by + 1
+    }
+    return true
+}
+
+fn without(items: list<number>, at: number) -> list<number> {
+    let left = items.slice(0, at)
+    for item in items.slice(at + 1, items.len()) {
+        push(left, item)
+    }
+    return left
+}
+
+fn orders(items: list<number>) -> number
+    ensures result >= 1
+{
+    if items.len() < 2 {
+        return 1
+    }
+    let count = 0
+    for i in range(items.len()) {
+        count = count + orders(without(items, i))
+    }
+    return count
+}
+
+fn sums_to(items: list<number>, wanted: number) -> number
+    ensures result >= 0
+{
+    if items.len() == 0 {
+        if wanted == 0 {
+            return 1
+        }
+        return 0
+    }
+    let rest = items.slice(1, items.len())
+    return sums_to(rest, wanted) + sums_to(rest, wanted - items[0])
+}
+
+fn digits_tried(size: number) -> number
+    requires size >= 0 && size <= 8 && size == size.floor()
+    ensures result == Math.pow(10, size)
+{
+    if size == 0 {
+        return 1
+    }
+    let count = 0
+    for digit in range(10) {
+        count = count + digits_tried(size - 1)
+    }
+    return count
+}
+
+fn same_letters(a: string, b: string) -> number
+    ensures result >= 0
+{
+    if a == "" || b == "" {
+        return 0
+    }
+    if a[0] == b[0] {
+        return 1 + same_letters(a.slice(1, a.len()), b.slice(1, b.len()))
+    }
+    let left = same_letters(a.slice(1, a.len()), b)
+    let right = same_letters(a, b.slice(1, b.len()))
+    if left > right {
+        return left
+    }
+    return right
+}
+
+fn steps_to_one(n: number) -> number
+    requires n >= 1 && n < 4000000000 && n == n.floor()
+    ensures result >= 0
+{
+    let steps = 0
+    for round in range(1000) {
+        let at = n
+        while at != 1 {
+            if at % 2 == 0 {
+                at = at / 2
+            } else {
+                at = at * 3 + 1
+            }
+            steps = steps + 1
+        }
+    }
+    return steps / 1000
+}
+
+fn queens(size: number, placed: list<number>) -> number
+    requires size >= 0 && size <= 12 && size == size.floor() && placed == []
+    ensures result >= 0
+{
+    return place(size, placed)
+}
+
+fn place(size: number, placed: list<number>) -> number {
+    let row = placed.len()
+    if row == size {
+        return 1
+    }
+    let found = 0
+    for column in range(size) {
+        let free = range(row).all(fn(r: number) -> bool { return placed[r] != column && (placed[r] - column).abs() != row - r })
+        if free {
+            let next = placed.slice(0, row)
+            push(next, column)
+            found = found + place(size, next)
+        }
+    }
+    return found
+}

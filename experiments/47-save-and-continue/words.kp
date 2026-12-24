@@ -1,0 +1,49 @@
+struct Word {
+    text: string,
+    count: number,
+    after: list<string>,
+}
+
+let PAGES = 1700000
+let kinds = ["stone", "river", "cloud", "ember", "field", "north", "glass", "thorn"]
+let known: list<Word> = []
+let x = 7
+
+fn next(limit: number) -> number {
+    x = (x * 16807 + 11) % 2147483647
+    return x % limit
+}
+
+fn page() -> string {
+    let words = range(20).map(fn(_: number) -> string {
+        return kinds[next(len(kinds))] + "${next(12)}"
+    })
+    return words.join(" ")
+}
+
+fn seen(text: string) -> Word {
+    for word in known {
+        if word.text == text {
+            return word
+        }
+    }
+    let word = Word { text: text, count: 0, after: [] }
+    push(known, word)
+    return word
+}
+
+for number in range(1, PAGES + 1) {
+    let last = none
+    for text in page().split(" ") {
+        let word = seen(text)
+        word.count = word.count + 1
+        if last != none && len(last.after) < 50 {
+            push(last.after, text)
+        }
+        last = word
+    }
+    if number % 10000 == 0 {
+        let most = known.sort_by(fn(word: Word) -> number { return 0 - word.count })[0]
+        print(number, len(known), most.text, most.count)
+    }
+}

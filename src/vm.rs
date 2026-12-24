@@ -391,9 +391,29 @@ impl Vm {
         Some(going)
     }
 
-    pub fn resume_abandon(&mut self) {
+    pub fn abandon(&mut self, message: &str) -> Error {
+        let place = self
+            .frames
+            .iter()
+            .rposition(|frame| !frame.closure.proto.builtin);
+        let error = place.map_or(Error::new(0, message), |at| {
+            let frame = &self.frames[at];
+            let ip = if at + 1 == self.frames.len() {
+                frame.ip
+            } else {
+                frame.ip - 1
+            };
+            Error::new(frame.closure.proto.lines[ip] as usize, message)
+        });
+        let error = match self.frames.pop() {
+            Some(frame) => {
+                self.with_calls(error, &frame.closure, (frame.ip + 1, frame.base), false)
+            }
+            None => error,
+        };
         self.frames.clear();
         self.stack.clear();
+        error
     }
 
     pub fn resume(&mut self) -> Result<Value, Error> {

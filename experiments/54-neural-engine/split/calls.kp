@@ -1,0 +1,15 @@
+fn crunch(seed: number) -> number {
+    let total = 0
+    let i = 0
+    while i < 1000 {
+        total = (total + i * seed) % 1000003
+        i = i + 1
+    }
+    return total
+}
+
+let sum = 0
+for seed in range(1, 100001) {
+    sum = sum + crunch(seed)
+}
+print(sum)

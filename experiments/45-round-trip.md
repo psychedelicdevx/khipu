@@ -169,7 +169,7 @@ In Khipu:
 - `Json.parse(Json.stringify(83 / 9)) == 83 / 9` is false. The number comes back one step away. It happens for 3,977 of 39,601 fractions `n / d` with both under 200. `stringify` writes the right digits and `to_number()` reads them back, so the fault was in how `Json.parse` reads a number. It has been fixed since, apart from this experiment, and the contract in `library.kp` and all of the changed texts below hold now.
 - `khipu test` refused to call a function with a local variable named `number`, `string` or `list`. Fixed.
 - `ensures result * b == a`, the first contract in the book, the tour and `examples/contracts.kp`, is wrong: `1 / 161 * 161` is `0.9999999999999999`. A hundred calls did not show it and a thousand do. The three now allow for rounding.
-- `khipu fmt` takes a clause that starts with `(` for a call: `requires (a ?? 0) > 0` becomes `requires(a ?? 0) > 0` and loses its indentation. It still means the same. Not changed here.
+- `khipu fmt` takes a clause that starts with `(` for a call: `requires (a ?? 0) > 0` becomes `requires(a ?? 0) > 0` and loses its indentation. It still means the same. It has been mended since, apart from this experiment.
 
 The library's other pairs hold: a string through JSON, a number and a string to text and back, bytes to a string and back, `split` and `join`. Of 2,000 changed JSON texts, 1,039 are read as a value that comes back, 926 are refused, and 35 do not come back, all of them with a number of many digits such as `234306664276406827`, for the reason above. `Json.parse` stops the program where a reader by hand gives `none`, so the second half cannot be written as a contract about it; that check is a script.
 
@@ -206,4 +206,58 @@ python3 check.py <khipu> time ensures+changed known held
 <khipu> test library.kp
 python3 library.py <khipu>
 python3 others.py <khipu before> <khipu after>
+```
+
+## Follow-up: calls that do not end
+
+The parts up to "What came out" were committed before anything was measured.
+
+13 of the 101 missed faults make a loop that never ends. `khipu test` stops a call after 200,000 turns, tries nine more such calls, gives up, and lists the function as passed. That line is wrong whatever the reason: nothing is known about the calls that were stopped.
+
+Whether a call ends cannot be decided, so the question is how much evidence is asked for before a function is called wrong. The rule to test:
+
+1. The smallest call that was stopped is made smaller, as a failure is, for as long as it is still stopped after 200,000 turns.
+2. What is left is a call whose every smaller neighbour ends. It is run again and may do 100 times the work of the largest call that ended, those neighbours among them. Work is turns, calls and what built-in functions go through, the measure `costs` uses.
+3. If it still has not ended, it is reported as a failure, at the line where it was. If it ends, it was slow, and the function held in the calls that ended.
+4. If no call ended at all, or if step 1 runs out of tries, or if `khipu test` gave up after ten such calls, the function is listed as not tested, with the call, and counts neither as passed nor as failed.
+
+A function that is only slow grows from one argument to the next. Doubling with every step, like a naive `fib`, it is at most twice the neighbour's work, and the rule asks for 100 times. **What the rule gets wrong by design:** a function that does nothing for one argument and more than 100 times a small piece of work for the next, for example `if deep { ...a million turns... }`. If one is met in the repository, the rule fails.
+
+### Threshold
+
+1. At least 10 of the 13 faults that never end are reported as failures.
+2. No honest function is reported: every contract in the examples, the book, the reference, the documentation and the experiments; every function with a contract in the library; the fourteen right pairs with 100 seeds each; and the twelve slow functions in `45-round-trip/slow.kp`, written for this and before the rule was built, which double, multiply or loop up to a large argument, and all end. A function that is reported and really does not end is a find.
+3. `khipu test` over all those programs takes at most 1.1 times as long as before.
+
+### What came out
+
+**The first form of the rule failed.** It found 11 of the 13, and called `is_prime(770583929)` in `slow.kp` endless. That number is prime, so trial division takes 770 million turns, while every smaller neighbour has a divisor and ends at once. A loop up to a number does not grow from one argument to the next. It also took four times as long on the slow functions, since most of the time went into shrinking calls that take 200,000 turns each.
+
+Two things were changed. The threshold was not.
+
+- **Small arguments only.** A call is reported only if its numbers, letters and items add up to at most 1000 when it is as small as it gets. Otherwise the function is listed as not tested.
+- **Shrinking stops each call after 10,000 turns instead of 200,000.** The last run gets at least 2,000,000 turns, 100 times what any neighbour was allowed, and more if a random call that ended took more.
+
+Also new is a bound on what built-in functions copy, 200 MB for a call. Without it a broken writer that appends to its text for ever took 11 s for ten calls. It takes 1 s now.
+
+| Asked | Result |
+|---|---|
+| At least 10 of the 13 faults | 11, each with the loop it is in |
+| No honest function reported | none: the 42 other programs with contracts in the examples, the book, the reference, the documentation and the experiments; the fourteen right pairs with 100 seeds each; the twelve functions of `slow.kp` |
+| At most 1.1 times as long | 1.09 times: 3.98 s before and 4.34 s after for all 59 programs, the slow ones and the pairs among them; 1.03 times without `slow.kp` and `slow-held-out.kp` (sums of the processor time of each program, medians of five rounds, before and after in turn) |
+
+The two that are not reported are in `library_query`: the loop hangs only on a `+`, which the writer never writes and no changed text happened to contain. No call ran too long, so no rule could have seen it.
+
+Since `slow.kp` had shaped the rule, eleven more slow functions were written for `slow-held-out.kp` and run once the rule was fixed: sums of two primes, perfect numbers, mirrored texts, a knapsack, partitions, edit distance, subtraction instead of division, powers of a number, a nested recursion, the longest walk to one, and a root in steps of 0.001. None is reported. The contract of one of them was wrong, broke with a hundred calls as well, and was mended.
+
+15 of those 23 slow functions were `✓` before and are now listed as `calls run too long to test`. No function outside the two files changed its answer. The library has no `requires` or `ensures`, only `costs`, which are measured in another way, so it says nothing here.
+
+All 633 faults were run again: 546 are found, 86%, where it was 532. The three beyond the 11 never end either, in `json.kp:164`, `query.kp:52` and `url.kp:84`. In the table above they stand under readers that take more, where reading them had put them.
+
+**Still wrong by design:** a function that does little for most small arguments and more than 2,000,000 turns for one of them is reported, although it ends. The message says what was seen, that the call had not ended after 100 times the work of any call that did, and not that it never will.
+
+```sh
+python3 endless.py <khipu>
+python3 others.py <khipu before> <khipu after>
+python3 others.py <khipu before> <khipu after> 5
 ```
