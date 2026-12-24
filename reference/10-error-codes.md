@@ -1181,6 +1181,28 @@ Right:
 print(Json.parse("{\"name\": 1}"))
 ```
 
+### K406: text that is not in its format
+
+The text is not CSV, or a value has no form in it. The message ends with the place: the line and the field.
+
+```js
+print(Csv.parse("name,price\n\"tea,2", ","))
+```
+
+```error
+error[K406]: invalid CSV: a quote that is never closed at line 2, field 1
+ --> main.kp:1
+  |
+1 | print(Csv.parse("name,price\n\"tea,2", ","))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+print(Csv.parse("name,price\n\"tea\",2", ","))
+```
+
 ## Contracts and tests
 
 ### K501: a call that breaks a requires
