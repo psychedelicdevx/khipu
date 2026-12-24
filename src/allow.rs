@@ -43,6 +43,10 @@ pub fn file(path: &str) -> Result<(), String> {
     GIVEN.get().map_or(Ok(()), |given| given.file(path))
 }
 
+pub fn entry(path: &str) -> Result<(), String> {
+    GIVEN.get().map_or(Ok(()), |given| given.entry(path))
+}
+
 pub fn env(name: &str) -> Result<(), String> {
     GIVEN.get().map_or(Ok(()), |given| given.env(name))
 }
@@ -142,10 +146,18 @@ impl Given {
     }
 
     fn file(&self, path: &str) -> Result<(), String> {
+        self.within(path, real(Path::new(path)))
+    }
+
+    fn entry(&self, path: &str) -> Result<(), String> {
+        self.within(path, place(Path::new(path)))
+    }
+
+    fn within(&self, path: &str, place: Option<PathBuf>) -> Result<(), String> {
         if self.file.iter().any(Option::is_none) {
             return Ok(());
         }
-        let inside = real(Path::new(path)).is_some_and(|path| {
+        let inside = place.is_some_and(|path| {
             self.file
                 .iter()
                 .flatten()
@@ -191,7 +203,15 @@ fn plain(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn real(path: &Path) -> Option<PathBuf> {
+fn place(path: &Path) -> Option<PathBuf> {
+    let path: PathBuf = std::path::absolute(path).ok()?.components().collect();
+    match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) => Some(real(folder)?.join(name)),
+        _ => real(&path),
+    }
+}
+
+pub(crate) fn real(path: &Path) -> Option<PathBuf> {
     let path: PathBuf = std::path::absolute(path).ok()?.components().collect();
     match path.canonicalize() {
         Ok(found) => return Some(found),
