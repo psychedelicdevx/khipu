@@ -58,3 +58,27 @@ fn withdrawn(balance: number, cents: number) -> number
 test "nobody takes more than there is" fails "requires cents <= balance" {
     withdrawn(100, 101)
 }
+
+fn transfer(from_account: Account, to_account: Account, cents: number) -> number
+    requires is_amount(from_account.cents) && is_amount(to_account.cents) && is_amount(cents)
+    requires cents <= from_account.cents
+    ensures from_account.cents + to_account.cents == result
+{
+    let total = from_account.cents + to_account.cents
+    from_account.cents = withdrawn(from_account.cents, cents)
+    to_account.cents = deposited(to_account.cents, cents)
+    return total
+}
+
+test "a transfer changes both sides" {
+    let ada = open("ada", 500)
+    let bo = open("bo", 20)
+    assert_eq(transfer(ada, bo, 120), 520)
+    assert_eq([ada.cents, bo.cents], [380, 140])
+}
+
+test "a transfer to oneself changes nothing" {
+    let ada = open("ada", 500)
+    transfer(ada, ada, 500)
+    assert_eq(ada.cents, 500)
+}
