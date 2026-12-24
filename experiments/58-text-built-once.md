@@ -135,10 +135,10 @@ The suite, nine rounds:
 
 `generate.py` writes programs full of chains of `+`. Their operands are texts, numbers, lists, records and `none`; calls that print, that fail, and that change the variable that is being added to; `match` with arms that bind names; blocks that assign; templates, and chains inside all of these. They assign to locals, globals and captured variables, also in tasks. `compare.py` runs each with two builds and compares what they print, their errors with the line, and the code they end with.
 
-- **12 of 5,000 programs differ, all in one message.** `Html.escape` of a number was `number has no method 'replace'`, about a method the program never called. It is `escape needs a string, got number` now, at the same line, with code K402 for K206. So the third threshold is missed by the letter, and on purpose. The generator was not changed to avoid it.
+- **13 of 6,198 programs differ, all in one message.** `Html.escape` of a number was `number has no method 'replace'`, about a method the program never called. It is `escape needs a string, got number` now, at the same line, with code K402 for K206. So the third threshold is missed by the letter, and on purpose. The generator was not changed to avoid it.
 - About a third of the programs run to their end, and the others end in some 40 kinds of errors.
-- One seed, 6871, doubles a text until the memory is gone, with both builds. It was left out.
-- 1,400 programs of experiment 55's generator printed 279,000 lines, and none differs.
+- Two seeds, 6871 and 10852, multiply a text until the memory is gone, with both builds. They were left out.
+- 1,700 programs of experiment 55's generator printed 325,000 lines, and none differs.
 
 `Html.escape` was compared with the five `replace`s on 100,000 random texts, on all 11,111 texts of up to four characters out of ten, which are the five and others of one to four bytes, and with each of the five at each of 70 places between characters of each length. These are tests of the library, run with the others.
 
@@ -165,7 +165,7 @@ The third and fourth got through because a `match` that looks one slot too low f
 | | |
 |---|---|
 | date | 2026-12-24 |
-| base | `main` at e227fe0 for the first run, the suite and the first half of the programs; `main` at 96758c2 for the second run and the other half |
+| base | `main` at e227fe0 for the first run, the suite and 2,500 programs; at 96758c2 for the second run and 2,500 more; at 7fad918, where the branch now stands, for the last 1,198 |
 | cpu, os | Apple M5, macOS 27.2 |
 
 ```
