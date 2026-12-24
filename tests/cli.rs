@@ -138,13 +138,14 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
-fn a_failure_inside_khipu_exits_with_1_and_says_where() {
-    let dir = std::env::temp_dir().join(format!("khipu-panic-{}", std::process::id()));
+fn a_program_whose_reader_has_gone_ends_quietly() {
+    let dir = std::env::temp_dir().join(format!("khipu-pipe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("many.kp"),
-        "fn many(done) {\n    for i in range(100000) {\n        print(i)\n    }\n    send(done, 1)\n}\nlet done = channel()\nspawn(many, done)\nreceive(done)\n",
+        "for i in range(100000) {\n    print(i)\n}\n",
     )
     .unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
@@ -155,6 +156,29 @@ fn a_failure_inside_khipu_exits_with_1_and_says_where() {
         .spawn()
         .unwrap();
     drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(141));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failure_inside_khipu_exits_with_1_and_says_where() {
+    let dir = std::env::temp_dir().join(format!("khipu-panic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("many.kp"),
+        "fn many(done) {\n    for i in range(100000) {\n        print(i)\n    }\n    send(done, 1)\n}\nlet done = channel()\nspawn(many, done)\nreceive(done)\n",
+    )
+    .unwrap();
+    let mut child = Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" many.kp >out"])
+        .arg(env!("CARGO_BIN_EXE_khipu"))
+        .current_dir(&dir)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     let ended = (0..600).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));
         child.try_wait().unwrap().is_some()
