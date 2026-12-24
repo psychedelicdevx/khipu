@@ -751,6 +751,24 @@ struct File {
     {
         return list_dir#(folder)
     }
+
+    fn make_folder(path: string) uses File
+        example File.make_folder("src") == none
+    {
+        make_folder#(path)
+    }
+
+    fn delete_folder(path: string) uses File
+        example File.delete_folder != none
+    {
+        delete_folder#(path, false)
+    }
+
+    fn delete_folder_and_contents(path: string) uses File
+        example File.delete_folder_and_contents != none
+    {
+        delete_folder#(path, true)
+    }
 }
 
 struct Process {

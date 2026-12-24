@@ -1,6 +1,8 @@
 # Files
 
-`File` reads and writes files. A path is relative to the folder the program was started in, unless it starts with `/`. Every function here is `uses File`, and one run with [`--allow`](../09-errors.md#what-a-program-may-reach) that does not list the path is refused. No function creates a folder.
+`File` reads and writes files. A path is relative to the folder the program was started in, unless it starts with `/`. Every function here is `uses File`, and one run with [`--allow`](../09-errors.md#what-a-program-may-reach) that does not list the path is refused. Only `make_folder`, `copy_folder` and `temporary_folder` make folders. To take a path apart or put one together, see [Paths](path.md).
+
+A symbolic link counts as what it leads to: reading, writing, copying, `exists`, `info`, `list` and `set_permissions` go to the file or folder behind it. `delete`, `delete_folder`, `delete_folder_and_contents` and `move` take the link itself and leave what it leads to alone. `walk`, `copy_folder` and the `**` of `find` come across links inside a folder: they name them or copy them as links, and do not go in.
 
 The reason at the end of an error is `it does not exist` or `permission denied` for those two cases, and the operating system's own words for any other. When writing fails with `it does not exist`, it is the folder that is missing.
 
@@ -113,7 +115,7 @@ true false true
 fn File.delete(path: string) uses File
 ```
 
-Deletes a file for good. It does not delete folders.
+Deletes a file for good. A symbolic link is deleted and what it leads to stays. For a folder there is [`delete_folder`](#make_folder-delete_folder-delete_folder_and_contents).
 
 ```js
 File.write("old.txt", "")
@@ -152,3 +154,31 @@ print(File.list(".").filter(fn(name: string) -> bool { return name.ends_with(".c
 |---|---|
 | no such folder | `cannot list data: it does not exist` |
 | the path is a file | `cannot list a.csv: Not a directory (os error 20)` |
+
+## make_folder, delete_folder, delete_folder_and_contents
+
+```text
+fn File.make_folder(path: string) uses File
+fn File.delete_folder(path: string) uses File
+fn File.delete_folder_and_contents(path: string) uses File
+```
+
+`make_folder` makes a folder and the folders around it that are missing. A folder that is already there is fine. `delete_folder` deletes an empty folder, and `delete_folder_and_contents` one with everything in it, for good.
+
+```js
+File.make_folder("out/pages")
+File.write("out/pages/index.html", "")
+File.delete_folder_and_contents("out")
+print(File.exists("out"))
+```
+
+```output
+false
+```
+
+| Case | Error |
+|---|---|
+| a file is in the way | `cannot make the folder out: there is a file of that name` |
+| the folder is not empty | `cannot delete the folder out: it is not empty, File.delete_folder_and_contents deletes what is in it too` |
+| a file, or a link to a folder | `cannot delete the folder out: it is not a folder, use File.delete` |
+
