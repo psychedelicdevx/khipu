@@ -60,6 +60,19 @@ const DRY_RUN: Flag = Flag {
     about: "print the change and write nothing",
 };
 
+const KINDS: &[Flag] = &[
+    Flag {
+        name: "--server",
+        value: "",
+        about: "a web server with two routes and their tests",
+    },
+    Flag {
+        name: "--package",
+        value: "",
+        about: "code for other projects to import",
+    },
+];
+
 pub const FLAGS: &[Flag] = &[ALLOW, RECORD, JSON, HELP, VERSION];
 
 pub const COMMANDS: &[Command] = &[
@@ -122,10 +135,19 @@ pub const COMMANDS: &[Command] = &[
         more: "For example: khipu explain K201",
     },
     Command {
+        name: "new",
+        takes: "[--server|--package] <name>",
+        about: "start a project in a folder of its own",
+        flags: KINDS,
+        words: (1, 1),
+        follows: Follows::Nothing,
+        more: "Makes the folder with a khipu.json, a main.kp with a test, and a .gitignore.\nWithout an option it is a program that prints a line.",
+    },
+    Command {
         name: "init",
-        takes: "",
+        takes: "[--server|--package]",
         about: "start a project in this folder",
-        flags: &[],
+        flags: KINDS,
         words: (0, 0),
         follows: Follows::Nothing,
         more: "Writes a khipu.json, a main.kp and a .gitignore, and leaves files that exist alone.",

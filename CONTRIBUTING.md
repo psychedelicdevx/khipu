@@ -119,6 +119,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/limit.rs`, `src/limit/` | `Limit`: the token bucket, the registry of buckets shared by every worker in sharded maps with a bound on how many it keeps, and their tests |
 | `src/jwt.rs`, `src/jwt/` | `Jwt`: the key record that names the one algorithm, HS256 with `ring::hmac` and ES256 with `ring::signature`, P-256 keys read from PKCS#8, SPKI or the raw point without a parser, the claims checked on the way in and out, and their tests |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
+| `src/new.rs`, `src/new/` | `khipu new` and `khipu init`, and the programs a project starts with |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |
 | `src/vm.rs` | Runs the bytecode: one tight loop, calls without native recursion |
 | `src/kernel.rs` | Finds functions that work only with numbers and bools, and lowers them to a small typed IR |

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 pub const MANIFEST: &str = "khipu.json";
 
 #[cfg(not(target_arch = "wasm32"))]
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
@@ -19,6 +19,8 @@ pub fn locate(_: &Path, name: &str) -> Result<PathBuf, String> {
     ))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::write_json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{command, locate, main_file};
 
@@ -46,7 +48,7 @@ mod native {
         }
     }
 
-    fn write_json(path: &Path, value: &Map<String, Json>) -> Result<(), String> {
+    pub fn write_json(path: &Path, value: &Map<String, Json>) -> Result<(), String> {
         let text = serde_json::to_string_pretty(value).unwrap_or_default() + "\n";
         let failed = |error: std::io::Error| format!("cannot write {}: {error}", path.display());
         let stamp = std::time::SystemTime::now()
@@ -111,7 +113,7 @@ mod native {
             }
             if !dir.pop() {
                 return Err(format!(
-                    "no {MANIFEST} here or in any parent folder; start one with: khipu init"
+                    "no {MANIFEST} here or in any parent folder; start one with: khipu new <name>, or khipu init in this folder"
                 ));
             }
         }
@@ -383,42 +385,6 @@ mod native {
         }
     }
 
-    fn init(cwd: &Path) -> Result<(), String> {
-        if cwd.join(MANIFEST).exists() {
-            return Err(format!("{MANIFEST} already exists here"));
-        }
-        let name: String = cwd
-            .file_name()
-            .map(|name| name.to_string_lossy().to_lowercase())
-            .unwrap_or_default()
-            .chars()
-            .map(|c| if valid_name(&c.to_string()) { c } else { '-' })
-            .collect();
-        let name = if valid_name(&name) {
-            name
-        } else {
-            "app".to_string()
-        };
-        let mut manifest = Map::new();
-        manifest.insert("name".to_string(), json!(name));
-        manifest.insert("version".to_string(), json!("0.1.0"));
-        manifest.insert("main".to_string(), json!("main.kp"));
-        manifest.insert("dependencies".to_string(), json!({}));
-        write_json(&cwd.join(MANIFEST), &manifest)?;
-        if !cwd.join("main.kp").exists() {
-            fs::write(
-                cwd.join("main.kp"),
-                format!("print(\"hello from {name}\")\n"),
-            )
-            .map_err(|error| format!("cannot write main.kp: {error}"))?;
-        }
-        if !cwd.join(".gitignore").exists() {
-            let _ = fs::write(cwd.join(".gitignore"), ".khipu/\n");
-        }
-        println!("created {MANIFEST} for {name}; run it with: khipu run");
-        Ok(())
-    }
-
     fn set_dependency(root: &Path, name: &str, source: Option<&str>) -> Result<(), String> {
         let path = root.join(MANIFEST);
         let mut manifest = read_json(&path)?;
@@ -443,7 +409,6 @@ mod native {
     pub fn command(args: &[String], cwd: &Path) -> Result<(), String> {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         match words.as_slice() {
-            ["init"] => init(cwd),
             ["add", name, source] => {
                 if !valid_name(name) {
                     return Err(format!(
@@ -554,7 +519,7 @@ mod tests {
                 .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
         };
-        command(&words(&["init"]), &app).unwrap();
+        crate::new::command(&[], &app).unwrap();
         let source = format!("{}#v1", library.display());
         command(&words(&["add", "greet", &source]), &app).unwrap();
         let program = "import greet from \"greet\"\ngreet.hello()";
@@ -660,14 +625,13 @@ mod tests {
 
         assert_eq!(
             fails(&["install"]),
-            "no khipu.json here or in any parent folder; start one with: khipu init"
+            "no khipu.json here or in any parent folder; start one with: khipu new <name>, or khipu init in this folder"
         );
         assert_eq!(
             fails(&["add"]),
             "usage: khipu add <name> <git url[#tag] or path:folder>"
         );
-        command(&words(&["init"]), &app).unwrap();
-        assert_eq!(fails(&["init"]), "khipu.json already exists here");
+        crate::new::command(&[], &app).unwrap();
         assert_eq!(
             fails(&["add", "Bad", "x"]),
             "'Bad' is not a valid package name (use lowercase letters, digits, - and _)"

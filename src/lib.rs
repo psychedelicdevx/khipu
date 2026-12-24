@@ -51,6 +51,8 @@ pub mod mcp;
 pub mod metrics;
 pub mod names;
 pub mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod new;
 pub mod package;
 pub mod parser;
 mod places;

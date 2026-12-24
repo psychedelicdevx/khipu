@@ -133,6 +133,88 @@ fn the_command_line_explains_itself() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_new_project_of_every_kind_passes_its_own_tests() {
+    let dir = std::env::temp_dir().join(format!("khipu-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("My Shop")).unwrap();
+    let ok = |out: &str| (0, out.to_string(), String::new());
+
+    assert_eq!(
+        khipu(&["new", "hello"], &dir),
+        ok("created hello; run it with: cd hello && khipu run\n")
+    );
+    assert_eq!(
+        khipu(&["run"], &dir.join("hello")),
+        ok("hello from hello\n")
+    );
+    assert_eq!(
+        khipu(&["new", "--server", "api"], &dir),
+        ok("created api; run it with: cd api && khipu run\n")
+    );
+    assert_eq!(
+        khipu(&["new", "text", "--package"], &dir),
+        ok("created text; test it with: cd text && khipu test main.kp\n")
+    );
+    assert_eq!(
+        khipu(&["init"], &dir.join("My Shop")),
+        ok("created khipu.json for my-shop; run it with: khipu run\n")
+    );
+    for project in ["hello", "api", "text", "My Shop"] {
+        let folder = dir.join(project);
+        for command in [vec!["fmt", "--check"], vec!["check"]] {
+            let args = [command, vec!["main.kp"]].concat();
+            assert_eq!(khipu(&args, &folder), ok(""), "{project}: {args:?}");
+        }
+        let (code, out, err) = khipu(&["test", "main.kp"], &folder);
+        assert_eq!(code, 0, "{project}: {out}{err}");
+        assert!(!out.contains("\n0 passed"), "{project}: {out}");
+        assert!(folder.join(".gitignore").exists());
+    }
+    assert_eq!(
+        khipu(&["add", "text", "path:../text"], &dir.join("hello")).0,
+        0
+    );
+
+    for (args, code, message) in [
+        (
+            vec!["new", "hello"],
+            1,
+            "error: hello already exists; run khipu init in it to start a project there\n",
+        ),
+        (
+            vec!["new", "Hello"],
+            1,
+            "error: 'Hello' is not a valid project name (use lowercase letters, digits, - and _)\n",
+        ),
+        (
+            vec!["new", "--server", "--package", "both"],
+            1,
+            "error: a project is one of --server and --package, not both\n",
+        ),
+        (
+            vec!["new"],
+            2,
+            "usage: khipu new [--server|--package] <name>\n",
+        ),
+    ] {
+        assert_eq!(khipu(&args, &dir), (code, String::new(), message.into()));
+    }
+    let kept = "print(1)\n";
+    std::fs::create_dir(dir.join("kept")).unwrap();
+    std::fs::write(dir.join("kept/main.kp"), kept).unwrap();
+    assert_eq!(khipu(&["init"], &dir.join("kept")).0, 0);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("kept/main.kp")).unwrap(),
+        kept
+    );
+    assert_eq!(
+        khipu(&["init"], &dir.join("kept")).2,
+        "error: khipu.json already exists here\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn the_completion_scripts_are_read_by_their_shells() {

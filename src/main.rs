@@ -61,8 +61,18 @@ fn main() {
                 }
             }
             Some("rename" | "move" | "extract") => edit(&args[1..]),
+            Some("new" | "init") => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                match khipu::new::command(&args[2..], &cwd) {
+                    Ok(made) => println!("{made}"),
+                    Err(message) => {
+                        complain(&message);
+                        process::exit(1);
+                    }
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
-            Some(word @ ("init" | "add" | "remove" | "install")) => {
+            Some(word @ ("add" | "remove" | "install")) => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let mut words = vec![word.to_string()];
                 words.extend_from_slice(&args[2..]);
