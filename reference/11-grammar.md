@@ -29,7 +29,7 @@ statement  = let | assignment | if | while | for | "break" | "continue" | return
            | function | struct | enum | import | test | select | expression ;
 
 let        = "let" name [ ":" type ] "=" expression ;
-assignment = target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression ;
+assignment = target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression ;
 target     = name | postfix "." name | postfix index | "(" target ")" ;
 
 if         = "if" condition block [ "else" ( block | if ) ] ;
@@ -97,10 +97,14 @@ expression = or { "??" or } ;
 or         = and { "||" and } ;
 and        = equality { "&&" equality } ;
 equality   = comparison { ( "==" | "!=" ) comparison } ;
-comparison = sum { ( "<" | "<=" | ">" | ">=" ) sum } ;
+comparison = bitor { ( "<" | "<=" | ">" | ">=" ) bitor } ;
+bitor      = bitxor { "|" bitxor } ;
+bitxor     = bitand { "^" bitand } ;
+bitand     = shift { "&" shift } ;
+shift      = sum { ( "<<" | ">>" ) sum } ;
 sum        = product { ( "+" | "-" ) product } ;
 product    = unary { ( "*" | "/" | "%" ) unary } ;
-unary      = { "-" | "!" } postfix ;
+unary      = { "-" | "!" | "~" } postfix ;
 postfix    = primary { arguments | index | "." name | "?." name } ;
 
 primary    = number | string | "true" | "false" | "none" | "?" | name

@@ -20,7 +20,7 @@ KHIPU = ROOT / "target" / "release" / "khipu"
 PAGE = ROOT / "reference" / "11-grammar.md"
 KEYWORDS = set("break continue else enum false fn for from if import in let match none return struct true while".split())
 OPENED = {"arguments", "index", "list", "group", "record", "block", "arm", "receiver"}
-SYMBOL = re.compile(r"\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|[-+*/%]=|[-+*/%<>!=?()\[\]{},:.]")
+SYMBOL = re.compile(r"\?\?|\?\.|==|!=|<=|>>=|<<=|>>|<<|>=|&&|\|\||->|=>|[-+*/%&|^]=|[-+*/%&|^~<>!=?()\[\]{},:.]")
 NAME = re.compile(r"[^\W\d]\w*")
 DIGITS = "[0-9](?:_?[0-9])*"
 NUMBER = re.compile(rf"(?:0x[0-9a-fA-F](?:_?[0-9a-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|{DIGITS}(?:\.(?:{DIGITS})?)?(?:[eE][-+]?{DIGITS})?)(?![\w.])")
@@ -147,6 +147,8 @@ def tokens(text):
                 raise Broken
             word = match.group()
             found.append(("sign" if word in KEYWORDS else kind, word))
+            if word == ">>":
+                found.append(("half", ""))
             at = match.end()
     return found
 
@@ -159,6 +161,8 @@ def fits(words, start):
 
     def match(rule, at, bare):
         kind, what = rule
+        if kind == "text" and at < len(words) and (words[at][1] == ">>" or words[at][0] == "half"):
+            return {at + 1} if what == ">" else {at + 2} if what == words[at][1] else set()
         if kind == "text":
             return {at + 1} if at < len(words) and words[at][1] == what and words[at][0] in ("sign", "name") else set()
         if kind == "rule":
