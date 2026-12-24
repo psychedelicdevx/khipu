@@ -1,0 +1,126 @@
+let db = Sqlite.connect(Process.env("LINKS_DB") ?? ":memory:")
+db.execute("create table if not exists links (name text primary key, address text unique not null, visits integer not null default 0)", [])
+
+fn is_address(text: string) -> bool
+    example is_address("https://example.org/a?b=c")
+    example is_address("javascript:alert(1)") == false
+    example is_address("https://") == false
+    example is_address("https://a b") == false
+{
+    let rest = match text.starts_with("https://") {
+        true => text.slice(8, text.len())
+        false => match text.starts_with("http://") {
+            true => text.slice(7, text.len())
+            false => ""
+        }
+    }
+    return rest != "" && !rest.starts_with("/") && text.len() <= 2000 && ![" ", "\n", "\t", "\""].any(fn(mark: string) -> bool {
+        return text.contains(mark)
+    })
+}
+
+fn shorten(address: string) -> string uses Database
+    requires is_address(address)
+    ensures result.len() == 6
+{
+    db.execute("insert into links (name, address) values ($1, $2) on conflict (address) do nothing", [Auth.token(16).slice(0, 6), address])
+    return db.one("select name from links where address = $1", [address]).name
+}
+
+fn visit(name: string) -> string? uses Database {
+    let found = db.query("update links set visits = visits + 1 where name = $1 returning address", [name])
+    return found.first()?.address
+}
+
+test "the same address gets the same name" {
+    let name = shorten("https://example.org/same")
+    assert_eq(shorten("https://example.org/same"), name)
+    assert(shorten("https://example.org/other") != name)
+    assert_eq(visit(name), "https://example.org/same")
+    assert_eq(visit("nobody"), none)
+}
+
+fn field(request: Request, name: string) -> string {
+    for pair in request.body.split("&") {
+        if pair.starts_with(name + "=") {
+            return decoded(pair.slice(name.len() + 1, pair.len()))
+        }
+    }
+    return ""
+}
+
+fn decoded(text: string) -> string
+    example decoded("a%20b+c%C3%A9") == "a b cé"
+    example decoded("100%") == "100%"
+{
+    let raw = text.replace("+", " ").to_bytes()
+    let digits = "0123456789abcdef"
+    let found: list<number> = []
+    let at = 0
+    while at < raw.len() {
+        let pair = raw.slice(at + 1, (at + 3).min(raw.len()).max(at + 1)).to_string() ?? ""
+        let high = digits.index_of(pair.lower().slice(0, 1)) ?? -1
+        let low = digits.index_of(pair.lower().slice(1, 2)) ?? -1
+        if raw[at] == 37 && pair.len() == 2 && high >= 0 && low >= 0 {
+            found.push(high * 16 + low)
+            at = at + 3
+        } else {
+            found.push(raw[at])
+            at = at + 1
+        }
+    }
+    return bytes(found).to_string() ?? ""
+}
+
+fn page(message: string) -> Response uses Database {
+    let rows = db.query("select name, address, visits from links order by visits desc, name limit 20", []).map(fn(link: record) -> string {
+        return "<tr><td><a href=\"/${link.name}\">${link.name}</a><td>${Html.escape(link.address)}<td>${link.visits}"
+    })
+    return Response.html([
+        "<!doctype html><html lang=\"en\"><title>Short links</title>",
+        "<h1>Short links</h1>",
+        "<form method=\"post\"><label>Address <input name=\"address\" type=\"url\" required size=\"50\"></label> <button>Shorten</button></form>",
+        "<p role=\"status\">${Html.escape(message)}</p>",
+        "<table><tr><th>Name<th>Address<th>Visits${rows.join("")}</table>",
+    ].join("\n"))
+}
+
+fn handle(request: Request) -> Response uses Database {
+    if request.path == "/" && request.method == "GET" {
+        return page("")
+    }
+    if request.path == "/" && request.method == "POST" {
+        let address = field(request, "address")
+        if !is_address(address) {
+            let refused = page("That is not an address of a web page.")
+            refused.status = 422
+            return refused
+        }
+        return page("/${shorten(address)} leads to ${address}")
+    }
+    let address = visit(request.path.slice(1, request.path.len()))
+    if address == none {
+        return Response.error(404, "no such link")
+    }
+    return Response { status: 302, body: "", headers: { location: address } }
+}
+
+fn ask(method: string, path: string, body: string) -> Response uses Database {
+    return handle(Request { method: method, path: path, query: "", query_params: {}, headers: {}, body: body, bytes: body.to_bytes() })
+}
+
+test "from the form to the page it leads to" {
+    let made = ask("POST", "/", "address=https%3A%2F%2Fexample.org%2Fa%3Fb%3Dc")
+    assert_eq(made.status, 200)
+    let path = made.body.split("role=\"status\">")[1].split(" ")[0]
+    let moved = ask("GET", path, "")
+    assert_eq([moved.status, moved.headers.location], [302, "https://example.org/a?b=c"])
+    assert(ask("GET", "/", "").body.contains("<td>https://example.org/a?b=c<td>1"))
+}
+
+test "what is not a link" {
+    assert_eq(ask("GET", "/nothing", "").status, 404)
+    assert_eq(ask("POST", "/", "address=javascript:alert(1)").status, 422)
+}
+
+Http.serve(8080, handle)

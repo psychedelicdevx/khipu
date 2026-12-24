@@ -1,0 +1,206 @@
+fn between(text: string, at: number, mark: string) -> number? {
+    let end = text.slice(at, text.len()).index_of(mark)
+    if end == none {
+        return none
+    }
+    return at + (end ?? 0)
+}
+
+fn safe_address(address: string) -> string
+    example safe_address("notes.html") == "notes.html"
+    example safe_address("javascript:alert(1)") == "#"
+{
+    let scheme = address.index_of(":")
+    if scheme == none || ["http", "https", "mailto"].contains(address.slice(0, scheme ?? 0)) {
+        return Html.escape(address)
+    }
+    return "#"
+}
+
+fn inline(text: string) -> string
+    example inline("a *b* **c** `<d>`") == "a <em>b</em> <strong>c</strong> <code>&lt;d&gt;</code>"
+    example inline("[tea](tea.html) & 2 * 3") == "<a href=\"tea.html\">tea</a> &amp; 2 * 3"
+{
+    let html = ""
+    let at = 0
+    while at < text.len() {
+        let rest = text.slice(at, (at + 2).min(text.len()))
+        let mark = match rest {
+            "**" => "**"
+            _ => rest[0]
+        }
+        let start = at + mark.len()
+        if mark == "[" {
+            let middle = between(text, start, "](") ?? -1
+            let end = between(text, middle + 2, ")") ?? -1
+            if middle > 0 && end > middle {
+                let address = safe_address(text.slice(middle + 2, end))
+                html = html + "<a href=\"${address}\">${inline(text.slice(start, middle))}</a>"
+                at = end + 1
+                continue
+            }
+        }
+        if ["**", "*", "`"].contains(mark) && start < text.len() && text[start] != " " {
+            let end = between(text, start, mark) ?? -1
+            if end > start && text[end - 1] != " " {
+                let inside = text.slice(start, end)
+                html = html + match mark {
+                    "**" => "<strong>${inline(inside)}</strong>"
+                    "*" => "<em>${inline(inside)}</em>"
+                    _ => "<code>${Html.escape(inside)}</code>"
+                }
+                at = end + mark.len()
+                continue
+            }
+        }
+        html = html + Html.escape(rest[0])
+        at = at + 1
+    }
+    return html
+}
+
+test "marks without an end are only letters" {
+    assert_eq(inline("*a **b [c](d"), "*a **b [c](d")
+    assert_eq(inline(""), "")
+}
+
+enum Block {
+    Heading(number, string)
+    Paragraph(string)
+    Items(bool, list<string>)
+    Quote(list<string>)
+    Code(string, list<string>)
+    Line
+}
+
+fn heading_level(line: string) -> number
+    example heading_level("## Tea") == 2
+    example heading_level("#tea") == 0
+{
+    let level = 0
+    while level < line.len() && line[level] == "#" {
+        level = level + 1
+    }
+    if level <= 6 && level < line.len() && line[level] == " " {
+        return level
+    }
+    return 0
+}
+
+fn item_text(line: string) -> string?
+    example item_text("- milk") == "milk"
+    example item_text("12. eggs") == "eggs"
+    example item_text("12 eggs") == none
+{
+    if line.starts_with("- ") || line.starts_with("* ") {
+        return line.slice(2, line.len())
+    }
+    let dot = line.index_of(". ") ?? 0
+    if dot > 0 && line.slice(0, dot).chars().all(fn(mark: string) -> bool { return "0123456789".contains(mark) }) {
+        return line.slice(dot + 2, line.len())
+    }
+    return none
+}
+
+fn starts_block(line: string) -> bool {
+    return line.trim() == "" || line.starts_with("```") || line.starts_with("> ") || line == "---" || heading_level(line) > 0 || item_text(line) != none
+}
+
+fn blocks(text: string) -> list<Block> {
+    let lines = text.lines()
+    let found: list<Block> = []
+    let at = 0
+    while at < lines.len() {
+        let line = lines[at]
+        let start = at
+        at = at + 1
+        if line.trim() == "" {
+            continue
+        }
+        if line.starts_with("```") {
+            while at < lines.len() && lines[at] != "```" {
+                at = at + 1
+            }
+            found.push(Block.Code(line.slice(3, line.len()).trim(), lines.slice(start + 1, at)))
+            at = at + 1
+        } else if heading_level(line) > 0 {
+            let level = heading_level(line)
+            found.push(Block.Heading(level, line.slice(level + 1, line.len()).trim()))
+        } else if line == "---" {
+            found.push(Block.Line)
+        } else if line.starts_with("> ") {
+            while at < lines.len() && lines[at].starts_with("> ") {
+                at = at + 1
+            }
+            found.push(Block.Quote(lines.slice(start, at).map(fn(line: string) -> string { return line.slice(2, line.len()) })))
+        } else if item_text(line) != none {
+            while at < lines.len() && item_text(lines[at]) != none {
+                at = at + 1
+            }
+            let items = lines.slice(start, at).map(fn(line: string) -> string { return item_text(line) ?? "" })
+            found.push(Block.Items("0123456789".contains(line[0]), items))
+        } else {
+            while at < lines.len() && !starts_block(lines[at]) {
+                at = at + 1
+            }
+            found.push(Block.Paragraph(lines.slice(start, at).join(" ")))
+        }
+    }
+    return found
+}
+
+test "a page is cut into blocks" {
+    let page = ["# Tea", "", "Water", "and leaves.", "- green", "- black", "```sh", "- boil", "```", "---"]
+    assert_eq(blocks(page.join("\n")), [
+        Block.Heading(1, "Tea"),
+        Block.Paragraph("Water and leaves."),
+        Block.Items(false, ["green", "black"]),
+        Block.Code("sh", ["- boil"]),
+        Block.Line,
+    ])
+}
+
+fn block_html(block: Block) -> string {
+    return match block {
+        Heading(level, text) => "<h${level}>${inline(text)}</h${level}>"
+        Paragraph(text) => "<p>${inline(text)}</p>"
+        Items(numbered, items) => {
+            let name = match numbered {
+                true => "ol"
+                false => "ul"
+            }
+            let rows = items.map(fn(item: string) -> string { return "<li>${inline(item)}</li>" })
+            return "<${name}>\n${rows.join("\n")}\n</${name}>"
+        }
+        Quote(lines) => "<blockquote>${to_html(lines.join("\n"))}</blockquote>"
+        Code(language, lines) => "<pre><code class=\"${Html.escape(language)}\">${Html.escape(lines.join("\n"))}</code></pre>"
+        Line => "<hr>"
+    }
+}
+
+fn to_html(text: string) -> string {
+    return blocks(text).map(block_html).join("\n")
+}
+
+fn title_of(text: string) -> string {
+    for block in blocks(text) {
+        match block {
+            Heading(_, title) => {
+                return title
+            }
+            _ => {}
+        }
+    }
+    return "Untitled"
+}
+
+test "a page as HTML" {
+    assert_eq(to_html("# Tea\n\n1. *boil*\n2. pour"), "<h1>Tea</h1>\n<ol>\n<li><em>boil</em></li>\n<li>pour</li>\n</ol>")
+    assert_eq(to_html("> a\n> b"), "<blockquote><p>a b</p></blockquote>")
+    assert_eq(title_of("text\n## Second"), "Second")
+}
+
+test "nothing a page says gets out of its place" {
+    assert_eq(to_html("<script>alert(1)</script>"), "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>")
+    assert_eq(to_html("```\"><script>\nx\n```"), "<pre><code class=\"&quot;&gt;&lt;script&gt;\">x</code></pre>")
+}

@@ -483,3 +483,32 @@ fn every_pragma_was_looked_at_for_ways_out_of_a_list() {
         "does {new:?} take a path, or reach past its connection? If so, name it in REACHING_OUT"
     );
 }
+
+#[test]
+fn after_an_error_that_made_sqlite_roll_back_nothing_commits_by_itself() {
+    use crate::value::Value;
+    let (id, _) = pool::connect("sqlite", ":memory:").unwrap();
+    let run = |lease: Value, sql: &str| {
+        crate::db::run(&[
+            Value::Number(id as f64),
+            lease,
+            Value::str(sql),
+            Value::list(Vec::new()),
+            Value::str("rows"),
+        ])
+        .map(|rows| rows.to_string())
+    };
+    run(Value::None, "create table t (n integer unique)").unwrap();
+    run(Value::None, "insert into t values (1)").unwrap();
+    let lease = pool::begin(id).unwrap();
+    let inside = || Value::Number(lease as f64);
+    run(inside(), "insert into t values (2)").unwrap();
+    assert!(run(inside(), "insert or rollback into t values (1)").is_err());
+    assert_eq!(
+        run(inside(), "insert into t values (3)").unwrap_err(),
+        "the transaction had already ended: a commit or rollback ran inside it, or SQLite rolled it back after an error"
+    );
+    assert!(pool::finish(lease, true).is_err());
+    assert_eq!(run(Value::None, "select n from t").unwrap(), "[{n: 1}]");
+    pool::release(id);
+}
