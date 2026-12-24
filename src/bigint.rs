@@ -111,6 +111,61 @@ fn multiply(a: &[u32], b: &[u32]) -> Vec<u32> {
     trimmed(out)
 }
 
+fn divide_small(a: &[u32], b: u32) -> (Vec<u32>, u32) {
+    let mut out = vec![0; a.len()];
+    let mut rest = 0;
+    for (at, limb) in a.iter().enumerate().rev() {
+        let here = rest * u64::from(BASE) + u64::from(*limb);
+        out[at] = (here / u64::from(b)) as u32;
+        rest = here % u64::from(b);
+    }
+    (trimmed(out), rest as u32)
+}
+
+fn divide(a: &[u32], b: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    if compare(a, b).is_lt() {
+        return (Vec::new(), a.to_vec());
+    }
+    let size = b.len();
+    if size == 1 {
+        let (quotient, rest) = divide_small(a, b[0]);
+        return (quotient, trimmed(vec![rest]));
+    }
+    let scale = BASE / (b[size - 1] + 1);
+    let mut rest = multiply(a, &[scale]);
+    rest.resize(a.len() + 1, 0);
+    let b = multiply(b, &[scale]);
+    let base = u64::from(BASE);
+    let (top, next) = (u64::from(b[size - 1]), u64::from(b[size - 2]));
+    let mut quotient = vec![0; a.len() - size + 1];
+    for at in (0..quotient.len()).rev() {
+        let here = u64::from(rest[at + size]) * base + u64::from(rest[at + size - 1]);
+        let (mut guess, mut left) = (here / top, here % top);
+        while guess >= base || guess * next > left * base + u64::from(rest[at + size - 2]) {
+            guess -= 1;
+            left += top;
+            if left >= base {
+                break;
+            }
+        }
+        let mut carry = 0;
+        for (limb, less) in rest[at..].iter_mut().zip(b.iter().chain(&[0])) {
+            let less = guess * u64::from(*less) + carry;
+            let low = (less % base) as u32;
+            let borrow = u32::from(*limb < low);
+            *limb = *limb + borrow * BASE - low;
+            carry = less / base + u64::from(borrow);
+        }
+        if carry > 0 {
+            guess -= 1;
+            add_at(&mut rest[at..=at + size], 0, &b);
+        }
+        quotient[at] = guess as u32;
+    }
+    let (rest, _) = divide_small(&trimmed(rest), scale);
+    (trimmed(quotient), rest)
+}
+
 impl Whole {
     pub fn new(negative: bool, limbs: Vec<u32>) -> Whole {
         let limbs = trimmed(limbs);
@@ -161,6 +216,23 @@ impl Whole {
         )
     }
 
+    pub fn over(&self, other: &Whole) -> (Whole, Whole) {
+        let (quotient, rest) = divide(&self.limbs, &other.limbs);
+        (
+            Whole::new(self.negative != other.negative, quotient),
+            Whole::new(self.negative, rest),
+        )
+    }
+
+    fn common(self, other: Whole) -> Whole {
+        let (mut a, mut b) = (self, other);
+        while !b.is_zero() {
+            let rest = a.over(&b).1;
+            a = std::mem::replace(&mut b, rest);
+        }
+        Whole::new(false, a.limbs)
+    }
+
     pub fn negated(&self) -> Whole {
         Whole::new(!self.negative, self.limbs.clone())
     }
@@ -207,6 +279,12 @@ pub fn written(found: &impl ToString) -> Result<Value, String> {
 fn big(args: &[Value]) -> Result<Value, String> {
     let (a, b) = (read(&args[1])?, read(&args[2])?);
     let found = match text(&args[0], "BigInt")? {
+        what @ ("divide" | "remainder") if b.is_zero() => {
+            return Err(format!("{what} needs a number other than 0 to divide by"));
+        }
+        "divide" => a.over(&b).0,
+        "remainder" => a.over(&b).1,
+        "gcd" => a.common(b),
         "add" => a.plus(&b),
         "subtract" => a.plus(&b.negated()),
         "multiply" => a.times(&b),

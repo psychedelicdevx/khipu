@@ -1605,6 +1605,24 @@ struct BigInt {
         return BigInt { digits: big#("multiply", self.digits, other.digits) }
     }
 
+    fn divide(self, other: BigInt) -> BigInt
+        example BigInt.of(-7).divide(BigInt.of(2)) == BigInt.of(-3)
+    {
+        return BigInt { digits: big#("divide", self.digits, other.digits) }
+    }
+
+    fn remainder(self, other: BigInt) -> BigInt
+        example BigInt.of(-7).remainder(BigInt.of(2)) == BigInt.of(-1)
+    {
+        return BigInt { digits: big#("remainder", self.digits, other.digits) }
+    }
+
+    fn gcd(self, other: BigInt) -> BigInt
+        example BigInt.of(12).gcd(BigInt.of(18)) == BigInt.of(6)
+    {
+        return BigInt { digits: big#("gcd", self.digits, other.digits) }
+    }
+
     fn negate(self) -> BigInt
         example BigInt.of(2).negate() == BigInt.of(-2)
     {

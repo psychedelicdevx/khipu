@@ -121,3 +121,58 @@ fn multiplying_in_parts_is_multiplying() {
         format!("{}8{}1", "9".repeat(1999), "0".repeat(1999))
     );
 }
+
+#[test]
+fn a_quotient_and_its_remainder_make_the_number_again() {
+    let numbers = numbers();
+    for a in &numbers {
+        for b in numbers.iter().filter(|b| !b.is_zero()) {
+            let (quotient, rest) = a.over(b);
+            assert_eq!(&quotient.times(b).plus(&rest), a, "{a} / {b}");
+            assert!(super::compare(&rest.limbs, &b.limbs).is_lt(), "{a} / {b}");
+            assert!(rest.is_zero() || rest.negative == a.negative);
+            assert_eq!(a.times(b).over(b), (a.clone(), whole("0")));
+        }
+    }
+}
+
+#[test]
+fn a_guess_that_is_one_too_large_is_put_right() {
+    let base = "000000000";
+    for (a, b) in [
+        (
+            format!("500000000{base}{base}{base}"),
+            format!("500000000{base}000000001"),
+        ),
+        (
+            format!("499999999999999999{base}000000003"),
+            format!("500000000{base}000000003"),
+        ),
+        (
+            format!("1{base}{base}{base}{base}"),
+            format!("999999999999999999{base}"),
+        ),
+    ] {
+        let (a, b) = (whole(&a), whole(&b));
+        let (quotient, rest) = a.over(&b);
+        assert_eq!(quotient.times(&b).plus(&rest), a);
+        assert!(super::compare(&rest.limbs, &b.limbs).is_lt());
+    }
+}
+
+#[test]
+fn a_program_divides_large_numbers() {
+    assert_eq!(
+        shown(
+            "let a = BigInt.of(-7)\nlet b = BigInt.of(2)\n[a.divide(b).to_string(), a.remainder(b).to_string(), -7 % 2]"
+        ),
+        "[\"-3\", \"-1\", -1]"
+    );
+    assert_eq!(shown("BigInt.of(-12).gcd(BigInt.of(18)).to_string()"), "6");
+    assert_eq!(shown("BigInt.of(0).gcd(BigInt.of(0)).to_string()"), "0");
+    let wrong = error("let a = BigInt.of(1)\na.divide(BigInt.of(0))");
+    assert_eq!(
+        (wrong.line, wrong.message.as_str()),
+        (2, "divide needs a number other than 0 to divide by")
+    );
+}

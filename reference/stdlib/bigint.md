@@ -58,6 +58,30 @@ print(factorial.to_string())
 265252859812191058636308480000000
 ```
 
+## divide, remainder, gcd
+
+```text
+fn BigInt.divide(self, other: BigInt) -> BigInt
+fn BigInt.remainder(self, other: BigInt) -> BigInt
+fn BigInt.gcd(self, other: BigInt) -> BigInt
+```
+
+`divide` drops what is after the point, and `remainder` is what is left then, with the sign of the number divided, as `%` has it. `gcd` is the largest number that divides both, without a sign.
+
+```js
+let a = BigInt.of(-7)
+let b = BigInt.of(2)
+print(a.divide(b).to_string(), a.remainder(b).to_string(), BigInt.of(12).gcd(BigInt.of(18)).to_string())
+```
+
+```output
+-3 -1 6
+```
+
+| Case | Error |
+|---|---|
+| dividing by 0 | `divide needs a number other than 0 to divide by` |
+
 ## compare
 
 ```text
