@@ -1085,6 +1085,16 @@ impl Pool {
         self.jobs.len() > self.coming
     }
 
+    fn other(&mut self, desk: &Desk) -> Option<Job> {
+        let known = |code| {
+            let mut tasks = desk.ready.iter().chain(&desk.waiting);
+            desk.paused == Some(code) || tasks.any(|task| task.code == code)
+        };
+        let mut jobs = self.jobs.iter().take(LOOKS_AT);
+        let at = jobs.position(|job| !known(job.code()))?;
+        self.extra().then(|| self.jobs.remove(at)).flatten()
+    }
+
     fn partner(&mut self, first: &Task, waiting: usize) -> Option<Job> {
         let (_, copies) = first.vm.at_loop()?;
         let spare = if waiting == 1 && !first.outlived {
@@ -1315,7 +1325,8 @@ struct Desk {
     parked: HashMap<u64, Box<Task>>,
     resumed: u32,
     yielded: bool,
-    paused: bool,
+    paused: Option<usize>,
+    running: usize,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1324,6 +1335,8 @@ const PATIENCE: u32 = 8;
 const ALONE: u32 = 4;
 #[cfg(not(target_arch = "wasm32"))]
 const MOST_AT_ONCE: usize = 4;
+#[cfg(not(target_arch = "wasm32"))]
+const LOOKS_AT: usize = 64;
 
 #[cfg(not(target_arch = "wasm32"))]
 thread_local! {
@@ -1451,7 +1464,7 @@ fn weave() {
         desk.resumed = 0;
         let mut met = desk.meeting();
         let last = met.len() == 1
-            && !desk.paused
+            && desk.paused.is_none()
             && desk.ready.is_empty()
             && desk.waiting.is_empty()
             && desk.parked.is_empty()
@@ -1523,10 +1536,9 @@ fn turn(index: usize) -> bool {
         let yielded = std::mem::take(&mut desk.yielded);
         let job = match desk.waiting.front() {
             Some(first) if desk.ready.is_empty() => lock(&POOL).partner(first, desk.waiting.len()),
-            _ if desk.ready.is_empty() => lock(&POOL).jobs.pop_front(),
+            _ if desk.ready.is_empty() && desk.paused.is_none() => lock(&POOL).jobs.pop_front(),
             _ if yielded && desk.ready.len() + desk.waiting.len() < MOST_AT_ONCE => {
-                let mut pool = lock(&POOL);
-                pool.extra().then(|| pool.jobs.pop_front()).flatten()
+                lock(&POOL).other(desk)
             }
             _ => None,
         };
@@ -1546,8 +1558,9 @@ fn turn(index: usize) -> bool {
     let Some(mut task) = DESK.with_borrow_mut(|desk| {
         let task = desk.ready.pop_front();
         me.more
-            .store(desk.paused || desk.others(), Ordering::Relaxed);
+            .store(desk.paused.is_some() || desk.others(), Ordering::Relaxed);
         desk.resumed += 1;
+        desk.running = task.as_ref().map_or(0, |task| task.code);
         task
     }) else {
         return began;
@@ -1687,7 +1700,7 @@ pub fn calculate<T>(run: impl FnOnce() -> T) -> T {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn paused() -> bool {
-    CURRENT.get().is_some() && DESK.with_borrow(|desk| desk.paused)
+    CURRENT.get().is_some() && DESK.with_borrow(|desk| desk.paused.is_some())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1702,7 +1715,7 @@ pub fn pause() {
         return;
     };
     let me = &workers()[index];
-    if !me.native.load(Ordering::Relaxed) || DESK.with_borrow(|desk| desk.paused) {
+    if !me.native.load(Ordering::Relaxed) || DESK.with_borrow(|desk| desk.paused.is_some()) {
         me.wish.clear();
         return;
     }
@@ -1710,7 +1723,7 @@ pub fn pause() {
     let program = RUNNING.take();
     let request = crate::log::current();
     let waiting = DESK.with_borrow_mut(|desk| {
-        desk.paused = true;
+        desk.paused = Some(desk.running);
         desk.yielded = true;
         desk.ready.len() + desk.waiting.len() + lock(&me.inbox).woken.len()
     });
@@ -1720,7 +1733,7 @@ pub fn pause() {
         }
     }
     let more = DESK.with_borrow_mut(|desk| {
-        desk.paused = false;
+        desk.running = desk.paused.take().unwrap_or_default();
         desk.others()
     });
     me.more.store(more, Ordering::Relaxed);
