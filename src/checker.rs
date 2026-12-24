@@ -1666,6 +1666,13 @@ impl Checker {
                     if let Type::StructDef(owner) = &target_type
                         && owner.home.is_none()
                     {
+                        if let ("Regex", "compile", [Expr::Str(pattern)]) =
+                            (&*owner.text, method.as_str(), args)
+                            && returned == Type::Struct(owner.clone())
+                            && let Err(message) = crate::regex::check(pattern)
+                        {
+                            return self.fail(message);
+                        }
                         self.mark(&format!("{owner}.{method}"));
                         self.hold(args, &format!("{owner}.{method}"));
                     }
