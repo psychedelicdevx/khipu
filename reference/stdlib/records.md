@@ -1,6 +1,6 @@
 # Records
 
-A record has no methods, since `person.name` always means the field. It is read and changed with the language's own syntax ([Expressions](../03-expressions.md)), and two built-in functions work on it: `keys`, and [`len`](builtins.md#len), which counts its fields.
+A record has no methods, since `person.name` always means the field. It is read and changed with the language's own syntax ([Expressions](../03-expressions.md)), and these functions work on it, as does [`len`](builtins.md#len), which counts its fields. [`Json.stringify`](json.md) writes it as JSON.
 
 ## keys
 
@@ -8,7 +8,7 @@ A record has no methods, since `person.name` always means the field. It is read 
 fn keys(value: record) -> list<string>
 ```
 
-The names of the fields, in the order the record was written with. With `record[name]` it goes through a record whose fields are not known in advance, and `keys(record).contains(name)` asks whether a field is there.
+The names of the fields, in the order the record was written with. With `record[name]` it goes through a record whose fields are not known in advance.
 
 ```js
 let prices = { tea: 3, coffee: 4 }
@@ -16,13 +16,13 @@ prices["tea"] = 3.5
 for name in keys(prices) {
     print(name, prices[name])
 }
-print(len(prices), keys(prices).contains("juice"))
+print(len(prices))
 ```
 
 ```output
 tea 3.5
 coffee 4
-2 false
+2
 ```
 
 | Case | Error |
@@ -43,4 +43,42 @@ error[K205]: record has no field 'juice'
   |
 3 | print(prices[wanted])
   | ^^^^^^^^^^^^^^^^^^^^^
+```
+
+## has
+
+```text
+fn has(value: record, name: string) -> bool
+```
+
+Whether the record has a field of that name, even when what it holds is `none`.
+
+```js
+let options = { color: "red", size: none }
+print(has(options, "color"), has(options, "size"), has(options, "weight"))
+```
+
+```output
+true true false
+```
+
+## values, entries
+
+```text
+fn values(value: record) -> list<any>
+fn entries(value: record) -> list<list<any>>
+```
+
+What the fields hold, and a pair of name and value for each field, in the order of `keys`.
+
+```js
+let prices = { tea: 3, coffee: 4 }
+print(values(prices), entries(prices))
+let dearest = entries(prices).max_by(fn(entry: list<any>) -> any { return entry[1] })
+print(dearest)
+```
+
+```output
+[3, 4] [["tea", 3], ["coffee", 4]]
+["coffee", 4]
 ```

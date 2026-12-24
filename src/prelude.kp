@@ -510,6 +510,33 @@ fn bool#to_string(self: bool) -> string
     return to_string#(self)
 }
 
+fn has(value: record, name: string) -> bool
+    example has({ a: 1 }, "a") == true
+    example has({ a: 1 }, "b") == false
+{
+    return contains#(keys(value), name)
+}
+
+fn values(value: record) -> list<any>
+    example values({ a: 1, b: "x" }) == [1, "x"]
+{
+    let out: list<any> = []
+    for name in keys(value) {
+        push(out, value[name])
+    }
+    return out
+}
+
+fn entries(value: record) -> list<list<any>>
+    example entries({ a: 1, b: "x" }) == [["a", 1], ["b", "x"]]
+{
+    let out: list<list<any>> = []
+    for name in keys(value) {
+        push(out, [name, value[name]])
+    }
+    return out
+}
+
 fn list#len<T>(self: list<T>) -> number
     costs 1
     example [1, 2, 3].len() == 3
