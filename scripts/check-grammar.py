@@ -26,7 +26,7 @@ NUMBER = re.compile(r"[0-9][0-9.]*")
 RULE = re.compile(r'\(\*.*?\*\)|"([^"]+)"|([a-z]+)|([=;|(){}\[\]])', re.S)
 BEYOND = re.compile(
     r"can only be used|can only be written|listed twice|defined twice|start with a capital letter"
-    r"|costs can only add|unknown effect|nested more than|cannot be a type"
+    r"|costs can only add|unknown effect|nested more than|cannot be a type|expects [01] types?,"
 )
 
 

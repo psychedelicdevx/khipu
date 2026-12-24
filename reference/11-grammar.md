@@ -53,7 +53,8 @@ receiver   = [ name "=" ] "receive" "(" expression ")" "=>" ( block | statement 
 function   = "fn" name signature ( block | clauses [ lines block ] ) ;
 closure    = "fn" signature ( block | clauses lines block ) ;
 
-signature  = [ "<" name { "," name } ">" ] "(" [ parameters ] ")" [ "->" type ] ;
+signature  = [ generics ] "(" [ parameters ] ")" [ "->" type ] ;
+generics   = "<" name { "," name } ">" ;
 parameters = parameter { "," parameter } ;
 parameter  = name [ ":" type ] ;
 
@@ -69,10 +70,10 @@ amount     = condition ;     (* starts with a number or a name *)
 ## Structs and enums
 
 ```ebnf
-struct     = "struct" name "{" lines { member lines [ "," ] lines } "}" ;
+struct     = "struct" name [ generics ] "{" lines { member lines [ "," ] lines } "}" ;
 member     = name ":" type | function ;
 
-enum       = "enum" name "{" lines { variant lines [ "," ] lines } "}" ;
+enum       = "enum" name [ generics ] "{" lines { variant lines [ "," ] lines } "}" ;
 variant    = name [ "(" type { "," type } ")" ] ;
 ```
 
@@ -80,8 +81,7 @@ variant    = name [ "(" type { "," type } ")" ] ;
 
 ```ebnf
 type       = plain [ "?" ] ;
-plain      = name
-           | "list" "<" type ">"
+plain      = name [ "<" type { "," type } ">" ]
            | "none"
            | "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
 ```
@@ -164,7 +164,8 @@ Some programs that follow the rules are still turned away while they are read:
 - `return` stands only in a function, `break` and `continue` only in a loop, and `test` only at the top level. `costs` and `example` belong to functions at the top level and to methods.
 - A function without a body stands at the top level or is a method.
 - `costs` takes only sums and products of numbers, parameters, `len(...)` and `log(...)`. `uses` takes only the [effects](05-functions-and-contracts.md#uses) there are.
-- A parameter, field, method, variant or effect is not listed twice, and neither is `uses` or `costs`.
+- A parameter, type parameter, field, method, variant or effect is not listed twice, and neither is `uses` or `costs`.
+- `list` takes one type at most, and the other built-in types take none.
 - Nesting ends at [200 levels](01-lexical-structure.md#line-numbers).
 
 What a program must fulfil after that, such as names that exist and types that fit, is in [Types](02-types.md).
