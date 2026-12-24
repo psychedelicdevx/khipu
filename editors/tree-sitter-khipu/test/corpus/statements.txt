@@ -310,3 +310,59 @@ for i, x in xs[1..] {}
       index: (slice
         start: (number)))
     body: (block)))
+
+================================================================================
+Defaults, arguments by name, pipes and named types
+================================================================================
+
+type Step = fn(number) -> number
+struct Server {
+    port: number = 80
+}
+fn connect(host: string, port: number = 1 + 1) {}
+connect("a", port: 2)
+    |> close
+type = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    keyword: (identifier)
+    name: (identifier)
+    type: (function_type
+      (type_identifier)
+      return_type: (type_identifier)))
+  (struct_declaration
+    name: (identifier)
+    (field_declaration
+      name: (identifier)
+      type: (type_identifier)
+      default: (number)))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_identifier))
+      (parameter
+        name: (identifier)
+        type: (type_identifier)
+        default: (binary_expression
+          left: (number)
+          right: (number))))
+    body: (block))
+  (expression_statement
+    (pipe_expression
+      value: (call_expression
+        function: (identifier)
+        arguments: (arguments
+          (string
+            (string_content))
+          (named_argument
+            name: (identifier)
+            value: (number))))
+      function: (identifier)))
+  (assignment
+    left: (identifier)
+    right: (number)))

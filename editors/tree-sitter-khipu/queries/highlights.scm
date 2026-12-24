@@ -22,6 +22,7 @@
 
 (struct_declaration name: (identifier) @type)
 (enum_declaration name: (identifier) @type)
+(type_declaration name: (identifier) @type)
 (struct_literal name: (identifier) @type)
 (enum_variant name: (identifier) @constant)
 (variant_pattern enum: (identifier) @type)
@@ -33,6 +34,7 @@
 
 (function_declaration name: (identifier) @function)
 (parameter name: (identifier) @variable.parameter)
+(named_argument name: (identifier) @variable.parameter)
 (call_expression function: (identifier) @function.call)
 (call_expression
   function: (field_expression field: (identifier) @function.method.call))
@@ -74,11 +76,12 @@
 ] @keyword.import
 
 (test_block keyword: (identifier) @keyword)
+(type_declaration keyword: (identifier) @keyword)
 (contract keyword: (identifier) @keyword)
 (select_statement keyword: (identifier) @keyword.conditional)
 
 [
-  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>" ".." "..="
+  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>" ".." "..=" "|>"
 ] @operator
 
 ["." "?." "," ":" "?"] @punctuation.delimiter
