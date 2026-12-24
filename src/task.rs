@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 use crate::compiler::{Capture, Code, PatternTest, Proto, StructInfo};
@@ -1072,6 +1072,55 @@ struct Inbox {
 struct Worker {
     inbox: Mutex<Inbox>,
     signal: Condvar,
+    #[cfg(not(target_arch = "wasm32"))]
+    wish: Wish,
+    #[cfg(not(target_arch = "wasm32"))]
+    native: AtomicBool,
+    #[cfg(not(target_arch = "wasm32"))]
+    more: AtomicBool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Worker {
+    fn calculating(&self) {
+        self.native.store(true, Ordering::SeqCst);
+        if !TICKING.load(Ordering::SeqCst)
+            && !TICKING.swap(true, Ordering::SeqCst)
+            && let Some(clock) = CLOCK.get()
+        {
+            clock.unpark();
+        }
+    }
+}
+
+#[repr(C)]
+pub struct Wish {
+    pub leave: AtomicU32,
+    pub limit: AtomicU32,
+}
+
+impl Default for Wish {
+    fn default() -> Self {
+        Wish {
+            leave: AtomicU32::new(0),
+            limit: AtomicU32::new(crate::native::MAX_DEPTH),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Wish {
+    fn clear(&self) {
+        self.leave.store(0, Ordering::Relaxed);
+        self.limit
+            .store(crate::native::MAX_DEPTH, Ordering::Relaxed);
+    }
+
+    fn press(&self) {
+        if self.leave.swap(1, Ordering::Relaxed) == 1 {
+            self.limit.store(0, Ordering::Relaxed);
+        }
+    }
 }
 
 static WORKERS: OnceLock<Box<[Worker]>> = OnceLock::new();
@@ -1095,10 +1144,14 @@ fn workers() -> &'static [Worker] {
         for index in 0..count {
             std::thread::Builder::new()
                 .name(format!("khipu-worker-{index}"))
-                .stack_size(16 * 1024 * 1024)
+                .stack_size(32 * 1024 * 1024)
                 .spawn(move || run_worker(index))
                 .expect("could not start a worker thread");
         }
+        std::thread::Builder::new()
+            .name("khipu-clock".to_string())
+            .spawn(run_clock)
+            .expect("could not start the clock of the workers");
         (0..count).map(|_| Worker::default()).collect()
     })
 }
@@ -1170,19 +1223,49 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type Running = HashMap<u64, (crate::vm::Vm, Option<Done>, Program, Option<Arc<str>>)>;
+struct Task {
+    id: u64,
+    vm: crate::vm::Vm,
+    done: Option<Done>,
+    program: Program,
+    request: Option<Arc<str>>,
+    failed: Option<Error>,
+}
 
 #[cfg(not(target_arch = "wasm32"))]
-fn start(job: Job, tasks: &mut Running, ready: &mut VecDeque<u64>) {
+#[derive(Default)]
+struct Desk {
+    ready: VecDeque<Box<Task>>,
+    parked: HashMap<u64, Box<Task>>,
+    yielded: bool,
+    paused: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const MOST_AT_ONCE: usize = 4;
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static DESK: RefCell<Desk> = RefCell::default();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start(job: Job) -> Option<Box<Task>> {
     let mut values = unpack(job.values);
     let function = values.remove(0);
     let mut vm = crate::vm::Vm::task(&job.dir);
     if let Err(error) = vm.prepare(function, values) {
         finish(Err(error), job.done, &job.program, job.task);
-        return;
+        return None;
     }
-    tasks.insert(job.task, (vm, job.done, job.program, job.request));
-    ready.push_back(job.task);
+    Some(Box::new(Task {
+        id: job.task,
+        vm,
+        done: job.done,
+        program: job.program,
+        request: job.request,
+        failed: None,
+    }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1247,79 +1330,207 @@ pub fn unfinished(within: std::time::Duration) -> Unfinished {
 #[cfg(not(target_arch = "wasm32"))]
 fn run_worker(index: usize) {
     let me = &workers()[index];
-    let mut tasks: Running = HashMap::new();
-    let mut parked: HashSet<u64> = HashSet::new();
-    let mut ready: VecDeque<u64> = VecDeque::new();
-    let mut failed: HashMap<u64, Error> = HashMap::new();
     loop {
-        {
-            let mut inbox = lock(&me.inbox);
-            inbox.poked = false;
-            for task in inbox.woken.drain(..) {
-                if parked.remove(&task) {
-                    ready.push_back(task);
-                }
-            }
-            if ready.is_empty() {
-                let mut pool = lock(&POOL);
-                if let Some(job) = pool.jobs.pop_front() {
-                    drop(pool);
-                    drop(inbox);
-                    start(job, &mut tasks, &mut ready);
-                    continue;
-                }
-                pool.idle.push(index);
-                drop(pool);
-                while inbox.woken.is_empty() && !inbox.poked {
-                    inbox = me
-                        .signal
-                        .wait(inbox)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                }
-                lock(&POOL).idle.retain(|worker| *worker != index);
-                continue;
+        if turn(index) {
+            continue;
+        }
+        let mut inbox = lock(&me.inbox);
+        let mut pool = lock(&POOL);
+        if !pool.jobs.is_empty() {
+            continue;
+        }
+        pool.idle.push(index);
+        drop(pool);
+        while inbox.woken.is_empty() && !inbox.poked {
+            inbox = me
+                .signal
+                .wait(inbox)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        lock(&POOL).idle.retain(|worker| *worker != index);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn turn(index: usize) -> bool {
+    let me = &workers()[index];
+    let hungry = DESK.with_borrow_mut(|desk| {
+        let mut inbox = lock(&me.inbox);
+        inbox.poked = false;
+        for task in inbox.woken.drain(..) {
+            if let Some(task) = desk.parked.remove(&task) {
+                desk.ready.push_back(task);
             }
         }
-        let Some(task) = ready.pop_front() else {
+        let yielded = std::mem::take(&mut desk.yielded);
+        desk.ready.is_empty() || yielded && desk.ready.len() < MOST_AT_ONCE
+    });
+    let job = hungry.then(|| lock(&POOL).jobs.pop_front()).flatten();
+    let began = job.is_some();
+    if let Some(task) = job.and_then(start) {
+        DESK.with_borrow_mut(|desk| desk.ready.push_back(task));
+    }
+    let Some(mut task) = DESK.with_borrow_mut(|desk| {
+        let task = desk.ready.pop_front();
+        me.more
+            .store(desk.paused || !desk.ready.is_empty(), Ordering::Relaxed);
+        task
+    }) else {
+        return began;
+    };
+    me.wish.clear();
+    CURRENT.set(Some((index, task.id)));
+    RUNNING.set(Some(Arc::clone(&task.program)));
+    crate::log::enter(task.request.clone());
+    let result = match task.failed.take() {
+        Some(error) => Err(error),
+        None => task.vm.resume(),
+    };
+    crate::log::enter(None);
+    RUNNING.set(None);
+    CURRENT.set(None);
+    let park = |task: Box<Task>| {
+        DESK.with_borrow_mut(|desk| desk.parked.insert(task.id, task));
+    };
+    match result {
+        Err(error) if error.message == BLOCKED => park(task),
+        Err(error) if error.message == YIELDED => DESK.with_borrow_mut(|desk| {
+            desk.yielded = true;
+            desk.ready.push_back(task);
+        }),
+        Err(error) if task.done.is_none() && crate::record::failing(task.id, index).is_err() => {
+            task.failed = Some(error);
+            park(task);
+        }
+        result => {
+            let task = *task;
+            finish(result.map(drop), task.done, &task.program, task.id);
+        }
+    }
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const TICK: std::time::Duration = std::time::Duration::from_millis(1);
+
+#[cfg(not(target_arch = "wasm32"))]
+static TICKING: AtomicBool = AtomicBool::new(false);
+#[cfg(not(target_arch = "wasm32"))]
+static CLOCK: OnceLock<std::thread::Thread> = OnceLock::new();
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_clock() {
+    let workers = workers();
+    let _ = CLOCK.set(std::thread::current());
+    loop {
+        if !TICKING.load(Ordering::SeqCst) {
+            std::thread::park();
             continue;
-        };
-        let Some((vm, _, program, request)) = tasks.get_mut(&task) else {
-            continue;
-        };
-        CURRENT.set(Some((index, task)));
-        RUNNING.with(|running| *running.borrow_mut() = Some(Arc::clone(program)));
-        crate::log::enter(request.clone());
-        let result = match failed.remove(&task) {
-            Some(error) => Err(error),
-            None => vm.resume(),
-        };
-        crate::log::enter(None);
-        RUNNING.with(|running| *running.borrow_mut() = None);
-        CURRENT.set(None);
-        match result {
-            Err(error) if error.message == BLOCKED => {
-                parked.insert(task);
-            }
-            Err(error) if error.message == YIELDED => ready.push_back(task),
-            result => {
-                let result = match result {
-                    Err(error)
-                        if tasks.get(&task).is_some_and(|(_, done, ..)| done.is_none())
-                            && crate::record::failing(task, index).is_err() =>
-                    {
-                        failed.insert(task, error);
-                        parked.insert(task);
-                        continue;
-                    }
-                    result => result,
-                };
-                if let Some((_, done, program, _)) = tasks.remove(&task) {
-                    finish(result.map(drop), done, &program, task);
+        }
+        std::thread::sleep(TICK);
+        let queued = !lock(&POOL).jobs.is_empty();
+        let mut native = false;
+        for worker in workers {
+            if worker.native.load(Ordering::SeqCst) {
+                native = true;
+                if queued
+                    || worker.more.load(Ordering::Relaxed)
+                    || !lock(&worker.inbox).woken.is_empty()
+                {
+                    worker.wish.press();
                 }
+            }
+        }
+        if !native {
+            TICKING.store(false, Ordering::SeqCst);
+            if workers
+                .iter()
+                .any(|worker| worker.native.load(Ordering::SeqCst))
+            {
+                TICKING.store(true, Ordering::SeqCst);
             }
         }
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn wish() -> Option<&'static Wish> {
+    let (index, _) = CURRENT.get()?;
+    Some(&WORKERS.get()?[index].wish)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn wish() -> Option<&'static Wish> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn calculate<T>(run: impl FnOnce() -> T) -> T {
+    let Some((index, _)) = CURRENT.get() else {
+        return run();
+    };
+    let me = &workers()[index];
+    me.calculating();
+    let result = run();
+    me.native.store(false, Ordering::Release);
+    result
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn calculate<T>(run: impl FnOnce() -> T) -> T {
+    run()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn paused() -> bool {
+    CURRENT.get().is_some() && DESK.with_borrow(|desk| desk.paused)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn paused() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pause() {
+    let Some((index, task)) = CURRENT.get() else {
+        return;
+    };
+    let me = &workers()[index];
+    if !me.native.load(Ordering::Relaxed) || DESK.with_borrow(|desk| desk.paused) {
+        me.wish.clear();
+        return;
+    }
+    let program = RUNNING.take();
+    let request = crate::log::current();
+    let waiting = DESK.with_borrow_mut(|desk| {
+        desk.paused = true;
+        desk.yielded = true;
+        desk.ready.len() + lock(&me.inbox).woken.len()
+    });
+    for _ in 0..=waiting {
+        if !turn(index) {
+            break;
+        }
+    }
+    let more = DESK.with_borrow_mut(|desk| {
+        desk.paused = false;
+        !desk.ready.is_empty()
+    });
+    me.more.store(more, Ordering::Relaxed);
+    me.wish.clear();
+    me.calculating();
+    crate::log::enter(request);
+    RUNNING.set(program);
+    CURRENT.set(Some((index, task)));
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn pause() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn report(mut error: Error) {

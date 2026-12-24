@@ -175,6 +175,11 @@ pub enum Stmt {
     If(Expr, Vec<Stmt>, Vec<Stmt>),
     While(Expr, Vec<Stmt>),
     Whole(Vec<u32>, u32),
+    Begin {
+        counter: u32,
+        limit: Option<u32>,
+        fresh: Vec<Stmt>,
+    },
     For {
         counter: u32,
         limit: u32,
@@ -231,7 +236,32 @@ pub struct Kernel {
     pub closures: Vec<(u32, Guard)>,
 }
 
+#[must_use]
+pub fn one_level(body: &[Stmt], inside: bool) -> bool {
+    body.iter().all(|stmt| match stmt {
+        Stmt::While(_, body) | Stmt::For { body, .. } | Stmt::ForList { body, .. } => {
+            !inside && one_level(body, true)
+        }
+        Stmt::If(_, then, otherwise) => one_level(then, inside) && one_level(otherwise, inside),
+        _ => true,
+    })
+}
+
 impl Kernel {
+    #[must_use]
+    pub fn enters_cheaply(&self) -> bool {
+        !self
+            .signature
+            .params
+            .iter()
+            .any(|kind| matches!(kind, Kind::List(Elem::List | Elem::Struct(_))))
+    }
+
+    #[must_use]
+    pub fn one_level(&self) -> bool {
+        one_level(&self.body, false)
+    }
+
     #[must_use]
     pub fn arity(&self) -> usize {
         self.signature.params.len()
@@ -308,6 +338,17 @@ pub struct LoopSource {
 }
 
 impl LoopSource {
+    #[must_use]
+    pub fn list(&self) -> Option<Place> {
+        let AstStmt::For(_, Ast::Variable(list), _) = &self.stmt else {
+            return None;
+        };
+        self.vars
+            .iter()
+            .find(|(name, _)| name == list)
+            .map(|(_, place)| *place)
+    }
+
     pub fn key(&self) -> String {
         format!("{}\u{0}{}\u{0}{}", self.owner, self.line, self.index)
     }
@@ -1360,16 +1401,15 @@ impl Lowering<'_> {
                 let lowered = self.block(body);
                 self.loops -= 1;
                 self.scopes.pop();
-                return Ok(vec![
-                    Stmt::Set(counter, Expr::Num(0.0)),
-                    Stmt::ForList {
-                        list,
-                        elem,
-                        counter,
-                        var,
-                        body: lowered?,
-                    },
-                ]);
+                let mut out = self.begin(counter, None, vec![Stmt::Set(counter, Expr::Num(0.0))]);
+                out.push(Stmt::ForList {
+                    list,
+                    elem,
+                    counter,
+                    var,
+                    body: lowered?,
+                });
+                return Ok(out);
             }
             AstStmt::For(name, iterable, body) => {
                 let Ast::Call(callee, args) = iterable else {
@@ -1417,12 +1457,14 @@ impl Lowering<'_> {
                     let (proven, _) = pass(self, Some(turn.accesses))?;
                     Stmt::If(inside, vec![proven], vec![checked])
                 };
-                return Ok(vec![
+                let fresh = vec![
                     Stmt::Set(counter, start),
                     Stmt::Set(limit, end),
                     Stmt::Whole(vec![counter, limit], self.line),
-                    turns,
-                ]);
+                ];
+                let mut out = self.begin(counter, Some(limit), fresh);
+                out.push(turns);
+                return Ok(out);
             }
             AstStmt::SetIndex(target, index, value) => {
                 let Ast::Variable(name) = target else {
@@ -1512,6 +1554,17 @@ impl Lowering<'_> {
         turn.accesses
             .retain(|(list, _)| turn.innermost && !changed.contains(list));
         Ok((body?, turn))
+    }
+
+    fn begin(&self, counter: u32, limit: Option<u32>, fresh: Vec<Stmt>) -> Vec<Stmt> {
+        if !self.loop_root || self.loops > 0 {
+            return fresh;
+        }
+        vec![Stmt::Begin {
+            counter,
+            limit,
+            fresh,
+        }]
     }
 
     fn nested(&mut self) {

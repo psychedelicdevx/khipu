@@ -150,7 +150,7 @@ Nothing about the program changes when native code applies, and nothing breaks w
 
 ## Tasks
 
-Loops inside spawned tasks are compiled to native code like any other, each worker compiling its own copy. Tasks still take turns every 10000 calls or backward jumps of the bytecode they run.
+Loops inside spawned tasks are compiled to native code like any other, each worker compiling its own copy. Tasks still take turns, every 10000 calls or backward jumps of the bytecode they run, and in native code a few milliseconds after another task has begun to wait.
 
 ## Practical advice
 

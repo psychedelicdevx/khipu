@@ -327,7 +327,7 @@ Nothing collects at the end of a program. The process exits, and a cycle left th
 
 ## Deep chains
 
-Dropping a value drops what it holds, and that is a recursion in Rust: a record that holds a record that holds a record is freed one inside the other, a few stack frames per level. No limit of 200 applies here. The thread that runs the top level has a stack of 256 MiB (`STACK_SIZE` in `src/main.rs`), while a scheduler worker and a request worker have 16 MiB, and a chain long enough to pass that when its head is dropped aborts the process with Rust's `has overflowed its stack`, not with a Khipu error.
+Dropping a value drops what it holds, and that is a recursion in Rust: a record that holds a record that holds a record is freed one inside the other, a few stack frames per level. No limit of 200 applies here. The thread that runs the top level has a stack of 256 MiB (`STACK_SIZE` in `src/main.rs`), while a scheduler worker has 32 MiB and a request worker 16, and a chain long enough to pass that when its head is dropped aborts the process with Rust's `has overflowed its stack`, not with a Khipu error.
 
 The collector does not have this problem with lists, records, instances and cells. Each is emptied while `live` holds the next, so a chain of them is freed one at a time. A chain of enum values is not cleared, and is dropped the recursive way.
 
