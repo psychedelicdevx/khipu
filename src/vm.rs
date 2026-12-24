@@ -516,6 +516,47 @@ impl Vm {
                             $argc
                         ));
                     }
+                    if let Some(forward) = function.proto.forward
+                        && self.budget > 1
+                        && self.frames.len() + 1 < MAX_FRAMES
+                    {
+                        let native = match &function.globals.borrow().values[forward.slot as usize]
+                        {
+                            Some(Value::Native(native)) => Some(*native),
+                            _ => None,
+                        };
+                        if let Some(native) = native {
+                            let args_at: usize = $base;
+                            self.budget -= 1;
+                            match native.call(&self.stack[args_at..args_at + $argc]) {
+                                Ok(value) => {
+                                    self.stack.truncate($return_to);
+                                    self.stack.push(if forward.returns {
+                                        value
+                                    } else {
+                                        Value::None
+                                    });
+                                    continue;
+                                }
+                                Err(message) if message == task::BLOCKED => {
+                                    self.frames.push(Frame {
+                                        closure: Rc::clone(&closure),
+                                        ip,
+                                        base,
+                                        return_to,
+                                    });
+                                    self.frames.push(Frame {
+                                        closure: function,
+                                        ip: 0,
+                                        base: args_at,
+                                        return_to: $return_to,
+                                    });
+                                    return Err(Error::new(0, message));
+                                }
+                                Err(message) => fail!(message.trim_start_matches('\u{1}')),
+                            }
+                        }
+                    }
                     if !self.preemptive
                         && let Some(native) = crate::native::entry(&function)
                     {
@@ -1022,6 +1063,21 @@ impl Vm {
                         };
                         let argc = argc as usize;
                         let target_at = self.stack.len() - argc - 1;
+                        if let Some(kind) = crate::library::kind(&self.stack[target_at]) {
+                            let of = self.stack[target_at].type_name();
+                            let Some(function) = self.library.called(kind, name) else {
+                                fail!(format!("{of} has no method '{name}'"));
+                            };
+                            let expected = function.proto.arity as usize;
+                            if expected != argc + 1 {
+                                fail!(format!(
+                                    "{of}.{name} expects {} argument{}, got {argc}",
+                                    expected.saturating_sub(1),
+                                    if expected == 2 { "" } else { "s" }
+                                ));
+                            }
+                            enter!(function, argc + 1, target_at, target_at)
+                        }
                         let target = self.stack[target_at].clone();
                         match &target {
                             Value::Instance(instance) => {
@@ -1097,37 +1153,6 @@ impl Vm {
                                     }
                                     Err(message) => fail!(message),
                                 }
-                            }
-                            Value::List(_)
-                            | Value::Str(_)
-                            | Value::Number(_)
-                            | Value::Bool(_)
-                            | Value::Bytes(_)
-                            | Value::Channel(_) => {
-                                let kind = match &target {
-                                    Value::List(_) => 0,
-                                    Value::Str(_) => 1,
-                                    Value::Number(_) => 2,
-                                    Value::Bool(_) => 3,
-                                    Value::Bytes(_) => 4,
-                                    _ => 5,
-                                };
-                                let Some(method) = self.library.method(kind, name) else {
-                                    fail!(format!("{} has no method '{name}'", target.type_name()));
-                                };
-                                let Value::Function(function) = method else {
-                                    fail!("internal error: built-in method is not a function");
-                                };
-                                let expected = function.proto.arity as usize;
-                                if expected != argc + 1 {
-                                    fail!(format!(
-                                        "{}.{name} expects {} argument{}, got {argc}",
-                                        target.type_name(),
-                                        expected.saturating_sub(1),
-                                        if expected == 2 { "" } else { "s" }
-                                    ));
-                                }
-                                enter!(function, argc + 1, target_at, target_at)
                             }
                             Value::None => fail!(format!(
                                 "cannot read field '{name}' of none, use '?.{name}' if it might be none"

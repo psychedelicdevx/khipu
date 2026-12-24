@@ -245,6 +245,34 @@ pub struct LiveLocal {
     pub to: u32,
 }
 
+#[derive(Clone, Copy)]
+pub struct Forward {
+    pub slot: u32,
+    pub returns: bool,
+}
+
+fn forward(code: &[Code], arity: u32) -> Option<Forward> {
+    let (slot, rest) = match code {
+        [Code::CallGlobalLocal(slot, 0), rest @ ..] if arity == 1 => (*slot, rest),
+        _ => {
+            let (args, rest) = code.split_at_checked(arity as usize)?;
+            let [Code::CallGlobal(slot, argc), rest @ ..] = rest else {
+                return None;
+            };
+            let in_order = (0..arity)
+                .zip(args)
+                .all(|(at, code)| matches!(code, Code::GetLocal(slot) if *slot == at));
+            (*slot, (*argc == arity && in_order).then_some(rest)?)
+        }
+    };
+    let returns = match rest {
+        [Code::Return, ..] => true,
+        [Code::Pop, Code::None, Code::Return] => false,
+        _ => return None,
+    };
+    Some(Forward { slot, returns })
+}
+
 pub struct Proto {
     pub name: Rc<str>,
     pub arity: u32,
@@ -260,6 +288,7 @@ pub struct Proto {
     pub enums: Vec<Rc<EnumDef>>,
     pub patterns: Vec<PatternTest>,
     pub builtin: bool,
+    pub forward: Option<Forward>,
     pub source: Option<Rc<Source>>,
     pub top_level: bool,
     pub tier: Cell<Tier>,
@@ -285,6 +314,7 @@ impl Proto {
             enums: Vec::new(),
             patterns: Vec::new(),
             builtin: false,
+            forward: None,
             source: None,
             top_level: false,
             tier: Cell::new(Tier::default()),
@@ -422,6 +452,7 @@ pub struct Compiler<'g> {
 
 pub fn mark_builtin(proto: &mut Proto) {
     proto.builtin = true;
+    proto.forward = forward(&proto.code, proto.arity);
     for inner in &mut proto.protos {
         if let Some(inner) = Rc::get_mut(inner) {
             mark_builtin(inner);
