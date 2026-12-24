@@ -1867,7 +1867,8 @@ pub fn pause() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn report(mut error: Error, program: &Program, task: u64) {
     error.message = format!("in a spawned task: {}", error.message);
-    if let Some((first, errors)) = &mut lock(&program.world).failures {
+    let mut world = lock(&program.world);
+    if let Some((first, errors)) = &mut world.failures {
         if task >= *first {
             errors.push(error);
             program.wake.notify_all();

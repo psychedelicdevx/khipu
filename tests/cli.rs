@@ -203,6 +203,23 @@ fn load(out: channel) {
 }
 
 #[test]
+fn a_program_whose_tasks_all_fail_at_once_shows_one_error() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-one-error-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("fail.kp"),
+        "fn small(n: number) -> number\n    requires n < 5\n{\n    return n\n}\nfor _ in range(100) {\n    spawn(fn() { small(9) })\n}\nreceive(channel())\n",
+    )
+    .unwrap();
+    for _ in 0..40 {
+        let (code, out, err) = khipu(&["fail.kp"], &dir);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert_eq!(err.matches("error[K501]").count(), 1, "{err}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_module_that_waits_parks_the_task_that_imports_it() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-waiting-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
