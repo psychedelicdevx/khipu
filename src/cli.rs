@@ -216,6 +216,26 @@ pub const COMMANDS: &[Command] = &[
         more: "A recording is made with: khipu --record run.tape main.kp",
     },
     Command {
+        name: "build",
+        takes: "[file.kp] [-o app] [--target khipu]",
+        about: "make one executable file out of a program",
+        flags: &[
+            Flag {
+                name: "-o",
+                value: "app",
+                about: "the file to write, named after the program when left out",
+            },
+            Flag {
+                name: "--target",
+                value: "khipu",
+                about: "a khipu of another system, to build for that one",
+            },
+        ],
+        words: (0, 1),
+        follows: Follows::Programs,
+        more: "Without a file it builds the project. What the program imports goes in, and the files and\nfolders that khipu.json lists in files. Its arguments all go to the program.",
+    },
+    Command {
         name: "web",
         takes: "<file.kp> [-o page.html]",
         about: "turn a program into one web page",

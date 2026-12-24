@@ -15,15 +15,6 @@ use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    let mut args: Vec<String> = std::env::args().collect();
-    let first_file = args
-        .iter()
-        .position(|arg| arg.ends_with(".kp"))
-        .unwrap_or(args.len());
-    if let Some(at) = args[..first_file].iter().position(|arg| arg == "--json") {
-        args.remove(at);
-        error::set_json(true);
-    }
     let shown = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
         let reader_gone = panic.payload_as_str().is_some_and(|message| {
@@ -36,6 +27,23 @@ fn main() {
         process::exit(1);
     }));
 
+    let packed = khipu::build::carried().unwrap_or_else(|message| {
+        complain(&message);
+        process::exit(1);
+    });
+    if let Some(packed) = packed {
+        return run_packed(packed);
+    }
+
+    let mut args: Vec<String> = std::env::args().collect();
+    let first_file = args
+        .iter()
+        .position(|arg| arg.ends_with(".kp"))
+        .unwrap_or(args.len());
+    if let Some(at) = args[..first_file].iter().position(|arg| arg == "--json") {
+        args.remove(at);
+        error::set_json(true);
+    }
     let record = take_started(&mut args).unwrap_or_else(|message| misused(&message));
     understand(&mut args);
 
@@ -60,6 +68,7 @@ fn main() {
                     process::exit(1);
                 }
             }
+            Some("build") => build(&args[2..]),
             Some("rename" | "move" | "extract") => edit(&args[1..]),
             Some("new" | "init") => {
                 let cwd = std::env::current_dir().unwrap_or_default();
@@ -120,6 +129,17 @@ fn main() {
         .expect("could not start the interpreter thread");
 
     if khipu.join().is_err() {
+        process::exit(1);
+    }
+}
+
+fn run_packed(packed: &'static khipu::pack::Packed) {
+    khipu::stdlib::set_args(std::env::args().skip(1).collect());
+    let program = thread::Builder::new()
+        .stack_size(khipu::STACK_SIZE)
+        .spawn(|| run_program(&packed.main, packed.source))
+        .expect("could not start the interpreter thread");
+    if program.join().is_err() {
         process::exit(1);
     }
 }
@@ -457,23 +477,51 @@ fn api(args: &[String]) {
 fn check_files(paths: &[String]) {
     let mut failed = false;
     for path in paths {
-        let source = read(path);
-        let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
-        let checked =
-            Parser::parse(&source).and_then(|program| interpreter.check_and_compile(&program));
-        if let Err(error) = checked {
-            failed = true;
-            eprintln!("{}", error.report(path, &source));
-            for error in &interpreter.checker.more {
-                eprintln!("{}", error.report(path, &source));
-            }
-        }
-        for hole in &interpreter.checker.holes {
-            eprintln!("{}", hole.report(path, &source));
-        }
+        failed |= !passes(path, &read(path));
     }
     if failed {
         process::exit(1);
+    }
+}
+
+fn passes(path: &str, source: &str) -> bool {
+    let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
+    let checked = Parser::parse(source).and_then(|program| interpreter.check_and_compile(&program));
+    if let Err(error) = &checked {
+        eprintln!("{}", error.report(path, source));
+        for error in &interpreter.checker.more {
+            eprintln!("{}", error.report(path, source));
+        }
+    }
+    for hole in &interpreter.checker.holes {
+        eprintln!("{}", hole.report(path, source));
+    }
+    checked.is_ok()
+}
+
+fn build(args: &[String]) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let built = khipu::build::Plan::of(args, &cwd).and_then(|plan| {
+        read(&plan.main.display().to_string());
+        let parts = khipu::pack::parts(&plan.main);
+        let mut failed = false;
+        for (file, source) in &parts.files {
+            failed |= !passes(&error::display(file), source);
+        }
+        if failed {
+            process::exit(1);
+        }
+        match parts.missing.first() {
+            Some(file) => Err(format!("cannot find {}", error::display(file))),
+            None => plan.write(&parts),
+        }
+    });
+    match built {
+        Ok(wrote) => println!("{wrote}"),
+        Err(message) => {
+            complain(&message);
+            process::exit(1);
+        }
     }
 }
 

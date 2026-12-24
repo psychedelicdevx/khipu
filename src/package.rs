@@ -20,9 +20,9 @@ pub fn locate(_: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::write_json;
-#[cfg(not(target_arch = "wasm32"))]
 pub use native::{command, locate, main_file};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::{project, write_json};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -117,6 +117,18 @@ mod native {
                 ));
             }
         }
+    }
+
+    pub fn project(file: &Path) -> Result<Option<(PathBuf, Map<String, Json>)>, String> {
+        let file = file
+            .canonicalize()
+            .map_err(|error| format!("cannot open {}: {error}", file.display()))?;
+        let root = file
+            .ancestors()
+            .skip(1)
+            .find(|dir| dir.join(MANIFEST).is_file());
+        root.map(|dir| Ok((dir.to_path_buf(), read_json(&dir.join(MANIFEST))?)))
+            .transpose()
     }
 
     fn entry(package: &Path) -> Result<PathBuf, String> {

@@ -290,6 +290,7 @@ Every other command ends with 0 when all went well, with 1 when a program, a fil
 | `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted |
 | `khipu new`, `init`, `add`, `remove`, `install` | 0; 1 on any failure ([Commands](07-modules-and-packages.md#commands)) |
+| `khipu build [file.kp] [-o app] [--target khipu]` | makes [one executable file](../docs/tooling.md#one-executable-file). 0; 1 when a file has an error, cannot be read or written, or signing fails, and then nothing is written |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure |
 | `khipu --help`, `--version`, `help [command]` | 0; 2 for a command that does not exist |
 | `khipu completions <zsh\|bash\|fish>` | 0; 2 for another shell |

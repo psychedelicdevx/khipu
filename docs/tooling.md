@@ -132,6 +132,29 @@ Functions that work only with numbers and bools are compiled to machine code whi
 
 `scripts/soak-http.sh` builds the release binary, starts `benchmarks/http/server.kp`, runs `wrk` against `/hello` and samples the server's resident memory once a minute into `rss.log`, so a leak shows as a rising line. `DURATION` (default one hour), `THREADS`, `CONNECTIONS`, `PORT` and `OUT` are environment variables. `RATE` holds the load at a fixed number of requests per second, so a short run at several times the usual load exercises what grows with the number of requests: a leak per request, a table that never shrinks, a counter that overflows. It is passed to `wrk -R`, which only the wrk2 build has; with a plain `wrk` the script stops and says so. `RATE=5000 DURATION=10m scripts/soak-http.sh` is a ten-minute run at five thousand requests per second. It does not replace the 24-hour run, which also covers what only time brings: timer drift, port exhaustion, expiring TLS tickets. `scripts/soak-backend.sh` takes the same variables and soaks the example backend instead. The runs so far are in [docs/audit.md](audit.md).
 
+## One executable file
+
+`khipu build main.kp -o app` makes one file that runs without Khipu and without the program's own files. `khipu build` alone builds the project of the current folder and names the file after it:
+
+```bash
+khipu build main.kp -o app
+./app --port 80
+```
+
+The file is Khipu itself with the program behind it, about 10 MB. Inside are the program, every file and package it imports, and what `khipu.json` lists in `files`, a list of files and folders of the project:
+
+```json
+{ "name": "shop", "files": ["pages", "logo.png"] }
+```
+
+The program finds those under the same names as before: `File.read("pages/home.html")`, `File.read_bytes`, `File.exists`, `File.list` and `Response.file` look inside first, whatever folder the program is started in, and nothing is unpacked. They cannot be written to or deleted. Any other path is a file of the computer the program runs on.
+
+- Every argument goes to the program, `--help` too.
+- The program is checked before anything is written, and so is each file it imports.
+- The source is inside as text. Whoever has the file can read it, so it is no place for a password.
+- On macOS the file is signed for this computer with `codesign`, which comes with the system. To give it to others without a warning, sign it again with your own certificate.
+- To build for another system, give its `khipu` with `--target`: `khipu build main.kp --target downloads/khipu-linux -o app`. One for macOS can only be built on macOS, because of the signature.
+
 ## Web pages
 
 `khipu web app.kp` turns a program into `app.html`: one file with the program and the Khipu runtime (compiled to WebAssembly) inside. It opens with a double-click, works offline, runs the program in the background so the page stays responsive, and shows output and errors just like the terminal. The program is type-checked first, so mistakes are caught before the page is written. The functions that qualify for native code (see above) are compiled straight to WebAssembly instructions when the page is built, so `fib(32)` takes 25 ms in the browser instead of over a second in the interpreter. Web pages cannot import other files or use files, HTTP or tasks yet.

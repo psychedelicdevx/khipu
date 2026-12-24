@@ -21,6 +21,8 @@
 pub mod allow;
 pub mod api;
 pub mod auth;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod build;
 pub mod checker;
 pub mod cli;
 pub mod codes;
@@ -53,6 +55,7 @@ pub mod names;
 pub mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod new;
+pub mod pack;
 pub mod package;
 pub mod parser;
 mod places;

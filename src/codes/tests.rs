@@ -102,6 +102,7 @@ fn every_message_in_the_source_has_a_code() {
                 "testing.rs",
                 "codes.rs",
                 "cli.rs",
+                "build.rs",
                 "main.rs",
                 "new.rs",
                 "web.rs",

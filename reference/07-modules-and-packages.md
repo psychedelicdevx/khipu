@@ -236,7 +236,7 @@ error[K704]: package 'nothing' is not installed; add it with: khipu add nothing 
 
 ## `khipu.json`
 
-`khipu.json` is a JSON object. Khipu reads two of its fields: `main`, the file `khipu run` and package imports run, and `dependencies`, an object mapping each package name to its source. `khipu new` and `khipu init` also write `name` and `version`. A file that is not valid JSON is `khipu.json is not valid JSON: <reason>`, and one that is not an object `khipu.json should hold a JSON object`, both with the file's full path.
+`khipu.json` is a JSON object. Khipu reads three of its fields: `main`, the file `khipu run` and package imports run, `dependencies`, an object mapping each package name to its source, and `files`, a list of the files and folders [`khipu build`](../docs/tooling.md#one-executable-file) puts into the program. `khipu new` and `khipu init` also write `name` and `version`. A file that is not valid JSON is `khipu.json is not valid JSON: <reason>`, and one that is not an object `khipu.json should hold a JSON object`, both with the file's full path.
 
 A source is one of:
 
