@@ -295,3 +295,26 @@ fn a_loop_with_two_names_says_what_it_needs() {
         );
     }
 }
+
+#[test]
+fn a_loop_with_an_index_reads_it_from_the_turns_of_its_own_loop() {
+    let program = "let seen = []
+for i, x in [\"a\", \"b\", \"c\"] {
+    if i == 0 {
+        continue
+    }
+    for j, y in \"xyz\" {
+        if j == 1 {
+            break
+        }
+        let i = i * 10
+        push(seen, \"${i}${j}${x}${y}\")
+    }
+    for name, value in { p: i, q: x } {
+        i = i + 1
+        push(seen, \"${name}${value}${i}\")
+    }
+}
+seen.join(\" \")";
+    assert_eq!(string(program), "100bx p12 qb3 200cx p23 qc4");
+}

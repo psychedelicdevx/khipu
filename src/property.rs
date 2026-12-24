@@ -465,7 +465,7 @@ impl<'a> World<'a> {
                     } else if !(self.structs.contains_key(name)
                         || self.enums.contains_key(name)
                         || PURE.contains(&name)
-                        || matches!(name, "contract#" | "show#" | "result#")
+                        || matches!(name, "contract#" | "show#" | "result#" | "key#")
                         || crate::ranges::NATIVES
                             .iter()
                             .any(|native| native.name == name)

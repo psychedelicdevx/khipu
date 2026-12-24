@@ -1745,6 +1745,13 @@ impl Vm {
                             None => ip = exit as usize,
                         }
                     }
+                    Code::ForKey(items, turns) => {
+                        let Value::Number(next) = self.stack[base + turns as usize + 1] else {
+                            fail!("internal error: loop counter is not a number");
+                        };
+                        let items = &self.stack[base + items as usize];
+                        self.stack.push(crate::ranges::key(items, next - 1.0));
+                    }
                     Code::MoveLocal(from, to) => {
                         let value = self.stack[base + from as usize].clone();
                         self.stack[base + to as usize] = value;

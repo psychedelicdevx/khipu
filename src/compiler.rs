@@ -121,6 +121,7 @@ pub enum Code {
     MatchFail(u32),
     IterInit,
     ForNext(u32, u32),
+    ForKey(u32, u32),
     Import(u32),
     ImportName(u32, u32),
     MoveLocal(u32, u32),
@@ -1694,6 +1695,23 @@ impl Compiler<'_> {
                 let name = self.name_constant(method);
                 self.named(args);
                 self.emit(Code::Invoke(name, args.len() as u32));
+            }
+            Expr::Call(callee, args) if matches!(&**callee, Expr::Variable(name) if name == crate::ranges::KEY) =>
+            {
+                let [Expr::Variable(items)] = &args[..] else {
+                    unreachable!("the parser gives the key of a turn its items")
+                };
+                let Var::Local(items) = self.resolve(items)? else {
+                    unreachable!("the items of a loop are never captured")
+                };
+                let state = self.current();
+                let turns = state
+                    .loops
+                    .last()
+                    .expect("a key is read in its loop")
+                    .locals
+                    - 2;
+                self.emit(Code::ForKey(items, turns as u32));
             }
             Expr::Call(callee, args) => {
                 if let Expr::Variable(name) = &**callee

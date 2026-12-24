@@ -1780,7 +1780,7 @@ impl Lowering<'_> {
                 if elem == Elem::List {
                     return unsupported("a for loop over a list of lists");
                 }
-                let counter = self.declare("", Kind::Num);
+                let counter = self.declare("turn#", Kind::Num);
                 self.scopes.push(HashMap::new());
                 let var = match elem {
                     Elem::Struct(_) => {
@@ -2124,10 +2124,10 @@ impl Lowering<'_> {
                 let Ast::Variable(name) = &**callee else {
                     return unsupported("calling something other than a named function");
                 };
-                if let (KEY, [Ast::Variable(items), turn]) = (name.as_str(), &args[..])
+                if let (KEY, [Ast::Variable(items)]) = (name.as_str(), &args[..])
                     && self.list_base(items).is_some()
                 {
-                    return self.expression(turn);
+                    return self.expression(&Ast::Variable("turn#".to_string()));
                 }
                 if self.resolve(name).is_some() {
                     return unsupported("calling a local variable");
