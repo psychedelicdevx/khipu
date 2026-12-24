@@ -167,7 +167,7 @@ fn walk(values: list<any>, steps: list<Step>) -> list<any> {
     for step in steps {
         values = match step {
             Call(name) => call(name, values)
-            _ => values.reduce([], fn(all: list<any>, value: any) -> list<any> { return all.concat(step_into(value, step)) })
+            _ => values.flat_map(fn(value: any) -> list<any> { return step_into(value, step) })
         }
     }
     return values
