@@ -255,7 +255,7 @@ What a program in another language takes for granted and Khipu still lacks.
 - [ ] Errors a program can catch and go on from, with their code, message and line, also around tasks and requests, and code that runs on the way out
 - [ ] Parameters with a default, arguments by name, `|>`, and names for types
 - [ ] `for index, value in list`, ranges with a step and an end that counts, and loops over text and the fields of a record
-- [ ] Structs and enums with type parameters
+- [x] Structs and enums with type parameters
 - [ ] Interfaces: what a type must be able to do, checked before the program runs
 - [ ] `Map` and `Set`: keys that are not known in advance, in constant time, in the order they were added
 
