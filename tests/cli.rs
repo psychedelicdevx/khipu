@@ -147,6 +147,61 @@ fn a_loop_without_an_end_leaves_the_other_tasks_their_turns() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_module_that_a_task_imports_keeps_its_sum_when_its_loop_is_asked_to_give_way() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-paused-module-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("count.kp"),
+        "fn one(total: number, i: number) -> number
+    requires i != 40000
+{
+    return 1
+}
+fn count(n: number) -> number {
+    let total = 0
+    for i in range(n) {
+        total = total + one(total, i)
+    }
+    return total
+}
+let done = count(50000)
+",
+    )
+    .unwrap();
+    let load = "struct Point {
+    x: number
+}
+fn load(out: channel) {
+    let points = range(20000).map(fn(n) { return Point { x: n } })
+    for i in range(2) {
+        points[i].x = points[i].x + 1
+    }
+    import { done } from \"count.kp\"
+    send(out, done)
+}
+";
+    let tests: String = (0..6)
+        .map(|n| {
+            format!(
+                "test \"{n}\" fails \"(total = 40000, i = 40000)\" {{
+    let out = channel()
+    for _ in range(40) {{
+        spawn(load, out)
+    }}
+    receive(out)
+}}
+"
+            )
+        })
+        .collect();
+    std::fs::write(dir.join("load.kp"), format!("{load}{tests}")).unwrap();
+    let (code, out, err) = khipu(&["test", "load.kp"], &dir);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.ends_with("6 passed, 0 failed\n"), "{out}{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn gives_way(name: &str, endless: &str, tasks: usize) {
     let dir = std::env::temp_dir().join(format!("khipu-cli-way-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
