@@ -353,6 +353,10 @@ fn reading_a_text_by_index_costs_its_length_once() {
         ("len(text)", "return text[len(text) - 1]"),
         ("1", "return text.slice(0, 1)"),
         (
+            "len(text)",
+            "let s = \"\"\n    let n = 0\n    for a in text {\n        s = s + a + \"é\"\n        if s[len(s) - 1] == s[len(s) - 2] {\n            n = n + 1\n        }\n    }\n    return n",
+        ),
+        (
             "len(text) * len(text)",
             "let n = 0\n    for a in text {\n        let i = 0\n        while i < len(text) {\n            if text[i] == a {\n                n = n + 1\n            }\n            i = i + 1\n        }\n    }\n    return n",
         ),

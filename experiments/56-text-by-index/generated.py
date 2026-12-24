@@ -62,7 +62,7 @@ fn grown(text: string, piece: string, letters: number) -> string {
     while len(text) < letters {
         text = text + piece
         if len(text) > 70 && text[len(text) - 1] == text[65] {
-            text = text + "é"
+            text = text + "é" + piece
         }
     }
     return text
@@ -126,6 +126,9 @@ class Maker:
             lambda: f"{a} = {self.text()}",
             lambda: f"{a} = {a} + {self.text()}",
             lambda: f"{a} = {a} + {self.literal(5)}\nprint(len({a}))\n{a} = {a} + {self.literal(5)}\nprint(len({a}), {a}.slice(-3, 100000))",
+            lambda: f"print(len({a}))\n{a} = {a} + {self.text()} + {self.literal(5)}\nprint(len({a}), {a}.slice(-3, 100000), forwards({a}, {r.randrange(200)}, {r.randrange(1, 9)}))",
+            lambda: f"let same{len(self.lines)} = {a}.{r.choice(['trim()', 'replace(' + self.literal(3) + ', ' + self.literal(3) + ')'])}\nprint(len({a}))\n{a} = {a} + {self.literal(9)} + {v()}\nprint(forwards(same{len(self.lines)}, 0, 1) == same{len(self.lines)}, len(same{len(self.lines)}), len({a}))",
+            lambda: f"{a} = Html.escape({v()}) + {self.literal(5)} + {v()}\nprint(len({a}), backwards({a}, {r.randrange(1, 90)}))",
             lambda: f"let old{len(self.lines)} = {a}\n{a} = {a} + {self.literal(9)}\nprint(len(old{len(self.lines)}), len({a}))",
             lambda: f"print(forwards({a}, {r.randrange(200)}, {r.randrange(1, 90)}))",
             lambda: f"print(forwards({a}, 0, 1) == {a}, backwards({a}, {r.randrange(1, 90)}))",

@@ -160,6 +160,7 @@ impl Vm {
     }
 
     fn own_text(&mut self, mut text: Rc<String>, room: usize) -> Value {
+        places::take(&text);
         if let Some(own) = Rc::get_mut(&mut text) {
             own.reserve(room);
             return Value::Str(text);

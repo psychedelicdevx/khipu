@@ -138,3 +138,63 @@ for _ in range(32) {
 "${right}""#;
     assert_eq!(string(source), "32");
 }
+
+#[test]
+fn a_text_read_by_index_is_read_right_after_it_grew_in_place() {
+    let source = r#"let wrong: list<string> = []
+fn check(text: string, step: string) {
+    let i = 0
+    let shown = ""
+    for c in text {
+        if text[i] != c || text[len(text) - 1 - i] != text.slice(len(text) - 1 - i, len(text) - i) {
+            wrong.push("${step} at ${i}")
+        }
+        shown = "${shown}${text[i]}"
+        i = i + 1
+    }
+    if shown != text || i != len(text) {
+        wrong.push("${step} length ${len(text)}")
+    }
+}
+fn made(piece: string) -> string {
+    let text = piece.repeat(50)
+    check(text, "made")
+    return text
+}
+fn grows(piece: string) {
+    let text = piece.repeat(40)
+    for turn in range(4) {
+        check(text, "before")
+        text = text + piece
+        check(text, "one part")
+        text = text + "🦙" + piece
+        check(text, "two parts")
+        text = text + "a" + piece + "${turn}é"
+        check(text, "three parts")
+        let same = text.trim().replace("nowhere", "").slice(0, 100000)
+        let shared = Html.escape(text.trim())
+        text = text + "日" + piece
+        check(shared, "shared")
+        check(same, "same")
+        check(text, "after sharing")
+        let joined = made(piece) + "ß" + piece
+        check(joined, "a result that grew")
+    }
+}
+let text = ""
+for piece in ["a", "é", "日本", "a🦙", "xéy日z🦙"] {
+    grows(piece)
+    text = piece.repeat(40)
+    for turn in range(4) {
+        check(text, "global before")
+        text = text + piece + "é"
+        check(text, "global after")
+        let other = text
+        text = text + "🦙" + "b"
+        check(other, "global shared")
+        check(text, "global after sharing")
+    }
+}
+wrong.join(", ")"#;
+    assert_eq!(string(source), "");
+}
