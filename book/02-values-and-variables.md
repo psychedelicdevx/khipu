@@ -16,6 +16,16 @@ print(0.1 + 0.2)
 
 Division always gives a fractional result when it needs to, and `%` is the remainder. Multiplication and division bind tighter than addition, and parentheses group, as you would expect.
 
+Long numbers can be split with underscores, very large and very small ones can be written with a power of ten, and whole numbers also in hexadecimal and binary:
+
+```js
+print(1_000_000, 2.5e6, 1e-3, 0xff, 0b1010)
+```
+
+```text
+1000000 2500000 0.001 255 10
+```
+
 ## Strings
 
 Strings use double quotes, and `+` joins them:
