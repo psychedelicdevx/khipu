@@ -352,16 +352,16 @@ fn native_loops_call_escaping_closures_like_the_interpreter() {
 fn a_loop_is_compiled_once_a_worker_whatever_else_its_tasks_hold() {
     let program = "let out = channel()\nfn count_up_beside(f: any) {\n    let total = 0\n    let i = 0\n    while i < 100 {\n        total = total + i\n        i = i + 1\n    }\n    send(out, total + f([1]))\n}\nfn length(xs: any) -> any {\n    return len(xs)\n}\nfn first(xs: any) -> any {\n    return xs[0]\n}\nfor _ in range(200) {\n    spawn(count_up_beside, length)\n    spawn(count_up_beside, first)\n}\nlet sum = 0\nfor _ in range(400) {\n    sum = sum + receive(out)\n}\nsum";
     assert_eq!(number(program), 400.0 * 4951.0);
-    let compiled = super::COMPILED
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|name| name.starts_with("count_up_beside"))
-        .count();
+    let mut compiled = std::collections::HashMap::new();
+    for name in super::COMPILED.lock().unwrap().iter() {
+        if name.starts_with("count_up_beside") {
+            *compiled.entry(name.clone()).or_insert(0) += 1;
+        }
+    }
     let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     assert!(
-        (1..=workers).contains(&compiled),
-        "compiled {compiled} times on {workers} workers"
+        (1..=4).contains(&compiled.len()) && compiled.values().all(|times| *times <= workers),
+        "compiled {compiled:?} on {workers} workers"
     );
 }
 
@@ -398,6 +398,30 @@ fn native_loops_run_inside_spawned_tasks_like_the_interpreter() {
         }
     }
     assert_eq!(number(eight), want);
+}
+
+#[test]
+fn copies_of_one_loop_woven_together_give_what_each_gives_alone() {
+    let program = "let results = channel()\nfn woven_sum(seed: number, turns: number) {\n    let total = 0\n    let i = 0\n    while i < turns {\n        total = (total + i * seed) % 1000003\n        i = i + 1\n    }\n    send(results, [seed, total, i])\n}\nfor seed in range(100) {\n    spawn(woven_sum, seed, seed % 7 * 50000)\n}\nlet seen = [[0]]\nfor _ in range(99) {\n    push(seen, [0])\n}\nfor _ in range(100) {\n    let item = receive(results)\n    seen[item[0]] = item\n}\n\"${seen}\"";
+    let mut expected = Vec::new();
+    for seed in 0..100 {
+        let turns = seed % 7 * 50000;
+        let mut total = 0_u64;
+        for i in 0..turns {
+            total = (total + i * seed) % 1_000_003;
+        }
+        expected.push(format!("[{seed}, {total}, {turns}]"));
+    }
+    assert_eq!(string(program), format!("[{}]", expected.join(", ")));
+    assert!(crate::native::wove("woven_sum", 4), "no four tasks met");
+}
+
+#[test]
+fn a_loop_that_fills_the_core_or_never_waits_on_itself_is_not_woven() {
+    let program = "let results = channel()\nfn full_core(seed: number) {\n    let a = 0\n    let b = 0\n    let i = 0\n    while i < 100000 {\n        a = a + i % 7\n        b = b + (i * seed) % 13\n        i = i + 1\n    }\n    send(results, a - a + 1)\n}\nfor seed in range(60) {\n    spawn(full_core, seed)\n}\nlet sum = 0\nfor _ in range(60) {\n    sum = sum + receive(results)\n}\nsum";
+    assert_eq!(number(program), 60.0);
+    assert!(crate::native::compiled("full_core"));
+    assert!(!crate::native::wove("full_core", 1));
 }
 
 #[test]

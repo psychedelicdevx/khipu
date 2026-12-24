@@ -22,12 +22,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --quiet --all-targets -- -D warnings
+      - run: cargo check --quiet --lib --target wasm32-unknown-unknown
       - name: start Postgres and Redis with TLS for the integration tests
         if: runner.os == 'Linux'
         working-directory: ${{ runner.temp }}
