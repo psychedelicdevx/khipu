@@ -343,3 +343,36 @@ test "castling moves the rook and is gone" {
     assert_eq(show(next).split("\n")[7], "R . . . . R K .")
     assert_eq(next.castling, "")
 }
+
+fn count(position: Position, depth: number) -> number {
+    if depth == 0 {
+        return 1
+    }
+    let next = legal(position)
+    if depth == 1 {
+        return next.len()
+    }
+    return next.map(fn(position: Position) -> number { return count(position, depth - 1) }).sum()
+}
+
+fn count_together(position: Position, depth: number) -> number
+    requires depth >= 1
+{
+    let counts = channel()
+    let next = legal(position)
+    for position in next {
+        spawn(fn() {
+            send(counts, count(position, depth - 1))
+        })
+    }
+    return next.map(fn(_: Position) -> number { return receive(counts) }).sum()
+}
+
+let hard = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+let endgame = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"
+
+test "the numbers every chess program has to get" {
+    assert_eq(range(1, 4).map(fn(depth: number) -> number { return count_together(read_fen(start), depth) }), [20, 400, 8902])
+    assert_eq(range(1, 3).map(fn(depth: number) -> number { return count_together(read_fen(hard), depth) }), [48, 2039])
+    assert_eq(range(1, 5).map(fn(depth: number) -> number { return count_together(read_fen(endgame), depth) }), [14, 191, 2812, 43238])
+}
