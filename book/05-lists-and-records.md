@@ -69,7 +69,7 @@ Ada Lovelace 1815 the first program
 {name: "Ada Lovelace", born: 1816, known_for: ["the first program"]}
 ```
 
-The fields of a record are fixed when it is created. Reading a field that is not there is an error (`record has no field 'b'`), and so is adding one (`record has no field 'y', fields can only be added when the record is created`). If you need a collection that grows, use a list.
+The fields of a record are fixed when it is created. Reading a field that is not there is an error (`record has no field 'b'`), and so is adding one (`record has no field 'y', fields can only be added when the record is created`). If you need a collection that grows, use a list or a map.
 
 `keys` gives the field names, in the order they were written:
 
@@ -84,6 +84,66 @@ for field in keys(point) {
 x -> 3
 y -> 4
 ```
+
+## Maps
+
+A map is for names you do not know when you write the program: words in a text, users by id. It is written like a list with a `:` in each entry, `[:]` is an empty one, and `m[key] = value` adds a key or gives it a new value:
+
+```js
+let stock: map<string, number> = ["tea": 3, "milk": 1]
+stock["salt"] = 7
+stock["tea"] = stock["tea"] - 1
+print(stock, stock.len())
+print(stock.has("rice"), stock.get("rice"), stock.get_or("rice", 0))
+```
+
+```text
+["tea": 2, "milk": 1, "salt": 7] 3
+false none 0
+```
+
+`stock["rice"]` would be an error, `the map has no key "rice"`, so use `get` or `get_or` for a key that may be missing. `for` goes over the keys, in the order they were added:
+
+```js
+let counts: map<string, number> = [:]
+for word in "the cat and the dog and the bird".split(" ") {
+    counts[word] = counts.get_or(word, 0) + 1
+}
+for word in counts {
+    if counts[word] > 1 {
+        print(word, counts[word])
+    }
+}
+```
+
+```text
+the 3
+and 2
+```
+
+Keys are numbers, strings, bools or enum variants, and finding one takes the same time in a map of ten keys and of a million. `remove` takes a key out, and `keys`, `values` and `entries` give lists.
+
+## Sets
+
+A set is a map without values: it only knows what is in it. `add` says whether the item was new.
+
+```js
+let seen: set<string> = Set.new()
+for name in ["ann", "bo", "ann"] {
+    if !seen.add(name) {
+        print(name, "came twice")
+    }
+}
+let invited = Set.from(["ann", "bo", "cy"])
+print(invited.minus(seen), seen.is_subset(invited))
+```
+
+```text
+ann came twice
+Set.from(["cy"]) true
+```
+
+The [reference](../reference/stdlib/maps.md) has every method of both.
 
 ## Equality compares contents
 
