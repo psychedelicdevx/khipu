@@ -330,3 +330,36 @@ test "a pattern that stops other matchers for years" {
     assert_eq(matches("(a*)*b", "a".repeat(200)), [])
     assert_eq(matches("(a|aa)+$", "a".repeat(200)).len(), 1)
 }
+
+fn mark_matches(pattern: string, line: string) -> string {
+    let shown = ""
+    let at = 0
+    for span in spans(pattern, line) {
+        shown = shown + line.slice(at, span.start) + "→" + line.slice(span.start, span.end) + "←"
+        at = span.end
+    }
+    return shown + line.slice(at, line.len())
+}
+
+test "matches are marked" {
+    assert_eq(mark_matches("\\d+", "a 12 b 3"), "a →12← b →3←")
+    assert_eq(mark_matches("a$", "aba"), "ab→a←")
+}
+
+let args = Process.args()
+let pattern = args.first() ?? "[A-Z]\\w+ing|\\d\\d:\\d\\d"
+let lines = ["the Morning train", "leaves at 07:45 and 08:15", "every day"]
+if args.len() > 1 {
+    lines = File.lines(args[1])
+}
+let fault = compile(pattern).fault
+if fault != none {
+    print("${pattern}: ${fault}")
+} else {
+    for line in lines {
+        let shown = mark_matches(pattern, line)
+        if shown != line {
+            print(shown)
+        }
+    }
+}
