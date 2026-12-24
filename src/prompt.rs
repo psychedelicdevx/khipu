@@ -88,6 +88,7 @@ pub fn run() -> std::io::Result<()> {
             return Ok(());
         }
         interrupt::clear();
+        crate::http::forget_shutdown();
         let said = session.enter(&entry);
         for failure in crate::task::failures() {
             eprintln!("{}", session.shown(failure));

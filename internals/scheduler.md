@@ -192,10 +192,11 @@ The top level is not a task: `CURRENT` is empty on its thread, and it has no wor
         while wait.armed.load(Ordering::Acquire)
             && (!counted || world.blocked < world.live)
             && !world.failed()
+            && !crate::interrupt::asked()
         {
 ```
 
-It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
+It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change, or when Ctrl-C at the prompt asks the program to stop. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
 
 ### Detecting a deadlock
 

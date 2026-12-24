@@ -102,6 +102,7 @@ fn every_message_in_the_source_has_a_code() {
                 "testing.rs",
                 "codes.rs",
                 "main.rs",
+                "prompt.rs",
                 "web.rs",
                 "kernel.rs",
                 "wasmgen.rs",

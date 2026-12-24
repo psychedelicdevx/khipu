@@ -108,6 +108,16 @@ fn the_prompt_in_a_terminal_edits_stops_and_remembers() {
     terminal.until("= 41\r\n");
     terminal.enter("\x12+ 1\r");
     terminal.until("= 42\r\n");
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    for _ in 0..2 {
+        terminal.enter(&format!("Http.serve({port}, fn(r) {{ return r }})\r"));
+        terminal.until("listening on");
+        std::thread::sleep(Duration::from_millis(300));
+        std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        terminal.stop();
+    }
     terminal.enter("\x04");
     assert!(terminal.child.wait().unwrap().success());
     let kept = std::fs::read_to_string(&history).unwrap();
