@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use crate::testing::{boolean, error, error_within, number, string};
 use crate::value::Value;
 
@@ -653,4 +655,22 @@ fn a_graph_counts_what_every_kind_of_node_holds() {
         roots: Vec::new(),
     };
     assert!(endless.size() > 1 << 50);
+}
+
+#[test]
+fn every_task_at_a_loop_gets_its_turn_whatever_loops_the_others_are_at() {
+    for tasks in ["aaab", "aaabb", "abab", "aaaaab", "aaabbbc", "a"] {
+        let mut waiting: VecDeque<(usize, char)> = tasks.chars().enumerate().collect();
+        let mut turns = vec![0; tasks.len()];
+        for _ in 0..60 {
+            let first = waiting[0];
+            let (mut met, left) = super::together(waiting, 4, |task| task.1 == first.1);
+            assert_eq!(met[0], first);
+            assert!([1, 2, 4].contains(&met.len()));
+            met.iter().for_each(|task| turns[task.0] += 1);
+            waiting = left;
+            waiting.append(&mut met);
+        }
+        assert!(turns.iter().all(|turns| *turns >= 10), "{tasks}: {turns:?}");
+    }
 }
