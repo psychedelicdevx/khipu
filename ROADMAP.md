@@ -288,7 +288,7 @@ What a program in another language takes for granted and Khipu still lacks.
 - [ ] `khipu profile`: where the time and the memory of a program go
 - [ ] `khipu lint` and `khipu doc`
 - [ ] References, symbols, signatures, quick fixes and inlay hints in editors
-- [ ] A prompt with history, completion and several lines
+- [x] A prompt with history, completion and several lines
 - [ ] Packages with versions, a lock file and checked contents
 - [ ] Twenty programs people would really write, each with tests
 
