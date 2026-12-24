@@ -48,3 +48,152 @@ test "a list starts with its length" {
     assert_eq(sized([[1, 2], [3]]), [2, 1, 2, 3])
     assert_eq(section(7, text_bytes("ab")), [7, 3, 2, 97, 98])
 }
+
+struct Step {
+    text: string
+    bytes: list<number>
+}
+
+let signs = {
+    "+": Step { text: "i32.add", bytes: [106] },
+    "-": Step { text: "i32.sub", bytes: [107] },
+    "*": Step { text: "i32.mul", bytes: [108] },
+    "/": Step { text: "i32.div_s", bytes: [109] },
+    "%": Step { text: "i32.rem_s", bytes: [111] },
+    "==": Step { text: "i32.eq", bytes: [70] },
+    "!=": Step { text: "i32.ne", bytes: [71] },
+    "<": Step { text: "i32.lt_s", bytes: [72] },
+    ">": Step { text: "i32.gt_s", bytes: [74] },
+    "<=": Step { text: "i32.le_s", bytes: [76] },
+    ">=": Step { text: "i32.ge_s", bytes: [78] },
+}
+
+struct Writer {
+    functions: list<Function>
+    names: list<string>
+    steps: list<Step>
+    fault: string?
+
+    fn step(self, text: string, bytes: list<number>) {
+        self.steps.push(Step { text: text, bytes: bytes })
+    }
+
+    fn local(self, name: string) -> number {
+        let index = self.names.index_of(name)
+        if index == none {
+            self.fault = "'${name}' has no value yet, use let"
+        }
+        return index ?? 0
+    }
+
+    fn value(self, expr: Expr) {
+        match expr {
+            Number(n) => {
+                if n > 2147483647 {
+                    self.fault = "${n} is too large, the largest number is 2147483647"
+                    return
+                }
+                self.step("i32.const ${n}", [65].concat(signed(n)))
+            }
+            Name(name) => self.step("local.get $${name}", [32].concat(unsigned(self.local(name))))
+            Sign(sign, left, right) => {
+                self.value(left)
+                self.value(right)
+                self.steps.push(signs[sign])
+            }
+            Call(name, args) => {
+                let index = range(self.functions.len()).find(fn(i: number) -> bool { return self.functions[i].name == name })
+                if index == none {
+                    self.fault = "there is no function '${name}'"
+                    return
+                }
+                let wanted = self.functions[index ?? 0].params.len()
+                if wanted != args.len() {
+                    self.fault = "${name} takes ${wanted} values, got ${args.len()}"
+                }
+                for arg in args {
+                    self.value(arg)
+                }
+                self.step("call $${name}", [16].concat(unsigned(index ?? 0)))
+            }
+        }
+    }
+
+    fn run(self, body: list<Stmt>) {
+        for stmt in body {
+            self.statement(stmt)
+        }
+    }
+
+    fn statement(self, stmt: Stmt) {
+        match stmt {
+            Let(name, value) => {
+                self.value(value)
+                if !self.names.contains(name) {
+                    self.names.push(name)
+                }
+                self.step("local.set $${name}", [33].concat(unsigned(self.local(name))))
+            }
+            Set(name, value) => {
+                self.value(value)
+                self.step("local.set $${name}", [33].concat(unsigned(self.local(name))))
+            }
+            If(condition, then, other) => {
+                self.value(condition)
+                self.step("if", [4, 64])
+                self.run(then)
+                if !other.is_empty() {
+                    self.step("else", [5])
+                    self.run(other)
+                }
+                self.step("end", [11])
+            }
+            While(condition, body) => {
+                self.step("block", [2, 64])
+                self.step("loop", [3, 64])
+                self.value(condition)
+                self.step("i32.eqz", [69])
+                self.step("br_if 1", [13, 1])
+                self.run(body)
+                self.step("br 0", [12, 0])
+                self.step("end", [11])
+                self.step("end", [11])
+            }
+            Return(value) => {
+                self.value(value)
+                self.step("return", [15])
+            }
+            Run(value) => {
+                self.value(value)
+                self.step("drop", [26])
+            }
+        }
+    }
+}
+
+fn write(function: Function, functions: list<Function>) -> Writer {
+    let writer = Writer { functions: functions, names: function.params.slice(0, function.params.len()), steps: [] }
+    writer.run(function.body)
+    writer.step("i32.const 0", [65, 0])
+    return writer
+}
+
+fn texts(source: string) -> list<string> {
+    let functions = read_functions(parser(source))
+    return write(functions[0], functions).steps.map(fn(step: Step) -> string { return step.text })
+}
+
+test "steps of a function" {
+    assert_eq(texts("fn f(a) { return a * 2 }"), ["local.get $a", "i32.const 2", "i32.mul", "return", "i32.const 0"])
+    assert_eq(texts("fn f(a) { if a { f(1) } }"), ["local.get $a", "if", "i32.const 1", "call $f", "drop", "end", "i32.const 0"])
+}
+
+test "names and functions that are not there" {
+    let functions = read_functions(parser("fn f(a) { b = 1 } fn g() { return h() } fn i() { return f() } fn j() { return 3000000000 }"))
+    assert_eq(functions.map(fn(function: Function) -> string? { return write(function, functions).fault }), [
+        "'b' has no value yet, use let",
+        "there is no function 'h'",
+        "f takes 1 values, got 0",
+        "3000000000 is too large, the largest number is 2147483647",
+    ])
+}
