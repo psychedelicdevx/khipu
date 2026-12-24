@@ -69,6 +69,7 @@ pub mod record;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redis;
 pub mod session;
+pub mod shape;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 pub mod stdlib;

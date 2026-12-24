@@ -7,16 +7,17 @@ A program is a sequence of statements, run top to bottom. This chapter covers th
 ```ebnf
 program   = { statement newline } ;
 block     = "{" { statement newline } "}" ;
-statement = "let" name [ ":" type ] "=" expression
+statement = "let" ( name [ ":" type ] | pattern ) "=" expression
           | target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression
-          | "if" expression block [ "else" ( block | "if" ... ) ]
-          | "while" expression block
-          | "for" name [ "," name ] "in" expression block
+          | "if" test block [ "else" ( block | "if" ... ) ]
+          | "while" test block
+          | "for" ( name [ "," name ] | pattern ) "in" expression block
           | "break" | "continue"
           | "return" [ expression ]
           | "fn" name function | "struct" ... | "enum" ... | "import" ...
           | "test" string block | "select" "{" ... "}"
           | expression ;
+test      = expression | "let" pattern "=" expression ;
 target    = name | postfix "[" expression "]" | postfix "." name ;
 ```
 
@@ -39,6 +40,31 @@ print(a)
 ```output
 now a string
 ```
+
+### Taking a value apart
+
+A `let` with a [pattern](03-expressions.md#match) of fields or items binds each name in it to that part of the value:
+
+```js
+struct Point {
+    x: number
+    y: number
+}
+let { name, at: { x } } = { name: "home", at: Point { x: 3, y: 4 } }
+let Point { x: left, y } = Point { x: 1, y: 2 }
+let [first, _, ..rest] = [1, 2, 3, 4]
+print(name, x, left, y, first, rest)
+```
+
+```output
+home 3 1 2 1 [3, 4]
+```
+
+- `{ name }` is short for `{ name: name }`. A field that is missing is the same error as reading it with `.name`.
+- `[a, b]` needs a list of exactly two items and `[a, ..]` one of at least one, checked when the `let` runs: `the pattern takes 2 items apart, but the list has 3`. Anything else than a list is `cannot take <kind> apart as a list`.
+- With a struct's name the checker requires a value of that struct.
+- `rest` is a new list; changing it does not change the list it came from.
+- Only names, `_`, fields and items may stand in the pattern. For one that may not fit, such as `Some(x)` or `{ kind: "a" }`, there is `if let` or `match`.
 
 ## Assignment
 
@@ -181,9 +207,52 @@ if n > 0 {
 zero
 ```
 
+### `if let`
+
+`if let pattern = value { ... }` runs the block when the value matches the [pattern](03-expressions.md#match), with the names it binds. A name alone fits every value but `none`, and has the type without the `?` in the block. `else` runs when the pattern does not fit, and both kinds of `if` may stand in one chain.
+
+```js
+enum Reply {
+    Text(string)
+    Empty
+}
+
+fn show(reply: Reply, name: string?) -> string {
+    if let Text(words) = reply {
+        return words
+    } else if let known = name {
+        return "nothing from ${known}"
+    }
+    return "nothing"
+}
+print(show(Reply.Text("hi"), none), show(Reply.Empty, "Ana"), show(Reply.Empty, none))
+```
+
+```output
+hi nothing from Ana nothing
+```
+
+A pattern that fits every value of the type is the error `this pattern takes every value, so there is nothing to test, use a plain 'let'`.
+
 ## `while`
 
 `while condition { ... }` tests the condition, runs the block if it is `true`, and repeats. The condition must be a bool, with the message `while needs true or false, got <kind>`.
+
+`while let pattern = value { ... }` evaluates the value before each pass and runs the block as long as it fits, as `if let` does:
+
+```js
+let left = [1, 2, 3]
+while let [first, ..rest] = left {
+    print(first, rest)
+    left = rest
+}
+```
+
+```output
+1 [2, 3]
+2 [3]
+3 []
+```
 
 ## `for`
 
@@ -252,6 +321,19 @@ y 4
 10
 5
 0
+```
+
+In place of the name there may be a pattern of fields or items, which takes each item apart as [`let`](#taking-a-value-apart) does:
+
+```js
+for { name, sizes: [first, ..] } in [{ name: "a", sizes: [1, 2] }, { name: "b", sizes: [3] }] {
+    print(name, first)
+}
+```
+
+```output
+a 1
+b 3
 ```
 
 Each pass has its own binding of the loop name, so a function made in the loop keeps the value of its own pass:

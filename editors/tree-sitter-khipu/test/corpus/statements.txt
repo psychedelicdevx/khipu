@@ -351,3 +351,67 @@ let p: Pair<number, Option<string>>? = none
           (type_identifier)
           (type_identifier))))
     (none)))
+
+================================================================================
+Taking a value apart
+================================================================================
+
+let { name, at: { x } } = person
+let Point { y } = p
+let [a, .., b] = list
+for { n } in rows { }
+if let Some(x) = found { } else if let y = other { }
+while let [first, ..rest] = left { }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (record_pattern
+      (field_pattern
+        (identifier))
+      (field_pattern
+        (identifier)
+        (record_pattern
+          (field_pattern
+            (identifier)))))
+    (identifier))
+  (let_statement
+    (struct_pattern
+      (identifier)
+      (field_pattern
+        (identifier)))
+    (identifier))
+  (let_statement
+    (list_pattern
+      (identifier)
+      (rest_pattern)
+      (identifier))
+    (identifier))
+  (for_statement
+    (record_pattern
+      (field_pattern
+        (identifier)))
+    (identifier)
+    (block))
+  (if_statement
+    (let_condition
+      (variant_pattern
+        (identifier)
+        (bindings
+          (identifier)))
+      (identifier))
+    (block)
+    (if_statement
+      (let_condition
+        (identifier)
+        (identifier))
+      (block)))
+  (while_statement
+    (let_condition
+      (list_pattern
+        (identifier)
+        (rest_pattern
+          (identifier)))
+      (identifier))
+    (block)))

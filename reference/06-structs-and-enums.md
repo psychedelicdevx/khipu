@@ -210,17 +210,17 @@ error[K313]: Shape.Circle holds 1 value, write Shape.Circle(...)
 In a [`match`](03-expressions.md#match), a pattern that starts with an uppercase name is a variant pattern:
 
 ```ebnf
-variant_pattern = [ Name "." ] Name [ "(" name { "," name } ")" ] ;
+variant_pattern = [ Name "." ] Name [ "(" pattern { "," pattern } ")" ] ;
 ```
 
-It matches an enum value of that variant and binds each of the variant's values, in order, to the names in parentheses. With the enum's name, `Shape.Circle(r)`, it also requires the value to belong to that enum; without it, `Circle(r)`, the checker takes the enum from the matched value's type, and at run time any enum's variant of that name matches. A value that is not an enum does not match.
+It matches an enum value of that variant whose values, in order, match the [patterns](03-expressions.md#match) in parentheses. A name there binds the value, and `Some(Circle(r))` looks inside the value that `Some` holds. With the enum's name, `Shape.Circle(r)`, it also requires the value to belong to that enum; without it, `Circle(r)`, the checker takes the enum from the matched value's type, and at run time any enum's variant of that name matches. A value that is not an enum does not match.
 
 The checker requires:
 
-- the number of names to equal the variant's number of values: `Shape.Circle holds 1 value, but the pattern names 2`;
+- the number of patterns to equal the variant's number of values: `Shape.Circle holds 1 value, but the pattern names 2`;
 - a named enum to be the matched value's enum: `this match is on A, but the pattern is B.X`;
 - the matched value to be an enum, or `any`: `this match is on number, which has no variants like X`;
-- every variant to be covered, unless there is a `_` or a name arm: `match on Shape is missing Shape.Circle`, on the `match` line.
+- every variant to be covered, with every value it can hold, unless there is a `_` or a name arm: `match on Shape is missing Shape.Circle`, or `Found.Some(Shape.Dot)` when only that is left out, on the `match` line.
 
 ```js
 enum Shape {
@@ -264,7 +264,7 @@ error[K312]: match on Shape is missing Shape.Circle
   | ^^^^^^^^^
 ```
 
-When the matched value's type is `any`, the checker still checks a pattern that names its enum, such as `Shape.Circle(r)`: the variant must exist and the number of names must match. A pattern without the enum's name, such as `Circle(r)`, is not checked before the program runs, and one whose number of names differs from the value's is the error `<Enum>.<Variant> holds <n> values, but the pattern names <m>` when that arm is tried, with `values` even when `<n>` is 1, as in `A.X holds 1 values, but the pattern names 2`.
+When the matched value's type is `any`, the checker still checks a pattern that names its enum, such as `Shape.Circle(r)`: the variant must exist and the number of patterns must match. A pattern without the enum's name, such as `Circle(r)`, is not checked before the program runs, and one whose number of patterns differs from the value's is the error `<Enum>.<Variant> holds <n> values, but the pattern names <m>` when that arm is tried.
 
 ## Type parameters
 

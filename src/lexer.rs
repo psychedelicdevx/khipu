@@ -108,6 +108,7 @@ impl std::fmt::Display for Token {
             Token::GreaterEqual => ">=",
             Token::AndAnd => "&&",
             Token::OrOr => "||",
+            Token::Pipe => "|",
             Token::QuestionQuestion => "??",
             Token::QuestionDot => "?.",
             Token::Question => "?",
@@ -119,7 +120,6 @@ impl std::fmt::Display for Token {
             Token::Slash => "/",
             Token::Percent => "%",
             Token::Ampersand => "&",
-            Token::Pipe => "|",
             Token::Caret => "^",
             Token::Tilde => "~",
             Token::ShiftLeft => "<<",
@@ -195,6 +195,12 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>, Vec<Spa
             continue;
         }
 
+        if chars[pos..].starts_with(&['.', '.', '=']) {
+            tokens.push((Token::DotDotEqual, line));
+            pos += 3;
+            continue;
+        }
+
         let double = match (c, next) {
             ('=', Some('=')) => Some(Token::EqualEqual),
             ('=', Some('>')) => Some(Token::FatArrow),
@@ -216,6 +222,7 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>, Vec<Spa
             ('^', Some('=')) => Some(Token::Update(Op::BitXor)),
             ('<', Some('<')) => Some(Token::ShiftLeft),
             ('>', Some('>')) => Some(Token::ShiftRight),
+            ('.', Some('.')) => Some(Token::DotDot),
             _ => None,
         };
         if let Some(token) = double {
@@ -230,18 +237,6 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>, Vec<Spa
             tokens.push((update.map_or(token, Token::Update), line));
             continue;
         }
-        if c == '.' && next == Some('.') {
-            let counts = chars.get(pos + 2) == Some(&'=');
-            let token = if counts {
-                Token::DotDotEqual
-            } else {
-                Token::DotDot
-            };
-            tokens.push((token, line));
-            pos += if counts { 3 } else { 2 };
-            continue;
-        }
-
         let single = match c {
             '+' => Some(Token::Plus),
             '-' => Some(Token::Minus),

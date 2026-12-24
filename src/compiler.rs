@@ -1,3 +1,5 @@
+mod patterns;
+
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -6,8 +8,9 @@ use std::sync::Arc;
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::native::Tier;
-use crate::parser::{Arm, ArmBody, Block, Expr, Import, Op, Pattern, Stmt, Type};
+use crate::parser::{Arm, ArmBody, Block, Expr, Import, Op, Stmt, Type};
 use crate::property::{Node, visit_expr};
+use crate::shape::Shape;
 use crate::value::{EnumDef, FieldCache, Value};
 
 #[derive(Debug, Clone, Copy)]
@@ -360,6 +363,11 @@ pub enum PatternTest {
         enum_name: Option<Rc<str>>,
         variant: Rc<str>,
         arity: u32,
+    },
+    Shape {
+        slot: u32,
+        names: u32,
+        shape: Arc<Shape>,
     },
 }
 
@@ -1314,49 +1322,14 @@ impl Compiler<'_> {
             self.line = arm.line as u32;
             let before_arm = self.current().locals.len();
             self.begin_scope();
-            let fail = match &arm.pattern {
-                Pattern::Wildcard => None,
-                Pattern::Bind(name) => {
-                    self.emit(Code::GetLocal(subject));
-                    self.bind(name);
-                    None
+            let fail = self.pattern(&arm.pattern, subject);
+            let held = self.current().locals.len() - before_arm;
+            let refused = match &arm.guard {
+                Some(guard) => {
+                    self.expression(guard)?;
+                    Some(self.jump_unless(Check::If))
                 }
-                Pattern::Literal(literal) => {
-                    let value = match literal {
-                        Expr::Number(n) => Value::Number(*n),
-                        Expr::Str(text) => Value::str(text),
-                        Expr::Bool(b) => Value::Bool(*b),
-                        _ => Value::None,
-                    };
-                    let constant = self.constant(value);
-                    let patterns = &mut self.current().proto.patterns;
-                    patterns.push(PatternTest::Value {
-                        slot: subject,
-                        constant,
-                    });
-                    let index = (patterns.len() - 1) as u32;
-                    Some(self.emit(Code::Test(index, 0)))
-                }
-                Pattern::Variant {
-                    enum_name,
-                    variant,
-                    bindings,
-                    ..
-                } => {
-                    let patterns = &mut self.current().proto.patterns;
-                    patterns.push(PatternTest::Variant {
-                        slot: subject,
-                        enum_name: enum_name.as_deref().map(Rc::from),
-                        variant: Rc::from(variant.as_str()),
-                        arity: bindings.len() as u32,
-                    });
-                    let index = (patterns.len() - 1) as u32;
-                    let fail = self.emit(Code::Test(index, 0));
-                    for binding in bindings {
-                        self.bind(binding);
-                    }
-                    Some(fail)
-                }
+                None => None,
             };
 
             match &arm.body {
@@ -1387,6 +1360,12 @@ impl Compiler<'_> {
                 });
             }
             ends.push(self.emit(Code::Jump(0)));
+            if let Some(refused) = refused {
+                self.patch(refused);
+                if held > 0 {
+                    self.emit(Code::PopN(held as u32));
+                }
+            }
             if let Some(fail) = fail {
                 self.patch(fail);
             }
@@ -1863,6 +1842,9 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
         Expr::Match(scrutinee, arms) => {
             walk_expr(scrutinee, inside, names);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr(guard, inside, names);
+                }
                 match &arm.body {
                     ArmBody::Expr(expr) => walk_expr(expr, inside, names),
                     ArmBody::Block(block) => walk_block(block, inside, names),

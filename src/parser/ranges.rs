@@ -133,16 +133,16 @@ impl Parser {
 
 fn paired(line: usize, key: String, value: String, items: Expr, mut body: Block) -> Stmt {
     let turn = || name_of("turn#");
-    let from = call(KEY, vec![name_of("items#"), turn()]);
+    let from = call(KEY, vec![name_of("walked#"), turn()]);
     let next = joined(turn(), Op::Add, Expr::Number(1.0));
     let mut turns = vec![
         (line, Stmt::Let(key, None, from)),
         (line, Stmt::Assign("turn#".to_string(), next)),
     ];
     turns.append(&mut body);
-    let each = call(EACH, vec![name_of("items#")]);
+    let each = call(EACH, vec![name_of("walked#")]);
     let block = vec![
-        hold(line, "items#", items),
+        hold(line, "walked#", items),
         hold(line, "turn#", Expr::Number(0.0)),
         (line, Stmt::For(value, each, turns)),
     ];

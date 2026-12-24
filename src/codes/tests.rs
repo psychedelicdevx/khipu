@@ -124,10 +124,10 @@ fn every_message_in_the_source_has_a_code() {
             {
                 continue;
             }
-            let kind = match name {
-                "lexer.rs" | "parser.rs" => SYNTAX,
-                _ if path.starts_with("src/parser") => SYNTAX,
-                "checker.rs" => TYPE,
+            let area = path.strip_prefix("src").unwrap().iter().next().unwrap();
+            let kind = match area.to_str().unwrap() {
+                "lexer.rs" | "parser.rs" | "parser" => SYNTAX,
+                "checker.rs" | "checker" => TYPE,
                 _ => RUNTIME,
             };
             for message in messages(&std::fs::read_to_string(&path).unwrap()) {

@@ -51,7 +51,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K104",
         SYNTAX,
-        &["expected a pattern, got *", "* in a pattern"],
+        &[
+            "expected a pattern, got *",
+            "* in a pattern",
+            "only names, fields and items can be taken apart here, *",
+        ],
     ),
     (
         "K105",
@@ -133,7 +137,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ),
     ("K302", TYPE, &["argument * of '*' should be *"]),
     ("K303", ANY, &["'*' should return *"]),
-    ("K301", TYPE, &["'*' should be *"]),
+    (
+        "K301",
+        TYPE,
+        &["'*' should be *", "the value taken apart should be *"],
+    ),
     (
         "K402",
         RUNTIME,
@@ -202,7 +210,14 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K311",
         ANY,
-        &["this match is on *", "* holds * but the pattern names *"],
+        &[
+            "*, but the pattern is *",
+            "*, which has no variants like *",
+            "* holds * but the pattern names *",
+            "cannot take * apart as a list",
+            "the pattern takes * apart, but the list has *",
+            "'*' is not a struct, so it has no fields",
+        ],
     ),
     (
         "K312",
@@ -220,6 +235,14 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ),
     ("K314", ANY, &["costs can only *", "costs needs *"]),
     ("K317", ANY, &["'*' expects * type*, got *"]),
+    (
+        "K316",
+        ANY,
+        &[
+            "this arm can never be reached, *",
+            "this pattern takes every value, *",
+        ],
+    ),
     (
         "K401",
         ANY,

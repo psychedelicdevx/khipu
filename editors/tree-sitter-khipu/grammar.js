@@ -60,8 +60,10 @@ module.exports = grammar({
     let_statement: ($) =>
       seq(
         'let',
-        field('name', $.identifier),
-        optional(seq(':', field('type', $._type))),
+        choice(
+          seq(field('name', $.identifier), optional(seq(':', field('type', $._type)))),
+          field('pattern', $._parts_pattern),
+        ),
         '=',
         field('value', $._expression),
       ),
@@ -106,19 +108,28 @@ module.exports = grammar({
     if_statement: ($) =>
       seq(
         'if',
-        field('condition', $._expression),
+        field('condition', choice($._expression, $.let_condition)),
         field('consequence', $.block),
         optional(seq('else', field('alternative', choice($.block, $.if_statement)))),
       ),
 
     while_statement: ($) =>
-      seq('while', field('condition', $._expression), field('body', $.block)),
+      seq(
+        'while',
+        field('condition', choice($._expression, $.let_condition)),
+        field('body', $.block),
+      ),
+
+    let_condition: ($) =>
+      seq('let', field('pattern', $._pattern), '=', field('value', $._expression)),
 
     for_statement: ($) =>
       seq(
         'for',
-        field('name', $.identifier),
-        optional(seq(',', field('name', $.identifier))),
+        choice(
+          seq(field('name', $.identifier), optional(seq(',', field('name', $.identifier)))),
+          field('pattern', $._parts_pattern),
+        ),
         'in',
         field('iterable', $._expression),
         field('body', $.block),
@@ -328,8 +339,18 @@ module.exports = grammar({
     match_arm: ($) =>
       seq(
         field('pattern', $._pattern),
+        optional(seq('if', field('guard', $._expression))),
         '=>',
-        field('body', choice(prec.dynamic(1, $.block), $._expression)),
+        field(
+          'body',
+          choice(
+            prec.dynamic(1, $.block),
+            $._expression,
+            $.return_statement,
+            $.break_statement,
+            $.continue_statement,
+          ),
+        ),
       ),
 
     _pattern: ($) =>
@@ -341,10 +362,22 @@ module.exports = grammar({
         $.true,
         $.false,
         $.none,
+        $.range_pattern,
         $.variant_pattern,
+        $._parts_pattern,
+        $.or_pattern,
       ),
 
+    _parts_pattern: ($) => choice($.struct_pattern, $.record_pattern, $.list_pattern),
+
     negative_number: ($) => seq('-', $.number),
+
+    range_pattern: ($) =>
+      seq(
+        field('from', choice($.number, $.negative_number)),
+        choice('..', '..='),
+        field('to', choice($.number, $.negative_number)),
+      ),
 
     variant_pattern: ($) =>
       choice(
@@ -352,7 +385,28 @@ module.exports = grammar({
         seq(field('variant', $.identifier), $.bindings),
       ),
 
-    bindings: ($) => seq('(', commaSep1($.identifier), ')'),
+    bindings: ($) => seq('(', commaSep1($._pattern), ')'),
+
+    struct_pattern: ($) =>
+      seq(field('name', $.identifier), '{', commaSep($.field_pattern), '}'),
+
+    record_pattern: ($) => seq('{', commaSep($.field_pattern), '}'),
+
+    field_pattern: ($) =>
+      choice(
+        field('name', $.identifier),
+        seq(
+          field('name', choice($.identifier, $.string)),
+          ':',
+          field('pattern', $._pattern),
+        ),
+      ),
+
+    list_pattern: ($) => seq('[', commaSep(choice($._pattern, $.rest_pattern)), ']'),
+
+    rest_pattern: ($) => seq('..', optional(field('name', $.identifier))),
+
+    or_pattern: ($) => prec.left(seq($._pattern, '|', $._pattern)),
 
     _type: ($) =>
       choice(

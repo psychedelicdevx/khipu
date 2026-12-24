@@ -113,8 +113,10 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/api.rs` | `khipu api`: the outline of the standard library or a file, signatures with their contracts and examples and without bodies |
 | `src/format.rs` | `khipu fmt`: one canonical layout, comments kept |
 | `src/lsp.rs` | `khipu lsp`: the language server behind editor support |
-| `src/parser.rs` | Turns tokens into a syntax tree |
+| `src/parser.rs`, `src/parser/patterns.rs`, `src/parser/apart.rs` | Turns tokens into a syntax tree; patterns, and the `let`, `for` and `if let` that use them |
 | `src/checker.rs`, `src/checker/files.rs` | The static type checker, run before anything executes, and the types it reads from imported files |
+| `src/checker/patterns.rs`, `src/checker/cases.rs` | The types of patterns, and whether the arms of a `match` cover every value |
+| `src/shape.rs` | Matches a value against a pattern that looks inside it |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
 | `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |

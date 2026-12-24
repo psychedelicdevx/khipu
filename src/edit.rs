@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::error::json as as_json;
 use crate::lexer::{Token, scan, scan_all};
 use crate::names::{File, Id, Meaning, Project, declares, plain, root, shown};
-use crate::parser::{Role, Scope, Statement, Type};
+use crate::parser::{Mention, Role, Scope, Statement, Type};
 
 type Edit = (usize, usize, String);
 type Edits = BTreeMap<usize, Vec<Edit>>;
@@ -323,7 +323,9 @@ pub fn find(project: &mut Project, wanted: &str) -> Result<Id, String> {
             let Meaning::Known(id) = meaning else {
                 continue;
             };
-            if mention.name != member.unwrap_or(name) {
+            if mention.name != member.unwrap_or(name)
+                || member.is_none() && field_and_name(&place.mentions, index)
+            {
                 continue;
             }
             let here = if let Some(line) = line {
@@ -403,12 +405,19 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
     while file < project.files.len() {
         let meanings = project.meanings(file);
         let place = &project.files[file];
-        for (mention, meaning) in place.mentions.iter().zip(&meanings) {
+        for (index, (mention, meaning)) in place.mentions.iter().zip(&meanings).enumerate() {
             if *meaning == Meaning::Known(id.clone()) {
+                let text = if field_and_name(&place.mentions, index) {
+                    format!("{new}: {old}")
+                } else if index > 0 && field_and_name(&place.mentions, index - 1) {
+                    format!("{old}: {new}")
+                } else {
+                    new.to_string()
+                };
                 edits.entry(file).or_default().push((
                     mention.at,
                     mention.at + old.chars().count(),
-                    new.to_string(),
+                    text,
                 ));
             } else if id.member.is_some() && *meaning == Meaning::Unknown && mention.name == old {
                 unsure.push((place.path.clone(), place.line_of(mention.at), old.clone()));
@@ -443,6 +452,13 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
         }
     }
     Ok(plan)
+}
+
+pub fn field_and_name(mentions: &[Mention], index: usize) -> bool {
+    matches!(mentions[index].role, Role::Member(_))
+        && mentions.get(index + 1).is_some_and(|next| {
+            next.at == mentions[index].at && matches!(next.role, Role::Let | Role::Assign)
+        })
 }
 
 fn with_comments(file: &File, at: usize) -> usize {

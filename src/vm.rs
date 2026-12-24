@@ -532,7 +532,9 @@ impl Vm {
         let live: Vec<_> = proto
             .locals
             .iter()
-            .filter(|local| (local.from as usize..local.to as usize).contains(&at))
+            .filter(|local| {
+                !local.name.contains('#') && (local.from as usize..local.to as usize).contains(&at)
+            })
             .collect();
         live.iter()
             .enumerate()
@@ -1541,15 +1543,29 @@ impl Vm {
                             match matched {
                                 Some(value) => {
                                     if value.values.len() != *arity as usize {
-                                        fail!(format!(
-                                            "{}.{variant} holds {} values, but the pattern names {arity}",
-                                            value.def.name,
-                                            value.values.len()
+                                        fail!(crate::shape::holds(
+                                            &value.def.name,
+                                            variant,
+                                            value.values.len(),
+                                            *arity as usize
                                         ));
                                     }
                                     self.stack.extend(value.values.iter().cloned());
                                 }
                                 None => ip = fail_at as usize,
+                            }
+                        }
+                        PatternTest::Shape { slot, names, shape } => {
+                            let start = self.stack.len();
+                            self.stack.resize(start + *names as usize, Value::None);
+                            let (below, found) = self.stack.split_at_mut(start);
+                            match shape.matches(&below[base + *slot as usize], found) {
+                                Ok(true) => {}
+                                Ok(false) => {
+                                    self.stack.truncate(start);
+                                    ip = fail_at as usize;
+                                }
+                                Err(message) => fail!(message),
                             }
                         }
                     },

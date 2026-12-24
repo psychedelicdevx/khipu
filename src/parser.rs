@@ -1,3 +1,5 @@
+mod apart;
+mod patterns;
 mod ranges;
 
 use std::path::PathBuf;
@@ -184,12 +186,27 @@ pub enum Pattern {
     Wildcard,
     Bind(String),
     Literal(Expr),
+    Range(f64, f64, bool),
     Variant {
         enum_name: Option<String>,
         variant: String,
-        bindings: Vec<String>,
+        inner: Vec<Pattern>,
         at: usize,
     },
+    Fields(Option<String>, Vec<PatternField>),
+    List {
+        first: Vec<Pattern>,
+        rest: Option<Box<Pattern>>,
+        last: Vec<Pattern>,
+    },
+    Or(Vec<Pattern>),
+}
+
+#[derive(Debug, Clone)]
+pub struct PatternField {
+    pub name: String,
+    pub pattern: Pattern,
+    pub at: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -201,6 +218,7 @@ pub enum ArmBody {
 #[derive(Debug, Clone)]
 pub struct Arm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,
     pub body: ArmBody,
     pub line: usize,
 }
@@ -341,6 +359,7 @@ pub struct Parser {
     loop_depth: usize,
     no_struct: bool,
     examples: Block,
+    before: Vec<Stmt>,
     nesting: usize,
     height: usize,
 }
@@ -371,6 +390,7 @@ impl Parser {
             loop_depth: 0,
             no_struct: false,
             examples: Vec::new(),
+            before: Vec::new(),
             nesting: 0,
             height: 0,
         }
@@ -480,8 +500,7 @@ impl Parser {
 
             let line = self.tokens[self.pos].1;
             let start = self.pos;
-            let stmt = self.statement()?;
-            statements.push((line, stmt));
+            self.one_statement(line, &mut statements)?;
             if let (Some(&(start, _)), Some(&(_, end))) =
                 (self.spans.get(start), self.spans.get(self.pos - 1))
             {
@@ -505,6 +524,13 @@ impl Parser {
         Ok(statements)
     }
 
+    fn one_statement(&mut self, line: usize, block: &mut Block) -> Result<(), Error> {
+        let stmt = self.statement()?;
+        block.extend(self.before.drain(..).map(|stmt| (line, stmt)));
+        block.push((line, stmt));
+        Ok(())
+    }
+
     fn statement(&mut self) -> Result<Stmt, Error> {
         self.beside(Self::statement_inner)
     }
@@ -513,6 +539,9 @@ impl Parser {
         match self.peek() {
             Some(Token::Let) => {
                 self.pos += 1;
+                if self.takes_apart(self.pos) {
+                    return self.let_apart();
+                }
                 let name = self.identifier()?;
                 let noted = self.index.mentions.len();
                 self.mention(Role::Let);
@@ -571,7 +600,9 @@ impl Parser {
                     );
                 }
                 match self.peek() {
-                    None | Some(Token::Newline | Token::RightBrace) => Ok(Stmt::Return(None)),
+                    None | Some(Token::Newline | Token::RightBrace | Token::Comma) => {
+                        Ok(Stmt::Return(None))
+                    }
                     _ => Ok(Stmt::Return(Some(self.expression()?))),
                 }
             }
@@ -589,12 +620,16 @@ impl Parser {
             }
             Some(Token::While) => {
                 self.pos += 1;
-                let condition = self.restricted_expression()?;
-                let body = self.inside(Scope::Loop, Self::loop_body)?;
-                Ok(Stmt::While(condition, body))
+                let line = self.tokens[self.pos - 1].1;
+                let mut test = self.test()?;
+                let body = self.tested(&mut test, Scope::Loop, Self::loop_body)?;
+                Ok(test.repeat(line, body))
             }
             Some(Token::For) => {
                 self.pos += 1;
+                if self.takes_apart(self.pos) {
+                    return self.for_apart();
+                }
                 self.for_statement()
             }
             Some(Token::Import) => {
@@ -763,7 +798,9 @@ impl Parser {
                     .tokens
                     .get(parser.pos)
                     .map_or(parser.line, |(_, line)| *line);
-                Ok(vec![(at, parser.statement()?)])
+                let mut body = Vec::new();
+                parser.one_statement(at, &mut body)?;
+                Ok(body)
             })?;
             arms.push((binding.map(|(name, _)| name), body));
             self.taller()?;
@@ -824,11 +861,11 @@ impl Parser {
     fn if_statement(&mut self) -> Result<Stmt, Error> {
         let mut branches = Vec::new();
         let mut otherwise = None;
-        let mut line = self.line;
+        let mut line = self.tokens[self.pos - 1].1;
         loop {
-            let condition = self.restricted_expression()?;
-            let block = self.inside(Scope::Block, Self::block)?;
-            branches.push((line, condition, block));
+            let mut test = self.test()?;
+            let block = self.tested(&mut test, Scope::Block, Self::block)?;
+            branches.push((line, test, block));
             if self.peek() != Some(&Token::Else) {
                 break;
             }
@@ -841,11 +878,11 @@ impl Parser {
             line = self.line;
             self.taller()?;
         }
-        let (_, condition, then) = branches.remove(0);
-        for (line, condition, then) in branches.into_iter().rev() {
-            otherwise = Some(vec![(line, Stmt::If(condition, then, otherwise))]);
+        let (line, test, then) = branches.remove(0);
+        for (line, test, then) in branches.into_iter().rev() {
+            otherwise = Some(vec![(line, test.choose(line, then, otherwise))]);
         }
-        Ok(Stmt::If(condition, then, otherwise))
+        Ok(test.choose(line, then, otherwise))
     }
 
     fn block(&mut self) -> Result<Block, Error> {
@@ -1522,18 +1559,20 @@ impl Parser {
                 Some((_, line)) => *line,
                 None => return Err(self.error("match is never closed".to_string())),
             };
-            let (pattern, body) = self.inside(Scope::Block, |parser| {
+            let (pattern, guard, body) = self.inside(Scope::Block, |parser| {
                 let pattern = parser.pattern()?;
-                parser.expect(Token::FatArrow)?;
-                let body = if parser.peek() == Some(&Token::LeftBrace) {
-                    ArmBody::Block(parser.block()?)
+                let guard = if parser.peek() == Some(&Token::If) {
+                    parser.pos += 1;
+                    Some(parser.free_expression()?)
                 } else {
-                    ArmBody::Expr(parser.free_expression()?)
+                    None
                 };
-                Ok((pattern, body))
+                parser.expect(Token::FatArrow)?;
+                Ok((pattern, guard, parser.arm_body()?))
             })?;
             arms.push(Arm {
                 pattern,
+                guard,
                 body,
                 line,
             });
@@ -1545,68 +1584,15 @@ impl Parser {
         Ok(Expr::Match(Box::new(scrutinee), arms))
     }
 
-    fn pattern(&mut self) -> Result<Pattern, Error> {
-        match self.advance() {
-            Some(Token::Ident(name)) if name == "_" => Ok(Pattern::Wildcard),
-            Some(Token::Number(n)) => Ok(Pattern::Literal(Expr::Number(n))),
-            Some(Token::Minus) => match self.advance() {
-                Some(Token::Number(n)) => Ok(Pattern::Literal(Expr::Number(-n))),
-                _ => Err(self.error("expected a number after '-' in a pattern".to_string())),
-            },
-            Some(Token::Str(text)) => Ok(Pattern::Literal(Expr::Str(text))),
-            Some(Token::True) => Ok(Pattern::Literal(Expr::Bool(true))),
-            Some(Token::False) => Ok(Pattern::Literal(Expr::Bool(false))),
-            Some(Token::NoneKeyword) => Ok(Pattern::Literal(Expr::None)),
-            Some(Token::Ident(name)) => {
-                if self.peek() == Some(&Token::Dot) {
-                    let owner = self.mention(Role::Use);
-                    self.pos += 1;
-                    let variant = self.identifier()?;
-                    let at = self.mention(Role::Member(Some(owner)));
-                    let bindings = self.pattern_bindings()?;
-                    Ok(Pattern::Variant {
-                        enum_name: Some(name),
-                        variant,
-                        bindings,
-                        at,
-                    })
-                } else if name.starts_with(char::is_uppercase) {
-                    let at = self.mention(Role::Member(None));
-                    let bindings = self.pattern_bindings()?;
-                    Ok(Pattern::Variant {
-                        enum_name: None,
-                        variant: name,
-                        bindings,
-                        at,
-                    })
-                } else {
-                    self.mention(Role::Let);
-                    Ok(Pattern::Bind(name))
-                }
+    fn arm_body(&mut self) -> Result<ArmBody, Error> {
+        Ok(match self.peek() {
+            Some(Token::LeftBrace) => ArmBody::Block(self.block()?),
+            Some(Token::Return | Token::Break | Token::Continue) => {
+                let line = self.tokens[self.pos].1;
+                ArmBody::Block(vec![(line, self.statement()?)])
             }
-            Some(token) => Err(self.error(format!("expected a pattern, got {token}"))),
-            None => Err(self.error("expected a pattern, got end of input".to_string())),
-        }
-    }
-
-    fn pattern_bindings(&mut self) -> Result<Vec<String>, Error> {
-        let mut bindings = Vec::new();
-        if self.peek() != Some(&Token::LeftParen) {
-            return Ok(bindings);
-        }
-        self.pos += 1;
-        loop {
-            bindings.push(self.identifier()?);
-            self.mention(Role::Let);
-            match self.advance() {
-                Some(Token::Comma) => {}
-                Some(Token::RightParen) => return Ok(bindings),
-                Some(token) => {
-                    return Err(self.error(format!("expected ',' or ')', got {token}")));
-                }
-                None => return Err(self.error("pattern is never closed".to_string())),
-            }
-        }
+            _ => ArmBody::Expr(self.free_expression()?),
+        })
     }
 
     fn parse_type(&mut self) -> Result<Type, Error> {
@@ -2154,6 +2140,7 @@ fn expr_with_ensures(expr: Expr, ensures: &[Ensures]) -> Expr {
             inner(subject),
             arms.into_iter()
                 .map(|arm| Arm {
+                    guard: arm.guard.map(|guard| expr_with_ensures(guard, ensures)),
                     body: match arm.body {
                         ArmBody::Block(block) => ArmBody::Block(with_ensures(block, ensures)),
                         ArmBody::Expr(expr) => ArmBody::Expr(expr_with_ensures(expr, ensures)),

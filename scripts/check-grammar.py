@@ -28,6 +28,7 @@ RULE = re.compile(r'\(\*.*?\*\)|"([^"]+)"|([a-z]+)|([=;|(){}\[\]])', re.S)
 BEYOND = re.compile(
     r"can only be used|can only be written|listed twice|defined twice|start with a capital letter"
     r"|costs can only add|unknown effect|nested more than|cannot be a type|expects [01] types?,"
+    r"|is missing on one side|taken apart here|nothing fits the range"
 )
 
 
@@ -200,6 +201,8 @@ def fits(words, start):
             return {at + 1} if at < len(words) and words[at][0] == rule else set()
         if rule == "string":
             return {at + 1} if at < len(words) and words[at][0] == "string" else set()
+        if rule == "shape" and (at >= len(words) or not words[at][1][:1].isupper()):
+            return set()
         if rule == "literal" and (bare or at >= len(words) or not words[at][1][:1].isupper()):
             return set()
         if rule == "primary" and at < len(words) and words[at][0] == "template":

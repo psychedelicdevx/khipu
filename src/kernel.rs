@@ -501,6 +501,9 @@ fn walk_expr(expr: &Ast, names: Names) {
         Ast::Match(subject, arms) => {
             walk_expr(subject, (used, called, bound));
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr(guard, (used, called, bound));
+                }
                 match &arm.body {
                     crate::parser::ArmBody::Expr(value) => walk_expr(value, (used, called, bound)),
                     crate::parser::ArmBody::Block(block) => walk_block(block, used, called, bound),

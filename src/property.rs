@@ -461,7 +461,7 @@ impl<'a> World<'a> {
                     } else if !(self.structs.contains_key(name)
                         || self.enums.contains_key(name)
                         || PURE.contains(&name)
-                        || matches!(name, "contract#" | "show#" | "result#")
+                        || matches!(name, "contract#" | "show#" | "items#" | "result#")
                         || crate::ranges::NATIVES
                             .iter()
                             .any(|native| native.name == name)
@@ -601,6 +601,10 @@ impl Making<'_> {
         visit_expr(function, &mut |node| {
             let node = match node {
                 Node::Pattern(Pattern::Literal(value)) => Node::Expr(value),
+                Node::Pattern(Pattern::Range(from, to, _)) => {
+                    self.numbers.extend([*from, *to]);
+                    return false;
+                }
                 node => node,
             };
             match node {
@@ -971,9 +975,6 @@ fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
         | Node::Pattern(Pattern::Bind(name)) => {
             bound.insert(name);
         }
-        Node::Pattern(Pattern::Variant { bindings, .. }) => {
-            bound.extend(bindings.iter().map(String::as_str));
-        }
         _ => {}
     }
 }
@@ -1026,6 +1027,14 @@ fn visit_stmt<'a>(stmt: &'a Stmt, see: &mut dyn FnMut(Node<'a>) -> bool) {
     }
 }
 
+fn visit_pattern<'a>(pattern: &'a Pattern, see: &mut dyn FnMut(Node<'a>) -> bool) {
+    if see(Node::Pattern(pattern)) {
+        for part in pattern.parts() {
+            visit_pattern(part, see);
+        }
+    }
+}
+
 pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
     if !see(Node::Expr(expr)) {
         return;
@@ -1059,8 +1068,17 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bo
         }
         Expr::Match(value, arms) => {
             visit_expr(value, see);
-            for Arm { pattern, body, .. } in arms {
-                see(Node::Pattern(pattern));
+            for Arm {
+                pattern,
+                guard,
+                body,
+                ..
+            } in arms
+            {
+                visit_pattern(pattern, see);
+                if let Some(guard) = guard {
+                    visit_expr(guard, see);
+                }
                 match body {
                     ArmBody::Expr(value) => visit_expr(value, see),
                     ArmBody::Block(body) => visit_block(body, see),

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{Id, Meaning, Plan, Project, extract, rename};
+use super::{Id, Meaning, Plan, Project, extract, find, rename};
 use crate::names::declares;
 use crate::parser::Role;
 
@@ -223,4 +223,52 @@ fn a_field_of_an_imported_struct_is_renamed_where_it_is_read() {
         .map(|change| change.after.contains("edge") && !change.after.contains("side"))
         .collect();
     assert_eq!(after, [true, true, true]);
+}
+
+#[test]
+fn a_name_bound_by_a_pattern_is_renamed_without_its_field() {
+    let source = "struct Point {
+    x: number
+    y: number
+}
+enum Shape {
+    Circle(number)
+    Rect(number, number)
+}
+let { x, y: down } = Point { x: 1, y: 2 }
+fn f(s: Shape) -> number {
+    return match s { Circle(r) | Rect(r, _) if r > x => r, _ => x }
+}
+let rows: list<list<number?>> = [[x]]
+for [n, ..] in rows { if let k = n { print(k, down) } }
+";
+    for (wanted, new, from, to) in [
+        ("9:x", "left", "{ x, y: down }", "{ x: left, y: down }"),
+        ("Point.x", "left", "{ x, y: down }", "{ left: x, y: down }"),
+        (
+            "11:r",
+            "size",
+            "Circle(r) | Rect(r, _) if r > x => r,",
+            "Circle(size) | Rect(size, _) if size > x => size,",
+        ),
+        (
+            "14:n",
+            "item",
+            "[n, ..] in rows { if let k = n",
+            "[item, ..] in rows { if let k = item",
+        ),
+        (
+            "14:k",
+            "found",
+            "let k = n { print(k,",
+            "let found = n { print(found,",
+        ),
+    ] {
+        let mut there = project(&[("main.kp", source)]);
+        let id = find(&mut there, &format!("/khipu-edit/main.kp:{wanted}")).unwrap();
+        let after = rename(&mut there, &id, new).unwrap().changes[0]
+            .after
+            .clone();
+        assert!(after.contains(to) && !after.contains(from), "{after}");
+    }
 }

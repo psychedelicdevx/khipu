@@ -122,7 +122,7 @@ A statement's line is the line of its first token, taken in `statements_inner`. 
 - `Expr::Line(line, inner)` wraps an argument, an item or a field's value that starts on another line than the bracket that opened the list. `element` adds it, and only then. It leaves out functions and `match`, whose statements and arms have lines already.
 - `Arm` has the line its pattern starts on.
 - `Expr::Hole` has its line and column, since each hole is reported at its exact place.
-- `Field`, `OptionalField`, `SetField` and `Pattern::Variant` have the position of the member's name, which is 0 unless the tree was made for editing.
+- `Field`, `OptionalField`, `SetField`, `Pattern::Variant` and `PatternField` have the position of the member's name, which is 0 unless the tree was made for editing.
 
 A pass that looks at the shape of an expression has to see through `Expr::Line`. In the checker, `hole_at` and `label` do, and `placed` uses it to put a wrong argument's error on the argument's own line.
 
@@ -130,6 +130,8 @@ A pass that looks at the shape of an expression has to see through `Expr::Line`.
 
 Several forms have no node of their own. The parser turns them into the ones that exist, so the later stages need no case for them.
 
+- A `let` that takes a value apart becomes one `let` for the whole value, under a name containing `#`, and one for each name in the pattern, which reads a field, an item or a `slice` of it. For a list the first `let` goes through the native `items#`, which checks the length. The parser hands the extra statements to the block through `before`. A `for` with a pattern has the same `let`s at the start of its body. This is in `src/parser/apart.rs`.
+- `if let` becomes a `match` of two arms, and `while let` a `while true` around one, whose second arm is a `break`. For a name alone the first arm is `none`.
 - `select { ... }` becomes a block, written as `if true { ... }`, that calls `select#` with a list of the channels, keeps the answer under a name containing `#`, and picks the arm with a chain of `if`s on its first item.
 - `x += e` becomes `x = x + e`, and so do the other updates. Where working out the target twice could be seen, as in `xs[next()] += 1`, `updated` first puts its parts into names that contain `#`, inside `if true { ... }`. `s += a + "x"` becomes `s + a + "x"`, grouped to the left, so that the compiler finds the way that appends to `s` in place.
 - `~x` becomes a binary `BitNot` of `x` and `-1`, so that the later stages see one kind of bit operation.
@@ -261,7 +263,7 @@ Methods on lists, strings, numbers and the other built-in kinds are ordinary gen
 
 ### Optional types are not narrowed
 
-A test does not change the type of a name. `if n != none { ... }` leaves `n` as `number?` inside the block, and a `match` arm that binds a name gives it the type of the whole value, also after a `none` arm. The scopes map a name to one type and `condition` returns nothing but success.
+A test does not change the type of a name. `if n != none { ... }` leaves `n` as `number?` inside the block, and only a `match` is finer: after an arm without a condition that takes `none`, the names of later arms have the type without the `?`. The scopes map a name to one type and `condition` returns nothing but success.
 
 ```js
 fn find() -> number? {
@@ -295,6 +297,14 @@ What does handle an optional is `??`, whose result is the inner type when the fa
 5. It checks each statement, taking its names out of `later` as it reaches them.
 
 `later` is what makes a name used too early an error in top-level code and not in a function. `variable` looks in the local scopes first. For a global still in `later`, it fails with `is not defined until line N` when `functions` is empty; inside a function it answers with the signature if there is one and `Any` if not, since the function may be called after the line has run.
+
+### Whether a `match` covers everything
+
+`src/checker/cases.rs` answers two questions about the arms of a `match`: whether an arm can still be reached after those above it, and which values no arm takes. Each pattern becomes a `Space`, and the arms a table with one row for each and one column for each value still to look at. `escapes` looks for a value that no row takes. It splits the first column by the forms the value can have (`Head`): the variants of an enum, `true` and `false`, the lengths of a list up to the longest one a pattern names, or the pieces between the ends of the ranges. For each form it keeps the rows that allow it, puts the inner values in new columns, and goes on.
+
+For the first question the types are taken as unknown, so an arm is an error only if the arms above it take its values whatever the type is; a last `_` that is not needed is allowed.
+
+The table can grow exponentially, and the checker runs on programs of strangers. Every row is counted with its length before it is made, in one counter for all arms of the `match`, and past `LIMIT` the checker gives up: it asks for a `_` arm, or takes the arm for reachable.
 
 ### Going on after a mistake
 

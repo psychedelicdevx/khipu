@@ -164,6 +164,84 @@ print(label)
 not round
 ```
 
+### Looking inside
+
+A pattern can go as deep as the value does. It can name a variant inside a variant, the fields of a struct or a record, the items of a list, a range of numbers, or several patterns with `|` between them. A condition after `if` narrows an arm further:
+
+```js
+struct Point {
+    x: number,
+    y: number,
+}
+
+enum Event {
+    Click(Point),
+    Key(string),
+    Scroll(number),
+}
+
+fn describe(event: Event) -> string {
+    return match event {
+        Click(Point { x: 0, y: 0 }) => "the corner",
+        Click({ x, y }) if x == y => "on the diagonal at ${x}",
+        Click({ x }) => "somewhere at ${x}",
+        Key("q" | "x") => "goodbye",
+        Key(name) => "the key ${name}",
+        Scroll(-10..=10) => "a little scroll",
+        Scroll(_) => "a long scroll",
+    }
+}
+
+print(describe(Event.Click(Point { x: 4, y: 4 })))
+print(describe(Event.Key("x")))
+print(describe(Event.Scroll(30)))
+```
+
+```text
+on the diagonal at 4
+goodbye
+a long scroll
+```
+
+The checker still insists on every case. Without the last arm it says that `Event.Scroll` is not fully covered, and an arm that could never run is an error as well.
+
+### Taking a value apart
+
+When a value always has the shape you name, a `let` can take it apart, and so can a `for`:
+
+```js
+let person = { name: "Ana", age: 41 }
+let { name, age } = person
+let [first, ..rest] = [1, 2, 3]
+print(name, age, first, rest)
+
+for { name, age } in [person, { name: "Ben", age: 7 }] {
+    print(name, "is", age)
+}
+```
+
+```text
+Ana 41 1 [2, 3]
+Ana is 41
+Ben is 7
+```
+
+When it may not have that shape, use `if let`. A name alone runs the block unless the value is `none`:
+
+```js
+let answer = "41"
+
+if let age = answer.to_number() {
+    print("next year", age + 1)
+} else {
+    print("that is not a number")
+}
+```
+
+```text
+next year 42
+```
+
 ### Where match can go
 
 `match` can be a statement, or it can sit anywhere a value can: after `let`, `=` or `return`, or inside a bigger expression such as `1 + match ...` or `print(match ...)`.

@@ -322,11 +322,12 @@ fn spaced(prev: &Token, prev_role: Role, next: &Token, next_role: Role) -> bool 
         next,
         RightParen | RightBracket | Comma | Colon | Dot | QuestionDot
     ) || matches!(next, Question) && next_role != Role::Hole
-        || matches!(prev, LeftParen | LeftBracket | Dot | QuestionDot)
+        || matches!(
+            prev,
+            LeftParen | LeftBracket | Dot | QuestionDot | DotDot | DotDotEqual
+        )
+        || matches!(next, DotDot | DotDotEqual) && !matches!(prev, Comma)
     {
-        return false;
-    }
-    if matches!(prev, DotDot | DotDotEqual) || matches!(next, DotDot | DotDotEqual) {
         return false;
     }
     if prev_role == Role::Word {
@@ -433,6 +434,14 @@ mod tests {
         );
         same("let p = Point { x: 1, y: -2 }\nlet empty = {}\n");
         same("if !done && a < b {\n    print(\"${a} < ${b}\")\n}\n");
+    }
+
+    #[test]
+    fn patterns_are_spaced_like_the_values_they_take() {
+        assert_eq!(
+            format("let {name,at:{x,y}}=p\nlet[a,_]=q\nfor[a,b]in pairs{\nif let Some( n )=a{\nprint(n)\n}\n}\nlet m=match v{\n-5 ..-1|1 ..= 9=>1\n[ first,.. rest ]if first>-1=>return\n[ .. ]=>-1\nPoint{x:0|1 , y}=>y\n{}=>0\n}\n").unwrap(),
+            "let { name, at: { x, y } } = p\nlet [a, _] = q\nfor [a, b] in pairs {\n    if let Some(n) = a {\n        print(n)\n    }\n}\nlet m = match v {\n    -5..-1 | 1..=9 => 1\n    [first, ..rest] if first > -1 => return\n    [..] => -1\n    Point { x: 0 | 1, y } => y\n    {} => 0\n}\n"
+        );
     }
 
     #[test]

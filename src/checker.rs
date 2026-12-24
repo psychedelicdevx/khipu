@@ -1,4 +1,6 @@
+mod cases;
 mod files;
+mod patterns;
 mod ranges;
 
 use std::collections::{HashMap, HashSet};
@@ -12,8 +14,8 @@ use crate::cost::{Amount, Costs};
 use crate::error::{Error, Stage};
 use crate::library::{Loaded, broken};
 use crate::parser::{
-    Arm, ArmBody, Block, EnumDecl, Expr, Import, Name, Op, Pattern, Stmt, StructDecl, Type,
-    contract_text, requirements,
+    ArmBody, Block, EnumDecl, Expr, Import, Name, Op, Stmt, StructDecl, Type, contract_text,
+    requirements,
 };
 use crate::property::{Node, visit_block};
 use crate::value::expected;
@@ -979,7 +981,9 @@ impl Checker {
                 self.declare(name, widen(actual));
             }
             Stmt::Let(name, annotation, expr) => {
+                let apart = name.contains('#');
                 self.wanted = match annotation {
+                    Some(_) if apart => None,
                     Some(ty) => self.resolve(ty).ok(),
                     None => self.given_back.take(),
                 };
@@ -988,9 +992,21 @@ impl Checker {
                     Some(expected) => {
                         let expected = self.resolve(expected)?;
                         self.expect(&actual, &expected, || {
+                            if apart {
+                                return format!(
+                                    "the value taken apart should be {expected}, got {actual}"
+                                );
+                            }
                             format!("'{name}' should be {expected}, got {actual}")
                         })?;
-                        expected
+                        match (&actual, &expected) {
+                            (Type::Struct(given, _), Type::Struct(named, _))
+                                if apart && given == named =>
+                            {
+                                actual
+                            }
+                            _ => expected,
+                        }
                     }
                     None => widen(actual),
                 };
@@ -1772,6 +1788,14 @@ impl Checker {
         {
             return Ok(found);
         }
+        if matches!(callee, Expr::Variable(name) if name == "items#") {
+            return match self.expression(&args[0])? {
+                Type::Any | Type::Param(_) => Ok(Type::List(Box::new(Type::Any))),
+                Type::List(item) => Ok(Type::List(item)),
+                other => self.fail(format!("cannot take {other} apart as a list")),
+            };
+        }
+
         let callee_type = match callee {
             Expr::Variable(name) => {
                 self.mark_global(name);
@@ -2007,171 +2031,6 @@ impl Checker {
             }
         }
         Ok(made)
-    }
-
-    fn match_expr(
-        &mut self,
-        scrutinee: &Expr,
-        arms: &[Arm],
-        wanted: Option<&Type>,
-    ) -> Result<Type, Error> {
-        let subject = self.expression(scrutinee)?;
-        let start_line = self.line;
-        let mut result: Option<Type> = None;
-        let mut covered: HashSet<String> = HashSet::new();
-        let mut catch_all = false;
-
-        for arm in arms {
-            self.line = arm.line;
-            let mut scope = HashMap::new();
-            match &arm.pattern {
-                Pattern::Wildcard => catch_all = true,
-                Pattern::Bind(name) => {
-                    catch_all = true;
-                    scope.insert(name.clone(), subject.clone());
-                }
-                Pattern::Literal(literal) => {
-                    let literal_type = self.expression(literal)?;
-                    if !comparable(&subject, &literal_type) {
-                        return self.fail(format!(
-                            "this match is on {subject}, but the pattern is a {literal_type}"
-                        ));
-                    }
-                    if let Expr::Bool(value) = literal {
-                        covered.insert(value.to_string());
-                    }
-                }
-                Pattern::Variant {
-                    enum_name,
-                    variant,
-                    bindings,
-                    at,
-                } => {
-                    self.owned(*at, &subject);
-                    let named = enum_name
-                        .as_deref()
-                        .and_then(|name| self.pattern_enum(name));
-                    let owner = match (&subject, enum_name) {
-                        (Type::Enum(subject_enum, _), Some(text))
-                            if named
-                                .as_ref()
-                                .map_or(*subject_enum.text != **text, |named| {
-                                    named != subject_enum
-                                }) =>
-                        {
-                            let apart = named.map_or(String::new(), |named| {
-                                self.apart(
-                                    &Type::EnumDef(named),
-                                    &Type::EnumDef(subject_enum.clone()),
-                                )
-                            });
-                            return self.fail(format!(
-                                "this match is on {subject_enum}, but the pattern is {text}.{variant}{apart}"
-                            ));
-                        }
-                        (Type::Enum(subject_enum, args), _) => {
-                            Some((subject_enum.clone(), args.clone()))
-                        }
-                        (Type::Any | Type::Param(_), Some(_)) => {
-                            named.map(|named| (named, Vec::new()))
-                        }
-                        (Type::Any | Type::Param(_), None) => None,
-                        (other, _) => {
-                            return self.fail(format!(
-                                "this match is on {other}, which has no variants like {variant}"
-                            ));
-                        }
-                    };
-                    match owner {
-                        Some((owner, args)) => {
-                            let payload = self.variant(&owner, variant)?;
-                            if payload.len() != bindings.len() {
-                                return self.fail(format!(
-                                    "{owner}.{variant} holds {} value{}, but the pattern names {}",
-                                    payload.len(),
-                                    if payload.len() == 1 { "" } else { "s" },
-                                    bindings.len()
-                                ));
-                            }
-                            let params = self.params_of(&Type::EnumDef(owner)).to_vec();
-                            for (binding, ty) in bindings.iter().zip(payload) {
-                                scope.insert(binding.clone(), ty.filled(&params, &args));
-                            }
-                            covered.insert(variant.clone());
-                        }
-                        None => {
-                            for binding in bindings {
-                                scope.insert(binding.clone(), Type::Any);
-                            }
-                        }
-                    }
-                }
-            }
-
-            self.enter(scope);
-            self.wanted = wanted.cloned().or_else(|| result.clone());
-            let arm_type = match &arm.body {
-                ArmBody::Expr(expr) => self.expression(expr),
-                ArmBody::Block(block) => self.block(block).map(|()| Type::None),
-            };
-            self.scopes.pop();
-            let arm_type = arm_type?;
-            if matches!(&arm.body, ArmBody::Expr(expr) if is_hole(expr)) {
-                continue;
-            }
-            result = Some(match result {
-                None => arm_type,
-                Some(seen) => joined(seen, arm_type),
-            });
-        }
-
-        self.line = start_line;
-        if !catch_all {
-            match &subject {
-                Type::Enum(owner, _) => {
-                    let missing: Vec<String> = self
-                        .enums
-                        .get(owner)
-                        .map(|info| {
-                            info.variants
-                                .iter()
-                                .filter(|(variant, _)| !covered.contains(variant))
-                                .map(|(variant, _)| format!("{owner}.{variant}"))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !missing.is_empty() {
-                        return self.fail(format!(
-                            "match on {owner} is missing {}",
-                            missing.join(", ")
-                        ));
-                    }
-                }
-                Type::Bool => {
-                    if !(covered.contains("true") && covered.contains("false")) {
-                        return self.fail("match on bool needs both true and false, or a '_' arm");
-                    }
-                }
-                Type::Any | Type::Param(_) => {}
-                other => {
-                    return self.fail(format!(
-                        "match on {other} needs a '_' arm for the other values"
-                    ));
-                }
-            }
-        }
-        Ok(match result {
-            None if !arms.is_empty() => Type::Any,
-            result => result.unwrap_or(Type::None),
-        })
-    }
-
-    fn pattern_enum(&self, name: &str) -> Option<Name> {
-        match (self.named(name), self.variable(name)) {
-            (Some(Type::EnumDef(found) | Type::StructDef(found)), _) => Some(found),
-            (_, Ok(Type::Any)) => None,
-            _ => Some(Name::from(name)),
-        }
     }
 
     fn binary(&self, op: Op, left: &Type, right: &Type) -> Result<Type, Error> {

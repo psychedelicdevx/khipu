@@ -80,21 +80,21 @@ let total = 5
 
 ### K104: something that is not a pattern
 
-An arm of a `match` starts with a value to compare with, a variant, a name or `_`.
+An arm of a `match` starts with a pattern: a value to compare with, a range, a variant, fields in `{ }`, items in `[ ]`, a name or `_`. A `let` and a `for` take only names, fields and items, because a value that does not fit has nowhere to go.
 
 ```js
 let n = 3
 let size = match n {
-    [1] => "a list"
+    (1) => "one"
     _ => "other"
 }
 ```
 
 ```error
-error[K104]: expected a pattern, got '['
+error[K104]: expected a pattern, got '('
  --> main.kp:3
   |
-3 |     [1] => "a list"
+3 |     (1) => "one"
   |     ^
 ```
 
@@ -892,7 +892,7 @@ xs[0] = 1
 
 ### K311: a pattern that does not fit the value
 
-A pattern is of the type the `match` is on, and names as many values as the variant holds.
+A pattern is of the type the `match` is on, and names as many values as the variant holds. A `let` that takes a list apart names as many items as the list has, or ends with `..`.
 
 ```js
 enum Shape {
@@ -1052,6 +1052,40 @@ for n in 0..last {
     print(n)
 }
 ```
+
+### K316: an arm that can never run
+
+The arms are tried in order, so an arm after others that take all its values is never reached. It is often in the wrong place.
+
+```js
+let n = 7
+let size = match n {
+    0..100 => "small"
+    7 => "seven"
+    _ => "big"
+}
+```
+
+```error
+error[K316]: this arm can never be reached, the arms above it take every value it matches
+ --> main.kp:4
+  |
+4 |     7 => "seven"
+  |     ^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+let n = 7
+let size = match n {
+    7 => "seven"
+    0..100 => "small"
+    _ => "big"
+}
+```
+
+An `if let` or `while let` whose pattern always fits is the same mistake: `this pattern takes every value, so there is nothing to test, use a plain 'let'`.
 
 ### K317: the wrong number of types
 

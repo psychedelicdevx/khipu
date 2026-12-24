@@ -246,6 +246,7 @@ pub struct PortableEnum {
 enum PortablePattern {
     Value(u32, u32),
     Variant(u32, Option<String>, String, u32),
+    Shape(u32, u32, Arc<crate::shape::Shape>),
 }
 
 type PortableStruct = (String, Vec<String>, Vec<String>, Vec<String>);
@@ -397,6 +398,9 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
                     variant.to_string(),
                     *arity,
                 ),
+                PatternTest::Shape { slot, names, shape } => {
+                    PortablePattern::Shape(*slot, *names, Arc::clone(shape))
+                }
             })
             .collect(),
     });
@@ -485,6 +489,11 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
                     enum_name: enum_name.as_deref().map(Rc::from),
                     variant: Rc::from(variant.as_str()),
                     arity: *arity,
+                },
+                PortablePattern::Shape(slot, names, shape) => PatternTest::Shape {
+                    slot: *slot,
+                    names: *names,
+                    shape: Arc::clone(shape),
                 },
             })
             .collect(),
