@@ -111,3 +111,50 @@ test "the first position" {
     assert_eq(position.board[square("d8")], -queen)
     assert_eq(show(position).split("\n")[7], "R N B Q K B N R")
 }
+
+let straight = [-10, -1, 1, 10]
+let diagonal = [-11, -9, 9, 11]
+let around = [-11, -10, -9, -1, 1, 9, 10, 11]
+let jumps = [-21, -19, -12, -8, 8, 12, 19, 21]
+
+fn slides_from(board: list<number>, place: number, steps: list<number>, slider: number, side: number) -> bool {
+    for step in steps {
+        let at = place + step
+        while board[at] == 0 {
+            at = at + step
+        }
+        let piece = board[at] * side
+        if piece == slider || piece == queen {
+            return true
+        }
+    }
+    return false
+}
+
+fn stands_at(board: list<number>, place: number, steps: list<number>, piece: number) -> bool {
+    for step in steps {
+        if board[place + step] == piece {
+            return true
+        }
+    }
+    return false
+}
+
+fn is_attacked(board: list<number>, place: number, side: number) -> bool {
+    if board[place + 9 * side] == pawn * side || board[place + 11 * side] == pawn * side {
+        return true
+    }
+    if stands_at(board, place, jumps, knight * side) || stands_at(board, place, around, king * side) {
+        return true
+    }
+    return slides_from(board, place, straight, rook, side) || slides_from(board, place, diagonal, bishop, side)
+}
+
+test "what a rook, a pawn and a knight attack" {
+    let board = read_fen("4k3/8/8/3n4/8/8/1P6/R3K3 w Q - 0 1").board
+    assert(is_attacked(board, square("a7"), 1), "the rook on its file")
+    assert(!is_attacked(board, square("f1"), -1), "the knight is too far")
+    assert(is_attacked(board, square("c3"), 1), "the pawn takes sideways")
+    assert(is_attacked(board, square("e3"), -1), "the knight jumps")
+    assert(!is_attacked(board, square("b3"), 1), "the pawn does not take forwards")
+}
