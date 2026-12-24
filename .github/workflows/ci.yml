@@ -29,7 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --quiet --all-targets -- -D warnings
-      - run: cargo check --quiet --lib --target wasm32-unknown-unknown
+      - run: scripts/build-playground.sh
       - name: start Postgres and Redis with TLS for the integration tests
         if: runner.os == 'Linux'
         working-directory: ${{ runner.temp }}
