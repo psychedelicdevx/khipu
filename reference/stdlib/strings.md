@@ -53,6 +53,25 @@ print("two words".capitalize(), "the old sea-dog can't".title(), "NASA".lower().
 Two words The Old Sea-Dog Can't Nasa
 ```
 
+## equals_ignoring_case, compare
+
+```text
+fn string.equals_ignoring_case(self: string, other: string) -> bool
+fn string.compare(self: string, other: string) -> number
+```
+
+`equals_ignoring_case` says whether two strings are the same once case is left out, for every alphabet. `compare` gives -1 when the string comes before the other, 1 when it comes after and 0 when they are equal, in the order [`sorted`](lists.md#sorted-sort_by-sorted_desc-sort_by_desc) puts them, which is by code point.
+
+```js
+print("Straße".equals_ignoring_case("STRASSE"), "Ada".equals_ignoring_case("Ida"))
+print("apple".compare("pear"), "a".compare("B"), "a".compare("a"))
+```
+
+```output
+true false
+-1 1 0
+```
+
 ## trim, trim_start, trim_end
 
 ```text

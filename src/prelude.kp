@@ -34,6 +34,21 @@ fn string#title(self: string) -> string
     return title#(self)
 }
 
+fn string#equals_ignoring_case(self: string, other: string) -> bool
+    example "Straße".equals_ignoring_case("STRASSE") == true
+    example "a".equals_ignoring_case("b") == false
+{
+    return lower#(upper#(self)) == lower#(upper#(other))
+}
+
+fn string#compare(self: string, other: string) -> number
+    example "a".compare("b") == -1
+    example "b".compare("a") == 1
+    example "a".compare("a") == 0
+{
+    return order#(self, other)
+}
+
 fn string#trim(self: string) -> string
     example " a ".trim() == "a"
 {
