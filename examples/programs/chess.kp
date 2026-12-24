@@ -61,7 +61,7 @@ fn read_fen(fen: string) -> Position
     ensures result.board.len() == 120
 {
     let fields = fen.split(" ")
-    let board = range(120).map(fn(_: number) -> number { return edge })
+    let board = [edge].repeat(120)
     let place = 21
     for mark in fields[0] {
         let empty = mark.to_number() ?? 0
@@ -352,7 +352,7 @@ fn count(position: Position, depth: number) -> number {
     if depth == 1 {
         return next.len()
     }
-    return next.map(fn(position: Position) -> number { return count(position, depth - 1) }).sum()
+    return next.sum_by(fn(position: Position) -> number { return count(position, depth - 1) })
 }
 
 fn count_together(position: Position, depth: number) -> number
@@ -365,7 +365,7 @@ fn count_together(position: Position, depth: number) -> number
             send(counts, count(position, depth - 1))
         })
     }
-    return next.map(fn(_: Position) -> number { return receive(counts) }).sum()
+    return next.sum_by(fn(_: Position) -> number { return receive(counts) })
 }
 
 let hard = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
