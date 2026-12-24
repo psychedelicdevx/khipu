@@ -130,4 +130,5 @@ def main():
             print(f"    {100 * count / whole:5.1f}% {key}")
 
 
-main()
+if __name__ == "__main__":
+    main()
