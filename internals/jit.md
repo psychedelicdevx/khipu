@@ -110,7 +110,7 @@ The loop is one group of two kernels. `total` is the loop's only variable. `i` a
 
 ## When something is compiled
 
-A function is counted. `entry` is asked on every call of a Khipu function that the VM makes outside a preemptive VM, and compiles on the 64th call, or on the first if the body has a loop:
+A function is counted. `entry` is asked on every call of a Khipu function that the VM makes outside a preemptive VM, and compiles after 1,024 calls, 64 in the unit tests, or at once if the body has a loop:
 
 ```excerpt src/native.rs
     let source = proto.source.as_ref()?;

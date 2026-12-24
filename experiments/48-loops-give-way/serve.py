@@ -1,13 +1,16 @@
 """How long small requests wait beside long ones.
 
     serve.py khipu[,khipu...] kind:size[:size...] ... [--seconds S] [--handlers N] [--tasks N]
+             [--rounds N]
 
 For each kind of calculation and each binary, starts server.kp, asks for as
 many long answers as there are workers, and while they are worked on sends a
 small request of each sort every few milliseconds, whether or not the earlier
 ones have been answered. The calculation runs in the handler itself or in a
 task that the handler spawns. A second size is for the second binary. Prints
-the median and the worst time of each sort.
+the median and the worst time of each sort. With more than one round, the
+server starts anew for each, the median is over all their small requests, the
+worst of every round is printed, and how many of all waited over 20 ms.
 """
 
 import http.client
@@ -71,12 +74,12 @@ def run(khipu, kind, size, path, count, sort, seconds):
 
 def main():
     args = sys.argv[1:]
-    options = {"--seconds": "0.5", "--handlers": str(2 * CORES), "--tasks": str(CORES)}
+    options = {"--seconds": "0.5", "--handlers": str(2 * CORES), "--tasks": str(CORES), "--rounds": "1"}
     while len(args) > 1 and args[-2] in options:
         options[args[-2]] = args[-1]
         args = args[:-2]
     binaries, kinds = args[0].split(","), [k.split(":") for k in args[1:]]
-    handlers, tasks = int(options["--handlers"]), int(options["--tasks"])
+    handlers, tasks, rounds = (int(options[o]) for o in ("--handlers", "--tasks", "--rounds"))
     cases = [("/long", handlers, "/small")] * (handlers > 0)
     cases += [("/long-task", tasks, sort) for sort in SORTS] * (tasks > 0)
     print(f"{'kind':6} {'long ones':12} {'small in':13} {'binary':10} {'long s':>7} {'left':>5} {'median ms':>10} {'worst ms':>9}")
@@ -84,11 +87,15 @@ def main():
         for path, count, sort in cases:
             for at, khipu in enumerate(binaries):
                 size = sizes[min(at, len(sizes) - 1)]
-                still, long, small = run(khipu, name, size, path, count, sort, float(options["--seconds"]))
+                ran = [run(khipu, name, size, path, count, sort, float(options["--seconds"])) for _ in range(rounds)]
+                still = min(one[0] for one in ran)
+                long, small = (sum((one[at] for one in ran), []) for at in (1, 2))
+                worst = " ".join(f"{max(one[2]):9.1f}" for one in ran)
+                over = f"  over 20 ms: {sum(ms > 20 for ms in small)} of {len(small)}" if rounds > 1 else ""
                 where = f"{count} {'handlers' if path == '/long' else 'tasks'}"
                 print(
                     f"{name:6} {where:12} {SORTS[sort]:13} {os.path.basename(khipu):10} {statistics.median(long):7.2f} "
-                    f"{still:5} {statistics.median(small):10.1f} {max(small):9.1f}",
+                    f"{still:5} {statistics.median(small):10.1f} {worst}{over}",
                     flush=True,
                 )
 
