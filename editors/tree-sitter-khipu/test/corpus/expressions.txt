@@ -138,3 +138,25 @@ print(?, b ?? ?)
         (binary_expression
           (identifier)
           (hole))))))
+
+==================
+Numbers in every form
+==================
+
+n += 1_000.5e-3
+print(0xff_FF, 0b10, 0o17, 1.)
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (number))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (number)
+        (number)
+        (number)
+        (number)))))

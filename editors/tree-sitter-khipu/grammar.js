@@ -343,7 +343,15 @@ module.exports = grammar({
 
     interpolation: ($) => seq(token.immediate('${'), $._expression, '}'),
 
-    number: (_) => /\d+(\.\d+)?/,
+    number: (_) =>
+      token(
+        choice(
+          /0x[0-9a-fA-F]+(_[0-9a-fA-F]+)*/,
+          /0o[0-7]+(_[0-7]+)*/,
+          /0b[01]+(_[01]+)*/,
+          /\d+(_\d+)*(\.(\d+(_\d+)*)?)?([eE][+-]?\d+(_\d+)*)?/,
+        ),
+      ),
 
     true: (_) => 'true',
 
