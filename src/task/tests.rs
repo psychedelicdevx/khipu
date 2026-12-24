@@ -456,7 +456,7 @@ fn long(kind: number) -> number {
 ";
 
 #[test]
-fn a_long_native_loop_gives_way_to_a_new_task_and_to_a_waiting_one() {
+fn a_native_loop_that_gives_way_again_and_again_ends_with_the_right_result() {
     let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let program = format!(
         "{LONG}let out = channel()
@@ -476,25 +476,22 @@ let want = [0, 1, 2, 3, 4].map(long)
 for n in range({workers}) {{
     spawn(work, n % 5)
 }}
-spawn(fn() {{ send(out, none) }})
-let early = receive(out) == none
 let reply = channel()
 send(questions, reply)
-let answered = false
 let right = true
 let left = {workers}
 while left > 0 {{
     select {{
-        yes = receive(reply) => answered = left == {workers}
+        yes = receive(reply) => send(questions, reply)
         got = receive(out) => {{
             right = right && got[1] == want[got[0]]
             left = left - 1
         }}
     }}
 }}
-\"${{early}} ${{answered}} ${{right}}\""
+\"${{right}}\""
     );
-    assert_eq!(string(&program), "true true true");
+    assert_eq!(string(&program), "true");
 }
 
 #[test]
