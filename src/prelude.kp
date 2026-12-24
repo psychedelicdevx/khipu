@@ -564,6 +564,139 @@ struct Math {
     }
 }
 
+struct Path {
+    fn join(parts: list<string>) -> string
+        example Path.join(["data", "2026", "july.csv"]) == "data/2026/july.csv"
+        example Path.join(["data/", "", "/etc/hosts"]) == "/etc/hosts"
+    {
+        let joined = ""
+        for part in parts {
+            if joined == "" || part.starts_with("/") {
+                joined = part
+            } else if part != "" {
+                if !joined.ends_with("/") {
+                    joined = joined + "/"
+                }
+                joined = joined + part
+            }
+        }
+        return joined
+    }
+
+    fn names(path: string) -> list<string>
+        example Path.names("/data//july.csv") == ["data", "july.csv"]
+    {
+        return path.split("/").filter(fn(name: string) -> bool { return name != "" })
+    }
+
+    fn is_absolute(path: string) -> bool
+        example Path.is_absolute("/etc/hosts") == true
+        example Path.is_absolute("data/july.csv") == false
+    {
+        return path.starts_with("/")
+    }
+
+    fn parent(path: string) -> string
+        example Path.parent("data/july.csv") == "data"
+        example Path.parent("july.csv") == "."
+        example Path.parent("/etc") == "/"
+    {
+        let names = Path.names(path)
+        names.pop()
+        if Path.is_absolute(path) {
+            return "/" + names.join("/")
+        }
+        if names.is_empty() {
+            return "."
+        }
+        return names.join("/")
+    }
+
+    fn name(path: string) -> string
+        example Path.name("data/july.csv") == "july.csv"
+        example Path.name("data/") == "data"
+    {
+        return Path.names(path).last() ?? ""
+    }
+
+    fn stem(path: string) -> string
+        example Path.stem("data/july.tar.gz") == "july.tar"
+        example Path.stem(".profile") == ".profile"
+    {
+        let name = Path.name(path)
+        let extension = Path.extension(path)
+        if extension == "" {
+            return name
+        }
+        return name.slice(0, name.len() - extension.len() - 1)
+    }
+
+    fn extension(path: string) -> string
+        example Path.extension("data/july.tar.gz") == "gz"
+        example Path.extension(".profile") == ""
+    {
+        let parts = Path.name(path).split(".")
+        let last = parts.pop() ?? ""
+        if parts.join("") == "" {
+            return ""
+        }
+        return last
+    }
+
+    fn normalize(path: string) -> string
+        example Path.normalize("data/./2025/../july.csv") == "data/july.csv"
+        example Path.normalize("../a//b/") == "../a/b"
+        example Path.normalize("/..") == "/"
+        example Path.normalize("") == "."
+    {
+        let kept: list<string> = []
+        for name in Path.names(path) {
+            if name == ".." && (kept.last() ?? "..") != ".." {
+                kept.pop()
+            } else if name != "." && (name != ".." || !Path.is_absolute(path)) {
+                push(kept, name)
+            }
+        }
+        if Path.is_absolute(path) {
+            return "/" + kept.join("/")
+        }
+        if kept.is_empty() {
+            return "."
+        }
+        return kept.join("/")
+    }
+
+    fn absolute(path: string) -> string uses Process
+        example Path.absolute("/data/../etc") == "/etc"
+        example Path.is_absolute(Path.absolute("july.csv")) == true
+    {
+        if Path.is_absolute(path) {
+            return Path.normalize(path)
+        }
+        return Path.normalize(Path.join([cwd#(), path]))
+    }
+
+    fn relative_to(path: string, folder: string) -> string
+        requires Path.is_absolute(path) == Path.is_absolute(folder)
+        example Path.relative_to("/data/2026/july.csv", "/data") == "2026/july.csv"
+        example Path.relative_to("data/july.csv", "logs/old") == "../../data/july.csv"
+        example Path.relative_to("data", "data/") == "."
+    {
+        let to = Path.names(Path.normalize(path)).filter(fn(name: string) -> bool { return name != "." })
+        let base = Path.names(Path.normalize(folder)).filter(fn(name: string) -> bool { return name != "." })
+        let shared = 0
+        while shared < to.len() && shared < base.len() && to[shared] == base[shared] {
+            shared = shared + 1
+        }
+        let up = base.slice(shared, base.len())
+        if up.contains("..") {
+            contract#("cannot tell the way to ${path} from ${folder}, which starts above the folder both are in")
+        }
+        let way = up.map(fn(name: string) -> string { return ".." }).concat(to.slice(shared, to.len()))
+        return Path.normalize(way.join("/"))
+    }
+}
+
 struct File {
     fn read(path: string) -> string uses File
         example File.read("src/prelude.kp").len() > 0

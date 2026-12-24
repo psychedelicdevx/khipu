@@ -12,6 +12,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Bytes](bytes.md) | `bytes(values)` and the methods of `bytes` |
 | [Tasks and channels](channels.md) | `spawn`, `channel`, `send`, `receive`, `close` |
 | [Files](file.md) | `File` |
+| [Paths](path.md) | `Path` |
 | [Process](process.md) | `Process` and `input` |
 | [Json](json.md) | `Json` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |

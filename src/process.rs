@@ -46,3 +46,6 @@ mod native {
         Ok(Value::str(std::env::consts::OS))
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
