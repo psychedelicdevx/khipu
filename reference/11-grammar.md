@@ -54,8 +54,9 @@ function   = "fn" name signature ( block | clauses [ lines block ] ) ;
 closure    = "fn" signature ( block | clauses lines block ) ;
 
 signature  = [ "<" name { "," name } ">" ] "(" [ parameters ] ")" [ "->" type ] ;
-parameters = parameter { "," parameter } ;
-parameter  = name [ ":" type ] [ "=" expression ] ;
+parameters = parameter { "," parameter } { "," defaulted } | defaulted { "," defaulted } ;
+parameter  = name [ ":" type ] ;
+defaulted  = parameter "=" expression ;
 
 clauses    = lines clause { lines clause } ;
 clause     = "requires" condition

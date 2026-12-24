@@ -500,14 +500,13 @@ fn first(routes: Routes) -> Handler? {
     }
     return routes[0]
 }
-let handler = first([fn(path: string) -> string { return "at " + path }])
-if handler != none {
-    print(handler("/"))
-}
+let missing: Handler = fn(path) { return "nothing at " + path }
+let handler = first([]) ?? missing
+print(handler("/"))
 ```
 
 ```output
-at /
+nothing at /
 ```
 
 It stands at the top level of a file, before or after the lines that use it, starts with a capital letter and has no type parameters. Other files import it like a struct: `import { Handler } from "routes.kp"`. The name is not a value:
