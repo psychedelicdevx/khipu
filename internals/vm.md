@@ -235,7 +235,11 @@ the code, again derived by hand, is
  12  Return
 ```
 
-`Test` names an entry of `patterns`, which is a constant to compare with or an enum variant. A variant that matches pushes the values it holds, and those are at once the locals the pattern names; `_` in their place declares a local without a name. A plain name or `_` as the whole pattern needs no `Test`.
+`Test` names an entry of `patterns`, which is a constant to compare with, an enum variant or a `Shape`. A variant that matches pushes the values it holds, and those are at once the locals the pattern names; `_` in their place declares a local without a name. A plain name or `_` as the whole pattern needs no `Test`.
+
+Those two tests are for the patterns that need one look at the value. Every other pattern, such as `Some(Circle(r))`, `{ kind: "a" }`, `[first, ..rest]`, `1..10` or `1 | 2`, becomes a `Shape` in `src/shape.rs`: a tree that `matches` walks in one instruction. The names get their slots before the walk, holding `none`, and the walk fills them; when it fails, the slots are dropped again. So a pattern inside another costs no jumps, and the tests of a `|` need no code of their own.
+
+The condition of an arm is compiled after its names are bound. When it is false the names are dropped with a `PopN` and the next arm is tried.
 
 `Squash(count)` removes values from under the top one. It is used where the result of the `match` is wanted. For a `match` that is a statement, `keep` is false: each arm drops its own value, and the locals go with `PopN`. An arm with a block gives `none` when a value is wanted. `MatchFail` is reached when no arm fits, and fails with `no match arm for` and the value.
 
