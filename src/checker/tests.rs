@@ -763,6 +763,7 @@ fn every_library_function_that_reaches_outside_says_so() {
                     "delete_file#",
                     "list_dir#",
                     "hash_file#",
+                    "csv_part#",
                 ][..],
                 "File",
             ),

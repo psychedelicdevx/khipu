@@ -129,9 +129,20 @@ fn every_message_in_the_source_has_a_code() {
                 "checker.rs" => TYPE,
                 _ => RUNTIME,
             };
+            let before = match name {
+                "archive.rs" | "tar.rs" | "zip.rs" => "cannot unpack 1: ",
+                "csv.rs" => "invalid CSV: ",
+                "ini.rs" => "invalid INI: ",
+                "pieces.rs" => "cannot read 1: ",
+                "toml.rs" => "invalid TOML: ",
+                _ => "",
+            };
             for message in messages(&std::fs::read_to_string(&path).unwrap()) {
                 seen += 1;
-                if code(&message, kind).is_none() && !FRAGMENTS.contains(&message.as_str()) {
+                let known = [&message, &format!("{before}{message}")]
+                    .iter()
+                    .any(|message| code(message, kind).is_some());
+                if !known && !FRAGMENTS.contains(&message.as_str()) {
                     missing.push(format!("{name}: {message}"));
                 }
             }

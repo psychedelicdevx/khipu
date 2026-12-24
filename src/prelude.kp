@@ -931,6 +931,20 @@ struct Uuid {
     }
 }
 
+struct Csv {
+    fn parse(text: string, separator: string) -> list<list<string>>
+        example Csv.parse("a,\"b, c\"", ",")[0][1] == "b, c"
+    {
+        return csv_parse#(text, separator, false)
+    }
+
+    fn parse_records(text: string, separator: string) -> list<record>
+        example Csv.parse_records("name;price\ntea;2", ";")[0].price == "2"
+    {
+        return csv_parse#(text, separator, true)
+    }
+}
+
 struct Html {
     fn escape(text: string) -> string
         example Html.escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"

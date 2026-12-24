@@ -84,6 +84,8 @@ const FREE: &[&str] = &[
     "hash_start#",
     "hash_add#",
     "hash_finish#",
+    "csv_parse#",
+    "csv_write#",
     "time_at#",
 ];
 

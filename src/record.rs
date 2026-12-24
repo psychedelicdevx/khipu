@@ -16,12 +16,13 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 46] = [
+pub const TAKEN: [&str; 47] = [
     "accept#",
     "append_file#",
     "args#",
     "auth_hash#",
     "auth_token#",
+    "csv_part#",
     "db_begin#",
     "db_close#",
     "db_commit#",

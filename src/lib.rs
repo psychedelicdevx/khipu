@@ -29,6 +29,7 @@ pub mod codes;
 pub mod compiler;
 pub mod cookie;
 pub mod cost;
+pub mod csv;
 pub mod db;
 pub mod digest;
 pub mod edit;
@@ -61,6 +62,7 @@ pub mod new;
 pub mod pack;
 pub mod package;
 pub mod parser;
+mod pieces;
 mod places;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod poll;
