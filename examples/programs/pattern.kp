@@ -1,0 +1,134 @@
+enum Part {
+    Any
+    Letter(string)
+    Set(list<string>, bool)
+    Row(list<Part>)
+    Either(Part, Part)
+    Repeat(Part, number, bool)
+    Start
+    End
+    Bad(string)
+}
+
+struct Reader {
+    marks: list<string>
+    at: number
+
+    fn peek(self) -> string {
+        return self.marks.slice(self.at, self.at + 1).join("")
+    }
+
+    fn take(self) -> string {
+        let mark = self.peek()
+        self.at = self.at + 1
+        return mark
+    }
+
+    fn either(self) -> Part {
+        let left = self.row()
+        if self.peek() == "|" {
+            self.take()
+            return Part.Either(left, self.either())
+        }
+        return left
+    }
+
+    fn row(self) -> Part {
+        let parts: list<Part> = []
+        while !["", "|", ")"].contains(self.peek()) {
+            parts.push(self.repeated())
+        }
+        return Part.Row(parts)
+    }
+
+    fn repeated(self) -> Part {
+        let part = self.single()
+        while true {
+            part = match self.peek() {
+                "*" => Part.Repeat(part, 0, true)
+                "+" => Part.Repeat(part, 1, true)
+                "?" => Part.Repeat(part, 0, false)
+                _ => {
+                    return part
+                }
+            }
+            self.take()
+        }
+        return part
+    }
+
+    fn single(self) -> Part {
+        let mark = self.take()
+        if mark == "(" {
+            let inside = self.either()
+            if self.take() != ")" {
+                return Part.Bad("a ( is never closed")
+            }
+            return inside
+        }
+        return match mark {
+            "." => Part.Any
+            "^" => Part.Start
+            "$" => Part.End
+            "[" => self.set()
+            "\\" => self.escaped()
+            "*" => Part.Bad("nothing to repeat before *")
+            "+" => Part.Bad("nothing to repeat before +")
+            "?" => Part.Bad("nothing to repeat before ?")
+            _ => Part.Letter(mark)
+        }
+    }
+
+    fn escaped(self) -> Part {
+        let mark = self.take()
+        return match mark {
+            "" => Part.Bad("the pattern ends after \\")
+            "d" => Part.Set(["09"], true)
+            "w" => Part.Set(["az", "AZ", "09", "__"], true)
+            "s" => Part.Set(["  ", "\t\t", "\n\n"], true)
+            "D" => Part.Set(["09"], false)
+            _ => Part.Letter(mark)
+        }
+    }
+
+    fn set(self) -> Part {
+        let wanted = self.peek() != "^"
+        if !wanted {
+            self.take()
+        }
+        let ranges: list<string> = []
+        while self.peek() != "]" || ranges.is_empty() {
+            let first = self.take()
+            if first == "" {
+                return Part.Bad("a [ is never closed")
+            }
+            if first == "\\" {
+                first = self.take()
+            }
+            let last = first
+            if self.peek() == "-" && self.at + 1 < self.marks.len() && self.marks[self.at + 1] != "]" {
+                self.take()
+                last = self.take()
+            }
+            ranges.push(first + last)
+        }
+        self.take()
+        return Part.Set(ranges, wanted)
+    }
+}
+
+fn read(pattern: string) -> Part {
+    let reader = Reader { marks: pattern.chars(), at: 0 }
+    let part = reader.either()
+    if reader.peek() == ")" {
+        return Part.Bad("a ) without its (")
+    }
+    return part
+}
+
+test "a pattern is read into parts" {
+    assert_eq(read("ab*"), Part.Row([Part.Letter("a"), Part.Repeat(Part.Letter("b"), 0, true)]))
+    assert_eq(read("[a-f_]"), Part.Row([Part.Set(["af", "__"], true)]))
+    assert_eq(read("a|b"), Part.Either(Part.Row([Part.Letter("a")]), Part.Row([Part.Letter("b")])))
+    assert_eq(read("a)"), Part.Bad("a ) without its ("))
+}
