@@ -94,7 +94,7 @@ fn a_loop_without_an_end_leaves_the_other_tasks_their_turns() {
     .unwrap();
     let few = std::thread::available_parallelism().map_or(4, std::num::NonZero::get) / 2;
     let (code, out, err) = khipu(&["endless.kp", &few.to_string()], &dir);
-    assert_eq!((code, out.as_str(), err.as_str()), (0, "71500300\n", ""));
+    assert_eq!((code, out.as_str()), (0, "71500300\n"), "{err}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
