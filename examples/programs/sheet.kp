@@ -22,3 +22,35 @@ fn tokens(text: string) -> list<string>
     }
     return found
 }
+
+fn is_cell(name: string) -> bool
+    example is_cell("B12")
+    example is_cell("SUM") == false
+    example is_cell("12") == false
+{
+    return name.len() >= 2 && capitals.contains(name[0]) && name.slice(1, name.len()).chars().all(fn(mark: string) -> bool {
+        return "0123456789".contains(mark)
+    })
+}
+
+fn cell_name(column: number, row: number) -> string
+    requires column >= 0 && column < 26 && column % 1 == 0
+    ensures result.ends_with("${row}")
+    example cell_name(1, 12) == "B12"
+{
+    return "${capitals[column]}${row}"
+}
+
+fn cells_between(first: string, last: string) -> list<string>
+    requires is_cell(first) && is_cell(last)
+    example cells_between("A1", "B2") == ["A1", "A2", "B1", "B2"]
+{
+    let found: list<string> = []
+    let rows = [first, last].map(fn(name: string) -> number { return name.slice(1, name.len()).to_number() ?? 0 })
+    for column in range(capitals.index_of(first[0]) ?? 0, (capitals.index_of(last[0]) ?? 0) + 1) {
+        for row in range(rows[0], rows[1] + 1) {
+            found.push(cell_name(column, row))
+        }
+    }
+    return found
+}
