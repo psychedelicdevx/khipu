@@ -290,4 +290,4 @@ Other commands:
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
 | `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure; 2 for any other words |
-| `khipu` with no file | the interactive prompt: an error is printed and the prompt goes on; it ends with status 0 at the end of input |
+| `khipu` with no file | the interactive [prompt](../docs/tooling.md#the-prompt): an error is printed and the prompt goes on; it ends with status 0 at the end of input, and with status 130 when a second Ctrl-C comes before the program has stopped |
