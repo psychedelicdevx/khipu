@@ -54,3 +54,120 @@ fn cells_between(first: string, last: string) -> list<string>
     }
     return found
 }
+
+enum Formula {
+    Number(number)
+    Cell(string)
+    Sign(string, Formula, Formula)
+    Call(string, list<Formula>)
+    Wrong(string)
+}
+
+struct Parser {
+    tokens: list<string>
+    at: number
+
+    fn peek(self) -> string {
+        if self.at < self.tokens.len() {
+            return self.tokens[self.at]
+        }
+        return ""
+    }
+
+    fn take(self) -> string {
+        let token = self.peek()
+        self.at = self.at + 1
+        return token
+    }
+
+    fn sum(self) -> Formula {
+        let left = self.product()
+        while ["+", "-"].contains(self.peek()) {
+            left = Formula.Sign(self.take(), left, self.product())
+        }
+        return left
+    }
+
+    fn product(self) -> Formula {
+        let left = self.single()
+        while ["*", "/"].contains(self.peek()) {
+            left = Formula.Sign(self.take(), left, self.single())
+        }
+        return left
+    }
+
+    fn single(self) -> Formula {
+        let token = self.take()
+        if token == "-" {
+            return Formula.Sign("-", Formula.Number(0), self.single())
+        }
+        if token == "(" {
+            let inside = self.sum()
+            if self.take() != ")" {
+                return Formula.Wrong("a ( is never closed")
+            }
+            return inside
+        }
+        if self.peek() == "(" {
+            return self.call(token)
+        }
+        if is_cell(token) {
+            return Formula.Cell(token)
+        }
+        let number = token.to_number()
+        if number == none {
+            return Formula.Wrong("'${token}' is not a number or a cell")
+        }
+        return Formula.Number(number ?? 0)
+    }
+
+    fn call(self, name: string) -> Formula {
+        self.take()
+        let args: list<Formula> = []
+        while self.peek() != ")" {
+            if self.at >= self.tokens.len() {
+                return Formula.Wrong("${name}( is never closed")
+            }
+            let first = self.peek()
+            args.push(self.sum())
+            if self.peek() == ":" && is_cell(first) {
+                self.take()
+                let last = self.take()
+                if !is_cell(last) {
+                    return Formula.Wrong("${first}: needs a cell after it")
+                }
+                args.pop()
+                args = args.concat(cells_between(first, last).map(fn(name: string) -> Formula { return Formula.Cell(name) }))
+            }
+            if self.peek() == "," {
+                self.take()
+            }
+        }
+        self.take()
+        return Formula.Call(name, args)
+    }
+}
+
+fn parse(text: string) -> Formula {
+    let parser = Parser { tokens: tokens(text), at: 0 }
+    let formula = parser.sum()
+    if parser.peek() != "" {
+        return Formula.Wrong("'${parser.peek()}' is not expected here")
+    }
+    return formula
+}
+
+test "products come before sums, and equal signs go from left to right" {
+    assert_eq(parse("1+2*3"), Formula.Sign("+", Formula.Number(1), Formula.Sign("*", Formula.Number(2), Formula.Number(3))))
+    assert_eq(parse("5-2-1"), Formula.Sign("-", Formula.Sign("-", Formula.Number(5), Formula.Number(2)), Formula.Number(1)))
+}
+
+test "a block of cells" {
+    assert_eq(parse("SUM(A1:A2, 5)"), Formula.Call("SUM", [Formula.Cell("A1"), Formula.Cell("A2"), Formula.Number(5)]))
+}
+
+test "what cannot be read" {
+    assert_eq(parse("(1+2"), Formula.Wrong("a ( is never closed"))
+    assert_eq(parse("1 2"), Formula.Wrong("'2' is not expected here"))
+    assert_eq(parse("SUM(A1"), Formula.Wrong("SUM( is never closed"))
+}
