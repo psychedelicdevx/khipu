@@ -84,7 +84,7 @@ khipu api Json
 khipu explain K201
 ```
 
-The other programs in `examples/` are one feature each, and `examples/backend/main.kp` is a whole service, users to metrics, that [chapter 15 of the book](book/15-a-whole-backend.md) walks route by route.
+The other programs in `examples/` are one feature each, [`examples/programs/`](examples/programs/README.md) has whole ones with their tests, from a spreadsheet to a chat, and `examples/backend/main.kp` is a whole service, users to metrics, that [chapter 15 of the book](book/15-a-whole-backend.md) walks route by route.
 
 New to the language? [The Khipu Book](book/README.md) teaches it chapter by chapter, with examples that run.
 
