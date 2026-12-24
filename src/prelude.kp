@@ -536,6 +536,15 @@ fn list#reduce<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> A
     return total
 }
 
+fn list#each<T>(self: list<T>, f: fn(T) -> any)
+    costs len(self)
+    example [1, 2].each(fn(v) { return v }) == none
+{
+    for item in self {
+        f(item)
+    }
+}
+
 fn list#find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
     costs len(self)
     example [1, 2].find(fn(v) { return v > 1 }) == 2
@@ -585,6 +594,14 @@ fn list#all<T>(self: list<T>, test: fn(T) -> bool) -> bool
         }
     }
     return true
+}
+
+fn list#none_of<T>(self: list<T>, test: fn(T) -> bool) -> bool
+    costs len(self)
+    example [1, 2].none_of(fn(v) { return v > 2 }) == true
+    example [1, 2].none_of(fn(v) { return v > 1 }) == false
+{
+    return !self.any(test)
 }
 
 fn list#count<T>(self: list<T>, test: fn(T) -> bool) -> number

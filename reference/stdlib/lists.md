@@ -421,6 +421,23 @@ print([2, 3, 4].reduce(1, fn(product: number, n: number) -> number { return prod
 24
 ```
 
+## each
+
+```text
+fn list.each<T>(self: list<T>, f: fn(T) -> any)
+```
+
+Calls the function with each item, in order, for what it does; what it gives is dropped. It is the end of a chain of calls where a `for` loop would need a name for the list.
+
+```js
+["b", "a"].sorted().each(fn(name: string) -> any { print(name) })
+```
+
+```output
+a
+b
+```
+
 ## find, find_index
 
 ```text
@@ -446,15 +463,16 @@ print(["a", "bb"].find_index(fn(s: string) -> bool { return s.len() == 2 }))
 1
 ```
 
-## any, all, count
+## any, all, none_of, count
 
 ```text
 fn list.any<T>(self: list<T>, test: fn(T) -> bool) -> bool
 fn list.all<T>(self: list<T>, test: fn(T) -> bool) -> bool
+fn list.none_of<T>(self: list<T>, test: fn(T) -> bool) -> bool
 fn list.count<T>(self: list<T>, test: fn(T) -> bool) -> number
 ```
 
-Whether the function gives `true` for at least one item, whether it does for every item, and for how many. `any` and `all` stop at the item that settles it. For an empty list `any` is `false`, `all` is `true` and `count` is 0.
+Whether the function gives `true` for at least one item, for every item or for no item, and for how many. The first three stop at the item that settles it. For an empty list `any` is `false`, `all` and `none_of` are `true` and `count` is 0.
 
 ```js
 fn even(n: number) -> bool {
@@ -463,10 +481,12 @@ fn even(n: number) -> bool {
 
 let empty: list<number> = []
 print([1, 2, 4].any(even), [1, 2, 4].all(even), [1, 2, 4].count(even), empty.all(even))
+print([1, 3].none_of(even))
 ```
 
 ```output
 true false 2 true
+true
 ```
 
 ## When the function given is wrong
