@@ -376,7 +376,7 @@ The checker rejects what it can see is wrong and lets through what it cannot see
 An import runs when the program reaches it. The parser makes a `Stmt::Import` with the path as text, the checker declares a module name as `Record` and each name in braces as its type or as `Any`, and the compiler emits `Code::Import`. The file is read when that instruction runs. `load_module` in `src/vm.rs` finds it, looks in `modules` for a finished one under its full path and in `loading` for an unfinished one, which is an import loop, and otherwise calls `run_module`:
 
 ```excerpt src/vm.rs
-        let program = Parser::parse(source)?;
+        let program = self.files.program(file, source)?;
         let mut module = Interpreter::with_modules(
             self.files.beside(file),
             Rc::clone(&self.modules),
@@ -388,7 +388,7 @@ An import runs when the program reaches it. The parser makes a `Stmt::Import` wi
 
 That is the whole pipeline again with a new `Interpreter`: its own checker, its own globals and its own copy of what it uses of the library. Only the two tables are shared, and the outlines described below. So a mistake in a module is found after the importing file has been checked and has begun to run, and only its first error is shown.
 
-The checker looks into an imported file for its types alone. `Files` in `src/checker/files.rs` finds the file, as `load_module` does through the same functions, and makes an `Outline` of its top-level `struct`, `enum` and `import { ... }` statements with a checker of its own, which goes through `types` and no further: no statement is checked, so a mistake in a body does not reach the importer. An outline is kept for as long as the program runs, and one that is still being made is an import loop.
+The checker looks into an imported file for its types alone. `Files` in `src/checker/files.rs` finds the file, as `load_module` does through the same functions, and makes an `Outline` of its top-level `struct`, `enum` and `import { ... }` statements with a checker of its own, which goes through `types` and no further: no statement is checked, so a mistake in a body does not reach the importer. An outline is kept for as long as the program runs, and one that is still being made is an import loop. The parsed file is kept too, with its text, until `run_module` takes it, so that a file is parsed once; if the text has changed since, or no name of the file was imported in braces, `run_module` parses it itself.
 
 A `Name` says which type is meant: its text, and in `home` the file that declares it, or nothing for the file being checked and for the library. `renamed` moves a type across: what a file declares gets that file as its home on the way out, and loses it again on the way into the same file. So two structs with one name in two files are different types that print alike, and `apart` adds the files to a message where that would confuse. A name `types` cannot give a type to is `Any`, as every imported name once was, and the reason is kept in `missing` until something uses it as a type. That way a program that ran before still runs.
 
