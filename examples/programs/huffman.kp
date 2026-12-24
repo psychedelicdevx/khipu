@@ -1,0 +1,47 @@
+enum Tree {
+    Leaf(number)
+    Node(Tree, Tree)
+}
+
+struct Weighted {
+    weight: number
+    tree: Tree
+}
+
+fn counts_of(data: bytes) -> list<number>
+    ensures result.len() == 256 && result.sum() == data.len()
+{
+    let counts = range(256).map(fn(_: number) -> number { return 0 })
+    for i in range(data.len()) {
+        counts[data[i]] = counts[data[i]] + 1
+    }
+    return counts
+}
+
+fn grow(counts: list<number>) -> Tree
+    requires counts.len() <= 256
+{
+    let waiting: list<Weighted> = []
+    for byte in range(counts.len()) {
+        if counts[byte] > 0 {
+            waiting.push(Weighted { weight: counts[byte], tree: Tree.Leaf(byte) })
+        }
+    }
+    waiting = waiting.sort_by(fn(one: Weighted) -> number { return one.weight }).reversed()
+    while waiting.len() > 1 {
+        let one = waiting.remove(waiting.len() - 1)
+        let other = waiting.remove(waiting.len() - 1)
+        let joined = Weighted { weight: one.weight + other.weight, tree: Tree.Node(one.tree, other.tree) }
+        let at = waiting.len()
+        while at > 0 && waiting[at - 1].weight < joined.weight {
+            at = at - 1
+        }
+        waiting.insert(at, joined)
+    }
+    return waiting.first()?.tree ?? Tree.Leaf(0)
+}
+
+test "the most frequent byte is nearest to the top" {
+    let tree = grow([5, 1, 2])
+    assert_eq(tree, Tree.Node(Tree.Node(Tree.Leaf(1), Tree.Leaf(2)), Tree.Leaf(0)))
+}
