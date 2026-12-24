@@ -36,7 +36,7 @@ fn define(form: list<Value>, scope: Scope) -> Value {
     }
     let head = items_of(form[1])
     if head.len() > 0 {
-        let params = head.slice(1, head.len()).map(word_of)
+        let params = head[1..].map(word_of)
         scope.define(word_of(head[0]), Value.Function(params, form[2], scope))
         return Value.Word(word_of(head[0]))
     }
@@ -104,7 +104,7 @@ fn evaluate(value: Value, scope: Scope) -> Value {
                 }
                 parts.push(part)
             }
-            let args = parts.slice(1, count)
+            let args = parts[1..count]
             match parts[0] {
                 Built(_, work) => {
                     return work(args)
@@ -114,8 +114,8 @@ fn evaluate(value: Value, scope: Scope) -> Value {
                         return Value.Fault("${show(form[0])} takes ${params.len()} values, got ${args.len()}")
                     }
                     scope = Scope { bindings: [], outer: home }
-                    for i in range(args.len()) {
-                        scope.define(params[i], args[i])
+                    for i, param in params {
+                        scope.define(param, args[i])
                     }
                     value = body
                 }
