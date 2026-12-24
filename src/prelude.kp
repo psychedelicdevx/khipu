@@ -975,6 +975,18 @@ struct Csv {
             }
         }
     }
+
+    fn stringify(rows: list<list>, separator: string) -> string
+        example Csv.stringify([["a", "b, c"]], ",").trim() == "a,\"b, c\""
+    {
+        return csv_write#(rows, separator, false)
+    }
+
+    fn stringify_records(records: list, separator: string) -> string
+        example Csv.stringify_records([{ name: "tea", price: 2 }], ",").lines() == ["name,price", "tea,2"]
+    {
+        return csv_write#(records, separator, true)
+    }
 }
 
 struct Html {

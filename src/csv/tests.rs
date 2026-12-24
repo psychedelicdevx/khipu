@@ -165,3 +165,51 @@ fn a_broken_file_is_named_with_its_line() {
     );
     std::fs::remove_file(path.to_string()).unwrap();
 }
+
+#[test]
+fn what_is_written_reads_back() {
+    assert_eq!(
+        string(
+            "Csv.stringify([[\"a\", 1.5, true, none], [\"x;y\", \"q\\\"\", \"l\\n\", \"\"], [\"\"]], \";\")"
+        ),
+        "a;1.5;true;\r\n\"x;y\";\"q\"\"\";\"l\n\";\r\n\"\"\r\n"
+    );
+    assert!(boolean(
+        "let rows = [[\"a\", \"b,c\"], [\"d\\\"\", \"e\\nf\"], [\"\"], [\"\", \"\"]]
+Csv.parse(Csv.stringify(rows, \",\"), \",\") == rows"
+    ));
+}
+
+#[test]
+fn records_are_written_under_one_header() {
+    let shape = "struct Item {\n    name: string,\n    price: number,\n}\n";
+    assert_eq!(
+        string(&format!(
+            "{shape}Csv.stringify_records([{{ name: \"tea\", price: 2 }}, {{ price: 3, name: \"cake\" }}, Item {{ name: \"pie\", price: 4 }}], \",\")"
+        )),
+        "name,price\r\ntea,2\r\ncake,3\r\npie,4\r\n"
+    );
+    assert_eq!(string("Csv.stringify_records([], \",\")"), "");
+    for (rows, message) in [
+        (
+            "stringify_records([{ a: 1 }, { b: 1 }], \",\")",
+            "Csv needs the same fields in each record, got b in row 2 after a",
+        ),
+        (
+            "stringify_records([{ a: 1 }, { a: 1, b: 1 }], \",\")",
+            "Csv needs the same fields in each record, got a, b in row 2 after a",
+        ),
+        (
+            "stringify_records([1], \",\")",
+            "Csv needs a record for each row, got number as row 1",
+        ),
+        (
+            "stringify([[1, [2]]], \",\")",
+            "a list cannot be written as a CSV field, in row 1, field 2",
+        ),
+    ] {
+        let error = error(&format!("\nCsv.{rows}"));
+        assert_eq!((error.line, error.message.as_str()), (2, message));
+        assert!(crate::codes::code(message, "runtime").is_some());
+    }
+}
