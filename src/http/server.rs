@@ -582,6 +582,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
             (method.to_string(), Instant::now())
         });
         crate::log::enter(Some(Arc::clone(&id)));
+        let _answering = Answering::new(Arc::clone(&id));
         let more = keep_alive
             && upgrade.is_none()
             && conn.served + 1 < limits.max_requests
@@ -1076,9 +1077,41 @@ pub fn begin_shutdown() {
     shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+static ANSWERING: Mutex<Vec<Arc<str>>> = Mutex::new(Vec::new());
+static EXITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(super) struct Answering(Arc<str>);
+
+impl Answering {
+    pub(super) fn new(id: Arc<str>) -> Self {
+        lock(&ANSWERING).push(Arc::clone(&id));
+        Answering(id)
+    }
+}
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        let mut answering = lock(&ANSWERING);
+        if let Some(at) = answering.iter().position(|id| Arc::ptr_eq(id, &self.0)) {
+            answering.swap_remove(at);
+        }
+    }
+}
+
 pub fn drain(max: Duration) {
+    wait_until(max, || 0);
+}
+
+pub fn drain_for_exit(max: Duration) {
+    let own = crate::log::current()
+        .is_some_and(|own| lock(&ANSWERING).iter().any(|id| Arc::ptr_eq(id, &own)));
+    EXITING.fetch_add(usize::from(own), std::sync::atomic::Ordering::SeqCst);
+    wait_until(max, || EXITING.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+fn wait_until(max: Duration, left: impl Fn() -> usize) {
     let start = Instant::now();
-    while ACTIVE.load(std::sync::atomic::Ordering::SeqCst) > 0 && start.elapsed() < max {
+    while ACTIVE.load(std::sync::atomic::Ordering::SeqCst) > left() && start.elapsed() < max {
         std::thread::sleep(Duration::from_millis(10));
     }
 }

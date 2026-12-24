@@ -672,7 +672,7 @@ fn exit(args: &[Value]) -> Result<Value, String> {
     let _ = std::io::stdout().flush();
     if !crate::record::replaying() {
         crate::http::begin_shutdown();
-        crate::http::drain(std::time::Duration::from_secs(10));
+        crate::http::drain_for_exit(std::time::Duration::from_secs(10));
     }
     crate::record::last("exit#", serde_json::Value::Null)?;
     std::process::exit(code.clamp(0, 255) as i32)

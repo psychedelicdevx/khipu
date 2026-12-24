@@ -271,7 +271,7 @@ A replay touches nothing outside: it writes no file, sends no request, runs no q
 | an error in a spawned task | 1 | the error, with `in a spawned task: ` before the message |
 | a failure inside Khipu itself | 1 | the internal panic message |
 
-`Process.exit` needs a whole number (`Process.exit needs a whole number, got 1.5`). Before exiting it flushes standard output and lets a running web server finish the requests it has, waiting up to 10 seconds.
+`Process.exit` needs a whole number (`Process.exit needs a whole number, got 1.5`). Before exiting it flushes standard output and lets a running web server finish the requests it has, waiting up to 10 seconds. A request or websocket that calls `Process.exit` itself, or through a task it spawned, is not waited for, and its client gets no answer.
 
 So `print("before")` followed by `Process.exit(300)` prints `before` and exits with status 255.
 
