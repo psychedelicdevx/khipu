@@ -1,7 +1,7 @@
 use super::{OWN, SHOWN, TAKEN, decode, encode};
 use crate::value::Value;
 
-const FREE: [&str; 63] = [
+const FREE: &[&str] = &[
     "len",
     "push",
     "range",
@@ -65,22 +65,21 @@ const FREE: [&str; 63] = [
     "auth_equal#",
     "auth_bearer#",
     "limit_address#",
+    "base64#",
+    "base64_decode#",
+    "hex#",
+    "hex_decode#",
+    "url_encode#",
+    "url_decode#",
+    "url_parse#",
+    "url_build#",
+    "query_parse#",
+    "uuid_parse#",
 ];
 
 #[test]
 fn every_native_function_is_recorded_or_known_to_need_no_recording() {
-    let natives: Vec<&str> = crate::value::NATIVES
-        .iter()
-        .chain(crate::stdlib::NATIVES.iter())
-        .chain(crate::http::NATIVES.iter())
-        .chain(crate::db::NATIVES.iter())
-        .chain(crate::log::NATIVES.iter())
-        .chain(crate::metrics::NATIVES.iter())
-        .chain(crate::cookie::NATIVES.iter())
-        .chain(crate::session::NATIVES.iter())
-        .chain(crate::auth::NATIVES.iter())
-        .chain(crate::jwt::NATIVES.iter())
-        .chain(crate::limit::NATIVES.iter())
+    let natives: Vec<&str> = crate::library::natives()
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

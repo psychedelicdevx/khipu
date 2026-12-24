@@ -28,7 +28,7 @@ pub mod cookie;
 pub mod cost;
 pub mod db;
 pub mod edit;
-mod encoding;
+pub mod encoding;
 pub mod error;
 pub mod format;
 pub mod gc;

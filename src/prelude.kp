@@ -666,6 +666,42 @@ struct Json {
     }
 }
 
+struct Base64 {
+    fn encode(data: any) -> string
+        example Base64.encode("hi?") == "aGk/"
+        example Base64.encode(bytes([255])) == "/w=="
+    {
+        return base64#(data, none)
+    }
+
+    fn encode_url(data: any) -> string
+        example Base64.encode_url("hi?") == "aGk_"
+        example Base64.encode_url(bytes([255])) == "_w"
+    {
+        return base64#(data, { url: true, padding: false })
+    }
+
+    fn encode_with(data: any, options: record) -> string
+        example Base64.encode_with(bytes([255]), { url: true, padding: true }) == "_w=="
+        example Base64.encode_with(bytes([255]), { padding: false }) == "/w"
+    {
+        return base64#(data, options)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Base64.decode("aGk/") == bytes([104, 105, 63])
+        example Base64.decode("aGk_") == none
+    {
+        return base64_decode#(text, false)
+    }
+
+    fn decode_url(text: string) -> bytes?
+        example Base64.decode_url("aGk_") == bytes([104, 105, 63])
+    {
+        return base64_decode#(text, true)
+    }
+}
+
 struct Html {
     fn escape(text: string) -> string
         example Html.escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"
