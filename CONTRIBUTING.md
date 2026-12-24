@@ -58,7 +58,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 |---|---|
 | `serde_json` | JSON parsing and serialising for `Http` and `Json` |
 | `rustls` | TLS for the HTTP server and client, with its default provider, `aws-lc-rs`, for the cryptography and the post-quantum key exchange |
-| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
+| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Hash`, `Uuid`, `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
 | `signal-hook` | Graceful shutdown on SIGINT/SIGTERM |
 | `cranelift-codegen` | Native code generation |
 | `cranelift-frontend` | Cranelift IR builder |
@@ -118,6 +118,8 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/auth.rs`, `src/auth/` | `Auth`: Argon2id password hashes in the PHC format and their check, random tokens, the constant-time comparison, the bearer check that reads the `authorization` header and gives `{}` on any failure, and their tests |
 | `src/limit.rs`, `src/limit/` | `Limit`: the token bucket, the registry of buckets shared by every worker in sharded maps with a bound on how many it keeps, and their tests |
 | `src/jwt.rs`, `src/jwt/` | `Jwt`: the key record that names the one algorithm, HS256 with `ring::hmac` and ES256 with `ring::signature`, P-256 keys read from PKCS#8, SPKI or the raw point without a parser, the claims checked on the way in and out, and their tests |
+| `src/digest.rs`, `src/digest/` | `Hash`: SHA-2, SHA-1 and HMAC with `ring`, whole, in pieces and over a file, and the ids of `Uuid`, and their tests |
+| `src/encoding.rs`, `src/encoding/` | `Base64`, `Hex`, `Url` and the reading of an id, and their tests |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |
 | `src/vm.rs` | Runs the bytecode: one tight loop, calls without native recursion |
