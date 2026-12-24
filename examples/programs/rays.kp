@@ -168,13 +168,13 @@ fn trace(balls: list<Ball>, width: number, height: number) -> list<list<Vec>>
     ensures result.len() == height
 {
     let done = channel()
-    for y in range(height) {
+    for y in 0..height {
         spawn(fn() {
             send(done, { y: y, row: trace_row(balls, y, width, height) })
         })
     }
     let rows: list<list<Vec>> = range(height).map(fn(_: number) -> list<Vec> { return [] })
-    for _ in range(height) {
+    for _ in 0..height {
         let answer = receive(done)
         rows[answer.y] = answer.row
     }
@@ -183,7 +183,7 @@ fn trace(balls: list<Ball>, width: number, height: number) -> list<list<Vec>>
 
 test "rows come back in their order" {
     let picture = trace(balls, 8, 6)
-    for y in range(6) {
+    for y in 0..6 {
         assert_eq(picture[y], trace_row(balls, y, 8, 6))
     }
 }
@@ -220,7 +220,7 @@ fn as_text(rows: list<list<Vec>>) -> string {
 
 test "a picture file starts with its size" {
     let file = as_ppm([[vec(1, 0, 0), vec(0, 0, 1)]])
-    assert_eq(file.slice(0, 11).to_string(), "P6 2 1 255\n")
+    assert_eq(file[..11].to_string(), "P6 2 1 255\n")
     assert_eq(file.len(), 11 + 6)
 }
 
@@ -228,7 +228,7 @@ let args = Process.args()
 if args.is_empty() {
     print(as_text(trace(balls, 78, 26)))
 } else {
-    let width = args.slice(1, 2).join("").to_number() ?? 640
+    let width = args[1..2].join("").to_number() ?? 640
     let height = (width * 0.625).round()
     File.write_bytes(args[0], as_ppm(trace(balls, width, height)))
     print("${args[0]} is ${width} by ${height}")
