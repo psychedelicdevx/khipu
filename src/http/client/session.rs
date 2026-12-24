@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -27,6 +27,7 @@ type Sent = Vec<(String, String)>;
 
 struct Client {
     agent: ureq::Agent,
+    slow: ureq::Agent,
     base: Option<String>,
     headers: Sent,
     retries: u32,
@@ -101,6 +102,15 @@ pub fn client(args: &[Value]) -> Result<Value, String> {
         agent: agent(|config| {
             config
                 .timeout_global(Some(timeout))
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+        }),
+        slow: agent(|config| {
+            config
+                .timeout_connect(Some(timeout))
+                .timeout_recv_response(Some(timeout))
+                .timeout_per_read(Some(timeout))
+                .timeout_per_write(Some(timeout))
                 .max_redirects(0)
                 .max_redirects_will_error(false)
         }),
@@ -207,21 +217,56 @@ fn next_address(from: &Uri, to: &str) -> Result<Uri, String> {
     Ok(whole)
 }
 
-struct Order {
+enum Part {
+    Bytes(Vec<u8>),
+    File(String),
+}
+
+#[derive(Default)]
+struct Load {
+    parts: Vec<Part>,
+}
+
+impl Load {
+    fn open(&self) -> Result<(Box<dyn Read>, u64), String> {
+        let mut all: Box<dyn Read> = Box::new(std::io::empty());
+        let mut size = 0;
+        for part in &self.parts {
+            match part {
+                Part::Bytes(bytes) => {
+                    size += bytes.len() as u64;
+                    all = Box::new(all.chain(Cursor::new(bytes.clone())));
+                }
+                Part::File(path) => {
+                    let failed = |error| format!("cannot read {path}: {error}");
+                    let file = std::fs::File::open(path).map_err(failed)?;
+                    let length = file.metadata().map_err(failed)?.len();
+                    size += length;
+                    all = Box::new(all.chain(file.take(length)));
+                }
+            }
+        }
+        Ok((all, size))
+    }
+}
+
+struct Order<'a> {
     method: String,
     url: String,
     sent: Sent,
-    body: Vec<u8>,
+    load: &'a Load,
+    slow: bool,
 }
 
 impl Client {
-    fn order(
+    fn order<'a>(
         &self,
         method: &str,
         url: &str,
         mut sent: Sent,
-        body: Vec<u8>,
-    ) -> Result<Order, String> {
+        load: &'a Load,
+        slow: bool,
+    ) -> Result<Order<'a>, String> {
         let method = known(method)?;
         let whole = url.starts_with("http://") || url.starts_with("https://");
         let url = match &self.base {
@@ -250,7 +295,8 @@ impl Client {
             method,
             url,
             sent,
-            body,
+            load,
+            slow,
         })
     }
 
@@ -286,6 +332,7 @@ impl Client {
     }
 
     fn follow(&self, order: &Order) -> Result<Response<Body>, String> {
+        let agent = if order.slow { &self.slow } else { &self.agent };
         let mut url = address(&order.url)?;
         let first = origin(&url)?;
         let mut method = order.method.clone();
@@ -303,18 +350,18 @@ impl Client {
             }
             let bodied = !empty && matches!(method.as_str(), "POST" | "PUT" | "PATCH");
             let body = if bodied {
-                let size = order.body.len();
+                let (reader, size) = order.load.open()?;
                 if !lines
                     .iter()
                     .any(|(n, _)| n.eq_ignore_ascii_case("content-length"))
                 {
                     lines.push(("content-length".to_string(), size.to_string()));
                 }
-                SendBody::from_owned_reader(Cursor::new(order.body.clone()))
+                SendBody::from_owned_reader(reader)
             } else {
                 SendBody::none()
             };
-            let answer = ask(&self.agent, &method, &url.to_string(), body, &lines)?;
+            let answer = ask(agent, &method, &url.to_string(), body, &lines)?;
             if let Some(jar) = &self.jar {
                 for line in answer.headers().get_all("set-cookie") {
                     if let Ok(line) = line.to_str() {
@@ -360,8 +407,10 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 pub fn request(args: &[Value]) -> Result<Value, String> {
     let client = named(&args[0])?;
     let [method, url] = [1, 2].map(|at| text(&args[at], "request"));
-    let body = text(&args[3], "request")?.as_bytes().to_vec();
-    let order = client.order(method?, url?, headers(&args[4])?, body)?;
+    let load = Load {
+        parts: vec![Part::Bytes(text(&args[3], "request")?.as_bytes().to_vec())],
+    };
+    let order = client.order(method?, url?, headers(&args[4])?, &load, false)?;
     Answer::read(client.send(&order)?, &order.url).map(Answer::value)
 }
 
@@ -373,10 +422,11 @@ pub fn get_all(args: &[Value]) -> Result<Value, String> {
             args[1].type_name()
         ));
     };
+    let load = Load::default();
     let orders: Vec<Order> = urls
         .borrow()
         .iter()
-        .map(|url| client.order("GET", text(&url, "get_all")?, Vec::new(), Vec::new()))
+        .map(|url| client.order("GET", text(&url, "get_all")?, Vec::new(), &load, false))
         .collect::<Result<_, _>>()?;
     let left = left();
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -412,4 +462,80 @@ pub fn get_all(args: &[Value]) -> Result<Value, String> {
     Ok(Value::list(
         answers.into_iter().map(Answer::value).collect(),
     ))
+}
+
+pub fn upload(args: &[Value]) -> Result<Value, String> {
+    let client = named(&args[0])?;
+    let url = text(&args[1], "upload")?;
+    let boundary: String = crate::http::websocket::random::<16>()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let mut parts = Vec::new();
+    let begin = |line: String| {
+        let head = format!("--{boundary}\r\nContent-Disposition: form-data; {line}\r\n\r\n");
+        Part::Bytes(head.into_bytes())
+    };
+    for (name, value) in pairs(&args[2], "fields")? {
+        parts.push(begin(format!("name=\"{}\"", quoted(&name))));
+        parts.push(match value {
+            Value::Str(text) => Part::Bytes(text.as_bytes().to_vec()),
+            Value::Number(_) | Value::Bool(_) => Part::Bytes(value.to_string().into_bytes()),
+            other => {
+                return Err(format!(
+                    "'{name}' should be text, a number or a bool to be sent in a form, got {}",
+                    other.type_name()
+                ));
+            }
+        });
+        parts.push(Part::Bytes(b"\r\n".to_vec()));
+    }
+    for (name, value) in pairs(&args[3], "files")? {
+        let path = match &value {
+            Value::Str(path) => path.to_string(),
+            other => {
+                return Err(format!(
+                    "'{name}' should be the path of a file, got {}",
+                    other.type_name()
+                ));
+            }
+        };
+        crate::allow::file(&path)?;
+        let own = path.rsplit('/').next().unwrap_or("");
+        let ending = own.rsplit_once('.').map_or("", |(_, ending)| ending);
+        let kind = crate::http::files::kind(&ending.to_ascii_lowercase()).0;
+        parts.push(begin(format!(
+            "name=\"{}\"; filename=\"{}\"\r\nContent-Type: {kind}",
+            quoted(&name),
+            quoted(own)
+        )));
+        parts.push(Part::File(path));
+        parts.push(Part::Bytes(b"\r\n".to_vec()));
+    }
+    parts.push(Part::Bytes(format!("--{boundary}--\r\n").into_bytes()));
+    let kind = format!("multipart/form-data; boundary={boundary}");
+    let sent = vec![("content-type".to_string(), kind)];
+    let load = Load { parts };
+    let order = client.order("POST", url, sent, &load, true)?;
+    Answer::read(client.send(&order)?, &order.url).map(Answer::value)
+}
+
+fn quoted(name: &str) -> String {
+    name.replace('"', "%22")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+fn pairs(value: &Value, what: &str) -> Result<Vec<(String, Value)>, String> {
+    let Value::Record(record) = value else {
+        return Err(format!(
+            "'{what}' should be a record, got {}",
+            value.type_name()
+        ));
+    };
+    let record = record.borrow();
+    Ok(record
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.clone()))
+        .collect())
 }

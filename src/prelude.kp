@@ -1397,6 +1397,13 @@ struct HttpClient {
         return replies
     }
 
+    fn upload(self, url: string, fields: record, files: record) -> Response uses Http, File
+        example Http.client({}).id > 0
+    {
+        let parts = client_upload#(self.id, url, fields, files)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+    }
+
 }
 
 struct Http {

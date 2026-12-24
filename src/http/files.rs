@@ -278,7 +278,7 @@ fn compressed(path: &Path, tag: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn kind(ending: &str) -> (&'static str, bool) {
+pub(super) fn kind(ending: &str) -> (&'static str, bool) {
     match ending {
         "html" | "htm" => ("text/html; charset=utf-8", true),
         "css" => ("text/css; charset=utf-8", true),

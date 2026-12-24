@@ -2176,6 +2176,30 @@ fn a_client_asks_for_several_pages_at_once_and_gives_them_in_order() {
 }
 
 #[test]
+fn a_client_sends_files_in_a_form() {
+    let port = remote();
+    let dir = std::env::temp_dir().join(format!("khipu-client-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("photo.png"), vec![9; 3_000_000]).unwrap();
+    let folder = dir.display();
+    let client = format!("let api = Http.client({{ base: \"http://localhost:{port}\" }})\n");
+    assert_eq!(
+        string(&format!(
+            "{client}api.upload(\"/form\", {{ name: \"Ada\", age: 36 }}, {{ photo: \"{folder}/photo.png\" }}).body"
+        )),
+        "Ada 36 photo photo.png image/png 3000000"
+    );
+    assert_eq!(
+        error(&format!(
+            "{client}api.upload(\"/form\", {{}}, {{ photo: \"/nonexistent/x\" }})"
+        ))
+        .message,
+        "cannot read /nonexistent/x: No such file or directory (os error 2)"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn what_is_wrong_with_the_options_of_a_client_is_said() {
     for (options, message) in [
         ("{ base: 1 }", "'base' should be a string, got number"),

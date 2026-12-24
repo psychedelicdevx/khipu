@@ -9,7 +9,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 use super::{headers, record, text};
-pub use session::{client, get_all, request};
+pub use session::{client, get_all, request, upload};
 
 use crate::value::Value;
 
