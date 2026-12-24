@@ -159,3 +159,79 @@ fn every_line_of_a_request_carries_the_id_sent_back_in_its_header() {
         "{failed}"
     );
 }
+
+fn answered(port: u16, client: usize, most: usize) -> usize {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let wait = Some(Duration::from_secs(20));
+    stream.set_read_timeout(wait).unwrap();
+    let mut buffer = [0u8; 1024];
+    let mut ask = |turn: &usize| {
+        write!(stream, "GET /{client}/{turn} HTTP/1.1\r\n\r\n").is_ok()
+            && stream.read(&mut buffer).is_ok_and(|read| read > 0)
+    };
+    (0..most).take_while(|turn| ask(turn)).count()
+}
+
+#[test]
+fn however_a_busy_server_is_stopped_each_answer_has_its_line_after_what_the_handler_said() {
+    let port = common::free_port();
+    let path = program(
+        "stopped",
+        &format!(
+            "fn handle(request: Request) -> Response {{\n    if request.path == \"/exit\" {{\n        spawn(fn() {{\n            Process.exit(0)\n        }})\n    }}\n    if request.path.starts_with(\"/1/\") {{\n        Log.info(\"said\", {{ path: request.path }})\n    }}\n    if request.path.starts_with(\"/2/\") {{\n        print(Json.stringify({{ message: \"said\", path: request.path }}))\n    }}\n    return Response.text(\"ok\")\n}}\nLog.requests(true)\nHttp.serve({port}, handle)\n"
+        ),
+    );
+    let log = path.with_extension("log");
+    for how in ["-TERM", "-INT", "exit"] {
+        let file = std::fs::File::create(&log).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .arg(&path)
+            .stdout(file.try_clone().unwrap())
+            .stderr(file)
+            .spawn()
+            .unwrap();
+        common::wait_until_listening(&mut child, port);
+        let most = if how == "exit" { 300 } else { usize::MAX };
+        let clients: Vec<_> = (0..8)
+            .map(|client| std::thread::spawn(move || answered(port, client, most)))
+            .collect();
+        if how != "exit" {
+            std::thread::sleep(Duration::from_millis(200));
+            let id = child.id().to_string();
+            let sent = Command::new("kill").args([how, &id]).status();
+            assert!(sent.unwrap().success());
+        }
+        let answers: Vec<_> = clients
+            .into_iter()
+            .map(|client| client.join().unwrap())
+            .collect();
+        if how == "exit" {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(stream, "GET /exit HTTP/1.1\r\n\r\n").unwrap();
+        }
+        child.wait().unwrap();
+        let written = std::fs::read_to_string(&log).unwrap();
+        let lines = parsed(written.split_once('\n').unwrap().1);
+        for (client, answers) in answers.into_iter().enumerate() {
+            let expected: Vec<_> = (0..answers)
+                .flat_map(|turn| ["said", "served a request"].map(|kind| (turn, kind)))
+                .filter(|(_, kind)| *kind != "said" || client == 1 || client == 2)
+                .map(|(turn, kind)| (format!("/{client}/{turn}"), kind))
+                .collect();
+            let mine = |line: &&Json| {
+                let path = line["path"].as_str().unwrap();
+                path.starts_with(&format!("/{client}/"))
+            };
+            let seen: Vec<_> = lines
+                .iter()
+                .filter(mine)
+                .map(|line| {
+                    let message = line["message"].as_str().unwrap();
+                    (line["path"].as_str().unwrap().to_string(), message)
+                })
+                .collect();
+            assert!(!seen.is_empty() && seen == expected, "{how}, {client}");
+        }
+    }
+    let _ = (std::fs::remove_file(&path), std::fs::remove_file(&log));
+}

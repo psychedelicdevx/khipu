@@ -1458,6 +1458,7 @@ fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task
     match (result, done) {
         (Err(error), None) => report(error, program, task),
         (Err(error), Some(done)) => {
+            crate::log::catch_up();
             eprintln!("{}", render(&error));
             done(false);
         }
@@ -1851,6 +1852,7 @@ fn report(mut error: Error, program: &Program, task: u64) {
         }
         return;
     }
+    crate::log::catch_up();
     eprintln!("{}", render(&error));
     std::process::exit(1);
 }

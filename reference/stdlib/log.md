@@ -75,3 +75,15 @@ Http.serve(8080, handle)
 ```
 
 With `Log.level` above `info` these lines are not written.
+
+A server that is busy holds these lines for about a millisecond and writes them together, which costs a small part of writing each alone. Only the lines of `Log.requests` are held, and only while they come less than about a millisecond apart. They are written at once when standard error is a terminal. A line that is held is written before anything the program logs or prints after it, so the order stays the same.
+
+What is there after the end depends on how the server ends:
+
+| The server ends by | Lines of `Log.requests` lost |
+|---|---|
+| `Process.exit`, SIGTERM or SIGINT | none |
+| a run-time error in a task | at most those of the answers being sent at that moment |
+| SIGKILL (`kill -9`), SIGHUP, or a crash of Khipu itself | those of the last millisecond or two, a few dozen when it answers 100,000 requests a second |
+
+The lines of `Log.debug`, `Log.info`, `Log.warn` and `Log.error` are never held: each is written when the call returns, so a kill does not take it along.
