@@ -207,7 +207,7 @@ A returned record or struct is built from the same buffer. `Native::shape` keeps
 Globals and captured variables go through a second buffer of 16 slots. `load_globals` fills it, checking kinds again, and `store_globals` writes it back if a kernel of the group assigns to any of them:
 
 ```excerpt src/native.rs
-    let outcome = run(native, raw, out, Some(&mut buffer), depth);
+    let outcome = run(native, raw, out, Some(&mut buffer), depth, turns);
     if native.kernel.writes_globals && !matches!(outcome, Ok(None)) {
         store_globals(native, globals, values, &buffer);
     }
