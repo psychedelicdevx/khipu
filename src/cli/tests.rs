@@ -16,6 +16,7 @@ fn every_command_of_main_is_in_the_table() {
         .filter(|line| line.trim().starts_with("Some("))
         .filter_map(|line| line.split("=>").next())
         .flat_map(|pattern| pattern.split('"').skip(1).step_by(2))
+        .filter(|word| !word.starts_with('-'))
         .collect();
     let listed: BTreeSet<&str> = COMMANDS.iter().map(|command| command.name).collect();
     assert_eq!(handled, listed);
@@ -109,7 +110,7 @@ fn help_names_every_command_option_and_exit_status() {
         assert!(text.contains(&format!("\n  {} ", command.name)));
         assert!(command.help().starts_with(&command.usage()));
     }
-    assert!(text.contains("  --allow <list>   reach only"), "{text}");
+    assert!(text.contains("  --allow <list>  "), "{text}");
     assert!(text.lines().all(|line| line.len() <= 90), "{text}");
     assert_eq!(
         find("fmt").unwrap().help(),

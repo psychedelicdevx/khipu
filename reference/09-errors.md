@@ -258,7 +258,7 @@ A replay touches nothing outside: it writes no file, waits for no `Time.sleep` o
 
 ## Every way a program stops
 
-`khipu <file.kp>` and `khipu run`:
+`khipu <file.kp>`, `khipu -e <program>`, `khipu -` and `khipu run`:
 
 | How | Exit status | Standard error |
 |---|---|---|
@@ -290,7 +290,9 @@ Every other command ends with 0 when all went well, with 1 when a program, a fil
 | `khipu mcp` | 0 when its input ends ([Serving the commands to other programs](../docs/tooling.md#serving-the-commands-to-other-programs)) |
 | `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted |
-| `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure ([Commands](07-modules-and-packages.md#commands)) |
+| `khipu new`, `init`, `add`, `remove`, `install` | 0; 1 on any failure ([Commands](07-modules-and-packages.md#commands)) |
+| `khipu build [file.kp] [-o app] [--target khipu]` | makes [one executable file](../docs/tooling.md#one-executable-file). 0; 1 when a file has an error, cannot be read or written, or signing fails, and then nothing is written |
+| `khipu watch <file.kp, run, test or check> ...` | runs [again and again](../docs/tooling.md#running-again-when-a-file-changes) until it is stopped with Ctrl-C or a signal, and then 0; 1 when it cannot start |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure |
 | `khipu --help`, `--version`, `help [command]` | 0; 2 for a command that does not exist |
 | `khipu completions <zsh\|bash\|fish>` | 0; 2 for another shell |

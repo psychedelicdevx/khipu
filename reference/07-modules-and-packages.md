@@ -236,7 +236,7 @@ error[K704]: package 'nothing' is not installed; add it with: khipu add nothing 
 
 ## `khipu.json`
 
-`khipu.json` is a JSON object. Khipu reads two of its fields: `main`, the file `khipu run` and package imports run, and `dependencies`, an object mapping each package name to its source. `khipu init` also writes `name` and `version`. A file that is not valid JSON is `khipu.json is not valid JSON: <reason>`, and one that is not an object `khipu.json should hold a JSON object`, both with the file's full path.
+`khipu.json` is a JSON object. Khipu reads three of its fields: `main`, the file `khipu run` and package imports run, `dependencies`, an object mapping each package name to its source, and `files`, a list of the files and folders [`khipu build`](../docs/tooling.md#one-executable-file) puts into the program. `khipu new` and `khipu init` also write `name` and `version`. A file that is not valid JSON is `khipu.json is not valid JSON: <reason>`, and one that is not an object `khipu.json should hold a JSON object`, both with the file's full path.
 
 A source is one of:
 
@@ -250,7 +250,7 @@ A source or reference that starts with `-` is refused: `<name>: '<source>' is no
 
 ## `khipu.lock` and installing
 
-`khipu install` reads `khipu.json` from the current folder or its nearest parent that has one (otherwise `no khipu.json here or in any parent folder; start one with: khipu init`) and makes `.khipu/packages` match it:
+`khipu install` reads `khipu.json` from the current folder or its nearest parent that has one (otherwise `no khipu.json here or in any parent folder; start one with: khipu new <name>, or khipu init in this folder`) and makes `.khipu/packages` match it:
 
 - A git package is cloned into `.khipu/packages/<name>` and checked out at a detached commit. If `khipu.lock` has an entry for the package with the same source, it checks out the commit recorded there; otherwise the `#ref` or the default branch, and records the commit it got. A recorded commit that is not 40 or 64 hexadecimal characters is the error `khipu.lock has an invalid commit for <name>: '<commit>'`.
 - A `path:` package is a symbolic link to its folder, recorded as `path`. A folder that does not exist is `<name>: cannot find the folder <path>`.
@@ -264,7 +264,8 @@ Git runs with the `ext` protocol disabled and without any `GIT_` variables from 
 
 | Command | Does |
 |---|---|
-| `khipu init` | writes `khipu.json` with `name` (the folder's name, lowercased, with other characters turned into `-`, or `app`), `version` `0.1.0`, `main` `main.kp` and no dependencies; writes `main.kp` and a `.gitignore` holding `.khipu/` if they do not exist. Prints `created khipu.json for <name>; run it with: khipu run`. Refuses with `khipu.json already exists here`. |
+| `khipu new <name>` | makes the folder `<name>` with a project in it: `khipu.json` with `name`, `version` `0.1.0`, `main` `main.kp` and no dependencies, a `main.kp` with a test, and a `.gitignore` holding `.khipu/`. The program prints a line; with `--server` it is a web server with two routes, with `--package` code for other projects to import. Prints `created <name>; run it with: cd <name> && khipu run`. The last part of a path is the name. Refuses a folder that exists and a name that is not a package name. |
+| `khipu init` | writes the same files into the current folder, leaving a `main.kp` and a `.gitignore` that exist as they are; the name is the folder's, lowercased, with other characters turned into `-`, or `app`. It takes `--server` and `--package` too. Prints `created khipu.json for <name>; run it with: khipu run`. Refuses with `khipu.json already exists here`. |
 | `khipu add <name> <source>` | checks the name, sets the dependency in `khipu.json`, forgets its lock entry and installs; if installing fails, restores `khipu.json` as it was |
 | `khipu remove <name>` | removes the dependency and installs; a name that is not a dependency is `'<name>' is not a dependency` |
 | `khipu install` | installs as described above |
