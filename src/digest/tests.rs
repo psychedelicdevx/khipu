@@ -99,3 +99,20 @@ fn what_cannot_be_hashed_is_named() {
         assert_eq!(crate::codes::code(message, "runtime"), Some("K402"));
     }
 }
+
+#[test]
+fn random_uuids_differ_and_timed_ones_come_in_order() {
+    assert!(boolean(
+        "let a = Uuid.v4()
+Uuid.is_valid(a) && Uuid.version(a) == 4 && a != Uuid.v4()"
+    ));
+    assert!(boolean(
+        "let made = range(5000).map(fn(n: number) -> string { return Uuid.v7() })
+let at = Process.now()
+let millis = 0
+for byte in range(6) {
+    millis = millis * 256 + (Hex.decode(made[0].replace(\"-\", \"\").slice(byte * 2, byte * 2 + 2)) ?? bytes([0]))[0]
+}
+made.sorted() == made && made.all(fn(id: string) -> bool { return Uuid.version(id) == 7 }) && Math.abs(at - millis / 1000) < 60"
+    ));
+}

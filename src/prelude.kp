@@ -832,6 +832,18 @@ struct Url {
 }
 
 struct Uuid {
+    fn v4() -> string
+        example Uuid.version(Uuid.v4()) == 4
+    {
+        return uuid_v4#()
+    }
+
+    fn v7() -> string uses Process
+        example Uuid.version(Uuid.v7()) == 7
+    {
+        return uuid_v7#()
+    }
+
     fn parse(text: string) -> string?
         example Uuid.parse("{F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6}") == "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
         example Uuid.parse("f81d4fae") == none
