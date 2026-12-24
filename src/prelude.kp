@@ -744,6 +744,12 @@ struct Hash {
     {
         return hash#(algorithm, [key], data)
     }
+
+    fn file(algorithm: string, path: string) -> string uses File
+        example Hash.file("sha256", "src/prelude.kp").len() == 64
+    {
+        return hash_file#(algorithm, path)
+    }
 }
 
 struct Url {

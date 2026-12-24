@@ -24,3 +24,18 @@ fn hashes_are_those_of_the_standards() {
         "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
     );
 }
+
+#[test]
+fn a_file_is_hashed_in_pieces() {
+    let path = std::env::temp_dir().join(format!("khipu-hash-{}", std::process::id()));
+    std::fs::write(&path, "x".repeat(200_000)).unwrap();
+    let path = path.display();
+    assert!(boolean(&format!(
+        "Hash.file(\"sha256\", \"{path}\") == Hash.sha256(\"x\".repeat(200000))"
+    )));
+    std::fs::remove_file(path.to_string()).unwrap();
+    assert_eq!(
+        error("Hash.file(\"sha256\", \"/no/such/file\")").message,
+        "cannot read /no/such/file: it does not exist"
+    );
+}
