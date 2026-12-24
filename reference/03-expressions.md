@@ -16,7 +16,7 @@ factor     = unary { ( "*" | "/" | "%" ) unary } ;
 unary      = ( "-" | "!" ) unary | postfix ;
 postfix    = primary { "(" [ arguments ] ")" | "[" expression "]" | "." name | "?." name } ;
 primary    = number | string | "true" | "false" | "none" | name
-           | "[" [ items ] "]" | "{" [ fields ] "}" | Name "{" [ fields ] "}"
+           | "[" [ items ] "]" | "[" ( ":" | entries ) "]" | "{" [ fields ] "}" | Name "{" [ fields ] "}"
            | "fn" function | "match" match | "(" expression ")" ;
 ```
 
@@ -84,6 +84,18 @@ error[K201]: 'later' is not defined
 Numbers and strings are described in [Lexical structure](01-lexical-structure.md); `true`, `false` and `none` are the two bools and the absent value.
 
 A list literal is `[` items separated by commas `]`, with an optional trailing comma. Each evaluation makes a new list.
+
+A map literal is `[` entries separated by commas `]`, where each entry is `key: value`, and `[:]` is an empty map. Both sides are expressions, evaluated from left to right, so a name before the `:` is a variable and not the text of a key. A number, string or bool written twice as a key is the error `key "a" is listed twice`; for keys known only when the program runs the later value counts. What can be a key is in [Maps](stdlib/maps.md#keys).
+
+```js
+let name = "ann"
+let ages = [name: 31, "bo": 20 + 5]
+print(ages, [:])
+```
+
+```output
+["ann": 31, "bo": 25] [:]
+```
 
 A record literal is `{` fields `}`, where each field is `name: value` and the name is a name or a string. The fields keep the order they are written in. A name used twice is the error `field '<name>' is listed twice`. A record literal at the start of a statement is a record, not a block: `{ a: 1 }` on its own line builds a record and throws it away.
 
@@ -296,6 +308,7 @@ error[K304]: list.len expects 0 arguments, got 1
 | string | a whole number from `0` to length − 1 | the character at that position, as a one-character string; positions count Unicode characters, not bytes |
 | bytes | a whole number from `0` to length − 1 | the byte, as a number from 0 to 255 |
 | record | a string | the field with that name |
+| map | a key | the value of that key |
 
 There are no negative indices and no slices with `[]`. The errors:
 
@@ -306,6 +319,7 @@ There are no negative indices and no slices with `[]`. The errors:
 | not a number, on a list, string or bytes | `index must be a number, got string` |
 | not a string, on a record | `record fields are named with strings, got number` |
 | a name the record does not have | `record has no field 'b'` |
+| a key the map does not have | `the map has no key "b"` |
 | any other target | `cannot index into number` |
 
 ```js

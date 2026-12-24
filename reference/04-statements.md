@@ -150,10 +150,11 @@ zero
 
 ## `for`
 
-`for name in value { ... }` runs the block once for each item of a list or each character of a string, with `name` bound to it in a new scope for each pass.
+`for name in value { ... }` runs the block once for each item of a list or a set, each key of a map or each character of a string, with `name` bound to it in a new scope for each pass.
 
 - A list is evaluated once, then read by position on each pass, so items pushed during the loop are visited, and items removed are not. The loop ends when the position reaches the list's current length.
 - A string is split into its characters when the loop starts; changing the variable that held it does not change the loop.
+- The keys of a map and the items of a set are taken when the loop starts, in the order they were added. What the body adds is not visited, and what it removes still is.
 - `range(end)` counts from `0` up to `end - 1`, and `range(start, end)` from `start` up to `end - 1`. It is empty when `end` is not greater than `start`. Its arguments must be whole numbers (`range needs whole numbers`), and any other count or kind of arguments is `range expects one or two numbers: range(end) or range(start, end)`. It is a list that holds only its two ends until something changes it.
 - Assigning to the loop name changes only that name, not the list.
 - The loop name does not exist after the loop. A name of the same spelling outside the loop is untouched.

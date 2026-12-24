@@ -140,7 +140,7 @@ for n in range(5) {
 
 ### K106: the same name twice in one list
 
-Parameters, fields, methods and variants each need their own name.
+Parameters, fields, methods and variants each need their own name, and the keys of a map literal are each written once.
 
 ```js
 struct Point {
@@ -821,7 +821,7 @@ for name in keys(ages) {
 
 ### K308: an index of the wrong kind
 
-Lists, strings and bytes take a whole number, records a string, and nothing else has items. An item of a string cannot be assigned.
+Lists, strings and bytes take a whole number, records a string, maps a key of their own type, and nothing else has items. An item of a string cannot be assigned. The keys of maps and the items of sets are numbers, strings, bools and enum variants, and `NaN` is not one of them ([Maps](stdlib/maps.md#keys)).
 
 ```js
 let xs = [10, 20]
@@ -1026,9 +1026,9 @@ fn total(xs: list<number>) -> number
 }
 ```
 
-### K401: an index outside the list
+### K401: an index outside the list, or a key the map does not have
 
-The first item is at 0, so the last is at the length minus 1.
+The first item is at 0, so the last is at the length minus 1. For a key that may be missing, `m.get(key)` gives `none` where `m[key]` stops.
 
 ```js
 let xs = [10, 20]
@@ -1133,7 +1133,7 @@ print(Json.stringify(first))
 
 ### K405: text that is not JSON, or a value JSON cannot hold
 
-JSON has strings, numbers, `true`, `false`, `null`, lists and objects with names in double quotes. A function or a channel has no form in it.
+JSON has strings, numbers, `true`, `false`, `null`, lists and objects with names in double quotes. A function or a channel has no form in it, nor has a map whose keys are not strings.
 
 ```js
 print(Json.parse("{name: 1}"))
