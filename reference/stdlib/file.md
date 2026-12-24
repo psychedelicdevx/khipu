@@ -314,3 +314,24 @@ print(File.read("settings.json"))
 
 It fails as `write` does, and then the old contents are still there.
 
+## temporary, temporary_folder
+
+```text
+fn File.temporary() -> string uses File
+fn File.temporary_folder() -> string uses File
+```
+
+The path of a new empty file or folder that only this user may open. It is deleted when the program ends, by itself, by an error, by `Process.exit` or by Ctrl-C.
+
+```js
+let folder = File.temporary_folder()
+File.write(Path.join([folder, "page.html"]), "<p>hi</p>")
+print(File.list(folder))
+```
+
+```output
+["page.html"]
+```
+
+They are made in the system's folder for such files, which `TMPDIR` can name. A program killed with `kill -9` leaves them there. To keep the result, `move` it to its place.
+

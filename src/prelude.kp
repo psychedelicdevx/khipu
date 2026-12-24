@@ -825,6 +825,18 @@ struct File {
     {
         replace_file#(path, data)
     }
+
+    fn temporary() -> string uses File
+        example File.info(File.temporary()).size == 0
+    {
+        return temporary#(false)
+    }
+
+    fn temporary_folder() -> string uses File
+        example File.list(File.temporary_folder()).len() == 0
+    {
+        return temporary#(true)
+    }
 }
 
 struct FileInfo {
