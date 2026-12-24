@@ -1594,3 +1594,72 @@ fn a_path_matches_a_pattern_piece_by_piece_and_is_charged_for_its_length() {
     };
     assert_eq!(work(1000) - work(10), 990);
 }
+
+#[test]
+fn a_large_upload_goes_through_a_temporary_file_and_not_through_memory() {
+    use std::io::{Read, Write};
+    let port = free_port();
+    let dir = std::env::temp_dir().join(format!("khipu-large-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let saved = dir.join("saved");
+    start_server(
+        port,
+        &format!(
+            "fn handle(request: Request) -> Response {{\n    if request.path == \"/size\" {{\n        return Response.text(\"${{request.bytes.len()}} ${{request.body.len()}}\")\n    }}\n    let form = request.form()\n    let file = form.files[0]\n    file.save(\"{}\")\n    return Response.text(\"${{form.get(\"a\")}} ${{file.size}} ${{file.held.len()}} ${{file.bytes().len()}} ${{form.get(\"b\")}}\")\n}}",
+            saved.display()
+        ),
+    );
+    let content: Vec<u8> = (0..3_000_000u32)
+        .map(|n| (n.wrapping_mul(n) >> 7) as u8)
+        .collect();
+    let mut body = b"--cut\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--cut\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f\"\r\n\r\n".to_vec();
+    body.extend_from_slice(&content);
+    body.extend_from_slice(
+        b"\r\n--cut\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\n2\r\n--cut--\r\n",
+    );
+    let head = |path: &str, more: &str| {
+        format!(
+            "POST {path} HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=cut\r\nContent-Length: {}\r\n{more}\r\n",
+            body.len()
+        )
+    };
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut both = head("/", "").into_bytes();
+    both.extend_from_slice(&body);
+    both.extend_from_slice(head("/size", "Expect: 100-continue\r\n").as_bytes());
+    stream.write_all(&both).unwrap();
+    let answer = read_available(&mut stream);
+    assert!(answer.contains("\r\n\r\n1 3000000 3 3000000 2"), "{answer}");
+    let mut all = answer;
+    while !all.ends_with("HTTP/1.1 100 Continue\r\n\r\n") {
+        all += &read_available(&mut stream);
+    }
+    assert!(std::fs::read(&saved).unwrap() == content);
+    stream.write_all(&body).unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(
+        answer.contains(&format!("\r\n\r\n{} ", body.len())),
+        "{answer}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_form_that_cannot_be_read_is_the_mistake_of_the_client() {
+    let port = free_port();
+    start_server(
+        port,
+        "fn handle(request: Request) -> Response {\n    return Response.text(\"${request.form().fields.len()}\")\n}",
+    );
+    let answer = raw_get(port, "/");
+    assert!(
+        answer.starts_with("HTTP/1.1 415 Unsupported Media Type\r\n"),
+        "{answer}"
+    );
+    assert!(
+        answer.ends_with("the request does not hold a form, its content type is ''"),
+        "{answer}"
+    );
+}

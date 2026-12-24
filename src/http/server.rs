@@ -40,6 +40,12 @@ pub(super) struct Limits {
     pub(super) wait_timeout: Duration,
 }
 
+impl Limits {
+    fn ahead(&self) -> usize {
+        self.max_request_head + self.max_body.min(IN_MEMORY) + 4
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
@@ -172,6 +178,7 @@ pub(super) fn id(value: &Value) -> u64 {
     }
 }
 
+use super::body::{Filled, Filling, IN_MEMORY};
 pub use super::client::fetch;
 use super::refusal::refused;
 pub(super) use super::request::{
@@ -203,6 +210,9 @@ pub fn listen(args: &[Value]) -> Result<Value, String> {
 
 const BAD_REQUEST: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+const FAILED: &[u8] =
+    b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nretry-after: 1\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 
 pub(super) fn lock<T: ?Sized>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -287,9 +297,46 @@ pub(super) struct Conn {
     served: usize,
     since: Instant,
     started: Option<Instant>,
+    filling: Option<Filling>,
+    invited: bool,
 }
 
 impl Conn {
+    fn new(ticket: Ticket, peer: IpAddr, stream: Box<dyn Stream>, fd: RawFd) -> Conn {
+        Conn {
+            _ticket: ticket,
+            peer,
+            stream: Arc::new(Mutex::new(stream)),
+            fd,
+            buf: Vec::new(),
+            served: 0,
+            since: Instant::now(),
+            started: None,
+            filling: None,
+            invited: false,
+        }
+    }
+
+    fn invite(&mut self, head: &super::request::Head) {
+        let waits = head.headers.iter().any(|(name, value)| {
+            self.buf[name.clone()].eq_ignore_ascii_case(b"expect")
+                && self.buf[value.clone()].eq_ignore_ascii_case(b"100-continue")
+        });
+        if waits && !self.invited {
+            let _ = lock(&self.stream).write_all(CONTINUE);
+        }
+        self.invited = true;
+    }
+
+    fn fail(self, error: &std::io::Error) {
+        crate::log::write(
+            crate::log::ERROR,
+            &format!("could not keep a large request in a temporary file: {error}"),
+            &[],
+        );
+        self.reject(FAILED);
+    }
+
     fn reject(self, answer: &[u8]) {
         let mut stream = lock(&self.stream);
         let _ = stream.write_all(answer);
@@ -814,6 +861,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
             let upgrade = upgrade(&incoming, || std::mem::take(&mut conn.buf));
             (upgrade, id, ip)
         };
+        let _spool = incoming.spool.clone();
         let method = incoming.text(&incoming.head.method);
         let path = super::request::split_target(incoming.text(&incoming.head.target)).0;
         let access =
@@ -834,7 +882,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         } else {
             crate::record::asked(|| {
                 serde_json::json!({
-                    "raw": crate::encoding::base64(&incoming.buf),
+                    "raw": crate::encoding::base64(&incoming.whole()),
                     "id": &*id,
                     "ip": ip.to_string(),
                 })
@@ -861,22 +909,26 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
             && (lock(&conn.stream).linger(NEXT_REQUEST)
                 || crate::poll::readable(conn.fd, NEXT_REQUEST))
         {
-            let cap = limits.max_request_head + limits.max_body + 4;
-            read_into(&conn.stream, &mut conn.buf, cap);
+            read_into(&conn.stream, &mut conn.buf, limits.ahead());
         }
         match parse_request(&conn.buf, &limits) {
             Parsed::Request(head, alive, used) => {
                 incoming = Raw {
                     buf: take_request(&mut conn.buf, used),
                     head,
+                    spool: None,
                 };
+                conn.invited = false;
                 keep_alive = alive;
             }
             Parsed::Bad => {
                 conn.reject(BAD_REQUEST);
                 break;
             }
-            Parsed::Incomplete => {
+            begun => {
+                if let Parsed::Begun(head, _) = begun {
+                    conn.invite(&head);
+                }
                 lock(&conn.stream).wait(None);
                 conn.since = Instant::now();
                 conn.started = (!conn.buf.is_empty()).then_some(conn.since);
@@ -1006,6 +1058,7 @@ pub(super) struct Hub {
     poller: crate::poll::Poller,
     pub(super) entries: Mutex<HashMap<u64, Entry>>,
     next: AtomicU64,
+    again: Mutex<Vec<u64>>,
     queued: std::sync::atomic::AtomicUsize,
     pub(super) open: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) limits: Limits,
@@ -1024,6 +1077,7 @@ impl Hub {
                 .map_err(|error| format!("cannot start the event loop: {error}"))?,
             entries: Mutex::new(HashMap::new()),
             next: AtomicU64::new(LISTENER + 1),
+            again: Mutex::default(),
             queued: std::sync::atomic::AtomicUsize::new(0),
             open: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             limits,
@@ -1031,9 +1085,10 @@ impl Hub {
         })
     }
 
-    pub(super) fn hold(&self, entry: Entry) {
+    pub(super) fn hold(&self, entry: Entry) -> u64 {
         let token = self.next.fetch_add(1, Ordering::Relaxed);
         lock(&self.entries).insert(token, entry);
+        token
     }
 
     pub(super) fn park(&self, entry: Entry) {
@@ -1045,13 +1100,56 @@ impl Hub {
         }
     }
 
+    fn queue(&self, mut conn: Conn, incoming: Raw, keep_alive: bool, jobs: &Jobs) {
+        conn.started = None;
+        conn.invited = false;
+        ACTIVE.fetch_add(1, Ordering::SeqCst);
+        self.queued.fetch_add(1, Ordering::SeqCst);
+        jobs.put(Job {
+            since: Instant::now(),
+            conn,
+            incoming,
+            keep_alive,
+        });
+    }
+
+    fn fill(&self, mut conn: Conn, jobs: &Jobs) {
+        let Some(mut filling) = conn.filling.take() else {
+            return;
+        };
+        let filled = filling.read(&conn.stream);
+        conn.since = Instant::now();
+        match filled {
+            Ok(Filled::Whole) => {
+                let (head, keep_alive, spool) = filling.done();
+                let incoming = Raw {
+                    buf: std::mem::take(&mut conn.buf),
+                    head,
+                    spool: Some(spool),
+                };
+                self.queue(conn, incoming, keep_alive, jobs);
+            }
+            Ok(Filled::Gone) => conn.reject(BAD_REQUEST),
+            Ok(Filled::Later) => {
+                conn.filling = Some(filling);
+                self.park(Entry::Http(conn));
+            }
+            Ok(Filled::Again) => {
+                conn.filling = Some(filling);
+                let token = self.hold(Entry::Http(conn));
+                lock(&self.again).push(token);
+            }
+            Err(error) => conn.fail(&error),
+        }
+    }
+
     pub(super) fn readable(&self, entry: Entry, jobs: &Jobs) {
         let now = Instant::now();
         match entry {
+            Entry::Http(conn) if conn.filling.is_some() => self.fill(conn, jobs),
             Entry::Http(mut conn) => {
-                let cap = self.limits.max_request_head + self.limits.max_body + 4;
                 let before = conn.buf.len();
-                let open = read_into(&conn.stream, &mut conn.buf, cap);
+                let open = read_into(&conn.stream, &mut conn.buf, self.limits.ahead());
                 if conn.buf.len() > before {
                     conn.since = now;
                     conn.started.get_or_insert(now);
@@ -1061,18 +1159,25 @@ impl Hub {
                         let incoming = Raw {
                             buf: take_request(&mut conn.buf, used),
                             head,
+                            spool: None,
                         };
-                        conn.started = None;
-                        ACTIVE.fetch_add(1, Ordering::SeqCst);
-                        self.queued.fetch_add(1, Ordering::SeqCst);
-                        jobs.put(Job {
-                            since: now,
-                            conn,
-                            incoming,
-                            keep_alive,
-                        });
+                        self.queue(conn, incoming, keep_alive, jobs);
                     }
                     Parsed::Bad => conn.reject(BAD_REQUEST),
+                    Parsed::Begun(head, keep_alive) if open => {
+                        conn.invite(&head);
+                        if head.body.len() <= IN_MEMORY {
+                            return self.park(Entry::Http(conn));
+                        }
+                        match Filling::start(&mut conn.buf, head, keep_alive) {
+                            Ok(filling) => {
+                                conn.filling = Some(filling);
+                                self.fill(conn, jobs);
+                            }
+                            Err(error) => conn.fail(&error),
+                        }
+                    }
+                    Parsed::Begun(..) => conn.reject(BAD_REQUEST),
                     Parsed::Incomplete if open => self.park(Entry::Http(conn)),
                     Parsed::Incomplete if conn.buf.is_empty() => {}
                     Parsed::Incomplete => conn.reject(BAD_REQUEST),
@@ -1173,16 +1278,8 @@ impl Hub {
                 },
                 None => Box::new(tcp),
             };
-            self.park(Entry::Http(Conn {
-                _ticket: Ticket::new(&self.open),
-                peer,
-                stream: Arc::new(Mutex::new(stream)),
-                fd,
-                buf: Vec::new(),
-                served: 0,
-                since: Instant::now(),
-                started: None,
-            }));
+            let ticket = Ticket::new(&self.open);
+            self.park(Entry::Http(Conn::new(ticket, peer, stream, fd)));
         }
     }
 
@@ -1200,7 +1297,10 @@ impl Hub {
         let mut accepting = true;
         while !flag.load(Ordering::SeqCst) {
             tokens.clear();
-            let wait = if self.queued.load(Ordering::SeqCst) > 0 {
+            let again = std::mem::take(&mut *lock(&self.again));
+            let wait = if !again.is_empty() {
+                Duration::ZERO
+            } else if self.queued.load(Ordering::SeqCst) > 0 {
                 PATIENCE
             } else {
                 TICK
@@ -1208,6 +1308,7 @@ impl Hub {
             if self.poller.wait(&mut tokens, wait).is_err() {
                 std::thread::sleep(TICK);
             }
+            tokens.extend(again);
             for &token in &tokens {
                 if token == LISTENER {
                     self.accept(listener, tls);
@@ -1511,17 +1612,13 @@ fn replay_worker(task: u64, seat: &Seat, packed: Arc<crate::task::Graph>, hub: &
         let Parsed::Request(head, ..) = parse_request(&raw, &hub.limits) else {
             return;
         };
-        let incoming = Raw { buf: raw, head };
-        let conn = Conn {
-            _ticket: Ticket::new(&hub.open),
-            peer: IpAddr::from([127, 0, 0, 1]),
-            stream: Arc::new(Mutex::new(Box::new(Nowhere))),
-            fd: -1,
-            buf: Vec::new(),
-            served: 0,
-            since: Instant::now(),
-            started: None,
+        let incoming = Raw {
+            buf: raw,
+            head,
+            spool: None,
         };
+        let peer = IpAddr::from([127, 0, 0, 1]);
+        let conn = Conn::new(Ticket::new(&hub.open), peer, Box::new(Nowhere), -1);
         let id: Arc<str> = Arc::from(request["id"].as_str().unwrap_or_default());
         let ip = Value::str(request["ip"].as_str().unwrap_or_default());
         let upgrade = upgrade(&incoming, Vec::new);
@@ -1550,19 +1647,17 @@ mod tests {
         let Parsed::Request(head, keep_alive, _) = parse_request(&raw, &Limits::default()) else {
             panic!("not parsed");
         };
+        let peer = IpAddr::from([127, 0, 0, 1]);
+        let mut conn = Conn::new(Ticket::new(&Arc::default()), peer, Box::new(Nowhere), -1);
+        conn.served = served;
         Job {
             since: Instant::now(),
-            conn: Conn {
-                _ticket: Ticket::new(&Arc::default()),
-                peer: IpAddr::from([127, 0, 0, 1]),
-                stream: Arc::new(Mutex::new(Box::new(Nowhere))),
-                fd: -1,
-                buf: Vec::new(),
-                served,
-                since: Instant::now(),
-                started: None,
+            conn,
+            incoming: Raw {
+                buf: raw,
+                head,
+                spool: None,
             },
-            incoming: Raw { buf: raw, head },
             keep_alive,
         }
     }

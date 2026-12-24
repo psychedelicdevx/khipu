@@ -458,7 +458,7 @@ impl Open {
             Ok(()) if self.socket.closed.load(Ordering::SeqCst) => {}
             Ok(()) if crate::task::pending(&self.channel) >= SOCKET_QUEUE => {
                 self.held = true;
-                hub.hold(Entry::Socket(self));
+                let _ = hub.hold(Entry::Socket(self));
             }
             Ok(()) => hub.park(Entry::Socket(self)),
         }

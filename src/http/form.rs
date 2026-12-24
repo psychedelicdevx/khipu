@@ -1,4 +1,4 @@
-use super::body::Body;
+use super::body::{Body, Held};
 use super::refusal::refuse;
 use crate::encoding::percent_decode;
 use crate::value::{Value, charge, expect_text as text};
@@ -281,21 +281,13 @@ fn own_name(name: &str) -> String {
 }
 
 pub fn upload_bytes(args: &[Value]) -> Result<Value, String> {
-    match &args[0] {
-        held @ Value::Bytes(_) => Ok(held.clone()),
-        other => Err(format!("bytes needs an upload, got {}", other.type_name())),
-    }
+    Held::of(&args[0])?.bytes().map(Value::Bytes)
 }
 
 pub fn upload_save(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[1], "save")?;
     crate::allow::file(path)?;
-    let Value::Bytes(bytes) = upload_bytes(args)? else {
-        return Ok(Value::None);
-    };
-    std::fs::write(path, bytes.as_slice())
-        .map(|()| Value::None)
-        .map_err(|error| format!("cannot write {path}: {error}"))
+    Held::of(&args[0])?.save(path).map(|()| Value::None)
 }
 
 #[cfg(test)]

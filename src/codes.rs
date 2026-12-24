@@ -278,6 +278,8 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "a response status must be *",
             "header '*",
             "this request was already answered",
+            "an upload can only be read until its request is answered",
+            "cannot read the request from its temporary file: *",
             "the client did not offer the websocket protocol *",
         ],
     ),
