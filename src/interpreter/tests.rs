@@ -596,6 +596,17 @@ fn an_update_works_its_target_out_once_and_first() {
 }
 
 #[test]
+fn an_error_does_not_show_what_an_update_holds() {
+    let failed = error(
+        "fn made() -> record {\n    return { n: 1 }\n}\nfn f(by: any) {\n    let k = 2\n    made().n += by\n}\nf(true)",
+    );
+    assert_eq!(
+        failed.calls.unwrap().locals,
+        [("k".to_string(), "2".to_string())]
+    );
+}
+
+#[test]
 fn an_update_fails_like_the_operator_in_it() {
     let failed = |source: &str| {
         let error = error(source);

@@ -840,7 +840,7 @@ impl Compiler<'_> {
         let top_level = self.at_global_level();
         let state = self.current();
         let slot = state.locals.len() as u32;
-        let hidden = name.is_empty() || top_level || slot < state.proto.arity;
+        let hidden = name.is_empty() || name.contains('#') || top_level || slot < state.proto.arity;
         let live = (!hidden).then(|| {
             state.proto.locals.push(LiveLocal {
                 name: name.to_string(),
