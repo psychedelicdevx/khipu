@@ -467,3 +467,15 @@ fn the_costs_of_the_standard_library_hold() {
         }
     }
 }
+
+#[test]
+fn values_of_types_with_parameters_are_made_from_what_the_type_says() {
+    let source = "struct Pair<A, B> {\n    a: A\n    b: B\n}\nenum Option<T> {\n    Some(T)\n    Nothing\n}\nfn f(p: Pair<number, Option<string>>) -> number\n    ensures result < 20\n{\n    return match p.b {\n        Some(text) => p.a + text.len() * 0\n        Nothing => 0\n    }\n}";
+    assert_eq!(broken(source).0, "f(Pair { a: 20, b: Option.Some(\"\") })");
+    let method = "struct Box<T> {\n    items: list<T>\n\n    fn size(self) -> number\n        ensures result == 0\n    {\n        return self.items.len()\n    }\n}";
+    assert_eq!(broken(method).0, "Box { items: [0] }.size()");
+    assert_eq!(
+        skipped("struct Box<T> { value: T }\nfn f(b: Box)\n    requires true\n{\n}"),
+        "parameter 'b' has the type Box"
+    );
+}
