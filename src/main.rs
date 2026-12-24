@@ -25,6 +25,12 @@ fn main() {
     }
     let shown = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
+        let reader_gone = panic.payload_as_str().is_some_and(|message| {
+            message.starts_with("failed printing to stdout") && message.contains("Broken pipe")
+        });
+        if reader_gone {
+            process::exit(141);
+        }
         shown(panic);
         process::exit(1);
     }));
@@ -659,7 +665,7 @@ fn repl() {
 
     loop {
         print!("{}", if source.is_empty() { "> " } else { "... " });
-        io::stdout().flush().unwrap();
+        let _ = io::stdout().flush();
 
         let mut line = String::new();
         if stdin.read_line(&mut line).unwrap() == 0 {

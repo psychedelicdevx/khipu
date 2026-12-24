@@ -283,12 +283,50 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
 }
 
 #[test]
-fn a_failure_inside_khipu_exits_with_1_and_says_where() {
-    let dir = std::env::temp_dir().join(format!("khipu-panic-{}", std::process::id()));
+fn records_of_many_fields_in_another_order_are_compared_in_one_pass() {
+    let dir = std::env::temp_dir().join(format!("khipu-equal-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = |names: Vec<usize>| {
+        let fields: Vec<_> = names.iter().map(|n| format!("\\\"f{n}\\\": {n}")).collect();
+        format!("Json.parse(\"{{{}}}\")", fields.join(", "))
+    };
+    std::fs::write(
+        dir.join("main.kp"),
+        format!(
+            "let a = {}\nlet b = {}\nlet same = true\nfor i in range(200) {{\n    same = same && a == b\n}}\nprint(same, a == {})\n",
+            record((0..20000).collect()),
+            record((0..20000).rev().collect()),
+            record((1..20001).rev().collect()),
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .arg("main.kp")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ended = (0..1200).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.try_wait().unwrap().is_some()
+    });
+    if !ended {
+        child.kill().unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(ended, "comparing took more than two minutes");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "true false\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_whose_reader_has_gone_ends_quietly() {
+    let dir = std::env::temp_dir().join(format!("khipu-pipe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("many.kp"),
-        "fn many(done) {\n    for i in range(100000) {\n        print(i)\n    }\n    send(done, 1)\n}\nlet done = channel()\nspawn(many, done)\nreceive(done)\n",
+        "for i in range(100000) {\n    print(i)\n}\n",
     )
     .unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
@@ -299,6 +337,29 @@ fn a_failure_inside_khipu_exits_with_1_and_says_where() {
         .spawn()
         .unwrap();
     drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(141));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failure_inside_khipu_exits_with_1_and_says_where() {
+    let dir = std::env::temp_dir().join(format!("khipu-panic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("many.kp"),
+        "fn many(done) {\n    for i in range(100000) {\n        print(i)\n    }\n    send(done, 1)\n}\nlet done = channel()\nspawn(many, done)\nreceive(done)\n",
+    )
+    .unwrap();
+    let mut child = Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" many.kp >out"])
+        .arg(env!("CARGO_BIN_EXE_khipu"))
+        .current_dir(&dir)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     let ended = (0..600).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));
         child.try_wait().unwrap().is_some()

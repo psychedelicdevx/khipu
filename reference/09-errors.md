@@ -270,6 +270,7 @@ A replay touches nothing outside: it writes no file, sends no request, runs no q
 | a deadlock | 1 | `error[K601]: deadlock: every task is waiting on a channel that will never get a value` ([Deadlock](08-tasks-and-channels.md#deadlock)) |
 | an error in a spawned task | 1 | the error, with `in a spawned task: ` before the message |
 | a failure inside Khipu itself | 1 | the internal panic message |
+| standard output is a pipe whose reader has gone, as in `khipu file.kp \| head -1` | 141 | nothing; the program stops at the first line it cannot write. The other commands stop the same way |
 
 `Process.exit` needs a whole number (`Process.exit needs a whole number, got 1.5`). Before exiting it flushes standard output and lets a running web server finish the requests it has, waiting up to 10 seconds. A request or websocket that calls `Process.exit` itself, or through a task it spawned, is not waited for, and its client gets no answer.
 

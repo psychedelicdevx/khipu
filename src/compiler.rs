@@ -221,6 +221,15 @@ fn assigns(expr: &Expr, name: &str) -> bool {
     found
 }
 
+fn quiet(expr: &Expr) -> bool {
+    let mut quiet = true;
+    visit_expr(expr, &mut |node| {
+        quiet &= !matches!(node, Node::Expr(Expr::Call(..) | Expr::Match(..)));
+        quiet
+    });
+    quiet
+}
+
 fn room(pieces: &[Piece]) -> u32 {
     let of = |piece: &Piece| match piece {
         Piece::Const(text) => text.len(),
@@ -932,8 +941,15 @@ impl Compiler<'_> {
                 let code = match (self.resolve(name)?, constant) {
                     (Var::Global(slot), Some(c)) => Some(Code::UpdateGlobalConst(slot, *op, c)),
                     (Var::Local(slot), Some(c)) => Some(Code::UpdateLocalConst(slot, *op, c)),
-                    (Var::Global(slot), None) => Some(Code::UpdateGlobal(slot, *op)),
-                    (Var::Local(slot), None) => Some(Code::UpdateLocal(slot, *op)),
+                    (Var::Global(slot), None) if quiet(right) => {
+                        Some(Code::UpdateGlobal(slot, *op))
+                    }
+                    (Var::Global(slot), None) if matches!(op, Op::Add) => {
+                        return self.append_to_global(slot, &[right]);
+                    }
+                    (Var::Local(slot), None) if !assigns(right, name) => {
+                        Some(Code::UpdateLocal(slot, *op))
+                    }
                     _ => None,
                 };
                 match code {
@@ -959,14 +975,7 @@ impl Compiler<'_> {
                             self.emit(Code::JoinLocal(slot));
                             return Ok(());
                         }
-                        Var::Global(slot) => {
-                            self.emit(Code::GetGlobal(slot));
-                            self.current().temps += 1;
-                            self.append(&operands, Code::AddToUnder)?;
-                            self.current().temps -= 1;
-                            self.emit(Code::JoinGlobal(slot));
-                            return Ok(());
-                        }
+                        Var::Global(slot) => return self.append_to_global(slot, &operands),
                         _ => {}
                     }
                 }
@@ -1392,6 +1401,15 @@ impl Compiler<'_> {
             self.emit(code);
         }
         self.current().temps -= 1;
+        Ok(())
+    }
+
+    fn append_to_global(&mut self, slot: u32, operands: &[&Expr]) -> Result<(), Error> {
+        self.emit(Code::GetGlobal(slot));
+        self.current().temps += 1;
+        self.append(operands, Code::AddToUnder)?;
+        self.current().temps -= 1;
+        self.emit(Code::JoinGlobal(slot));
         Ok(())
     }
 
