@@ -46,6 +46,7 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `?.` | read a field unless the value is `none` |
 | `->` | the return type of a function |
 | `=>` | an arm of `match` or `select` |
+| `+=` `-=` `*=` `/=` `%=` | [change a variable, an item or a field](04-statements.md#updating-in-place) |
 
 | One character | Meaning |
 |---|---|

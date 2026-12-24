@@ -8,7 +8,7 @@ A program is a sequence of statements, run top to bottom. This chapter covers th
 program   = { statement newline } ;
 block     = "{" { statement newline } "}" ;
 statement = "let" name [ ":" type ] "=" expression
-          | target "=" expression
+          | target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression
           | "if" expression block [ "else" ( block | "if" ... ) ]
           | "while" expression block
           | "for" name "in" expression block
@@ -123,7 +123,44 @@ error[K107]: only a name, a list item or a field can be assigned to
   | ^^^^^^^^^
 ```
 
-There are no compound assignments such as `+=` and no `++`; write `n = n + 1`.
+### Updating in place
+
+`target += value` gives the target what `target + value` is, and `-=`, `*=`, `/=` and `%=` do the same with their operator. The targets are those of `=`, and the value on the right is worked out whole before the operator is applied: `n *= 2 + 3` is `n = n * (2 + 3)`. `+=` also joins text.
+
+The target is evaluated once, before the value. `items[next()] += 1` calls `next` once, and `make().count += 1` calls `make` once.
+
+```js
+let total = 10
+total += 5
+total %= 4
+let names = "ana"
+names += ", bea"
+let stock = { apples: 3, prices: [2, 4] }
+stock.apples -= 1
+stock.prices[1] *= 10
+print(total, names, stock)
+```
+
+```output
+3 ana, bea {apples: 2, prices: [2, 40]}
+```
+
+What the operator refuses, the update refuses with the same words:
+
+```js
+let count = 1
+count += "2"
+```
+
+```error
+error[K305]: cannot use '+' on number and string, use "${...}" to put values inside a string
+ --> main.kp:2
+  |
+2 | count += "2"
+  |       ^
+```
+
+There is no `++` and no `--`; write `n += 1`.
 
 ## `if`
 

@@ -168,7 +168,7 @@ struct Point {
 
 ### K107: something that cannot be assigned to
 
-Only a name, an item such as `xs[0]` or a field such as `p.x` can stand to the left of `=`. To compare, use `==`.
+Only a name, an item such as `xs[0]` or a field such as `p.x` can stand to the left of `=`, `+=` and the like. To compare, use `==`.
 
 ```js
 let a = 1
