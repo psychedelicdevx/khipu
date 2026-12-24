@@ -1,0 +1,44 @@
+let args = Process.args()
+let count = args[1].to_number() ?? 1
+let turns = args[2].to_number() ?? 1
+
+fn work(n: number) -> number {
+    let total = 0
+    let i = 0
+    while i < n {
+        total = (total + i * 7) % 1000003
+        i = i + 1
+    }
+    return total
+}
+
+fn once(reply: channel) {
+    send(reply, work(turns))
+}
+
+fn serve(questions: channel, reply: channel) {
+    while true {
+        send(reply, work(receive(questions) ?? 0))
+    }
+}
+
+let reply = channel()
+if args[0] == "spawns" {
+    for _ in range(count) {
+        spawn(once, reply)
+    }
+} else {
+    let questions = []
+    for i in range(40) {
+        push(questions, channel())
+        spawn(serve, questions[i], reply)
+    }
+    for i in range(count) {
+        send(questions[i % 40], turns)
+    }
+}
+let total = 0
+for _ in range(count) {
+    total = total + (receive(reply) ?? 0)
+}
+print(total)
