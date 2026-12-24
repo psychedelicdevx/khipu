@@ -139,6 +139,38 @@ fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
 }
 
 #[test]
+fn a_failure_inside_khipu_exits_with_1_and_says_where() {
+    let dir = std::env::temp_dir().join(format!("khipu-panic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("many.kp"),
+        "fn many(done) {\n    for i in range(100000) {\n        print(i)\n    }\n    send(done, 1)\n}\nlet done = channel()\nspawn(many, done)\nreceive(done)\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .arg("many.kp")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let ended = (0..600).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.try_wait().unwrap().is_some()
+    });
+    if !ended {
+        child.kill().unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(ended, "khipu was still running a minute after the panic");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("failed printing to stdout"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn check_and_json_give_what_a_tool_can_read() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-json-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

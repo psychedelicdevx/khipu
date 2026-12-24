@@ -25,6 +25,11 @@ fn main() {
         args.remove(at);
         error::set_json(true);
     }
+    let shown = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        shown(panic);
+        process::exit(1);
+    }));
 
     let record = take_started(&mut args).unwrap_or_else(|message| {
         complain(&message);
