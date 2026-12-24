@@ -376,8 +376,7 @@ error[K209]: cannot read field 'b' of none, use '?.b' if it might be none
 
 ```ebnf
 match   = "match" expression "{" { arm [ "," ] } "}" ;
-arm     = pattern "=>" ( block | expression ) ;
-pattern = "_" | name | number | "-" number | string | "true" | "false" | "none" | variant ;
+arm     = pattern [ "if" expression ] "=>" ( block | expression | "return" ... | "break" | "continue" ) ;
 ```
 
 `match` evaluates its value once and tries the arms in order. The first arm whose pattern matches runs, and the others are skipped. Arms are separated by line breaks or commas.
@@ -387,7 +386,15 @@ pattern = "_" | name | number | "-" number | string | "true" | "false" | "none" 
 | `_` | anything, binding nothing |
 | any other name, one that does not start with an uppercase letter, such as `n` or `_x` | anything, binding the value to that name inside the arm; it is a new name, not a comparison with an existing variable |
 | a number, `-` number, string, `true`, `false`, `none` | a value equal to it; a value of another kind simply does not match |
-| `Enum.Variant`, `Variant(a, b)` | an enum variant, described in Structs and enums |
+| `1..10`, `1..=10` | a number from the first up to the last, without the last or with it; `1.5` is inside `1..10` |
+| `Enum.Variant`, `Variant(p, q)` | an enum variant whose values match the patterns `p` and `q`, described in [Structs and enums](06-structs-and-enums.md#variant-patterns) |
+| `Point { x, y: p }` | a `Point` whose field `y` matches `p`; `x` alone is short for `x: x` and binds the field to its name |
+| `{ kind: "move", to }` | a record or a struct instance that has these fields, with values that match |
+| `[]`, `[p, q]` | a list of exactly these items |
+| `[p, ..rest]`, `[p, .., q]` | a list with at least these items; `rest` is a new list of the ones between, and `..` alone leaves them out |
+| `p \| q` | what `p` or `q` matches; both sides bind the same names |
+
+Patterns stand inside patterns, as deep as the value goes. Fields that a pattern does not name may hold anything. No name may be bound twice in one pattern.
 
 An arm whose body is an expression gives that expression's value; an arm whose body is a block gives `none`. `match` is an expression and may be used wherever an expression may, inside a call, an operator, a list or an index target among them; as a statement on its own its value is dropped.
 
@@ -427,7 +434,85 @@ print(1 + match n {
 11 ["odd"]
 ```
 
-The checker requires a `match` to cover every value: a `_` or name arm, both `true` and `false` on a bool, or every variant on an enum. Otherwise it is `match on number needs a '_' arm for the other values`, `match on bool needs both true and false, or a '_' arm`, or `match on <Enum> is missing <Enum>.<Variant>`, reported on the `match` line. A literal pattern of another kind than the value's known type is `this match is on string, but the pattern is a number`, on the arm's line. When the value's type is `any` the checker cannot tell, and a value that no arm matches stops the program with `no match arm for <value>`:
+```js
+enum Shape {
+    Circle(number)
+    Rect(number, number)
+}
+
+fn read(value) -> string {
+    return match value {
+        Circle(0) | Rect(0, _) | Rect(_, 0) => "nothing to see"
+        Circle(r) => "a circle of ${r}"
+        { kind: "move", to: { x, y } } => "to ${x}, ${y}"
+        [] => "an empty list"
+        [first, ..rest] => "${first}, then ${rest.len()} more"
+        0..18 => "a child"
+        18..=120 => "an adult"
+        _ => "something else"
+    }
+}
+
+print(read(Shape.Rect(3, 0)), read(Shape.Circle(2)), sep(), read({ kind: "move", to: { x: 1, y: 2 } }))
+print(read([7, 8, 9]), sep(), read(17.5), sep(), read(120), sep(), read("?"))
+
+fn sep() -> string {
+    return "/"
+}
+```
+
+```output
+nothing to see a circle of 2 / to 1, 2
+7, then 2 more / a child / an adult / something else
+```
+
+### A condition on an arm
+
+`pattern if condition => ...` runs the arm only when the pattern matches and the condition is `true`. The condition sees the names the pattern binds. When it is `false`, the next arms are tried.
+
+```js
+fn size(n: number) -> string {
+    return match n {
+        n if n < 0 => "negative"
+        0 => "zero"
+        n if n % 2 == 0 => "even"
+        _ => "odd"
+    }
+}
+print(size(-3), size(0), size(4), size(5))
+```
+
+```output
+negative zero even odd
+```
+
+### Leaving from an arm
+
+`return`, `break` and `continue` may follow `=>` without braces. Such an arm gives no value, so it does not count for the type of the `match`:
+
+```js
+fn double(n: number?) -> number {
+    let known = match n { none => return 0, n => n }
+    return known * 2
+}
+print(double(none), double(4))
+```
+
+```output
+0 8
+```
+
+After an arm that takes `none`, a name in a later arm has the type without the `?`, as `n` does here.
+
+### Every value has an arm
+
+The checker requires the arms to cover every value of the type, at every depth. An arm with a condition does not count, since the condition may be false. What is left out is named on the `match` line: `match on Shape is missing Shape.Rect`, `match on list<number> is missing []`, `match on Door is missing Door { open: false }`. Numbers and strings have too many values to list, so there it is `match on number needs a '_' arm for the other values`, and on a bool `match on bool needs both true and false, or a '_' arm`.
+
+An arm that can never run, because the arms above it take all its values, is an [error](10-error-codes.md#k316-an-arm-that-can-never-run) too. A `_` arm after arms that already cover everything is allowed.
+
+The work the checker puts into this is limited. A `match` whose patterns make more than some hundred thousand combinations is `match on <type> needs a '_' arm for the rest, its patterns have too many cases to check one by one`; with a `_` or a name as its last arm it is accepted.
+
+A pattern of another kind than the value's known type is an error on the arm's line, such as `this match is on string, but the pattern is a number`, or `the value here is number, but the pattern is a list` for a pattern inside another. When the value's type is `any` the checker cannot tell, and a value that no arm matches stops the program with `no match arm for <value>`:
 
 ```js
 let hidden: any = 7

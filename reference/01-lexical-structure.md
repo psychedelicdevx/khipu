@@ -46,6 +46,7 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `?.` | read a field unless the value is `none` |
 | `->` | the return type of a function |
 | `=>` | an arm of `match` or `select` |
+| `..` `..=` | a range of numbers in a pattern, without its last number or with it; `..` is also the rest of a list |
 
 | One character | Meaning |
 |---|---|
@@ -57,7 +58,7 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `(` `)` `[` `]` `{` `}` | grouping, calls, lists, indexing, blocks, records |
 | `,` `:` `.` | separators, annotations, fields and methods |
 
-A single `&` or `|` is not an operator; it is an unexpected character.
+A single `|` stands between two patterns in an arm of `match`. A single `&` is an unexpected character.
 
 ## Numbers
 
