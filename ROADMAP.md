@@ -273,7 +273,7 @@ What a program in another language takes for granted and Khipu still lacks.
 - [ ] `Mail`: a message with attachments, sent over SMTP
 - [ ] `Mysql`, with the same calls as `Postgres` and `Sqlite`, and migrations for all three
 - [ ] Forms and uploads, server-sent events, CORS and a folder of files in one call for `Http`
-- [ ] More for lists, text, numbers and random values with a seed
+- [x] More for lists, text, numbers and random values with a seed
 - [ ] `Zip`, `Gzip` and `Tar`
 
 ---
