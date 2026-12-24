@@ -444,10 +444,15 @@ impl<'a> World<'a> {
         }
         seen.push(function);
         let bound = bound_in(function);
+        let params = match function {
+            Expr::Function { params, .. } => params.as_slice(),
+            _ => &[],
+        };
         let mut found = None;
         let mut reached: Vec<&'a Expr> = Vec::new();
         visit_expr(function, &mut |node| {
             match node {
+                Node::Expr(Expr::Variable(name)) if params.contains(name) => {}
                 Node::Expr(Expr::Variable(name)) => {
                     let name = name.as_str();
                     if let Some(values) = self.globals.get(name) {
@@ -461,6 +466,9 @@ impl<'a> World<'a> {
                         || self.enums.contains_key(name)
                         || PURE.contains(&name)
                         || matches!(name, "contract#" | "show#" | "result#")
+                        || crate::ranges::NATIVES
+                            .iter()
+                            .any(|native| native.name == name)
                         || bound.contains(name) && !self.library.contains(name))
                     {
                         found.get_or_insert_with(|| format!("it uses {name}"));

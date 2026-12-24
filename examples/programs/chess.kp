@@ -1,0 +1,394 @@
+let pawn = 1
+let knight = 2
+let bishop = 3
+let rook = 4
+let queen = 5
+let king = 6
+let edge = 9
+let letters = ".pnbrqk"
+
+struct Position {
+    board: list<number>
+    side: number
+    castling: string
+    passed: number
+}
+
+fn square(name: string) -> number
+    requires name.len() == 2
+    example square("a8") == 21
+    example square("h1") == 98
+{
+    let file = "abcdefgh".index_of(name[0]) ?? 0
+    let rank = name[1].to_number() ?? 1
+    return 21 + file + (8 - rank) * 10
+}
+
+fn name_of(place: number) -> string
+    example name_of(21) == "a8"
+    example name_of(square("e4")) == "e4"
+{
+    return "abcdefgh".slice(place % 10 - 1, place % 10) + "${10 - (place / 10).floor()}"
+}
+
+fn row_width(row: string) -> number {
+    let width = 0
+    for mark in row {
+        if letters.slice(1, 7).contains(mark.lower()) {
+            width = width + 1
+        } else {
+            width = width + (mark.to_number() ?? 100)
+        }
+    }
+    return width
+}
+
+fn is_fen(text: string) -> bool
+    example is_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+    example is_fen("4k3/8/8/8/8/8/8/4K4 w - - 0 1") == false
+{
+    let fields = text.split(" ")
+    if fields.len() < 4 || !["w", "b"].contains(fields[1]) {
+        return false
+    }
+    let rows = fields[0].split("/")
+    let passed = fields[3]
+    return rows.len() == 8 && rows.all(fn(row: string) -> bool { return row_width(row) == 8 }) && (passed == "-" || passed.len() == 2)
+}
+
+fn read_fen(fen: string) -> Position
+    requires is_fen(fen)
+    ensures result.board.len() == 120
+{
+    let fields = fen.split(" ")
+    let board = range(120).map(fn(_: number) -> number { return edge })
+    let place = 21
+    for mark in fields[0] {
+        let empty = mark.to_number() ?? 0
+        if mark == "/" {
+            place = place + 2
+        } else if empty > 0 {
+            for _ in range(empty) {
+                board[place] = 0
+                place = place + 1
+            }
+        } else {
+            let piece = letters.index_of(mark.lower()) ?? 0
+            if mark == mark.lower() {
+                piece = -piece
+            }
+            board[place] = piece
+            place = place + 1
+        }
+    }
+    let passed = 0
+    if fields[3] != "-" {
+        passed = square(fields[3])
+    }
+    let side = match fields[1] {
+        "w" => 1
+        _ => -1
+    }
+    return Position { board: board, side: side, castling: fields[2], passed: passed }
+}
+
+fn show(position: Position) -> string {
+    return range(2, 10).map(fn(row: number) -> string {
+        return position.board.slice(row * 10 + 1, row * 10 + 9).map(fn(piece: number) -> string {
+            if piece > 0 {
+                return letters[piece].upper()
+            }
+            return letters[-piece]
+        }).join(" ")
+    }).join("\n")
+}
+
+let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+test "the first position" {
+    let position = read_fen(start)
+    assert_eq(position.board[square("e1")], king)
+    assert_eq(position.board[square("d8")], -queen)
+    assert_eq(show(position).split("\n")[7], "R N B Q K B N R")
+}
+
+let straight = [-10, -1, 1, 10]
+let diagonal = [-11, -9, 9, 11]
+let around = [-11, -10, -9, -1, 1, 9, 10, 11]
+let jumps = [-21, -19, -12, -8, 8, 12, 19, 21]
+
+fn slides_from(board: list<number>, place: number, steps: list<number>, slider: number, side: number) -> bool {
+    for step in steps {
+        let at = place + step
+        while board[at] == 0 {
+            at = at + step
+        }
+        let piece = board[at] * side
+        if piece == slider || piece == queen {
+            return true
+        }
+    }
+    return false
+}
+
+fn stands_at(board: list<number>, place: number, steps: list<number>, piece: number) -> bool {
+    for step in steps {
+        if board[place + step] == piece {
+            return true
+        }
+    }
+    return false
+}
+
+fn is_attacked(board: list<number>, place: number, side: number) -> bool {
+    if board[place + 9 * side] == pawn * side || board[place + 11 * side] == pawn * side {
+        return true
+    }
+    if stands_at(board, place, jumps, knight * side) || stands_at(board, place, around, king * side) {
+        return true
+    }
+    return slides_from(board, place, straight, rook, side) || slides_from(board, place, diagonal, bishop, side)
+}
+
+test "what a rook, a pawn and a knight attack" {
+    let board = read_fen("4k3/8/8/3n4/8/8/1P6/R3K3 w Q - 0 1").board
+    assert(is_attacked(board, square("a7"), 1), "the rook on its file")
+    assert(!is_attacked(board, square("f1"), -1), "the knight is too far")
+    assert(is_attacked(board, square("c3"), 1), "the pawn takes sideways")
+    assert(is_attacked(board, square("e3"), -1), "the knight jumps")
+    assert(!is_attacked(board, square("b3"), 1), "the pawn does not take forwards")
+}
+
+struct Move {
+    start: number
+    end: number
+    promotion: number
+
+    fn name(self) -> string {
+        if self.promotion == 0 {
+            return name_of(self.start) + name_of(self.end)
+        }
+        return name_of(self.start) + name_of(self.end) + letters[self.promotion]
+    }
+}
+
+fn add_piece_moves(moves: list<Move>, position: Position, place: number, steps: list<number>, slides: bool) {
+    let board = position.board
+    for step in steps {
+        let at = place + step
+        while board[at] == 0 && slides {
+            moves.push(Move { start: place, end: at, promotion: 0 })
+            at = at + step
+        }
+        if board[at] != edge && board[at] * position.side <= 0 {
+            moves.push(Move { start: place, end: at, promotion: 0 })
+        }
+    }
+}
+
+fn add_pawn_move(moves: list<Move>, place: number, end: number) {
+    if end < 30 || end > 90 {
+        for promotion in [queen, rook, bishop, knight] {
+            moves.push(Move { start: place, end: end, promotion: promotion })
+        }
+    } else {
+        moves.push(Move { start: place, end: end, promotion: 0 })
+    }
+}
+
+fn add_pawn_moves(moves: list<Move>, position: Position, place: number) {
+    let board = position.board
+    let ahead = -10 * position.side
+    if board[place + ahead] == 0 {
+        add_pawn_move(moves, place, place + ahead)
+        let home = match position.side {
+            1 => 8
+            _ => 3
+        }
+        if (place / 10).floor() == home && board[place + 2 * ahead] == 0 {
+            moves.push(Move { start: place, end: place + 2 * ahead, promotion: 0 })
+        }
+    }
+    for sideways in [-1, 1] {
+        let end = place + ahead + sideways
+        if end == position.passed || board[end] != edge && board[end] * position.side < 0 {
+            add_pawn_move(moves, place, end)
+        }
+    }
+}
+
+fn add_castling(moves: list<Move>, position: Position) {
+    let board = position.board
+    let other = -position.side
+    let home = 95
+    let wings = "KQ"
+    if position.side < 0 {
+        home = 25
+        wings = "kq"
+    }
+    if position.castling.contains(wings[0]) && board[home + 1] == 0 && board[home + 2] == 0 {
+        if ![home, home + 1, home + 2].any(fn(place: number) -> bool { return is_attacked(board, place, other) }) {
+            moves.push(Move { start: home, end: home + 2, promotion: 0 })
+        }
+    }
+    if position.castling.contains(wings[1]) && board[home - 1] == 0 && board[home - 2] == 0 && board[home - 3] == 0 {
+        if ![home, home - 1, home - 2].any(fn(place: number) -> bool { return is_attacked(board, place, other) }) {
+            moves.push(Move { start: home, end: home - 2, promotion: 0 })
+        }
+    }
+}
+
+fn moves_of(position: Position) -> list<Move> {
+    let moves: list<Move> = []
+    let board = position.board
+    for place in range(21, 99) {
+        let piece = board[place] * position.side
+        if piece > 0 && board[place] != edge {
+            match piece {
+                1 => add_pawn_moves(moves, position, place)
+                2 => add_piece_moves(moves, position, place, jumps, false)
+                3 => add_piece_moves(moves, position, place, diagonal, true)
+                4 => add_piece_moves(moves, position, place, straight, true)
+                5 => add_piece_moves(moves, position, place, around, true)
+                _ => add_piece_moves(moves, position, place, around, false)
+            }
+        }
+    }
+    add_castling(moves, position)
+    return moves
+}
+
+fn names(moves: list<Move>) -> list<string> {
+    return moves.map(fn(move: Move) -> string { return move.name() })
+}
+
+test "the first moves" {
+    assert_eq(moves_of(read_fen(start)).len(), 20)
+}
+
+test "a pawn takes, promotes and passes by" {
+    let position = read_fen("3n3k/2P5/8/4pP2/8/8/8/7K w - e6 0 1")
+    let found = names(moves_of(position))
+    assert(found.contains("c7c8q") && found.contains("c7d8n"))
+    assert(found.contains("f5e6") && !found.contains("f5g6"))
+}
+
+test "a king castles only over squares nobody attacks" {
+    let found = names(moves_of(read_fen("4kr2/8/8/8/8/8/8/R3K2R w KQ - 0 1")))
+    assert(found.contains("e1c1") && !found.contains("e1g1"))
+}
+
+let corners = { "21": "q", "25": "kq", "28": "k", "91": "Q", "95": "KQ", "98": "K" }
+
+fn after(position: Position, move: Move) -> Position {
+    let board = position.board.slice(0, 120)
+    let piece = board[move.start]
+    let side = position.side
+    let castling = position.castling
+    let passed = 0
+    board[move.start] = 0
+    board[move.end] = piece
+    if piece == pawn * side {
+        if move.end == position.passed {
+            board[move.end + 10 * side] = 0
+        }
+        if (move.end - move.start).abs() == 20 {
+            passed = (move.start + move.end) / 2
+        }
+        if move.promotion > 0 {
+            board[move.end] = move.promotion * side
+        }
+    }
+    if piece == king * side && (move.end - move.start).abs() == 2 {
+        let corner = move.start + 3
+        if move.end < move.start {
+            corner = move.start - 4
+        }
+        board[corner] = 0
+        board[(move.start + move.end) / 2] = rook * side
+    }
+    if castling != "-" {
+        for place in [move.start, move.end] {
+            if keys(corners).contains("${place}") {
+                for wing in corners["${place}"] {
+                    castling = castling.replace(wing, "")
+                }
+            }
+        }
+    }
+    return Position { board: board, side: -side, castling: castling, passed: passed }
+}
+
+fn legal(position: Position) -> list<Position> {
+    let side = position.side
+    return moves_of(position).map(fn(move: Move) -> Position {
+        return after(position, move)
+    }).filter(fn(next: Position) -> bool {
+        return !is_attacked(next.board, next.board.index_of(king * side) ?? 0, -side)
+    })
+}
+
+test "a pinned piece stays" {
+    let position = read_fen("4r2k/8/8/8/8/8/4N3/4K3 w - - 0 1")
+    assert_eq(moves_of(position).len(), 10)
+    assert_eq(legal(position).len(), 4)
+}
+
+test "mate has no moves" {
+    assert_eq(legal(read_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")).len(), 0)
+}
+
+test "castling moves the rook and is gone" {
+    let next = after(read_fen("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1"), Move { start: 95, end: 97, promotion: 0 })
+    assert_eq(show(next).split("\n")[7], "R . . . . R K .")
+    assert_eq(next.castling, "")
+}
+
+fn count(position: Position, depth: number) -> number {
+    if depth == 0 {
+        return 1
+    }
+    let next = legal(position)
+    if depth == 1 {
+        return next.len()
+    }
+    return next.map(fn(position: Position) -> number { return count(position, depth - 1) }).sum()
+}
+
+fn count_together(position: Position, depth: number) -> number
+    requires depth >= 1
+{
+    let counts = channel()
+    let next = legal(position)
+    for position in next {
+        spawn(fn() {
+            send(counts, count(position, depth - 1))
+        })
+    }
+    return next.map(fn(_: Position) -> number { return receive(counts) }).sum()
+}
+
+let hard = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+let endgame = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"
+
+test "the numbers every chess program has to get" {
+    assert_eq(range(1, 4).map(fn(depth: number) -> number { return count_together(read_fen(start), depth) }), [20, 400, 8902])
+    assert_eq(range(1, 3).map(fn(depth: number) -> number { return count_together(read_fen(hard), depth) }), [48, 2039])
+    assert_eq(range(1, 5).map(fn(depth: number) -> number { return count_together(read_fen(endgame), depth) }), [14, 191, 2812, 43238])
+}
+
+let args = Process.args()
+let depth = (args.first() ?? "3").to_number() ?? 3
+let fen = args.slice(1, args.len()).join(" ")
+if fen == "" {
+    fen = start
+}
+if is_fen(fen) {
+    let position = read_fen(fen)
+    print(show(position))
+    for moves in range(1, depth + 1) {
+        print("${moves}: ${count_together(position, moves)}")
+    }
+} else {
+    print("this is not a position: ${fen}")
+}
