@@ -87,9 +87,9 @@ class Task:
         if pick == 4:
             return f"({v} * {r.randrange(2, 9)})"
         if pick == 5:
-            return f"xs[{v} % len(xs)]"
+            return f"xs[({v} + 3) % len(xs)]"
         if pick == 6:
-            return f"ys[({v} + {r.randrange(5)}) % len(ys)]"
+            return f"ys[({v} + {r.randrange(3, 8)}) % len(ys)]"
         if pick == 7:
             return f"({v} % {r.randrange(2, 30)})"
         return f"({v} + {r.choice(vars)})"
@@ -101,7 +101,7 @@ class Task:
         if pick < 3:
             return [f"total = (total + {a}) % 1000003"]
         if pick == 3:
-            return [f"xs[{r.choice(vars)} % len(xs)] = ({a} + {b}) % 1009"]
+            return [f"xs[({r.choice(vars)} + 3) % len(xs)] = ({a} + {b}) % 1009"]
         if pick == 4:
             return [f"if len(ys) < {r.randrange(20, 3000)} {{", f"    push(ys, {a} % 13)", "}"]
         if pick == 5:
@@ -125,7 +125,7 @@ class Task:
         if pick == 14:
             return [f"total = total + climb({r.randrange(1, 60)})"]
         if pick == 15:
-            return [f"total = total + mark(xs, {r.choice(vars)})"]
+            return [f"total = total + mark(xs, {r.choice(vars)} + 3)"]
         return [f"total = (total + {a}) % 1000003"]
 
     def loop(self, vars, depth, turns, calls):

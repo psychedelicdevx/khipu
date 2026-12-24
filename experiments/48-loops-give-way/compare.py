@@ -5,7 +5,7 @@
 The first build says what is right. With --replay every program is also
 recorded on that build and replayed, and the two runs must print the same.
 
-An error names the variables of its function, and the variable of a loop only
+An error names the variables of its function, and those made inside a loop only
 if the loop was on the bytecode when it failed, so those are left out.
 """
 
@@ -22,7 +22,7 @@ from pathlib import Path
 def run(*command):
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=120)
-        return done.returncode, done.stdout, re.sub(r", i\d+ = [^,\n]*", "", done.stderr)
+        return done.returncode, done.stdout, re.sub(r", (i\d+|near|word) = [^,\n]*", "", done.stderr)
     except subprocess.TimeoutExpired:
         return "hangs", "", ""
 

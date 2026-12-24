@@ -48,6 +48,16 @@ fn with_calls(n: number) -> number {
     return total
 }
 
+fn with_turns(n: number) -> number {
+    let total = 0
+    for _ in range(2) {
+        for i in range(n) {
+            total = (total + i * 7) % 1000003
+        }
+    }
+    return total
+}
+
 fn calculate() -> number {
     if kind == "while" {
         return with_while(size)
@@ -57,6 +67,9 @@ fn calculate() -> number {
     }
     if kind == "list" {
         return with_list(size)
+    }
+    if kind == "turns" {
+        return with_turns(size)
     }
     return with_calls(size)
 }
