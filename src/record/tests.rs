@@ -82,6 +82,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::jwt::NATIVES.iter())
         .chain(crate::limit::NATIVES.iter())
         .chain(crate::process::NATIVES.iter())
+        .chain(crate::files::NATIVES.iter())
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

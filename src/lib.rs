@@ -34,6 +34,7 @@ pub mod ending;
 pub mod error;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod feed;
+pub mod files;
 pub mod format;
 pub mod gc;
 pub mod http;
