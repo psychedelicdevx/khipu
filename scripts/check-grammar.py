@@ -22,7 +22,8 @@ KEYWORDS = set("break continue else enum false fn for from if import in let matc
 OPENED = {"arguments", "index", "list", "group", "record", "block", "arm", "receiver"}
 SYMBOL = re.compile(r"\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|[-+*/%]=|[-+*/%<>!=?()\[\]{},:.]")
 NAME = re.compile(r"[^\W\d]\w*")
-NUMBER = re.compile(r"[0-9][0-9.]*")
+DIGITS = "[0-9](?:_?[0-9])*"
+NUMBER = re.compile(rf"(?:0x[0-9a-fA-F](?:_?[0-9a-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|{DIGITS}(?:\.(?:{DIGITS})?)?(?:[eE][-+]?{DIGITS})?)(?![\w.])")
 RULE = re.compile(r'\(\*.*?\*\)|"([^"]+)"|([a-z]+)|([=;|(){}\[\]])', re.S)
 BEYOND = re.compile(
     r"can only be used|can only be written|listed twice|defined twice|start with a capital letter"
@@ -117,8 +118,6 @@ def tokens(text):
             else:
                 raise Broken
             word = match.group()
-            if kind == "number" and word.count(".") > 1:
-                raise Broken
             found.append(("sign" if word in KEYWORDS else kind, word))
             at = match.end()
     return found

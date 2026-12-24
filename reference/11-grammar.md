@@ -137,7 +137,9 @@ These are made of characters, with nothing between them.
 
 ```text
 name          = ( letter | "_" ) { letter | digit | "_" } ;    not one of the keywords
-number        = digit { digit | "." } ;                        with one "." at most
+number        = digits [ "." [ digits ] ] [ ( "e" | "E" ) [ "+" | "-" ] digits ]
+              | "0x" hex { [ "_" ] hex } | "0o" octal { [ "_" ] octal } | "0b" bit { [ "_" ] bit } ;
+digits        = digit { [ "_" ] digit } ;                      no letter, digit, "_" or "." may follow a number
 string        = '"' { character | escape | interpolation } '"' ;
 escape        = "\" ( "n" | "t" | '"' | "\" | "$" ) ;
 interpolation = "${" expression "}" ;                          on one line
