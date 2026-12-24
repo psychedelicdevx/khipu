@@ -1,0 +1,9 @@
+fn fill(count: number) -> number {
+    let kept: list<record> = []
+    for i in range(count) {
+        kept.push({ id: i, name: "person ${i}", note: "a note for ${i} that is kept" })
+    }
+    return len(kept)
+}
+print(fill(400000))
+let wait = input("")

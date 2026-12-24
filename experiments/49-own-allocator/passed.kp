@@ -1,0 +1,37 @@
+let texts = channel()
+let turns = channel()
+let done = channel()
+
+fn make(seed: number) {
+    for round in range(3000) {
+        receive(turns)
+        let parts = []
+        for i in range(100) {
+            push(parts, "${seed}:${round}:${i}".repeat(1 + i % 8))
+        }
+        send(texts, parts)
+    }
+}
+
+fn drop_them() {
+    let count = 0
+    for at in range(3000) {
+        let parts = receive(texts)
+        send(turns, 1)
+        count = count + len(parts)
+    }
+    send(done, count)
+}
+
+for _ in range(64) {
+    send(turns, 1)
+}
+for i in range(5) {
+    spawn(make, i)
+    spawn(drop_them)
+}
+let sum = 0
+for _ in range(5) {
+    sum = sum + receive(done)
+}
+print(sum)
