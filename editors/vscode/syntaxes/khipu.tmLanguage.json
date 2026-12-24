@@ -109,7 +109,7 @@
         },
         {
           "name": "keyword.operator.assignment.khipu",
-          "match": "="
+          "match": "[-+*/%]?="
         },
         {
           "name": "keyword.operator.arithmetic.khipu",
