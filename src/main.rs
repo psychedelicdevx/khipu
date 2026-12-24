@@ -15,15 +15,6 @@ use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    let mut args: Vec<String> = std::env::args().collect();
-    let first_file = args
-        .iter()
-        .position(|arg| arg.ends_with(".kp"))
-        .unwrap_or(args.len());
-    if let Some(at) = args[..first_file].iter().position(|arg| arg == "--json") {
-        args.remove(at);
-        error::set_json(true);
-    }
     let shown = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
         #[cfg(unix)]
@@ -38,6 +29,15 @@ fn main() {
         process::exit(1);
     }));
 
+    let packed = khipu::build::carried().unwrap_or_else(|message| {
+        complain(&message);
+        process::exit(1);
+    });
+    if let Some(packed) = packed {
+        return run_packed(packed);
+    }
+
+    let mut args: Vec<String> = std::env::args().collect();
     let record = take_started(&mut args).unwrap_or_else(|message| misused(&message));
     understand(&mut args);
 
@@ -62,9 +62,26 @@ fn main() {
                     process::exit(1);
                 }
             }
+            Some("build") => build(&args[2..]),
+            Some("watch") => {
+                if let Err(message) = khipu::watch::start(&args[2..]) {
+                    complain(&message);
+                    process::exit(1);
+                }
+            }
             Some("rename" | "move" | "extract") => edit(&args[1..]),
+            Some("new" | "init") => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                match khipu::new::command(&args[2..], &cwd) {
+                    Ok(made) => println!("{made}"),
+                    Err(message) => {
+                        complain(&message);
+                        process::exit(1);
+                    }
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
-            Some(word @ ("init" | "add" | "remove" | "install")) => {
+            Some(word @ ("add" | "remove" | "install")) => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let mut words = vec![word.to_string()];
                 words.extend_from_slice(&args[2..]);
@@ -106,6 +123,14 @@ fn main() {
                     }
                 }
             }
+            Some("-") => match io::read_to_string(io::stdin()) {
+                Ok(source) => run_source("-", &source, &args[2..], record.as_deref()),
+                Err(reason) => {
+                    complain(&format!("could not read the program: {reason}"));
+                    process::exit(1);
+                }
+            },
+            Some("-e") => run_source("-e", &args[2], &args[3..], record.as_deref()),
             Some(path) => run_file(path, &args[2..], record.as_deref()),
             #[cfg(unix)]
             None if khipu::line::fits() => {
@@ -123,9 +148,20 @@ fn main() {
     }
 }
 
+fn run_packed(packed: &'static khipu::pack::Packed) {
+    khipu::stdlib::set_args(std::env::args().skip(1).collect());
+    let program = thread::Builder::new()
+        .stack_size(khipu::STACK_SIZE)
+        .spawn(|| run_program(&packed.main, packed.source))
+        .expect("could not start the interpreter thread");
+    if program.join().is_err() {
+        process::exit(1);
+    }
+}
+
 fn understand(args: &mut Vec<String>) {
     let command = args.get(1).and_then(|word| cli::find(word));
-    if command.is_some_and(|command| command.name != "run") {
+    if command.is_some_and(|command| !command.passes_on()) {
         let given = args.len();
         args.retain(|word| word != "--json");
         error::set_json(error::json() || args.len() < given);
@@ -135,9 +171,12 @@ fn understand(args: &mut Vec<String>) {
     match word.as_str() {
         "--help" | "-h" => help(None),
         "--version" | "-V" => println!("{}", cli::version()),
+        "-" => return,
+        "-e" if rest.is_empty() => misused("-e needs a program, such as 'print(1)'"),
+        "-e" => return,
         _ => {
             if let Some(command) = command {
-                let own = if word == "run" {
+                let own = if command.passes_on() {
                     rest.len().min(1)
                 } else {
                     rest.len()
@@ -186,10 +225,22 @@ fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut lists = Vec::new();
     let mut record = None;
     for at in [1, 2] {
-        if at == 2 && !matches!(args.get(1).map(String::as_str), Some("run" | "test")) {
+        if at == 2
+            && !matches!(
+                args.get(1).map(String::as_str),
+                Some("run" | "test" | "watch")
+            )
+        {
             break;
         }
-        while let Some(flag @ ("--allow" | "--record")) = args.get(at).map(String::as_str) {
+        while let Some(flag @ ("--allow" | "--record" | "--json")) =
+            args.get(at).map(String::as_str)
+        {
+            if flag == "--json" {
+                args.remove(at);
+                error::set_json(true);
+                continue;
+            }
             let allow = flag == "--allow";
             if args.len() == at + 1 {
                 return Err(if allow {
@@ -279,13 +330,16 @@ fn replay(args: &[String]) {
 }
 
 fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
-    let source = read(path);
-    if let Some(Err(message)) = record.map(|place| khipu::record::start(place, path, &source)) {
+    run_source(path, &read(path), program_args, record);
+}
+
+fn run_source(path: &str, source: &str, program_args: &[String], record: Option<&str>) {
+    if let Some(Err(message)) = record.map(|place| khipu::record::start(place, path, source)) {
         complain(&message);
         process::exit(1);
     }
     khipu::stdlib::set_args(program_args.to_vec());
-    run_program(path, &source);
+    run_program(path, source);
 }
 
 fn run_program(path: &str, source: &str) {
@@ -456,23 +510,51 @@ fn api(args: &[String]) {
 fn check_files(paths: &[String]) {
     let mut failed = false;
     for path in paths {
-        let source = read(path);
-        let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
-        let checked =
-            Parser::parse(&source).and_then(|program| interpreter.check_and_compile(&program));
-        if let Err(error) = checked {
-            failed = true;
-            eprintln!("{}", error.report(path, &source));
-            for error in &interpreter.checker.more {
-                eprintln!("{}", error.report(path, &source));
-            }
-        }
-        for hole in &interpreter.checker.holes {
-            eprintln!("{}", hole.report(path, &source));
-        }
+        failed |= !passes(path, &read(path));
     }
     if failed {
         process::exit(1);
+    }
+}
+
+fn passes(path: &str, source: &str) -> bool {
+    let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
+    let checked = Parser::parse(source).and_then(|program| interpreter.check_and_compile(&program));
+    if let Err(error) = &checked {
+        eprintln!("{}", error.report(path, source));
+        for error in &interpreter.checker.more {
+            eprintln!("{}", error.report(path, source));
+        }
+    }
+    for hole in &interpreter.checker.holes {
+        eprintln!("{}", hole.report(path, source));
+    }
+    checked.is_ok()
+}
+
+fn build(args: &[String]) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let built = khipu::build::Plan::of(args, &cwd).and_then(|plan| {
+        read(&plan.main.display().to_string());
+        let parts = khipu::pack::parts(&plan.main);
+        let mut failed = false;
+        for (file, source) in &parts.files {
+            failed |= !passes(&error::display(file), source);
+        }
+        if failed {
+            process::exit(1);
+        }
+        match parts.missing.first() {
+            Some(file) => Err(format!("cannot find {}", error::display(file))),
+            None => plan.write(&parts),
+        }
+    });
+    match built {
+        Ok(wrote) => println!("{wrote}"),
+        Err(message) => {
+            complain(&message);
+            process::exit(1);
+        }
     }
 }
 

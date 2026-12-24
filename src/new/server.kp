@@ -1,0 +1,33 @@
+fn home(request: Request, params: list<list<string>>) -> Response {
+    return Response.html("<h1>PROJECT</h1><p>Try <a href=\"/hello/you\">/hello/you</a></p>")
+}
+
+fn hello(request: Request, params: list<list<string>>) -> Response {
+    let name = params[0][1]
+    return Response.from_json({ hello: name })
+}
+
+fn not_found(request: Request) -> Response {
+    return Response.error(404, "nothing at ${request.path}")
+}
+
+let handle = Http.router([
+    Route { method: "GET", pattern: "/", handler: home },
+    Route { method: "GET", pattern: "/hello/:name", handler: hello },
+], not_found)
+
+fn get(path: string) -> Response {
+    return handle(Request { method: "GET", path: path, query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) })
+}
+
+test "hello answers with the name in the path" {
+    assert_eq(get("/hello/you").json(), { hello: "you" })
+}
+
+test "a page that does not exist is a 404" {
+    assert_eq(get("/nowhere").status, 404)
+}
+
+let port = (Process.env("PORT") ?? "8080").to_number() ?? 8080
+print("listening on http://localhost:${port}")
+Http.serve(port, handle)

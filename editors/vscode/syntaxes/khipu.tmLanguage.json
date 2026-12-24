@@ -44,6 +44,10 @@
     "comments": {
       "patterns": [
         {
+          "name": "comment.line.shebang.khipu",
+          "match": "\\A#!.*$"
+        },
+        {
           "name": "comment.line.double-slash.khipu",
           "match": "//.*$"
         }
