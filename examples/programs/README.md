@@ -29,3 +29,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [tiny](tiny/main.kp) | A compiler from a small language to WebAssembly, as text and as a module that browsers run | enums for a program's tree, contracts on how numbers are written in bytes | `tiny/main.kp sums.tiny sums.wasm` |
 | [digits.kp](digits.kp) | A neural network that learns to read digits it draws itself | loops over numbers that run as native code, chance that can be repeated | `digits.kp 60000` |
 | [query.kp](query.kp) | Asks questions of a JSON file: paths, conditions, sums | values whose type is not known before, `match` in `match` | `query.kp '.users[] \| where .age >= 18 \| .name' people.json` |
+| [crossword.kp](crossword.kp) | Fills a crossword grid with words, none twice | a search that goes back, an answer that may be `none` | `crossword.kp grid.txt words.txt`, with `#` for black and `.` for empty cells |
