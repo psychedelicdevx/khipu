@@ -213,22 +213,27 @@ class Numbers:
     def __init__(self, seed):
         self.r = random.Random(seed)
         self.calls = []
+        self.lists, self.most = self.r.random() < 0.25, self.r.choice([0, 0, 1, 2])
         parts = ["let level = 1", "let other = 0.5", "let kept = [3, 1, 4, 1, 5, 9, 2, 6]"]
         parts += [self.function(at) for at in range(self.r.randint(2, 6))]
         parts += [self.loop(at) for at in range(self.r.randint(1, 3))]
+        if self.r.random() < 0.4:
+            parts.append(self.deep())
         self.text = "\n\n".join([*parts, "print(level, other, kept)"]) + "\n"
 
     def value(self, names, depth=0):
         r = self.r
-        if depth > 2 or r.random() < 0.3:
+        if depth > self.most or r.random() < 0.3:
             return r.choice([*names, *names, "level", "other", "2", "0.25", "7"])
         kind = r.random()
+        if kind > 0.9:
+            return f"({self.value(names, depth + 1)} % {r.choice(['7', '0.75', 'a', 'level'] if 'a' in names else ['7', '0.75'])})"
         if kind < 0.3 and self.calls:
             name, count = r.choice(self.calls)
             return f"{name}({', '.join(self.value(names, depth + 1) for _ in range(count))})"
-        if kind < 0.38:
+        if kind < 0.38 and self.lists:
             return f"kept[{r.choice(names)} % 8]" if r.random() < 0.8 else f"kept[{r.choice(names)}]"
-        return f"({self.value(names, depth + 1)} {r.choice('++-*%')} {self.value(names, depth + 1)})"
+        return f"({self.value(names, depth + 1)} {r.choice('++-*')} {self.value(names, depth + 1)})"
 
     def body(self, names, pad):
         r, out, own = self.r, [], list(names)
@@ -241,7 +246,7 @@ class Numbers:
                 out.append(f"{pad}{r.choice(['level', 'other'])} = {self.value(own)} % {r.choice([97, 1009, 3.5])}")
             elif kind < 0.6:
                 out.append(f"{pad}{r.choice(own)} = {self.value(own)}")
-            elif kind < 0.7:
+            elif kind < 0.7 and self.lists:
                 out.append(f"{pad}kept[{r.choice([0, 3, 7, 7, 9])}] = {self.value(own)} % 11")
             else:
                 leave = f"return {self.value(own)}"
@@ -260,6 +265,12 @@ class Numbers:
             lines = [f"    if a > {r.choice([0, 0, 0, -8000, -20000])} {{", f"        return {name}({less}) {r.choice(['', '+ 1'])}", "    }", *lines]
         self.calls.append((name, count))
         return head + " {\n" + "\n".join(lines) + "\n}"
+
+    def deep(self):
+        name, count = self.r.choice(self.calls)
+        call = f"{name}({', '.join(['n'] * count)})"
+        turns = self.r.randint(9990, 10001)
+        return f"fn deep(n: number) -> number {{\n    if n < 1 {{\n        return {call}\n    }}\n    return deep(n - 1)\n}}\n\nfor i in range(3000) {{\n    deep(i % 3)\n}}\nprint(deep({turns}))"
 
     def loop(self, at):
         r = self.r
