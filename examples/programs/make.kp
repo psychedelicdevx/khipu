@@ -7,7 +7,7 @@ struct Task {
 fn read_tasks(text: string) -> list<Task> {
     return text.lines().filter(fn(line: string) -> bool { return line.contains(":") }).map(fn(line: string) -> Task {
         let sides = line.split(":")
-        let words = sides[1].trim().split(" ").filter(fn(word: string) -> bool { return word != "" })
+        let words = sides[1].words()
         return Task {
             name: sides[0].trim(),
             seconds: (words.first() ?? "0").to_number() ?? 0,
@@ -178,8 +178,7 @@ fn bars(slots: list<Slot>, chain: list<string>) -> string {
         if chain.contains(slot.name) {
             mark = "="
         }
-        let gap = " ".repeat(width - slot.name.len() + 2 + before)
-        return "${slot.name}${gap}${mark.repeat(Math.round(slot.end / scale) - before)} ${slot.end}"
+        return "${slot.name.pad_end(width + 2 + before, " ")}${mark.repeat(Math.round(slot.end / scale) - before)} ${slot.end}"
     })
     return rows.join("\n")
 }
@@ -203,7 +202,7 @@ if found.fault != none {
 }
 let slots = earliest(tasks, found.names)
 print(bars(slots, longest_chain(tasks, slots)))
-print("one after the other it takes ${tasks.map(fn(task: Task) -> number { return task.seconds }).sum()}, side by side ${slots.map(fn(slot: Slot) -> number { return slot.end }).max()}")
+print("one after the other it takes ${tasks.sum_by(fn(task: Task) -> number { return task.seconds })}, side by side ${slots.map(fn(slot: Slot) -> number { return slot.end }).max()}")
 let start = Time.clock()
 let finished = run(tasks, 2, 100)
 print("two workers, a hundred times as fast, took ${Math.round((Time.clock() - start) * 100)}: ${finished.join(", ")}")
