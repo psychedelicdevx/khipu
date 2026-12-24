@@ -20,3 +20,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [sheet.kp](sheet.kp) | A spreadsheet: formulas, blocks of cells, and cells that need each other | a formula as an enum, a parser written as methods | `sheet.kp costs.txt`, with `;` between the cells |
 | [diff.kp](diff.kp) | Shows what changed between two files, as `diff -u` does | an `ensures` that rebuilds both files from the answer | `diff.kp old.txt new.txt` |
 | [pattern.kp](pattern.kp) | A regular-expression engine that no pattern can make slow | a pattern compiled into steps, enums inside enums | `pattern.kp "[0-9]+ passed" results.txt` |
+| [huffman.kp](huffman.kp) | Packs a file with Huffman's codes and unpacks it | a tree as an enum, an `ensures` that unpacks what was packed | `huffman.kp pack notes.txt notes.packed` |
