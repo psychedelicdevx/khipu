@@ -291,9 +291,7 @@ fn times_are_read_as_other_programs_write_them() {
         ("24 Dec 2026 15:30 +0100", "2026-12-24T15:30:00+01:00"),
     ] {
         assert_eq!(
-            string(&format!(
-                "fn read(text: string) -> string {{\n    let t = Time.parse(text)\n    if t != none {{\n        return t.iso()\n    }}\n    return \"none\"\n}}\nread(\"{text}\")"
-            )),
+            string(&format!("(Time.parse(\"{text}\") ?? Time.at(0)).iso()")),
             read,
             "{text}"
         );
