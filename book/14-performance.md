@@ -11,7 +11,8 @@ A function is compiled when every value it touches is one the compiler can lay o
 - structs whose fields are numbers or bools, built, read and written inside the function and passed to and returned from other functions that qualify;
 - records whose fields are numbers or bools, built or passed in, read but not written, and returned;
 - global variables that hold numbers or bools, read and written;
-- calls to other functions that qualify, itself included, including functions that return nothing.
+- calls to other functions that qualify, itself included, including functions that return nothing;
+- `requires` and `ensures` whose conditions use only the things above.
 
 These all qualify:
 
@@ -137,6 +138,8 @@ print(count_long(["a", "tree", "house"]))
 `sum_list` qualifies; `count_long` reads strings, so it runs on the interpreter. Both give the right answer, and both are fine for small inputs.
 
 The reason is that native code is only safe where the compiler knows the exact shape of every value. Numbers and bools have one. A list of numbers or bools is a block of memory the compiled code can index directly, and a list of lists is read through a table of its rows. A list of instances of one struct whose fields hold numbers and bools is copied into a table, one row per instance, when the loop starts, and the fields the loop wrote are copied back when it ends. The fields of a record, or of one struct instance held in a variable, are checked against the shape the code was compiled for each time it is entered. Strings have one narrow case: a loop that builds a string from literals and numbers and only asks for its `len` keeps it in a native buffer. A string that comes into the loop, like each `word` in `count_long`, keeps the loop on the interpreter. A closure kept in a variable and called in a loop is compiled too, with the numbers and bools it captured loaded before the loop and stored back after; a closure that captured anything else stays on the bytecode.
+
+A contract costs about what the same test written as an `if` costs, with one exception. A broken contract is reported by the bytecode, which runs the call or the loop again to word the message, and that is only possible when nothing was written into a list before it. So an `ensures` on a function that writes to a list, and a loop that writes to a list and calls a function with a contract, stay on the bytecode. Writes to global variables do not matter here.
 
 ## Falling back
 

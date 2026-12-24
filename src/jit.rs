@@ -34,6 +34,7 @@ pub struct Context {
 pub const TOO_DEEP: u32 = 1;
 pub const NOT_WHOLE: u32 = 2;
 pub const OUT_OF_RANGE: u32 = 3;
+pub const BROKEN_CONTRACT: u32 = 4;
 
 pub type Entry = unsafe extern "C" fn(*mut Context, *mut f64, *mut f64) -> f64;
 
@@ -872,6 +873,12 @@ impl Lowering<'_, '_> {
                 self.b.switch_to_block(after);
                 self.b.seal_block(after);
                 self.terminated = false;
+            }
+            Stmt::BrokenContract => {
+                self.fault(BROKEN_CONTRACT, 0);
+                let failed = failure_values(&mut self.b, &self.kernel.flat_returns());
+                self.b.ins().jump(self.propagate, &block_args(&failed));
+                self.terminated = true;
             }
             Stmt::Whole(slots, line) => {
                 let mut fine = self.b.ins().iconst(types::I8, 1);

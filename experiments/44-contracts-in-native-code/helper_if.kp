@@ -1,0 +1,23 @@
+let args = Process.args().map(fn(a) { return a.to_number() ?? 0 })
+let ROUNDS = args[0]
+
+fn percent(x: number) -> bool {
+    return x >= 0 && x <= 100
+}
+
+fn discount(price: number, by: number) -> number {
+    if !percent(by) {
+        return 0
+    }
+    let result = price - price * by / 100
+    if result > price {
+        return 0
+    }
+    return result
+}
+
+let total = 0
+for i in range(ROUNDS) {
+    total = total + discount(i % 50, i % 100)
+}
+print(total)

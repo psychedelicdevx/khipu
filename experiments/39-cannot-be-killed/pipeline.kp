@@ -1,0 +1,71 @@
+let PAGES = 650000
+let pages = channel()
+let counted = channel()
+let totals = channel()
+
+fn write_pages(count: number, out: channel) {
+    let seed = 7
+    for page in range(count) {
+        let words = []
+        for _ in range(200) {
+            seed = (seed * 16807) % 2147483647
+            push(words, "w${seed % 5000}")
+        }
+        send(out, words.join(" "))
+    }
+    close(out)
+}
+
+fn count_words(source: channel, out: channel) {
+    let page = receive(source)
+    while page != none {
+        let words = page.split(" ").sorted()
+        let counts = []
+        let at = 0
+        while at < len(words) {
+            let end = at + 1
+            while end < len(words) && words[end] == words[at] {
+                end = end + 1
+            }
+            push(counts, { word: words[at], times: end - at })
+            at = end
+        }
+        send(out, counts)
+        page = receive(source)
+    }
+    close(out)
+}
+
+fn score(source: channel, out: channel) {
+    let counts = receive(source)
+    while counts != none {
+        let best = 0
+        let sum = 0
+        for count in counts {
+            sum = (sum * 31 + len(count.word) * count.times) % 1000003
+            if count.times > best {
+                best = count.times
+            }
+        }
+        send(out, { best: best, sum: sum })
+        counts = receive(source)
+    }
+    close(out)
+}
+
+spawn(write_pages, PAGES, pages)
+spawn(count_words, pages, counted)
+spawn(score, counted, totals)
+
+let done = 0
+let check = 0
+let total = receive(totals)
+while total != none {
+    check = (check * 31 + total.sum + total.best) % 1000003
+    done = done + 1
+    if done % (PAGES / 10) == 0 {
+        print(done, check)
+    }
+    total = receive(totals)
+}
+print("pages", done, "check", check)

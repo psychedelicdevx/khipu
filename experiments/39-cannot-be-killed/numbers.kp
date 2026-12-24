@@ -1,0 +1,27 @@
+let SIZE = 1000000
+let TURNS = 400
+let results = channel()
+
+fn sweep(size: number, turns: number) {
+    let xs = []
+    let i = 0
+    while i < size {
+        push(xs, i)
+        i = i + 1
+    }
+    let total = 0
+    let turn = 0
+    while turn < turns {
+        let j = 0
+        while j < size {
+            xs[j] = (xs[j] * 31 + turn) % 1000003
+            j = j + 1
+        }
+        total = (total + xs[turn]) % 1000003
+        turn = turn + 1
+    }
+    send(results, total)
+}
+
+spawn(sweep, SIZE, TURNS)
+print(receive(results))

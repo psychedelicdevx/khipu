@@ -1157,6 +1157,9 @@ mod backend {
                     .err()
                     .unwrap_or_default()
             }
+            jit::BROKEN_CONTRACT => {
+                unreachable!("a contract is compiled only where nothing was written before it")
+            }
             _ => format!(
                 "too much recursion: more than {} calls deep",
                 jit::MAX_DEPTH

@@ -248,14 +248,15 @@ The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `l
 
 `run` makes a new `Context` on the stack for each call.
 
-## The three faults
+## The four faults
 
-There are three ways a kernel can fail:
+There are four ways a kernel can fail:
 
 ```excerpt src/jit.rs
 pub const TOO_DEEP: u32 = 1;
 pub const NOT_WHOLE: u32 = 2;
 pub const OUT_OF_RANGE: u32 = 3;
+pub const BROKEN_CONTRACT: u32 = 4;
 ```
 
 | Fault | Raised by | Writes |
@@ -263,6 +264,7 @@ pub const OUT_OF_RANGE: u32 = 3;
 | `TOO_DEEP` | the `overflow` block, when `depth` passes `MAX_DEPTH`, 10,000 | `error` |
 | `NOT_WHOLE` | `Stmt::Whole`, when a range's bound is fractional, infinite or `NaN` | `error`, `line` |
 | `OUT_OF_RANGE` | `in_range`, when an index is not whole, is negative or is past the end | `error`, `line`, `index`, `length` |
+| `BROKEN_CONTRACT` | `Stmt::BrokenContract`, when a `requires` or an `ensures` does not hold | `error` |
 
 Everything else that could go wrong is ruled out when the kernel is lowered, or has an answer: a division by zero gives an infinity or `NaN` as it does on the bytecode.
 
@@ -294,9 +296,25 @@ error[K401]: index 3 is out of range, the length is 3
   = with i = 3
 ```
 
+### Contracts
+
+The parser has already turned a contract into an `if` whose `else` calls `contract#` with a message, as [the chapter on the front end](frontend.md) describes, so its condition is lowered like any other and may use whatever a kernel can hold. The call becomes `Stmt::BrokenContract`, and its message is not lowered. The kernel leaves, and the bytecode evaluates the contract again and words it, with the value of each parameter, the line of the caller for a `requires`, and the list of calls.
+
+That works only when the bytecode can run the call or the loop again, so a contract must never fail after a write to a list. `checks_after_writing` in `src/kernel.rs` looks for that in a finished group. It follows each kernel from its first statement with one question, whether something may have been written by now, goes through the body of a loop a second time if the first left a write behind, and takes a call to stand for everything its callee may write and check. If any contract is reached with the answer yes, the whole group is refused and stays on the bytecode. These are refused:
+
+- an `ensures` on a function that writes to a list or pushes onto one, since it is checked after the body;
+- a loop that writes to a list and calls a function with a contract, since the second turn checks it after the first turn's write;
+- a function that writes to a list and then calls one with a contract.
+
+A `requires` on a function that writes is fine when the function is called from the bytecode, since the parameters are checked before the body. A write to a global, a captured variable, a struct the kernel made or a loop's own variable does not count: it is dropped with the buffer or the kernel.
+
+An `ensures` also puts each `return` in a block of its own, `if true { ... }`. Lowering takes such a block as the statements in it, and leaves out what comes after a statement that always leaves, since a function without a declared result ends in a second copy of its checks that nothing reaches.
+
+`costs` is not part of the body, so it never kept a function out of native code. `khipu test` measures it with `run_with_budget`, which runs everything on the bytecode and counts there.
+
 ### Faults that cannot fall back
 
-If the kernel had written into a list, running it again would write a second time. An element that had gone from 1 to 2 would go to 3, and a list pushed onto once would be pushed onto twice. So when `wrote` is set, `run` returns the fault as an error, and the interpreter does not touch that call or loop again. The audit has the case under "No double writes from a failed kernel": before the change a function that added one to an element and then failed, called twice, left the element four higher instead of two.
+If the kernel had written into a list, which cannot be so for a broken contract, running it again would write a second time. An element that had gone from 1 to 2 would go to 3, and a list pushed onto once would be pushed onto twice. So when `wrote` is set, `run` returns the fault as an error, and the interpreter does not touch that call or loop again. The audit has the case under "No double writes from a failed kernel": before the change a function that added one to an element and then failed, called twice, left the element four higher instead of two.
 
 Only a write to a list sets `wrote`. A write to a global or a captured variable does not, since it is still in the buffer, and dropping the buffer undoes it. The same is true of a loop's own variables. When a fault is raised, those buffers are written back first, so the program is left in the state it had reached when the fault happened.
 
@@ -434,6 +452,7 @@ At run time the interpreter in the page goes through the same `src/native.rs`, l
 - The context is two exported globals, `depth` and `error`. There is no line and no `wrote`: with no lists there is nothing a kernel can write that anyone could see, so every fault falls back to the bytecode.
 - `%` is a function of its own, `remainder_body`, at index 0 of the module, since WebAssembly has no such instruction for `f64` and the module imports nothing.
 - `group_all` runs before the program does, so it has no values to look at. It takes every variable of a loop to be a number, and no global to have a kind.
+- Contracts are not lowered: `group_all` leaves `Outer::contracts` off, so in a browser a function with one stays on the bytecode.
 - A range's counter is an `f64`, so the check on its bounds also fails a bound past 2^53, and the loop runs on the bytecode.
 
 A stack overflow in the browser is an exception in JavaScript rather than a fault. The page catches it and sets `error`, and the interpreter runs the call again.
@@ -452,6 +471,7 @@ A change here is safe when every one of these still holds.
 - **No two copies of one thing.** A list, instance, global or cell that reaches a kernel twice must be refused, at lowering if it can be seen there and otherwise at the boundary. The borrows in `Held` do this for lists, `items_table` for instances and `load_globals` for cells.
 - **A kernel never calls back into the interpreter.** The borrows and the cached pointers rely on it.
 - **`Context` and its offsets change together.** So do the 16 slots of the buffers and the limits in `valid_signature` and `Lowering::global`.
+- **No contract is checked after a write.** A new statement or expression needs a case in `Effects` in `src/kernel.rs`, which says whether it writes to something that outlives the kernel.
 - **`wasmgen.rs` refuses what it does not emit.** A new `Stmt` or `Expr` needs a case in `unsupported_kernel`, or in the emitter; its last arms are `unreachable!()`.
 - **Compiled code is leaked, so compiling is bounded.** Anything new that compiles goes through `install` and its count.
 

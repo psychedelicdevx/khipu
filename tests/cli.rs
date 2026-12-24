@@ -633,6 +633,95 @@ fn a_program_reaches_only_what_allow_gives() {
     assert!(!dir.join("../khipu-allow-escaped.db").exists());
     assert!(!dir.join("secret.db").exists());
 
+    let named = |name: &str| format!("pragma {name} = '{}'", dir.display());
+    for sql in [
+        named("temp_store_directory"),
+        named("data_store_directory"),
+        named("Temp_Store_DIRECTORY"),
+        named("'temp_store_directory'"),
+        named("\\\"temp_store_directory\\\""),
+        named("[temp_store_directory]"),
+        named("`temp_store_directory`"),
+        named("main.temp_store_directory"),
+        named("temp.[TEMP_store_directory]"),
+        named("/* a */ main /* b */ . /* c */ temp_store_directory /* d */"),
+        format!("/**/{}", named("temp_store_directory")),
+        format!("explain {}", named("temp_store_directory")),
+        format!("explain query plan {}", named("temp_store_directory")),
+        format!("pragma temp_store_directory('{}')", dir.display()),
+    ] {
+        let (code, _, err) = run(
+            "none",
+            &format!("Sqlite.connect(\":memory:\").query(\"{sql}\", [])"),
+        );
+        assert!(code == 1 && err.contains("not authorized"), "{sql}: {err}");
+    }
+    let (code, _, err) = run(
+        "none",
+        "Sqlite.connect(\":memory:\").query(\"select * from pragma_temp_store_directory('/')\", [])",
+    );
+    assert!(code == 1 && err.contains("no such table"), "{err}");
+
+    #[cfg(target_os = "macos")]
+    for place in [dir.join("lock").display().to_string(), ":auto:".to_string()] {
+        let (code, _, err) = run(
+            "file=data",
+            &format!(
+                "Sqlite.connect(\"data/a.db\").query(\"pragma Lock_Proxy_File = '{place}'\", [])"
+            ),
+        );
+        assert!(code == 1 && err.contains("not authorized"), "{err}");
+        assert!(!dir.join("lock").exists() && !dir.join("data/.a.db-conch").exists());
+    }
+
+    let made = "let db = Sqlite.connect(\"data/bad.db\")\n\
+        db.execute(\"create table abcd (n int)\", [])\n\
+        db.execute(\"create view v as select n from abcd\", [])\n\
+        db.execute(\"create table t (n int)\", [])\n\
+        db.execute(\"create trigger g after insert on t begin insert into abcd values (new.n); end\", [])\n";
+    assert_eq!(run("file=data", made).0, 0);
+    let mut bytes = std::fs::read(dir.join("data/bad.db")).unwrap();
+    for at in 0..bytes.len() - 4 {
+        if &bytes[at..at + 4] == b"abcd" {
+            bytes[at..at + 4].copy_from_slice(b"ab\xff\xfe");
+        }
+    }
+    std::fs::write(dir.join("data/bad.db"), bytes).unwrap();
+    let used = "let db = Sqlite.connect(\"data/bad.db\")\n\
+        db.execute(\"insert into t values (7)\", [])\n\
+        print(db.query(\"select n from v\", []))\n";
+    assert_eq!(
+        run("file=data", used),
+        (0, "[{n: 7}]\n".to_string(), String::new())
+    );
+
+    #[cfg(unix)]
+    {
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, dir.join("data").join(name)).unwrap();
+        };
+        std::fs::write(dir.join("kept.db"), "").unwrap();
+        link("../new.db", "to-nothing");
+        link("../kept.db", "to-kept");
+        link(".", "self");
+        let many = format!("data/{}to-kept", "self/".repeat(40));
+        for path in ["data/to-nothing/", &many] {
+            let (code, _, err) = run(
+                "file=data",
+                &format!("Sqlite.connect(\"{path}\").execute(\"create table t (n int)\", [])"),
+            );
+            assert_eq!(code, 1, "{path}");
+            assert!(err.contains(&format!("was not given file={path}")), "{err}");
+        }
+        assert!(!dir.join("new.db").exists());
+        assert_eq!(std::fs::read(dir.join("kept.db")).unwrap(), b"");
+        let (code, _, err) = run(
+            "file=data/later/still",
+            "File.write(\"data/later/still/x\", \"\")",
+        );
+        assert!(code == 1 && err.contains("it does not exist"), "{err}");
+    }
+
     std::fs::write(dir.join("p.kp"), "test \"t\" { File.read(\"secret\") }").unwrap();
     for args in [
         ["test", "--allow", "none", "p.kp"],

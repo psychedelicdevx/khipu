@@ -1,0 +1,141 @@
+struct BackSource {
+    chars: list<string>
+    size: number
+    at: number
+    bad: bool
+}
+
+let back_digits = "0123456789"
+
+fn back_is(s: BackSource, want: list<string>) -> bool {
+    if s.at + want.len() > s.size {
+        return false
+    }
+    for i in range(want.len()) {
+        if s.chars[s.at + i] != want[i] {
+            return false
+        }
+    }
+    return true
+}
+
+fn back_digit(s: BackSource) -> bool {
+    return s.at < s.size && (s.chars[s.at] == "-" || back_digits.contains(s.chars[s.at]))
+}
+
+fn back_one(s: BackSource, want: string) {
+    if s.at < s.size && s.chars[s.at] == want {
+        s.at = s.at + 1
+    } else {
+        s.bad = true
+    }
+}
+
+fn back_all(s: BackSource, want: list<string>) {
+    if back_is(s, want) {
+        s.at = s.at + want.len()
+    } else {
+        s.bad = true
+    }
+}
+
+fn back_cut(s: BackSource, begin: number) -> string {
+    let letters: list<string> = []
+    for i in range(begin, s.at) {
+        push(letters, s.chars[i])
+    }
+    return letters.join("")
+}
+
+fn back_number(s: BackSource) -> number {
+    let begin = s.at
+    if s.at < s.size && s.chars[s.at] == "-" {
+        s.at = s.at + 1
+    }
+    while s.at < s.size && back_digits.contains(s.chars[s.at]) {
+        s.at = s.at + 1
+    }
+    if s.at + 1 < s.size && s.chars[s.at] == "." && back_digits.contains(s.chars[s.at + 1]) {
+        s.at = s.at + 1
+        while s.at < s.size && back_digits.contains(s.chars[s.at]) {
+            s.at = s.at + 1
+        }
+    }
+    let text = back_cut(s, begin)
+    let n = text.to_number() ?? 0
+    if n.to_string() != text {
+        s.bad = true
+    }
+    return n
+}
+
+fn back_letter(s: BackSource) -> string {
+    if s.at < s.size {
+        s.at = s.at + 1
+        return s.chars[s.at - 1]
+    }
+    s.bad = true
+    return ""
+}
+
+fn back_mark(s: BackSource, marks: string) -> number {
+    let found: number? = none
+    if s.at < s.size {
+        found = marks.index_of(s.chars[s.at])
+    }
+    s.at = s.at + 1
+    if found == none {
+        s.bad = true
+    }
+    return found ?? 0
+}
+
+fn back_entry(s: BackSource, entries: list<list<string>>) -> number {
+    let best = -1
+    for i in range(entries.len()) {
+        if back_is(s, entries[i]) && (best < 0 || entries[i].len() > entries[best].len()) {
+            best = i
+        }
+    }
+    if best < 0 {
+        s.bad = true
+        return 0
+    }
+    s.at = s.at + entries[best].len()
+    return best
+}
+
+fn back_text(s: BackSource, data: bytes) -> string {
+    let text = data.to_string()
+    if text == none {
+        s.bad = true
+    }
+    return text ?? ""
+}
+
+fn back_width(first: number) -> number {
+    if first < 192 {
+        return 1
+    }
+    if first < 224 {
+        return 2
+    }
+    if first < 240 {
+        return 3
+    }
+    return 4
+}
+
+fn back_from(part: fn(number) -> number, low: number, high: number, want: number) -> number {
+    let a = low
+    let b = high + 1
+    while a < b {
+        let middle = ((a + b) / 2).floor()
+        if part(middle) >= want {
+            b = middle
+        } else {
+            a = middle + 1
+        }
+    }
+    return a
+}

@@ -1,0 +1,43 @@
+let COUNT = 5000000
+let numbers = channel()
+let doubled = channel()
+let kept = channel()
+
+fn count_up(count: number, out: channel) {
+    let i = 0
+    while i < count {
+        send(out, i)
+        i = i + 1
+    }
+    close(out)
+}
+
+fn double(source: channel, out: channel) {
+    let n = receive(source)
+    while n != none {
+        send(out, n * 2)
+        n = receive(source)
+    }
+    close(out)
+}
+
+fn add_one(source: channel, out: channel) {
+    let n = receive(source)
+    while n != none {
+        send(out, n + 1)
+        n = receive(source)
+    }
+    close(out)
+}
+
+spawn(count_up, COUNT, numbers)
+spawn(double, numbers, doubled)
+spawn(add_one, doubled, kept)
+
+let sum = 0
+let n = receive(kept)
+while n != none {
+    sum = (sum * 31 + n) % 1000003
+    n = receive(kept)
+}
+print(sum)
