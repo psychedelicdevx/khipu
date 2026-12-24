@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -271,26 +271,50 @@ fn write(output: &Path, target: Option<&Path>, packed: &[u8]) -> Result<u64, Str
     let joined = join(khipu, packed)
         .map_err(|reason| format!("cannot build with {}: {reason}", base.display()))?;
     let failed = |error: std::io::Error| format!("cannot write {}: {error}", output.display());
-    let name = output.file_name().unwrap_or_default().to_string_lossy();
-    let fresh = Fresh(output.with_file_name(format!(".{name}.{}.tmp", std::process::id())));
-    fs::write(&fresh.0, &joined).map_err(failed)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fresh.0, fs::Permissions::from_mode(0o755)).map_err(failed)?;
-    }
+    let name = output
+        .file_name()
+        .ok_or_else(|| format!("{} is not the name of a file", output.display()))?
+        .to_string_lossy();
+    let mut random = [0; 16];
+    crate::auth::random(&mut random)?;
+    let random = format!("{:032x}", u128::from_le_bytes(random));
+    let fresh = Fresh::folder(output.with_file_name(format!(".{name}.{random}.tmp")));
+    let fresh = fresh.map_err(failed)?;
+    let file = fresh.file(&joined).map_err(failed)?;
     if signs {
-        sign(&fresh.0, &name)?;
+        sign(&file, &name)?;
     }
-    fs::rename(&fresh.0, output).map_err(failed)?;
+    fs::rename(&file, output).map_err(failed)?;
     Ok(joined.len() as u64)
 }
 
 struct Fresh(PathBuf);
 
+impl Fresh {
+    fn folder(path: PathBuf) -> std::io::Result<Fresh> {
+        let mut folder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&path)?;
+        Ok(Fresh(path))
+    }
+
+    fn file(&self, contents: &[u8]) -> std::io::Result<PathBuf> {
+        let path = self.0.join("program");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        file.write_all(contents)?;
+        #[cfg(unix)]
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        Ok(path)
+    }
+}
+
 impl Drop for Fresh {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -307,4 +331,39 @@ fn sign(file: &Path, name: &str) -> Result<(), String> {
         return Err(format!("codesign failed: {}", said.trim()));
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    #[test]
+    fn a_new_file_never_goes_where_something_is_already() {
+        let top = std::env::temp_dir().join(format!("khipu-fresh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        fs::create_dir_all(top.join("theirs")).unwrap();
+        fs::write(top.join("theirs/program"), "kept").unwrap();
+        symlink(top.join("theirs"), top.join("link")).unwrap();
+        symlink(top.join("nowhere"), top.join("dangling")).unwrap();
+        for taken in ["theirs", "link", "dangling"] {
+            assert!(Fresh::folder(top.join(taken)).is_err(), "{taken}");
+        }
+        assert_eq!(fs::read(top.join("theirs/program")).unwrap(), b"kept");
+        assert!(!top.join("nowhere").exists());
+
+        let fresh = Fresh::folder(top.join("mine")).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&top.join("mine")), 0o700);
+        let file = fresh.file(b"new").unwrap();
+        assert_eq!(
+            (fs::read(&file).unwrap(), mode(&file)),
+            (b"new".to_vec(), 0o755)
+        );
+        assert!(fresh.file(b"again").is_err());
+        drop(fresh);
+        assert!(!top.join("mine").exists());
+        fs::remove_dir_all(&top).unwrap();
+    }
 }
