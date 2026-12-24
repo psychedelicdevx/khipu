@@ -166,20 +166,50 @@ fn a_wide_or_deep_pattern_is_checked_in_bounded_time() {
         vec!["true"; wide].join(", "),
     );
     assert_eq!(number(&source), 1.0);
-    let rows: Vec<String> = (0..24)
-        .map(|at| {
-            let mut row = vec!["_"; 24];
-            row[at] = "true";
-            format!("A({}) => 1", row.join(", "))
+}
+
+fn exploding(last: &str) -> String {
+    let fields = 12;
+    let side = |at: usize, arm: usize| {
+        if at == arm % fields {
+            "A | B"
+        } else {
+            "A | B | C"
+        }
+    };
+    let arms: Vec<String> = (0..60)
+        .map(|arm| {
+            let row: Vec<&str> = (0..fields).map(|at| side(at, arm)).collect();
+            format!("Many({}) => {arm}", row.join(", "))
         })
         .collect();
-    let source = format!(
-        "enum Wide {{\n    A({})\n}}\nfn f(w: Wide) -> number {{\n    return match w {{\n{}\n}}\n}}",
-        vec!["bool"; 24].join(", "),
-        rows.join("\n")
+    format!(
+        "enum Side {{\n    A\n    B\n    C\n    D\n}}\nenum Wide {{\n    Many({})\n}}\nfn f(w: Wide) -> number {{\n    return match w {{\n{}\n{last}\n    }}\n}}\n1",
+        vec!["Side"; fields].join(", "),
+        arms.join("\n")
+    )
+}
+
+#[test]
+fn a_match_that_would_explode_is_given_up_early() {
+    let started = std::time::Instant::now();
+    assert_eq!(number(&exploding("_ => 0")), 1.0);
+    let found = error(&exploding(""));
+    assert_eq!(
+        (found.line, found.message.as_str()),
+        (
+            11,
+            "match on Wide needs a '_' arm for the rest, its patterns have too many cases to check one by one"
+        )
     );
-    let message = error(&source).message;
-    assert!(message.starts_with("match on Wide "), "{message}");
+    let taken = started.elapsed();
+    assert!(taken.as_secs() < 5, "{taken:?}");
+}
+
+#[test]
+fn an_alternative_that_takes_everything_stands_for_the_whole() {
+    let source = "enum Pair {\n    Two(bool, bool)\n}\nfn f(p: Pair) -> number {\n    return match p { Two(true | _, true | true) => 1, Two(_, false) => 2 }\n}\nf(Pair.Two(false, true)) + f(Pair.Two(true, false)) * 10";
+    assert_eq!(number(source), 21.0);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::cases::{Cases, Space};
+use super::cases::{Cases, Number, Space};
 use super::{Checker, always_returns, comparable, is_hole, strip};
 use crate::error::Error;
 use crate::parser::{Arm, ArmBody, Block, Expr, Name, Pattern, Stmt, Type};
@@ -17,12 +17,13 @@ impl Checker {
         let mut result: Option<Type> = None;
         let mut left = subject.clone();
         let mut above: Vec<Space> = Vec::new();
+        let mut steps = 0;
 
         for arm in arms {
             self.line = arm.line;
             let mut scope = HashMap::new();
             let space = self.pattern(&arm.pattern, &left, &subject, true, &mut scope)?;
-            if !Cases::new(&self.enums).reachable(&above, &space) {
+            if !Cases::new(&self.enums, &mut steps).reachable(&above, &space) {
                 return self.fail(
                     "this arm can never be reached, the arms above it take every value it matches",
                 );
@@ -55,22 +56,22 @@ impl Checker {
         }
 
         self.line = start_line;
-        self.covers(&above, &subject)?;
+        self.covers(&above, &subject, &mut steps)?;
         Ok(match result {
             None if !arms.is_empty() => Type::Any,
             result => result.unwrap_or(Type::None),
         })
     }
 
-    fn covers(&self, arms: &[Space], subject: &Type) -> Result<(), Error> {
+    fn covers(&self, arms: &[Space], subject: &Type, steps: &mut usize) -> Result<(), Error> {
         if matches!(subject, Type::Any | Type::Param(_)) || arms.contains(&Space::All) {
             return Ok(());
         }
-        let mut cases = Cases::new(&self.enums);
+        let mut cases = Cases::new(&self.enums, steps);
         let missing = cases.missing(arms, subject);
         if cases.too_many() {
             return self.fail(format!(
-                "match on {subject} needs a '_' arm, it has too many cases to check"
+                "match on {subject} needs a '_' arm for the rest, its patterns have too many cases to check one by one"
             ));
         }
         if missing.is_empty() {
@@ -116,7 +117,7 @@ impl Checker {
                 }
                 match literal {
                     Expr::Bool(value) => Space::Bool(*value),
-                    Expr::Number(n) => Space::Number(*n),
+                    Expr::Number(n) => Space::Number(Number(*n)),
                     Expr::Str(text) => Space::Text(text.clone()),
                     _ => Space::None,
                 }
@@ -133,7 +134,7 @@ impl Checker {
                     }
                 }
                 names.extend(found);
-                Space::Or(spaces)
+                Space::any_of(spaces)
             }
             Pattern::Variant {
                 enum_name,
