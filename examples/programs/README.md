@@ -32,3 +32,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [crossword.kp](crossword.kp) | Fills a crossword grid with words, none twice | a search that goes back, an answer that may be `none` | `crossword.kp grid.txt words.txt`, with `#` for black and `.` for empty cells |
 | [adventure.kp](adventure.kp) | A short text adventure, with one way to win | tests that walk through the whole game, commands as an enum | `adventure.kp play` |
 | [make.kp](make.kp) | Orders tasks that need each other, finds the chain that decides how long it takes, runs them side by side a hundred times as fast | an `ensures` that checks any order, workers on channels, `Time.measure` | `make.kp plan.txt`, with lines such as `cook: 20 wash cut` |
+| [load.kp](load.kp) | Asks a server from many clients at once and shows how long the answers took | hundreds of tasks that wait without holding a core, a function handed to them | `load.kp http://localhost:8080 200` |
