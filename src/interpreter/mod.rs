@@ -93,6 +93,11 @@ impl Interpreter {
         result
     }
 
+    #[must_use]
+    pub fn slices(&self) -> u64 {
+        self.slices
+    }
+
     pub fn work_of(&mut self, call: &Block, slices: usize) -> Result<u64, Error> {
         let (left, charged) = (self.vm.turns_left(), crate::value::charged());
         self.slices = 0;
