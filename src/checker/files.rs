@@ -42,7 +42,9 @@ impl Files {
 
     #[must_use]
     pub fn with(&self, path: &Path, drafts: HashMap<PathBuf, String>) -> Self {
-        let home = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let packed = crate::pack::source(path).map(|_| path.to_path_buf());
+        let home = packed.or_else(|| path.canonicalize().ok());
+        let home = home.unwrap_or_else(|| path.to_path_buf());
         Files {
             dir: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
             home: Some(home.into()),
@@ -94,6 +96,9 @@ impl Files {
     }
 
     pub fn find(&self, path: &str) -> Result<(PathBuf, Option<String>), String> {
+        if let Some(found) = crate::pack::import(&self.dir, path) {
+            return found.map(|(file, source)| (file, Some(source)));
+        }
         if !crate::record::on() {
             return Ok((self.locate(path)?, None));
         }

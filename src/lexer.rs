@@ -157,7 +157,7 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
         let c = chars[pos];
         let next = chars.get(pos + 1).copied();
 
-        if c == '/' && next == Some('/') {
+        if (c, next) == ('/', Some('/')) || pos == 0 && (c, next) == ('#', Some('!')) {
             while pos < chars.len() && chars[pos] != '\n' {
                 pos += 1;
             }
