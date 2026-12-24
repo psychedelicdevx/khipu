@@ -31,6 +31,10 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "* is not a valid number*",
             "unexpected character *",
             "unknown escape *",
+            "'\\u{*}' is not a character",
+            "* text over several lines *",
+            "text over several lines *",
+            "this line should start with *",
         ],
     ),
     (

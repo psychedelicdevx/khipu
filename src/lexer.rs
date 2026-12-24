@@ -4,7 +4,7 @@ use crate::parser::{MAX_NESTING, Op, too_deep};
 #[derive(Debug, Clone, PartialEq)]
 pub enum StringPart {
     Text(String),
-    Code(String),
+    Code { text: String, at: usize, row: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,17 +136,23 @@ pub fn lex_prelude(source: &str) -> Result<Tokens, Error> {
 }
 
 pub fn scan(source: &str) -> Result<(Tokens, Vec<Span>), Error> {
+    let (tokens, spans, _) = scan_all(source)?;
+    Ok((tokens, spans))
+}
+
+pub fn scan_all(source: &str) -> Result<(Tokens, Vec<Span>, Vec<Span>), Error> {
     scan_with(source, false)
 }
 
-fn scan_with(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error> {
+fn scan_with(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>, Vec<Span>), Error> {
     scan_tokens(source, hidden).map_err(|error| error.found_by(crate::error::Stage::Syntax))
 }
 
-fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error> {
+fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>, Vec<Span>), Error> {
     let chars: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
     let mut spans = Vec::new();
+    let mut comments = Vec::new();
     let mut pos = 0;
     let mut line = 1;
     let mut start = 0;
@@ -163,6 +169,13 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
             while pos < chars.len() && chars[pos] != '\n' {
                 pos += 1;
             }
+            comments.push((start, pos));
+            continue;
+        }
+        if c == '/' && next == Some('*') {
+            pos = comment_end(&chars, start, line)?;
+            line += newlines(&chars[start..pos]);
+            comments.push((start, pos));
             continue;
         }
 
@@ -224,9 +237,10 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
 
         match c {
             ' ' | '\t' | '\r' => pos += 1,
-            '"' => {
+            '"' | 'r' if c == '"' || next == Some('"') => {
                 let (token, end) = lex_string(&chars, pos, line, 0)?;
                 tokens.push((token, line));
+                line += newlines(&chars[pos..end]);
                 pos = end;
             }
             c if c.is_ascii_digit() => {
@@ -237,11 +251,7 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
             }
             c if c.is_alphabetic() || c == '_' => {
                 let start = pos;
-                while pos < chars.len()
-                    && (chars[pos].is_alphanumeric()
-                        || chars[pos] == '_'
-                        || (hidden && chars[pos] == '#'))
-                {
+                while pos < chars.len() && (is_name(chars[pos]) || (hidden && chars[pos] == '#')) {
                     pos += 1;
                 }
                 let word: String = chars[start..pos].iter().collect();
@@ -277,7 +287,11 @@ fn scan_tokens(source: &str, hidden: bool) -> Result<(Tokens, Vec<Span>), Error>
         spans.push((start, pos));
     }
 
-    Ok((tokens, spans))
+    Ok((tokens, spans, comments))
+}
+
+fn newlines(chars: &[char]) -> usize {
+    chars.iter().filter(|&&c| c == '\n').count()
 }
 
 fn number_text(chars: &[char]) -> String {
@@ -351,6 +365,13 @@ fn read_number(text: &str) -> Result<f64, String> {
     }
 }
 
+struct Row {
+    part: usize,
+    offset: usize,
+    at: usize,
+    line: usize,
+}
+
 fn lex_string(
     chars: &[char],
     start: usize,
@@ -360,60 +381,71 @@ fn lex_string(
     if inside > MAX_NESTING {
         return Err(too_deep(line, MAX_NESTING));
     }
-    let unterminated = |what: &str| Error::new(line, format!("{what} is never closed"));
+    let raw = chars[start] == 'r';
+    let opened = start + usize::from(raw);
+    let long = chars[opened..].starts_with(&['"'; 3]);
+    let quotes = &chars[opened..opened + if long { 3 } else { 1 }];
+    let mut pos = opened + quotes.len();
+    let after = pos + blanks(&chars[pos..]);
+    let rows_follow = long && starts_line_end(&chars[after..]);
+    if rows_follow {
+        pos = after;
+    }
     let mut parts = Vec::new();
     let mut text = String::new();
-    let mut pos = start + 1;
+    let mut rows: Vec<Row> = Vec::new();
 
     loop {
+        let here = line + rows.len();
         match chars.get(pos) {
-            None | Some('\n') => return Err(unterminated("string")),
-            Some('"') => {
+            None => return Err(never_closed("string", line)),
+            Some('\r') if rows_follow && chars.get(pos + 1) == Some(&'\n') => pos += 1,
+            Some('\n') if rows_follow => {
+                if !rows.is_empty() {
+                    text.push('\n');
+                }
                 pos += 1;
+                rows.push(Row {
+                    part: parts.len(),
+                    offset: text.len(),
+                    at: pos,
+                    line: here + 1,
+                });
+            }
+            Some('\n') if long => {
+                return Err(Error::new(
+                    line,
+                    "text over several lines starts on the line after \"\"\"",
+                ));
+            }
+            Some('\n') => return Err(never_closed("string", line)),
+            Some('"') if chars[pos..].starts_with(quotes) => {
+                pos += quotes.len();
                 break;
             }
-            Some('\\') => {
-                let escaped = match chars.get(pos + 1) {
-                    Some('n') => '\n',
-                    Some('t') => '\t',
-                    Some('"') => '"',
-                    Some('\\') => '\\',
-                    Some('$') => '$',
-                    Some(other) => {
-                        return Err(Error::new(line, format!("unknown escape '\\{other}'")));
-                    }
-                    None => return Err(unterminated("string")),
-                };
-                text.push(escaped);
-                pos += 2;
+            Some('\\')
+                if !raw
+                    && match chars.get(pos + 1) {
+                        None => true,
+                        next => !rows_follow && next == Some(&'\n'),
+                    } =>
+            {
+                return Err(never_closed("string", line));
             }
-            Some('$') if chars.get(pos + 1) == Some(&'{') => {
+            Some('\\') if !raw => {
+                let (escaped, end) = lex_escape(chars, pos, here)?;
+                text.push(escaped);
+                pos = end;
+            }
+            Some('$') if !raw && chars.get(pos + 1) == Some(&'{') => {
                 parts.push(StringPart::Text(std::mem::take(&mut text)));
-                pos += 2;
-                let code_start = pos;
-                let mut depth = 1;
-                while depth > 0 {
-                    match chars.get(pos) {
-                        None | Some('\n') => return Err(unterminated("'${'")),
-                        Some('{') => depth += 1,
-                        Some('}') => depth -= 1,
-                        Some('"') => {
-                            pos = match lex_string(chars, pos, line, inside + 1) {
-                                Ok((_, end)) => end,
-                                Err(error) if error.message.ends_with("never closed") => {
-                                    return Err(unterminated("'${'"));
-                                }
-                                Err(error) => return Err(error),
-                            };
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    pos += 1;
-                }
-                parts.push(StringPart::Code(
-                    chars[code_start..pos - 1].iter().collect(),
-                ));
+                let code = pos + 2;
+                pos = code_end(chars, code, here, inside)?;
+                parts.push(StringPart::Code {
+                    text: chars[code..pos - 1].iter().collect(),
+                    at: code - start,
+                    row: rows.len(),
+                });
             }
             Some(&c) => {
                 text.push(c);
@@ -422,12 +454,161 @@ fn lex_string(
         }
     }
 
-    if parts.is_empty() {
-        Ok((Token::Str(text), pos))
+    if let Some(last) = rows.pop() {
+        let margin = &chars[last.at..pos - quotes.len()];
+        if blanks(margin) < margin.len() {
+            return Err(Error::new(
+                last.line,
+                "the \"\"\" that ends text over several lines needs a line of its own",
+            ));
+        }
+        text.truncate(last.offset.saturating_sub(1));
+        parts.push(StringPart::Text(text));
+        remove_margin(&mut parts, &rows, chars, margin)?;
     } else {
         parts.push(StringPart::Text(text));
-        Ok((Token::Template(parts), pos))
     }
+    let token = match parts.pop() {
+        Some(StringPart::Text(text)) if parts.is_empty() => Token::Str(text),
+        last => {
+            parts.extend(last);
+            Token::Template(parts)
+        }
+    };
+    Ok((token, pos))
+}
+
+fn remove_margin(
+    parts: &mut [StringPart],
+    rows: &[Row],
+    chars: &[char],
+    margin: &[char],
+) -> Result<(), Error> {
+    let mut cuts = Vec::with_capacity(rows.len());
+    for row in rows {
+        let written = &chars[row.at..];
+        let space = blanks(written);
+        cuts.push(if written.starts_with(margin) {
+            margin.len()
+        } else if starts_line_end(&written[space..]) {
+            space
+        } else {
+            return Err(Error::new(
+                row.line,
+                "this line should start with the same spaces or tabs as the closing \"\"\"",
+            ));
+        });
+    }
+    let mut cuts = rows.iter().zip(cuts).peekable();
+    for (index, part) in parts.iter_mut().enumerate() {
+        if let StringPart::Text(text) = part {
+            let mut kept = String::with_capacity(text.len());
+            let mut from = 0;
+            while let Some((row, cut)) = cuts.next_if(|(row, _)| row.part == index) {
+                kept.push_str(&text[from..row.offset]);
+                from = row.offset + cut;
+            }
+            kept.push_str(&text[from..]);
+            *text = kept;
+        }
+    }
+    Ok(())
+}
+
+fn blanks(chars: &[char]) -> usize {
+    chars.iter().take_while(|c| matches!(c, ' ' | '\t')).count()
+}
+
+fn starts_line_end(chars: &[char]) -> bool {
+    matches!(chars, ['\n', ..] | ['\r', '\n', ..])
+}
+
+fn never_closed(what: &str, line: usize) -> Error {
+    Error::new(line, format!("{what} is never closed"))
+}
+
+fn lex_escape(chars: &[char], at: usize, line: usize) -> Result<(char, usize), Error> {
+    let escaped = match chars.get(at + 1) {
+        Some('n') => '\n',
+        Some('r') => '\r',
+        Some('t') => '\t',
+        Some('0') => '\0',
+        Some('"') => '"',
+        Some('\\') => '\\',
+        Some('$') => '$',
+        Some('u') => {
+            let digits: String = chars[at + 2..]
+                .iter()
+                .skip(1)
+                .take_while(|c| c.is_ascii_hexdigit())
+                .collect();
+            let end = at + 3 + digits.len();
+            if chars.get(at + 2) != Some(&'{') || chars.get(end) != Some(&'}') || digits.is_empty()
+            {
+                return Err(Error::new(
+                    line,
+                    "unknown escape '\\u', write it like \\u{1f600}",
+                ));
+            }
+            return u32::from_str_radix(&digits, 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map(|c| (c, end + 1))
+                .ok_or_else(|| Error::new(line, format!("'\\u{{{digits}}}' is not a character")));
+        }
+        Some(other) if *other != '\n' => {
+            return Err(Error::new(line, format!("unknown escape '\\{other}'")));
+        }
+        _ => return Err(Error::new(line, "unknown escape '\\' at the end of a line")),
+    };
+    Ok((escaped, at + 2))
+}
+
+fn code_end(chars: &[char], start: usize, line: usize, inside: usize) -> Result<usize, Error> {
+    let mut pos = start;
+    let mut depth = 1;
+    while depth > 0 {
+        match chars.get(pos) {
+            None | Some('\n') => return Err(never_closed("'${'", line)),
+            Some('{') => depth += 1,
+            Some('}') => depth -= 1,
+            Some('"') => {
+                let raw = chars[pos - 1] == 'r' && !is_name(chars[pos - 2]);
+                let begin = pos - usize::from(raw);
+                pos = match lex_string(chars, begin, line, inside + 1) {
+                    Ok((_, end)) if !chars[pos..end].contains(&'\n') => end,
+                    Err(error) if !error.message.ends_with("never closed") => return Err(error),
+                    _ => return Err(never_closed("'${'", line)),
+                };
+                continue;
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    Ok(pos)
+}
+
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn comment_end(chars: &[char], start: usize, line: usize) -> Result<usize, Error> {
+    let mut pos = start + 2;
+    let mut depth = 1;
+    while depth > 0 {
+        match chars[pos.min(chars.len())..] {
+            [] => return Err(never_closed("comment", line)),
+            ['/', '*', ..] => depth += 1,
+            ['*', '/', ..] => depth -= 1,
+            _ => {
+                pos += 1;
+                continue;
+            }
+        }
+        pos += 2;
+    }
+    Ok(pos)
 }
 
 #[cfg(test)]
@@ -595,13 +776,189 @@ mod tests {
         );
     }
 
+    fn failed(source: &str) -> (usize, String) {
+        let error = lex(source).unwrap_err();
+        (error.line, error.message)
+    }
+
+    #[test]
+    fn an_escape_can_name_any_character() {
+        assert_eq!(
+            tokens(r#""\r\0\u{41}\u{1f600}\u{00e9}""#),
+            [Token::Str("\r\0A\u{1f600}\u{e9}".to_string())]
+        );
+        for escape in ["\\u", "\\u41", "\\u{}", "\\u{4x}", "\\u{41"] {
+            assert_eq!(
+                failed(&format!("\n\"{escape}\"")),
+                (
+                    2,
+                    "unknown escape '\\u', write it like \\u{1f600}".to_string()
+                )
+            );
+        }
+        for digits in ["d800", "110000", "fffffffff"] {
+            assert_eq!(
+                failed(&format!("\"\\u{{{digits}}}\"")),
+                (1, format!("'\\u{{{digits}}}' is not a character"))
+            );
+        }
+        assert_eq!(
+            failed("\"\\\n\""),
+            (1, "string is never closed".to_string())
+        );
+    }
+
+    #[test]
+    fn text_over_several_lines_loses_the_margin_of_its_last_line() {
+        let text = |source: &str| match tokens(source).remove(0) {
+            Token::Str(text) => text,
+            other => panic!("expected a string, got {other:?}"),
+        };
+        assert_eq!(
+            text("\"\"\"\n    a \"b\"\n\n      c\\n \n    \"\"\""),
+            "a \"b\"\n\n  c\n "
+        );
+        assert_eq!(text("\"\"\"  \r\n\ta\r\n \r\n\tb\r\n\t\"\"\""), "a\n\nb");
+        assert_eq!(text("\"\"\"\n\"\"\""), "");
+        assert_eq!(text("\"\"\"\n\n\"\"\""), "");
+        assert_eq!(text("\"\"\"\n\n\n\"\"\""), "\n");
+        assert_eq!(text("\"\"\"say \"\"hi\"\" \"\"\""), "say \"\"hi\"\" ");
+        assert_eq!(
+            lex("\"\"\"\n  a\n  \"\"\"\nb").unwrap()[1..],
+            [(Token::Newline, 3), (Token::Ident("b".to_string()), 4)]
+        );
+        assert_eq!(
+            tokens("\"\"\"\n  a ${b}\n  ${c}\n  \"\"\""),
+            [Token::Template(vec![
+                StringPart::Text("a ".to_string()),
+                StringPart::Code {
+                    text: "b".to_string(),
+                    at: 10,
+                    row: 1,
+                },
+                StringPart::Text("\n".to_string()),
+                StringPart::Code {
+                    text: "c".to_string(),
+                    at: 17,
+                    row: 2,
+                },
+                StringPart::Text(String::new()),
+            ])]
+        );
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_text_over_several_lines() {
+        assert_eq!(
+            failed("\n\"\"\"a\nb\n\"\"\""),
+            (
+                2,
+                "text over several lines starts on the line after \"\"\"".to_string()
+            )
+        );
+        assert_eq!(
+            failed("\"\"\"\n  a\n  b\"\"\""),
+            (
+                3,
+                "the \"\"\" that ends text over several lines needs a line of its own".to_string()
+            )
+        );
+        assert_eq!(
+            failed("\"\"\"\n    a\n  b\n\tc\n    \"\"\""),
+            (
+                3,
+                "this line should start with the same spaces or tabs as the closing \"\"\""
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            failed("\n\"\"\"\n a\n\"\""),
+            (2, "string is never closed".to_string())
+        );
+        assert_eq!(
+            failed("\"\"\"\n\\q\n\"\"\""),
+            (2, "unknown escape '\\q'".to_string())
+        );
+        assert_eq!(
+            failed("\"\"\"\na\\\n\"\"\""),
+            (2, "unknown escape '\\' at the end of a line".to_string())
+        );
+        assert_eq!(
+            failed("\"\"\"\na\\"),
+            (1, "string is never closed".to_string())
+        );
+        assert_eq!(
+            failed("\"\"\"\n${a\n}\n\"\"\""),
+            (2, "'${' is never closed".to_string())
+        );
+        assert_eq!(
+            failed("\"${\"\"\"\na\n\"\"\"}\""),
+            (1, "'${' is never closed".to_string())
+        );
+    }
+
+    #[test]
+    fn raw_text_is_taken_as_it_is_written() {
+        assert_eq!(
+            tokens(r#"r"\d+${2}\" + r + for"#),
+            [
+                Token::Str(r"\d+${2}\".to_string()),
+                Token::Plus,
+                Token::Ident("r".to_string()),
+                Token::Plus,
+                Token::For,
+            ]
+        );
+        assert_eq!(
+            tokens("r\"\"\"\n  \\n \"\n  \"\"\""),
+            [Token::Str("\\n \"".to_string())]
+        );
+        assert_eq!(
+            tokens(r#""${f(r"\")}""#)[0],
+            Token::Template(vec![
+                StringPart::Text(String::new()),
+                StringPart::Code {
+                    text: r#"f(r"\")"#.to_string(),
+                    at: 3,
+                    row: 0,
+                },
+                StringPart::Text(String::new()),
+            ])
+        );
+        assert_eq!(
+            failed("r\"a\n\""),
+            (1, "string is never closed".to_string())
+        );
+    }
+
+    #[test]
+    fn a_block_comment_can_hold_others_and_lines() {
+        assert_eq!(
+            lex("a /* b /* \"c */ \n // */ + 1 /**/\nd").unwrap(),
+            [
+                (Token::Ident("a".to_string()), 1),
+                (Token::Plus, 2),
+                (Token::Number(1.0), 2),
+                (Token::Newline, 2),
+                (Token::Ident("d".to_string()), 3),
+            ]
+        );
+        for source in ["\n/* a", "\n/* /* */", "\n/*/"] {
+            assert_eq!(failed(source), (2, "comment is never closed".to_string()));
+        }
+    }
+
     #[test]
     fn splits_interpolated_strings() {
         assert_eq!(
             tokens(r#""total: ${price + tax}!""#),
             vec![Token::Template(vec![
                 StringPart::Text("total: ".to_string()),
-                StringPart::Code("price + tax".to_string()),
+                StringPart::Code {
+                    text: "price + tax".to_string(),
+                    at: 10,
+                    row: 0,
+                },
                 StringPart::Text("!".to_string()),
             ])]
         );
@@ -613,7 +970,11 @@ mod tests {
             tokens("\"${\"}\"}\"")[0],
             Token::Template(vec![
                 StringPart::Text(String::new()),
-                StringPart::Code("\"}\"".to_string()),
+                StringPart::Code {
+                    text: "\"}\"".to_string(),
+                    at: 3,
+                    row: 0,
+                },
                 StringPart::Text(String::new()),
             ])
         );

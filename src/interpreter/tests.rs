@@ -596,6 +596,18 @@ fn an_update_works_its_target_out_once_and_first() {
 }
 
 #[test]
+fn text_over_several_lines_runs_its_code_and_knows_its_lines() {
+    run("let who = \"you\"\nlet s = \"\"\"\n    a ${who + \"!\"}\n      ${[1, 2].len()}\\u{21}\n    \"\"\"\nassert_eq(s, \"a you!\\n  2!\")\nassert_eq(r\"\\n${who}\", \"\\\\n\\${who}\")").unwrap();
+    for source in [
+        "let xs = [1]\nlet s = \"\"\"\n    a\n    ${xs[3]}\n    \"\"\"\n",
+        "let xs = [1]\nlet s = \"\"\"\n    a\n    ${xs + \"\"}\n    \"\"\"\n",
+        "let xs = [1]\nlet s = \"\"\"\n    a\n    ${xs 1}\n    \"\"\"\n",
+    ] {
+        assert_eq!(error(source).line, 4, "{source}");
+    }
+}
+
+#[test]
 fn an_error_does_not_show_what_an_update_holds() {
     let failed = error(
         "fn made() -> record {\n    return { n: 1 }\n}\nfn f(by: any) {\n    let k = 2\n    made().n += by\n}\nf(true)",

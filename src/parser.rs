@@ -264,7 +264,6 @@ pub struct Index {
 
 pub struct Parser {
     tokens: Vec<(Token, usize)>,
-    text: Arc<[char]>,
     spans: Vec<(usize, usize)>,
     index: Index,
     columns: Vec<(usize, usize)>,
@@ -295,7 +294,6 @@ impl Parser {
     pub fn new(tokens: Vec<(Token, usize)>) -> Self {
         Parser {
             tokens,
-            text: Arc::new([]),
             spans: Vec::new(),
             index: Index::default(),
             columns: Vec::new(),
@@ -322,7 +320,6 @@ impl Parser {
 
     pub fn indexed(source: &str) -> Result<(Block, Index), Error> {
         let (mut parser, spans) = Self::prepare(source)?;
-        parser.text = source.chars().collect();
         parser.spans = spans;
         let program = parser.parse_program()?;
         Ok((program, parser.index))
@@ -342,7 +339,8 @@ impl Parser {
             .iter()
             .map(|&(start, end)| {
                 let line = starts.partition_point(|&begin| begin <= start) - 1;
-                (start - starts[line], end - start)
+                let last = starts.get(line + 1).map_or(end, |next| next - 1);
+                (start - starts[line], end.min(last).max(start + 1) - start)
             })
             .collect();
         let mut parser = Parser::new(tokens);
@@ -994,12 +992,7 @@ impl Parser {
 
     fn element(&mut self, opened: usize) -> Result<Expr, Error> {
         let line = self.tokens.get(self.pos).map_or(opened, |(_, line)| *line);
-        let expr = self.free_expression()?;
-        Ok(match expr {
-            Expr::Function { .. } | Expr::Match(..) => expr,
-            expr if line != opened => Expr::Line(line, Box::new(expr)),
-            expr => expr,
-        })
+        Ok(on_line(self.free_expression()?, line, opened))
     }
 
     fn opened(&self) -> usize {
@@ -1587,27 +1580,21 @@ impl Parser {
     }
 
     fn template(&mut self, parts: Vec<StringPart>) -> Result<Expr, Error> {
+        let start = self.spans.get(self.pos - 1).map_or(0, |span| span.0);
+        let line = self.line;
         let mut pieces = Vec::new();
-        let mut at = self.spans.get(self.pos - 1).map_or(0, |span| span.0 + 1);
-        let text = Arc::clone(&self.text);
         for part in parts {
             match part {
-                StringPart::Text(piece) => {
-                    while text.get(at).is_some_and(|&c| c != '"')
-                        && !text[at..].starts_with(&['$', '{'])
-                    {
-                        at += if text[at] == '\\' { 2 } else { 1 };
-                    }
-                    if !piece.is_empty() {
-                        pieces.push(Expr::Str(piece));
-                    }
-                }
-                StringPart::Code(code) => {
-                    pieces.push(self.embedded(&code, at + 2)?);
-                    at += code.chars().count() + 3;
+                StringPart::Text(text) if text.is_empty() => {}
+                StringPart::Text(text) => pieces.push(Expr::Str(text)),
+                StringPart::Code { text, at, row } => {
+                    self.line = line + row;
+                    let expr = self.embedded(&text, start + at)?;
+                    pieces.push(on_line(expr, self.line, line));
                 }
             }
         }
+        self.line = line;
         Ok(Expr::Template(pieces))
     }
 
@@ -1621,7 +1608,6 @@ impl Parser {
         parser.nesting = self.nesting;
         parser.blocks = self.blocks;
         if !self.spans.is_empty() {
-            parser.text = Arc::clone(&self.text);
             parser.spans = spans
                 .into_iter()
                 .map(|(start, end)| (base + start, base + end))
@@ -1753,6 +1739,14 @@ impl Parser {
         self.line = line;
         self.pos += 1;
         Some(token)
+    }
+}
+
+fn on_line(expr: Expr, line: usize, around: usize) -> Expr {
+    match expr {
+        Expr::Function { .. } | Expr::Match(..) => expr,
+        expr if line != around => Expr::Line(line, Box::new(expr)),
+        expr => expr,
     }
 }
 

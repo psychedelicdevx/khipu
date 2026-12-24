@@ -13,7 +13,7 @@ const FRAGMENTS: [&str; 14] = [
     "never closed",
     "append to",
     "1, use \"${...}\" to put values inside a string",
-    "'$1') => depth -= 1,\n                        Some('",
+    "'$1') => depth -= 1,\n            Some('",
     "1 times 1 took more than 1 times the work",
     "1 times 1 took 1 times the work, like 1",
 ];
