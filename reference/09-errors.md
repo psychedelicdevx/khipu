@@ -230,7 +230,7 @@ Items are separated by commas, and `--allow` can be given more than once. It has
 - A path is followed to where it really leads, so neither `..` nor a symbolic link gets out of a folder. A path that ends in a link to nothing is refused. Anyone else who can change the links in the folder while the program runs can still lead it elsewhere.
 - With `--allow`, an SQLite database cannot `ATTACH` another one, nor run `VACUUM`, which attaches one itself: both fail with `too many attached databases - max 0`. The pragmas that name another place, `temp_store_directory`, `data_store_directory` and `lock_proxy_file`, fail with `not authorized`. `:memory:` needs nothing. SQLite may put temporary files, which have no name once they are open, in the system's own temporary folder, with any list, `none` included.
 - `file=one.db` is enough to open that database. SQLite keeps further files beside it, `one.db-journal` while it writes, or `one.db-wal` and `one.db-shm` in WAL mode, which may stay after the program ends. The list need not name them, but their folder has to be writable, or a write fails with `attempt to write a readonly database`. Where `one.db` is a symbolic link they are beside the file it leads to. `File` is not given them by `file=one.db`, so a program that copies or deletes a database with those files needs the folder in its list.
-- Printing, `input`, `Process.args`, `Process.exit` and the clock (`Process.now`, `Time`) are always given, and so are the program's own files and the modules they import.
+- Printing, `input`, `Process.args`, `Process.exit` and the clock (`Process.now`, `Time`) with the time zones of the system are always given, and so are the program's own files and the modules they import.
 
 A refusal is an error like any other: it stops the program, or the task or request it happened in.
 
@@ -243,6 +243,7 @@ What is recorded, and given back on replay:
 - the program's own source and that of every module it imports, so a replay runs the program as it was, whatever the files hold now;
 - what every call to the outside returned, or the error it gave: files, `Process`, `input`, `Http`, databases, Redis, websockets;
 - the clock and random numbers, wherever the library uses them: `Process.now`, `Time`, `Math.random`, `Auth`, `Jwt`, `Session`, `Limit`, and the times and request numbers in log lines;
+- the time zones it looked up, as the files were then;
 - the order of every `spawn`, `send`, `receive`, `select`, `close`, `print` and `Log` line across all tasks;
 - for a server, each request, which worker answered it, and each websocket message.
 
