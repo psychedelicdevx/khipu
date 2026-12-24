@@ -213,23 +213,25 @@ print([[1, 2], [], [3]].flat(), [[[1], [2]], [[3]]].flat())
 [1, 2, 3] [[1], [2], [3]]
 ```
 
-## sorted, sort_by
+## sorted, sort_by, sorted_desc, sort_by_desc
 
 ```text
 fn list.sorted<T>(self: list<T>) -> list<T>
 fn list.sort_by<T>(self: list<T>, key: fn(T) -> any) -> list<T>
+fn list.sorted_desc<T>(self: list<T>) -> list<T>
+fn list.sort_by_desc<T>(self: list<T>, key: fn(T) -> any) -> list<T>
 ```
 
-A new list from smallest to largest. `sorted` compares the items themselves, and `sort_by` the key the function gives for each, which it calls once per item. Strings are compared by code point, so every capital comes before every small letter. Items with equal keys keep the order they had. For the opposite order, call `reversed` on the result.
+A new list from smallest to largest. `sorted` compares the items themselves, and `sort_by` the key the function gives for each, which it calls once per item. Strings are compared by code point, so every capital comes before every small letter. Items with equal keys keep the order they had. The two that end in `desc` go from largest to smallest, and there too items with equal keys keep the order they had.
 
 ```js
-print([10, 9, 2].sorted(), ["b", "a", "C"].sorted())
+print([10, 9, 2].sorted(), ["b", "a", "C"].sorted(), [2, 10, 9].sorted_desc())
 let people = [{ name: "Ada", born: 1815 }, { name: "Alan", born: 1912 }, { name: "Mary", born: 1780 }]
 print(people.sort_by(fn(person: record) -> any { return person.born }).map(fn(person: record) -> string { return person.name }))
 ```
 
 ```output
-[2, 9, 10] ["C", "a", "b"]
+[2, 9, 10] ["C", "a", "b"] [10, 9, 2]
 ["Mary", "Ada", "Alan"]
 ```
 

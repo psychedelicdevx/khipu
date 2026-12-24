@@ -388,6 +388,13 @@ fn list#sorted<T>(self: list<T>) -> list<T>
     return sorted#(self)
 }
 
+fn list#sorted_desc<T>(self: list<T>) -> list<T>
+    costs len(self) * log(len(self))
+    example [1, 3, 2].sorted_desc() == [3, 2, 1]
+{
+    return reversed#(sorted#(self))
+}
+
 fn list#join<T>(self: list<T>, separator: string) -> string
     example ["a", "b"].join(",") == "a,b"
 {
@@ -663,6 +670,13 @@ fn list#sort_by<T>(self: list<T>, key: fn(T) -> any) -> list<T>
         push(keys, key(item))
     }
     return sort_by_keys#(self, keys)
+}
+
+fn list#sort_by_desc<T>(self: list<T>, key: fn(T) -> any) -> list<T>
+    costs len(self) * log(len(self))
+    example ["a", "bb", "c"].sort_by_desc(fn(v) { return v.len() }) == ["bb", "a", "c"]
+{
+    return reversed#(reversed#(self).sort_by(key))
 }
 
 struct Math {
