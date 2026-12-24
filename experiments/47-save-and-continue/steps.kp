@@ -1,0 +1,16 @@
+fn next(x: number) -> number {
+    return (x * 16807 + 11) % 2147483647
+}
+
+let STEPS = 500000000
+for seed in range(1, 11) {
+    let x = seed
+    let inside = 0
+    for step in range(STEPS) {
+        x = next(x)
+        if x < 1073741824 {
+            inside = inside + 1
+        }
+    }
+    print("seed", seed, x, inside)
+}

@@ -1,0 +1,197 @@
+fn has_divisor(n: number) -> bool {
+    let by = 2
+    while by < n {
+        if n % by == 0 {
+            return true
+        }
+        by = by + 1
+    }
+    return false
+}
+
+fn prime_pairs(n: number) -> number
+    requires n >= 4 && n < 1000000 && n % 2 == 0
+    ensures result >= 1
+{
+    let ways = 0
+    for a in range(2, n / 2 + 1) {
+        if !has_divisor(a) && !has_divisor(n - a) {
+            ways = ways + 1
+        }
+    }
+    return ways
+}
+
+fn is_perfect(n: number) -> bool
+    requires n >= 1 && n < 4000000000 && n == n.floor()
+    ensures !result || n % 2 == 0
+{
+    let total = 0
+    let by = 1
+    while by < n {
+        if n % by == 0 {
+            total = total + by
+        }
+        by = by + 1
+    }
+    return total == n
+}
+
+fn longest_mirror(text: string) -> number
+    ensures result <= text.len()
+{
+    let best = 0
+    for start in range(text.len()) {
+        for to in range(start + 1, text.len() + 1) {
+            let part = text.slice(start, to)
+            if part.len() > best && part.chars().reversed().join("") == part {
+                best = part.len()
+            }
+        }
+    }
+    return best
+}
+
+fn best_load(weights: list<number>, room: number) -> number
+    requires weights.all(fn(w: number) -> bool { return w > 0 })
+    ensures result >= 0
+{
+    if weights.len() == 0 {
+        return 0
+    }
+    let rest = weights.slice(1, weights.len())
+    let without = best_load(rest, room)
+    if weights[0] > room {
+        return without
+    }
+    let taken = weights[0] + best_load(rest, room - weights[0])
+    if taken > without {
+        return taken
+    }
+    return without
+}
+
+fn splits(n: number, largest: number) -> number
+    requires n >= 0 && n < 200 && n == n.floor() && largest >= 0 && largest <= n && largest == largest.floor()
+    ensures result >= 0
+{
+    if n == 0 {
+        return 1
+    }
+    let ways = 0
+    for part in range(1, largest + 1) {
+        if part <= n {
+            let next = n - part
+            if part < next {
+                next = part
+            }
+            ways = ways + splits(n - part, next)
+        }
+    }
+    return ways
+}
+
+fn changes(a: string, b: string) -> number
+    ensures result >= 0
+{
+    if a == "" {
+        return b.len()
+    }
+    if b == "" {
+        return a.len()
+    }
+    let x = a.slice(1, a.len())
+    let y = b.slice(1, b.len())
+    let best = changes(x, y)
+    if a[0] != b[0] {
+        best = best + 1
+    }
+    for other in [changes(x, b) + 1, changes(a, y) + 1] {
+        if other < best {
+            best = other
+        }
+    }
+    return best
+}
+
+fn shared_measure(a: number, b: number) -> number
+    requires a >= 1 && b >= 1 && a < 4000000000 && b < 4000000000 && a == a.floor() && b == b.floor()
+    ensures a % result == 0 && b % result == 0
+{
+    let x = a
+    let y = b
+    while x != y {
+        if x > y {
+            x = x - y
+        } else {
+            y = y - x
+        }
+    }
+    return x
+}
+
+fn turns_until_one(base: number, size: number) -> number
+    requires size >= 2 && size < 90000 && base >= 2 && base < size && base == base.floor() && size == size.floor() && shared_measure(base, size) == 1
+    ensures result >= 1
+{
+    let power = base
+    let turns = 1
+    while power != 1 {
+        power = power * base % size
+        turns = turns + 1
+    }
+    return turns
+}
+
+fn grow(a: number, b: number) -> number {
+    if a == 0 {
+        return b + 1
+    }
+    if b == 0 {
+        return grow(a - 1, 1)
+    }
+    return grow(a - 1, grow(a, b - 1))
+}
+
+fn grown(a: number, b: number) -> number
+    requires a >= 0 && a <= 2 && b >= 0 && b < 1000 && a == a.floor() && b == b.floor()
+    ensures result > b
+{
+    return grow(a, b)
+}
+
+fn longest_walk_below(n: number) -> number
+    requires n >= 1 && n < 1000000 && n == n.floor()
+    ensures result >= 1 && result <= n
+{
+    let best = 1
+    let most = 0
+    for start in range(1, n + 1) {
+        let at = start
+        let steps = 0
+        while at != 1 {
+            if at % 2 == 0 {
+                at = at / 2
+            } else {
+                at = at * 3 + 1
+            }
+            steps = steps + 1
+        }
+        if steps > most {
+            most = steps
+            best = start
+        }
+    }
+    return best
+}
+
+fn root_by_steps(n: number) -> number
+    requires n >= 0 && n < 4000000000
+    ensures result >= 0
+{
+    let at = 0
+    while at * at < n {
+        at = at + 0.001
+    }
+    return at
+}
