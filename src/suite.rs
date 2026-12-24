@@ -18,7 +18,6 @@ use crate::parser::{Block, Expr, Parser, Stmt, Test};
 use crate::property::{Cost, Measured, Outcome};
 use crate::{lexer, names, parser, property, task};
 
-pub const USAGE: &str = "usage: khipu test [--only <text>] [--slowest] [--jobs <number>] [--update] [--record <folder>] [<file.kp> or <folder>]...";
 const AFTER_A_TEST: Duration = Duration::from_secs(1);
 const FOR_THE_KNOWN: Duration = Duration::from_millis(50);
 const FOR_THE_REST: Duration = Duration::from_secs(1);
@@ -66,7 +65,7 @@ impl Options {
                 "--nth" => options.nth = value("a number")?.parse().ok(),
                 "--part" => options.parent = value("a process")?.parse().ok(),
                 "--color" => error::set_color(true),
-                flag if flag.starts_with('-') => return Err(USAGE.to_string()),
+                flag if flag.starts_with('-') => return Err(crate::cli::usage("test")),
                 place => options.places.push(place.to_string()),
             }
         }
