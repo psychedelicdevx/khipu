@@ -312,7 +312,10 @@ pub fn call(native: &Native, args: &[Value]) -> Result<Value, String> {
         return run();
     }
     if SHOWN.contains(&native.name) && !outside() {
-        return ordered(native.name, |_| (run(), Json::Null));
+        return ordered(native.name, |detail| {
+            let given = (!detail.is_null()).then(|| outcome(detail));
+            (given.unwrap_or_else(run), Json::Null)
+        });
     }
     if TAKEN.contains(&native.name) {
         let result = taken(native.name, run)?;
@@ -588,16 +591,11 @@ pub fn channel() -> Value {
     Value::Channel(task::endpoint(|_| Arc::new(Replayed)))
 }
 
-#[must_use]
-pub fn nowhere() -> Arc<dyn task::Endpoint> {
-    Arc::new(Replayed)
-}
-
 struct Replayed;
 
 impl task::Endpoint for Replayed {
-    fn send(&self, _: &Value) -> Result<(), String> {
-        Ok(())
+    fn send(&self, _: &Value) -> Result<bool, String> {
+        Ok(true)
     }
 
     fn close(&self, _: u16, _: &str) {}

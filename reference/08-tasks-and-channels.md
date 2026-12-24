@@ -8,7 +8,7 @@ A task is a function running at the same time as the rest of the program. Tasks 
 |---|---|---|
 | `channel()` | makes a new, empty, open channel | `fn() -> channel` |
 | `spawn(f, args...)` | starts a task that calls `f(args...)`, and returns `none` at once | `any` |
-| `send(ch, value)` | copies `value` onto the end of the channel's queue; never waits | `fn(channel, any) -> none` |
+| `send(ch, value)` | copies `value` onto the end of the channel's queue and gives `true`; never waits; on a websocket or a stream of events, `false` when the other side has gone | `fn(channel, any) -> bool` |
 | `receive(ch)` | takes the oldest value from the queue, waiting until there is one | `fn(channel) -> any` |
 | `close(ch)` | closes the channel | `any` |
 

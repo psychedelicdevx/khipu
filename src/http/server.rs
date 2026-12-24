@@ -515,7 +515,7 @@ fn answer_with(
             return status;
         }
         let begun = if crate::record::replaying() {
-            crate::task::attach(&events, crate::record::nowhere()).map(|_| ())
+            Ok(())
         } else {
             let mut head = Vec::new();
             write_head(&mut head, status, headers, Length::Open, false).and_then(|()| {

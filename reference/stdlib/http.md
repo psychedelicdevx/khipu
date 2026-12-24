@@ -112,7 +112,7 @@ fn Http.websocket(url: string) -> channel uses Http
 fn Http.websocket_with(url: string, options: record) -> channel uses Http
 ```
 
-Connect to a `ws://` or `wss://` address and give a channel: `send` sends a message, `receive` waits for the next and gives `none` when the other side has gone, and [`close`](channels.md#close) hangs up. The options, all of which may be left out:
+Connect to a `ws://` or `wss://` address and give a channel: `send` sends a message, `receive` waits for the next and gives `none` when the other side has gone, `send` gives `false` then, and [`close`](channels.md#close) hangs up. The options, all of which may be left out:
 
 | Option | Means | Without it |
 |---|---|---|
@@ -649,7 +649,7 @@ Send a string, or a record with any of these fields:
 | `id` | an id, which a browser sends back as `last-event-id` when it connects again |
 | `retry` | the seconds a browser should wait before it connects again |
 
-`close` ends the stream. When the client leaves, the channel closes: [`is_closed`](channels.md#is_closed) is then `true` and a `receive` on it gives `none`, so a task can stop its work. What is sent after that goes nowhere and is no error. A client that says nothing for 15 seconds is sent a comment that it does not see, which keeps proxies from cutting the connection and shows whether the client is still there.
+`close` ends the stream. When the client leaves, the channel closes: [`is_closed`](channels.md#is_closed) is then `true` and a `receive` on it gives `none`, so a task can stop its work, and `send` gives `false`. That is no error and ends nothing but this stream. A client that says nothing for 15 seconds is sent a comment that it does not see, which keeps proxies from cutting the connection and shows whether the client is still there.
 
 | Case | Error |
 |---|---|
@@ -674,6 +674,8 @@ Accept a websocket and run the handler as a task, with a channel for the socket.
 |---|---|
 | the request does not ask for a websocket | the client gets a 426 that says `this address only speaks websockets` |
 | a protocol the client did not offer | the client gets a 500, and the log has `the client did not offer the websocket protocol 'chat.v3'` |
+
+A client may leave at any time. `receive` then gives `none` and `send` gives `false`, also in another task that sends to the same socket, so nothing stops but this conversation. Only a `send` after the program itself called `close` is an error.
 
 ## Response.ok, Response.json
 

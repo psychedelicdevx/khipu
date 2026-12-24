@@ -33,7 +33,7 @@ impl Channel {
 }
 
 pub trait Endpoint: Send + Sync {
-    fn send(&self, value: &Value) -> Result<(), String>;
+    fn send(&self, value: &Value) -> Result<bool, String>;
     fn close(&self, code: u16, reason: &str);
     fn protocol(&self) -> Option<String>;
 }
@@ -1084,7 +1084,7 @@ pub fn send(args: &[Value]) -> Result<Value, String> {
     if let [Value::Channel(channel), value] = args
         && let Some(port) = channel.port.get()
     {
-        return port.send(value).map(|()| Value::None);
+        return port.send(value).map(Value::Bool);
     }
     let [Value::Channel(channel), value] = args else {
         return match args {
@@ -1097,7 +1097,7 @@ pub fn send(args: &[Value]) -> Result<Value, String> {
         let mut state = lock(&channel.state);
         if let Some(port) = channel.port.get() {
             drop(state);
-            return port.send(value).map(|()| Value::None);
+            return port.send(value).map(Value::Bool);
         }
         if state.closed {
             return Err("cannot send on a closed channel".to_string());
@@ -1105,7 +1105,7 @@ pub fn send(args: &[Value]) -> Result<Value, String> {
         state.queue.push_back(packed);
     }
     rouse(channel);
-    Ok(Value::None)
+    Ok(Value::Bool(true))
 }
 
 pub fn closed(args: &[Value]) -> Result<Value, String> {

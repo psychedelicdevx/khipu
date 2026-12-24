@@ -255,7 +255,7 @@ pub fn finish(lease: u64, commit: bool) -> Result<(), String> {
 pub struct Guard(pub u64);
 
 impl crate::task::Endpoint for Guard {
-    fn send(&self, _: &crate::value::Value) -> Result<(), String> {
+    fn send(&self, _: &crate::value::Value) -> Result<bool, String> {
         Err("a transaction cannot be sent values".to_string())
     }
     fn close(&self, _: u16, _: &str) {}
@@ -267,7 +267,7 @@ impl crate::task::Endpoint for Guard {
 pub struct Owner(pub usize);
 
 impl crate::task::Endpoint for Owner {
-    fn send(&self, _: &crate::value::Value) -> Result<(), String> {
+    fn send(&self, _: &crate::value::Value) -> Result<bool, String> {
         Err("a database cannot be sent values".to_string())
     }
     fn close(&self, _: u16, _: &str) {}

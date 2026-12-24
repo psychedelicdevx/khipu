@@ -1679,8 +1679,7 @@ fn forever(client: channel, left: channel) {
         spawn(fn() { close(quiet) })
         receive(quiet)
     }
-    send(client, \"nobody hears this\")
-    send(left, true)
+    send(left, send(client, \"nobody hears this\"))
 }
 
 let left = channel()
@@ -1688,8 +1687,7 @@ let left = channel()
 fn handle(request: Request) -> Response {
     let client = channel()
     if request.path == \"/left\" {
-        receive(left)
-        return Response.text(\"left\")
+        return Response.text(\"heard: ${receive(left)}\")
     }
     if request.path == \"/forever\" {
         spawn(forever, client, left)
@@ -1756,7 +1754,7 @@ fn a_client_that_leaves_ends_its_events_and_harms_nobody() {
         "let events = Http.events(\"http://localhost:{port}/forever\")\nlet first = receive(events)\nlet second = receive(events)\nclose(events)\nfirst.data.to_number() + second.data.to_number()"
     ));
     assert_eq!(count, 1.0);
-    assert!(raw_get(port, "/left").ends_with("left"));
+    assert!(raw_get(port, "/left").ends_with("heard: false"));
     let mut quiet = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     std::io::Write::write_all(&mut quiet, b"GET /quiet HTTP/1.1\r\n\r\n").unwrap();
     assert!(read_available(&mut quiet).contains("text/event-stream"));
@@ -1819,4 +1817,36 @@ fn a_folder_is_served_in_one_call_with_large_files_in_pieces() {
     assert!(head.contains("content-length: 3000000\r\n"), "{head}");
     assert!(body.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_task_that_sends_to_a_socket_whose_client_left_does_not_stop_the_server() {
+    let port = free_port();
+    start_server(
+        port,
+        "let news = channel()
+fn chat(socket: channel) {
+    let outbox = channel()
+    spawn(fn() {
+        let heard = true
+        while heard {
+            heard = send(socket, receive(outbox))
+        }
+        send(news, \"the client left\")
+    })
+    receive(socket)
+    receive(socket)
+    send(outbox, \"one\")
+}
+fn handle(request: Request) -> Response {
+    if request.path == \"/news\" {
+        return Response.text(receive(news))
+    }
+    return Response.websocket(chat)
+}",
+    );
+    number(&format!(
+        "let socket = Http.websocket(\"ws://localhost:{port}/\")\nsend(socket, \"hello\")\nclose(socket)\n1"
+    ));
+    assert!(raw_get(port, "/news").ends_with("the client left"));
 }

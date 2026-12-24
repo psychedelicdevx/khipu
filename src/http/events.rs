@@ -1,4 +1,5 @@
 use std::io::{BufRead, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ pub(super) struct Listener {
     open: Mutex<Option<(SharedStream, Ticket)>>,
     timeout: Duration,
     writing: Mutex<()>,
+    ended: AtomicBool,
     channel: Weak<Channel>,
 }
 
@@ -29,6 +31,7 @@ impl Listener {
             open: Mutex::new(Some((stream, ticket))),
             timeout,
             writing: Mutex::new(()),
+            ended: AtomicBool::new(false),
             channel: Arc::downgrade(channel),
         }
     }
@@ -80,11 +83,14 @@ impl Listener {
         }
     }
 
-    fn write(&self, bytes: &[u8]) {
-        let stream = self.stream();
-        if stream.is_some_and(|stream| send_all(&stream, bytes, self.timeout).is_err()) {
+    fn write(&self, bytes: &[u8]) -> bool {
+        let sent = self
+            .stream()
+            .is_some_and(|stream| send_all(&stream, bytes, self.timeout).is_ok());
+        if !sent {
             self.leave();
         }
+        sent
     }
 }
 
@@ -95,15 +101,20 @@ impl Drop for Listener {
 }
 
 impl Endpoint for Listener {
-    fn send(&self, value: &Value) -> Result<(), String> {
+    fn send(&self, value: &Value) -> Result<bool, String> {
         let event = written(value)?;
         let _turn = self.turn();
-        self.write(event.as_bytes());
-        Ok(())
+        if self.ended.load(Ordering::SeqCst) {
+            return Err("cannot send on a closed channel".to_string());
+        }
+        Ok(self.write(event.as_bytes()))
     }
 
     fn close(&self, _: u16, _: &str) {
         let _turn = self.turn();
+        if !self.gone() {
+            self.ended.store(true, Ordering::SeqCst);
+        }
         self.leave();
     }
 
@@ -216,7 +227,7 @@ impl Drop for Stream {
 }
 
 impl Endpoint for Stream {
-    fn send(&self, _: &Value) -> Result<(), String> {
+    fn send(&self, _: &Value) -> Result<bool, String> {
         Err("the events of a server can only be received".to_string())
     }
 
