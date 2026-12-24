@@ -105,6 +105,11 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/checker.rs`, `src/checker/files.rs` | The static type checker, run before anything executes, and the types it reads from imported files |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
+| `src/files.rs`, `src/files/` | The natives behind `File` for folders, copies, moves, facts, searches, temporary files, pieces and following, and their tests |
+| `src/watch.rs`, `src/watch/` | Watching files and folders: two pictures of a tree compared, taken again when `poll.rs` gives a notice or a moment has passed, and their tests |
+| `src/process.rs`, `src/process/` | `Process`: facts about this process, and the tests of it and of `Path` |
+| `src/ending.rs` | What happens when the program ends or gets a signal: removing temporary files |
+| `src/feed.rs` | Channels that a thread of ours fills, and bytes cut into lines with a bound on how many wait |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
 | `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
