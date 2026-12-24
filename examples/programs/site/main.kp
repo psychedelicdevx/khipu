@@ -44,3 +44,17 @@ test "a page links to the others and not to itself" {
     assert(!html.contains("tea.html"))
     assert(html.contains("<main><h1>Tea &amp; more</h1>\n<p>boil</p></main>"))
 }
+
+fn dead_links(page: Page, pages: list<Page>) -> list<string> {
+    let addresses = pages.map(fn(other: Page) -> string { return other.address() })
+    return to_html(page.text).split("<a href=\"").slice(1, 1000000).map(fn(rest: string) -> string {
+        return rest.split("\"")[0]
+    }).filter(fn(address: string) -> bool {
+        return !address.contains(":") && !address.starts_with("#") && !addresses.contains(address.split("#")[0])
+    })
+}
+
+test "a link to a page that is not there" {
+    let tea = Page { name: "tea.md", text: "[a](cups.html) [b](https://example.org) [c](tea.html#top)" }
+    assert_eq(dead_links(tea, [tea]), ["cups.html"])
+}
