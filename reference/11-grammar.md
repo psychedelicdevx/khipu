@@ -26,7 +26,7 @@ program    = [ statement ] { newline [ statement ] } ;
 block      = "{" [ statement ] { newline [ statement ] } "}" ;
 
 statement  = let | assignment | if | while | for | "break" | "continue" | return
-           | function | struct | enum | import | test | select | expression ;
+           | function | struct | enum | typename | import | test | select | expression ;
 
 let        = "let" name [ ":" type ] "=" expression ;
 assignment = target "=" expression ;
@@ -55,7 +55,7 @@ closure    = "fn" signature ( block | clauses lines block ) ;
 
 signature  = [ "<" name { "," name } ">" ] "(" [ parameters ] ")" [ "->" type ] ;
 parameters = parameter { "," parameter } ;
-parameter  = name [ ":" type ] ;
+parameter  = name [ ":" type ] [ "=" expression ] ;
 
 clauses    = lines clause { lines clause } ;
 clause     = "requires" condition
@@ -70,7 +70,7 @@ amount     = condition ;     (* starts with a number or a name *)
 
 ```ebnf
 struct     = "struct" name "{" lines { member lines [ "," ] lines } "}" ;
-member     = name ":" type | function ;
+member     = name ":" type [ "=" expression ] | function ;
 
 enum       = "enum" name "{" lines { variant lines [ "," ] lines } "}" ;
 variant    = name [ "(" type { "," type } ")" ] ;
@@ -79,6 +79,7 @@ variant    = name [ "(" type { "," type } ")" ] ;
 ## Types
 
 ```ebnf
+typename   = "type" name "=" type ;     (* at the top level only *)
 type       = plain [ "?" ] ;
 plain      = name
            | "list" "<" type ">"
@@ -93,7 +94,8 @@ plain      = name
 From the operator that binds loosest to the one that binds tightest. Those between two values group to the left.
 
 ```ebnf
-expression = coalesce [ range ] ;
+expression = spread { lines "|>" postfix } ;
+spread     = coalesce [ range ] ;
 range      = ( ".." | "..=" ) coalesce [ "by" coalesce ] ;
 coalesce   = or { "??" or } ;
 or         = and { "||" and } ;
@@ -108,8 +110,9 @@ postfix    = primary { arguments | index | "." name | "?." name } ;
 primary    = number | string | "true" | "false" | "none" | "?" | name
            | list | record | literal | group | match | closure ;
 
-arguments  = "(" items ")" ;
-index      = "[" ( coalesce | slice ) "]" ;
+arguments  = "(" lines [ argument lines { "," lines argument lines } [ "," lines ] ] ")" ;
+argument   = [ name ":" ] expression ;
+index      = "[" ( coalesce { lines "|>" postfix } | slice ) "]" ;
 slice      = [ coalesce ] ( ".." [ coalesce ] | "..=" coalesce ) ;
 list       = "[" items "]" ;
 items      = lines [ expression lines { "," lines expression lines } [ "," lines ] ] ;
@@ -149,7 +152,7 @@ comment       = "//" { character } ;                           up to the end of 
               | "#!" { character } ;                           on the first line only
 ```
 
-The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `by`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
+The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `type`, `by`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
 
 A `string` after `import`, `test` and `fails`, in a pattern and as the name of a field cannot have an `interpolation`.
 
