@@ -483,7 +483,8 @@ mod native {
                 report(&installed);
                 Ok(())
             }
-            _ => Err("usage: khipu init | khipu add <name> <git url[#tag] or path:folder> | khipu remove <name> | khipu install".to_string()),
+            [word, ..] => Err(crate::cli::usage(word)),
+            [] => Err(crate::cli::overview()),
         }
     }
 }
@@ -662,8 +663,8 @@ mod tests {
             "no khipu.json here or in any parent folder; start one with: khipu init"
         );
         assert_eq!(
-            fails(&["frobnicate"]),
-            "usage: khipu init | khipu add <name> <git url[#tag] or path:folder> | khipu remove <name> | khipu install"
+            fails(&["add"]),
+            "usage: khipu add <name> <git url[#tag] or path:folder>"
         );
         command(&words(&["init"]), &app).unwrap();
         assert_eq!(fails(&["init"]), "khipu.json already exists here");

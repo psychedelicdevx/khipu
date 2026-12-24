@@ -26,11 +26,6 @@ pub struct Plan {
     pub unsure: Vec<(PathBuf, usize, String)>,
 }
 
-pub const USAGE: &str = "usage: khipu rename [--dry-run] <name> <new name>
-       khipu move [--dry-run] <name>... <file.kp>
-       khipu extract [--dry-run] <file.kp>:<first line>-<last line> <new name>
-a name is area, Point.x, shapes.kp:area or, for one inside a function, shapes.kp:12:total";
-
 pub fn plan(words: &[String]) -> Result<Plan, String> {
     let mut project = Project::default();
     match words {
@@ -54,7 +49,7 @@ pub fn plan(words: &[String]) -> Result<Plan, String> {
             let file = project.open(Path::new(file))?;
             extract(&mut project, file, first, last, name)
         }
-        _ => Err(USAGE.to_string()),
+        _ => Err(crate::cli::usage(words.first().map_or("", String::as_str))),
     }
 }
 
