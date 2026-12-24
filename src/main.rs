@@ -12,8 +12,6 @@ use khipu::property::{Cost, Measured, Outcome};
 use khipu::{format, lexer, lsp, parser, property};
 use serde_json::json;
 
-const STACK_SIZE: usize = 256 * 1024 * 1024;
-
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
@@ -25,6 +23,11 @@ fn main() {
         args.remove(at);
         error::set_json(true);
     }
+    let shown = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        shown(panic);
+        process::exit(1);
+    }));
 
     let record = take_started(&mut args).unwrap_or_else(|message| {
         complain(&message);
@@ -32,7 +35,7 @@ fn main() {
     });
 
     let khipu = thread::Builder::new()
-        .stack_size(STACK_SIZE)
+        .stack_size(khipu::STACK_SIZE)
         .spawn(move || match args.get(1).map(String::as_str) {
             Some("fmt") => format_files(&args[2..]),
             Some("test") => test_files(&args[2..]),
@@ -547,7 +550,10 @@ fn test_files(paths: &[String]) {
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
         let dir = Path::new(path).parent().unwrap_or(Path::new("."));
         let mut interpreter = Interpreter::in_dir(dir);
-        if let Err(error) = interpreter.run(&setup) {
+        khipu::http::skip_serving(true);
+        let ran = interpreter.run(&setup);
+        khipu::http::skip_serving(false);
+        if let Err(error) = ran {
             test_failed(path, None, &error, &source);
             failed += 1;
             continue;

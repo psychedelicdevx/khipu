@@ -73,5 +73,7 @@ pub mod wasmgen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod web;
 
+pub const STACK_SIZE: usize = 256 * 1024 * 1024;
+
 #[cfg(target_arch = "wasm32")]
 mod wasm;

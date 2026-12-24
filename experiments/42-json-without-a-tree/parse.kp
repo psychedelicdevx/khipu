@@ -1,0 +1,7 @@
+let text = File.read(Process.env("DOCUMENT") ?? "")
+let rounds = (Process.env("ROUNDS") ?? "1").to_number() ?? 1
+let last: any = none
+for _ in range(rounds) {
+    last = Json.parse(text)
+}
+print(len(last))

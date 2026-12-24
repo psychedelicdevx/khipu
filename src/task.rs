@@ -1203,7 +1203,7 @@ fn workers() -> &'static [Worker] {
         for index in 0..count {
             std::thread::Builder::new()
                 .name(format!("khipu-worker-{index}"))
-                .stack_size(16 * 1024 * 1024)
+                .stack_size(crate::STACK_SIZE)
                 .spawn(move || run_worker(index))
                 .expect("could not start a worker thread");
         }

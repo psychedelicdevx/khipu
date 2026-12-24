@@ -81,9 +81,7 @@ fn scalar(text: &str, kind: Kind, column: &str) -> Result<Value, String> {
             _ => return Err(wrong("a bool")),
         },
         Kind::Bytes => Value::Bytes(Rc::new(unhex(text).ok_or_else(|| wrong("bytea"))?)),
-        Kind::Json => {
-            crate::http::from_json(serde_json::from_str(text).map_err(|_| wrong("JSON"))?)
-        }
+        Kind::Json => crate::http::json::read(text).map_err(|_| wrong("JSON"))?,
     })
 }
 
@@ -214,9 +212,9 @@ fn param(value: &Value) -> Result<Option<String>, &'static str> {
             out.push('}');
             out
         }
-        Value::Record(_) | Value::Instance(_) => crate::http::to_json(value)
-            .map_err(|_| value.type_name())?
-            .to_string(),
+        Value::Record(_) | Value::Instance(_) => {
+            crate::http::json::write(value).map_err(|_| value.type_name())?
+        }
         other => return Err(other.type_name()),
     }))
 }
