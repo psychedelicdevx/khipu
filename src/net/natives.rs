@@ -1,9 +1,11 @@
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
-use super::listener::Listener;
+use super::listener::{Door, Listener};
 use super::socket::Socket;
 use super::udp::Udp;
 use super::wait::aside;
@@ -67,6 +69,16 @@ pub fn connect(args: &[Value]) -> Result<Value, String> {
     };
     let socket = Socket::new(dialed, peer.clone(), None, None).map_err(unreachable)?;
     Ok(Value::list(vec![sealed(socket), Value::text(peer)]))
+}
+
+pub fn connect_unix(args: &[Value]) -> Result<Value, String> {
+    let path = expect_text(&args[0], "Net.connect_unix")?;
+    crate::allow::file(path)?;
+    let unreachable = |error: std::io::Error| format!("cannot reach {path}: {error}");
+    let wire = UnixStream::connect(path).map_err(unreachable)?;
+    let wire = TcpStream::from(OwnedFd::from(wire));
+    let socket = Socket::new(wire, path.to_string(), None, None).map_err(unreachable)?;
+    Ok(sealed(socket))
 }
 
 fn addresses(host: &str) -> Vec<IpAddr> {
@@ -265,13 +277,23 @@ pub fn listen(args: &[Value]) -> Result<Value, String> {
             }
         })
         .map_err(failed)?;
-    let listener = Listener::new(door, tls).map_err(failed)?;
+    let listener = Listener::new(Door::Tcp(door), tls).map_err(failed)?;
     stop_on_interrupt();
     let port = if port == 0 { listener.port() } else { port };
     Ok(Value::list(vec![
         sealed(listener),
         Value::Number(f64::from(port)),
     ]))
+}
+
+pub fn listen_unix(args: &[Value]) -> Result<Value, String> {
+    let path = expect_text(&args[0], "Net.listen_unix")?;
+    crate::allow::file(path)?;
+    let listener = Door::unix(path)
+        .and_then(|door| Listener::new(door, None))
+        .map_err(|error| format!("cannot listen on {path}: {error}"))?;
+    stop_on_interrupt();
+    Ok(sealed(listener))
 }
 
 pub fn accept(args: &[Value]) -> Result<Value, String> {

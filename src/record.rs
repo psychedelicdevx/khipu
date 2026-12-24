@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 58] = [
+pub const TAKEN: [&str; 60] = [
     "accept#",
     "append_file#",
     "args#",
@@ -44,8 +44,10 @@ pub const TAKEN: [&str; 58] = [
     "net_accept#",
     "net_close#",
     "net_connect#",
+    "net_connect_unix#",
     "net_finish#",
     "net_listen#",
+    "net_listen_unix#",
     "net_max_line#",
     "net_problem#",
     "net_read#",

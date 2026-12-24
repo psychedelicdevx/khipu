@@ -447,3 +447,43 @@ fn a_host_gives_its_addresses_and_an_unknown_one_none() {
     );
     assert!(boolean("Net.resolve(\"no such host\").is_empty()"));
 }
+
+#[test]
+fn a_unix_socket_speaks_like_any_other_and_leaves_no_file() {
+    let path = std::env::temp_dir().join(format!("khipu-net-{}.sock", std::process::id()));
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    assert!(path.exists());
+    let shown = path.display();
+    assert_eq!(
+        string(&format!(
+            r#"
+let server = Net.listen_unix("{shown}")
+spawn(fn() {{
+    server.serve(fn(c: Connection) uses Net {{ c.write("${{c.read_line()}} from ${{c.peer}}\n") }})
+}})
+let c = Net.connect_unix("{shown}")
+c.write("hello\n")
+let got = c.read_line()
+server.close()
+"${{got}} ${{server.port}}"
+"#
+        )),
+        format!("hello from {shown} 0")
+    );
+    assert!(!path.exists());
+    let taken = format!("{shown}.txt");
+    std::fs::write(&taken, "kept").unwrap();
+    let refused = error(&format!("Net.listen_unix(\"{taken}\")"));
+    assert!(
+        refused.message.starts_with("cannot listen on "),
+        "{}",
+        refused.message
+    );
+    assert_eq!(std::fs::read_to_string(&taken).unwrap(), "kept");
+    std::fs::remove_file(&taken).unwrap();
+    assert!(
+        error(&format!("Net.connect_unix(\"{shown}\")"))
+            .message
+            .starts_with("cannot reach ")
+    );
+}

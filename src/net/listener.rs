@@ -1,6 +1,8 @@
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::FileTypeExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,8 +15,54 @@ use crate::value::Value;
 const MOST: usize = 10_000;
 const LAST_WORDS: Duration = Duration::from_secs(10);
 
+pub enum Door {
+    Tcp(TcpListener),
+    Unix(UnixListener, String),
+}
+
+impl Door {
+    pub fn unix(path: &str) -> std::io::Result<Door> {
+        let bound = UnixListener::bind(path).or_else(|error| {
+            let left_behind = error.kind() == ErrorKind::AddrInUse
+                && std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_socket())
+                && UnixStream::connect(path)
+                    .is_err_and(|error| error.kind() == ErrorKind::ConnectionRefused);
+            if !left_behind {
+                return Err(error);
+            }
+            std::fs::remove_file(path)?;
+            UnixListener::bind(path)
+        })?;
+        Ok(Door::Unix(bound, path.to_string()))
+    }
+
+    fn ready(&self) -> std::io::Result<RawFd> {
+        match self {
+            Door::Tcp(door) => door.set_nonblocking(true).map(|()| door.as_raw_fd()),
+            Door::Unix(door, _) => door.set_nonblocking(true).map(|()| door.as_raw_fd()),
+        }
+    }
+
+    fn accept(&self) -> std::io::Result<(TcpStream, String)> {
+        match self {
+            Door::Tcp(door) => door.accept().map(|(wire, peer)| (wire, peer.to_string())),
+            Door::Unix(door, path) => door
+                .accept()
+                .map(|(wire, _)| (OwnedFd::from(wire).into(), path.clone())),
+        }
+    }
+}
+
+impl Drop for Door {
+    fn drop(&mut self) {
+        if let Door::Unix(_, path) = self {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 pub struct Listener {
-    door: Mutex<Option<TcpListener>>,
+    door: Mutex<Option<Door>>,
     tls: Option<Arc<rustls::ServerConfig>>,
     gate: Arc<Gate>,
     open: Arc<AtomicUsize>,
@@ -23,13 +71,9 @@ pub struct Listener {
 }
 
 impl Listener {
-    pub fn new(
-        door: TcpListener,
-        tls: Option<Arc<rustls::ServerConfig>>,
-    ) -> std::io::Result<Listener> {
-        door.set_nonblocking(true)?;
+    pub fn new(door: Door, tls: Option<Arc<rustls::ServerConfig>>) -> std::io::Result<Listener> {
         Ok(Listener {
-            gate: Gate::new(door.as_raw_fd(), true),
+            gate: Gate::new(door.ready()?, true),
             door: Mutex::new(Some(door)),
             tls,
             open: Arc::default(),
@@ -65,10 +109,10 @@ impl Listener {
                     return Err(Want::default());
                 }
                 let error = match door.accept() {
-                    Ok((wire, peer)) => match self.welcome(wire, peer.to_string()) {
+                    Ok((wire, peer)) => match self.welcome(wire, peer.clone()) {
                         Ok(socket) => {
                             self.full.store(false, Ordering::Relaxed);
-                            return Ok(Some((socket, peer.to_string())));
+                            return Ok(Some((socket, peer)));
                         }
                         Err(error) => error,
                     },
@@ -96,10 +140,10 @@ impl Listener {
     }
 
     pub fn port(&self) -> u16 {
-        lock(&self.door)
-            .as_ref()
-            .and_then(|door| door.local_addr().ok())
-            .map_or(0, |address| address.port())
+        match &*lock(&self.door) {
+            Some(Door::Tcp(door)) => door.local_addr().map_or(0, |address| address.port()),
+            _ => 0,
+        }
     }
 
     pub fn handling(&self) {

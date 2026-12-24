@@ -1030,6 +1030,12 @@ struct Net {
         return connection
     }
 
+    fn connect_unix(path: string) -> Connection uses Net
+        example Net.connect_unix != none
+    {
+        return Connection { handle: net_connect_unix#(path), peer: path }
+    }
+
     fn listen(port: number) -> Listener uses Net
         example Net.listen != none
     {
@@ -1042,6 +1048,12 @@ struct Net {
     {
         let made = net_listen#(port, cert_path, key_path)
         return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_unix(path: string) -> Listener uses Net
+        example Net.listen_unix != none
+    {
+        return Listener { handle: net_listen_unix#(path), port: 0 }
     }
 
     fn udp(port: number) -> Udp uses Net
