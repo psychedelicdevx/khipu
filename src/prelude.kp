@@ -1070,6 +1070,31 @@ struct Net {
     }
 }
 
+struct Attachment {
+    name: string,
+    data: any,
+    kind: string?,
+}
+
+struct Mail {
+    sender: string,
+    to: list<string>,
+    subject: string,
+    text: string?,
+    html: string?,
+    cc: list<string>?,
+    bcc: list<string>?,
+    reply_to: string?,
+    headers: record?,
+    attachments: list<Attachment>?,
+
+    fn source(self) -> string
+        example (Mail { sender: "ada@example.com", to: ["bob@example.com"], subject: "Hi", text: "Hello" }).source().contains("Subject: Hi")
+    {
+        return mail_source#(self)
+    }
+}
+
 struct Log {
     fn debug(message: string, fields: record)
         example Log.debug("not written below info", {}) == none

@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 60] = [
+pub const TAKEN: [&str; 61] = [
     "accept#",
     "append_file#",
     "args#",
@@ -40,6 +40,7 @@ pub const TAKEN: [&str; 60] = [
     "limit_shared#",
     "list_dir#",
     "listen#",
+    "mail_source#",
     "metrics_render#",
     "net_accept#",
     "net_close#",
@@ -78,7 +79,7 @@ pub const TAKEN: [&str; 60] = [
     "close",
     "send",
 ];
-pub const SHOWN: [&str; 7] = ["print", "log#", "close", "send"];
+pub const SHOWN: [&str; 4] = ["print", "log#", "close", "send"];
 pub const OWN: [&str; 7] = [
     "exit#",
     "net_handle#",
