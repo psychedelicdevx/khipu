@@ -969,6 +969,45 @@ struct Listener {
     }
 }
 
+struct Datagram {
+    data: bytes,
+    host: string,
+    port: number,
+}
+
+struct Udp {
+    handle: channel,
+    port: number,
+
+    fn send_to(self, host: string, port: number, data: any) -> bool uses Net
+        example fn(u: Udp) -> bool { return u.send_to("127.0.0.1", 9000, "hello") } != none
+    {
+        return net_send_to#(self.handle, host, port, data)
+    }
+
+    fn receive_from(self) -> Datagram? uses Net
+        example fn(u: Udp) -> Datagram? { return u.receive_from() } != none
+    {
+        let found = net_receive_from#(self.handle)
+        if found == none {
+            return none
+        }
+        return Datagram { data: found[0], host: found[1], port: found[2] }
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(u: Udp) { u.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn close(self) uses Net
+        example fn(u: Udp) { u.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
 struct Net {
     fn connect(host: string, port: number) -> Connection uses Net
         example Net.connect != none
@@ -1003,6 +1042,13 @@ struct Net {
     {
         let made = net_listen#(port, cert_path, key_path)
         return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn udp(port: number) -> Udp uses Net
+        example Net.udp != none
+    {
+        let made = net_udp#(port)
+        return Udp { handle: made[0], port: made[1] }
     }
 
     fn resolve(host: string) -> list<string> uses Net

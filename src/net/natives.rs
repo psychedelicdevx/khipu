@@ -1,10 +1,11 @@
-use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::rc::Rc;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use super::listener::Listener;
 use super::socket::Socket;
+use super::udp::Udp;
 use super::wait::aside;
 use crate::task::{Channel, Endpoint};
 use crate::value::{Value, expect_number, expect_text};
@@ -90,6 +91,46 @@ pub fn resolve(args: &[Value]) -> Result<Value, String> {
     ))
 }
 
+pub fn udp(args: &[Value]) -> Result<Value, String> {
+    let port = port_of(&args[0], "Net.udp", 0.0)?;
+    if port != 0 {
+        crate::allow::serve(port)?;
+    }
+    let udp = Udp::new(port).map_err(|error| format!("cannot listen on port {port}: {error}"))?;
+    if port != 0 {
+        stop_on_interrupt();
+    }
+    let port = Value::Number(f64::from(udp.port()));
+    Ok(Value::list(vec![sealed(udp), port]))
+}
+
+pub fn send_to(args: &[Value]) -> Result<Value, String> {
+    let host = expect_text(&args[1], "send_to")?.to_string();
+    let port = port_of(&args[2], "send_to", 1.0)?;
+    let bytes = data(&args[3])?;
+    crate::allow::net(&host, port)?;
+    let found = match host.parse::<IpAddr>() {
+        Ok(address) => vec![address],
+        Err(_) => aside(move || addresses(&host))?,
+    };
+    let Some(address) = found.into_iter().find(IpAddr::is_ipv4) else {
+        return Ok(Value::Bool(false));
+    };
+    let sent = self::port::<Udp>(&args[0])?.send(bytes, SocketAddr::new(address, port))?;
+    Ok(Value::Bool(sent))
+}
+
+pub fn receive_from(args: &[Value]) -> Result<Value, String> {
+    let found = port::<Udp>(&args[0])?.receive()?;
+    Ok(found.map_or(Value::None, |(data, from)| {
+        Value::list(vec![
+            Value::Bytes(Rc::new(data)),
+            Value::text(from.ip().to_string()),
+            Value::Number(f64::from(from.port())),
+        ])
+    }))
+}
+
 pub fn start_tls(args: &[Value]) -> Result<Value, String> {
     let host = expect_text(&args[1], "start_tls")?;
     let mut certificate = None;
@@ -162,7 +203,10 @@ pub fn timeout(args: &[Value]) -> Result<Value, String> {
             })?)
         }
     };
-    port::<Socket>(&args[0])?.set_limit(limit);
+    match channel(&args[0])?.port::<Udp>() {
+        Some(udp) => udp.set_limit(limit),
+        None => port::<Socket>(&args[0])?.set_limit(limit),
+    }
     Ok(Value::None)
 }
 
@@ -181,6 +225,8 @@ pub fn close(args: &[Value]) -> Result<Value, String> {
     let channel = channel(&args[0])?;
     if let Some(socket) = channel.port::<Socket>() {
         socket.close();
+    } else if let Some(udp) = channel.port::<Udp>() {
+        udp.close();
     } else {
         port::<Listener>(&args[0])?.close();
     }

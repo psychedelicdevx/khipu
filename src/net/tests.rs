@@ -395,6 +395,46 @@ fn wrong_arguments_are_errors_that_name_them() {
 }
 
 #[test]
+fn datagrams_go_both_ways() {
+    assert_eq!(
+        string(
+            r#"
+let port = Net.udp(0)
+let here = port.port
+port.close()
+let server = Net.udp(here)
+spawn(fn() {
+    let got: any = server.receive_from()
+    while got != none {
+        server.send_to(got.host, got.port, "${got.data.to_string()}!")
+        got = server.receive_from()
+    }
+})
+let client = Net.udp(0)
+let sent = client.send_to("localhost", server.port, "one")
+let first: any = client.receive_from()
+client.send_to("127.0.0.1", server.port, bytes([116, 119, 111]))
+let second: any = client.receive_from()
+client.timeout(0.1)
+let nothing = client.receive_from()
+let text = "nothing"
+if first != none && second != none {
+    text = "${first.data.to_string()} ${second.data.to_string()} ${first.host} ${first.port == here}"
+}
+client.close()
+"${sent} ${text} ${nothing} ${client.receive_from()} ${client.send_to("127.0.0.1", here, "x")}"
+"#
+        ),
+        "true one! two! 127.0.0.1 true none none false"
+    );
+    let large = error("Net.udp(0).send_to(\"127.0.0.1\", 9, \"x\".repeat(70000))");
+    assert_eq!(
+        large.message,
+        "cannot send 70000 bytes in one datagram: it can hold 65507"
+    );
+}
+
+#[test]
 fn a_host_gives_its_addresses_and_an_unknown_one_none() {
     assert!(boolean(
         "Net.resolve(\"localhost\").contains(\"127.0.0.1\")"
