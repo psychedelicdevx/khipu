@@ -336,12 +336,12 @@ What a page sent with a `<form>`: fields as `application/x-www-form-urlencoded`,
 ```js
 fn sign(request: Request) -> Response {
     let form = request.form()
-    let photo = form.file("photo")
-    if photo == none {
-        return Response.error(400, "a photo is missing")
+    let saved = 0
+    for file in form.files {
+        saved = saved + 1
+        file.save("photo-${saved}.png")
     }
-    photo.save("photo.png")
-    return Response.text("thank you ${form.get("name") ?? "stranger"}, ${photo.size} bytes")
+    return Response.text("thank you ${form.get("name") ?? "stranger"}, ${saved} files")
 }
 
 Http.serve(8080, sign)
@@ -354,6 +354,8 @@ The options keep a form small, and all of them may be left out. `max_body` of [`
 | `max_parts` | the most fields and files | 1000 |
 | `max_field` | the most bytes in one field | 1048576 |
 | `max_file` | the most bytes in one file | no limit but `max_body` |
+
+A body over 1 MB goes to a temporary file instead of memory while it arrives, and `save` copies out of it, so a large upload needs little memory. Reading `request.body`, `request.bytes` or `file.bytes()` brings it into memory. `max_body` is 10 MB unless `serve_with` says more. A client that asks first with `Expect: 100-continue` is told to go on.
 
 A request that is not such a form is the client's mistake: when the handler does not go on, the client gets the message below with the status beside it, and nothing goes to the log.
 

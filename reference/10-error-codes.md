@@ -1835,8 +1835,7 @@ error[K920]: the request does not hold a form, its content type is 'application/
  --> main.kp:2
   |
 2 | print(request.form().get("name"))
-  |               ^^^^
-  = note: in the call to 'Request.form' on line 2
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 Right:
