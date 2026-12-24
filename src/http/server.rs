@@ -564,19 +564,11 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
             let upgrade = upgrade(&incoming, || std::mem::take(&mut conn.buf));
             (upgrade, id, ip)
         };
-        let access = crate::log::requests().then(|| {
-            let target = incoming.text(&incoming.head.target);
-            (
-                incoming.text(&incoming.head.method).to_string(),
-                super::request::split_target(target).0.to_string(),
-                Instant::now(),
-            )
-        });
         let method = incoming.text(&incoming.head.method);
-        let scrape = method == "GET"
-            && crate::metrics::exposed(
-                super::request::split_target(incoming.text(&incoming.head.target)).0,
-            );
+        let path = super::request::split_target(incoming.text(&incoming.head.target)).0;
+        let access =
+            crate::log::requests().then(|| (crate::log::asked(method, path), Instant::now()));
+        let scrape = method == "GET" && crate::metrics::exposed(path);
         let metered = (!scrape && crate::metrics::recording()).then(|| {
             crate::metrics::started();
             (method.to_string(), Instant::now())
@@ -605,18 +597,9 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         if let Some((method, started)) = metered {
             crate::metrics::finished(&method, status, started.elapsed().as_secs_f64());
         }
-        if let Some((method, path, started)) = access {
+        if let Some((fields, started)) = access {
             let ms = (started.elapsed().as_secs_f64() * 1e6).round() / 1e3;
-            crate::log::write(
-                crate::log::INFO,
-                "served a request",
-                &[
-                    crate::log::field("method", method),
-                    crate::log::field("path", path),
-                    crate::log::field("status", status),
-                    crate::log::field("ms", ms),
-                ],
-            );
+            crate::log::served(fields, status, ms);
         }
         crate::log::enter(None);
         conn.served += 1;
@@ -1121,6 +1104,7 @@ fn wait_until(max: Duration, left: impl Fn() -> usize) {
     while ACTIVE.load(std::sync::atomic::Ordering::SeqCst) > left() && start.elapsed() < max {
         std::thread::sleep(Duration::from_millis(10));
     }
+    crate::log::settle(max.saturating_sub(start.elapsed()));
 }
 
 fn start_pool(

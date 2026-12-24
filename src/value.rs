@@ -984,6 +984,8 @@ thread_local! {
 fn print(args: &[Value]) -> Result<Value, String> {
     let parts: Vec<String> = args.iter().map(Value::to_string).collect();
     #[cfg(not(target_arch = "wasm32"))]
+    crate::log::catch_up();
+    #[cfg(not(target_arch = "wasm32"))]
     println!("{}", parts.join(" "));
     #[cfg(target_arch = "wasm32")]
     OUTPUT.with(|output| {

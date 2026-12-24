@@ -1,4 +1,4 @@
-import json, os, random, re, signal, socket, subprocess, sys, tempfile, threading, time
+import ctypes, json, os, random, re, select, signal, socket, subprocess, sys, tempfile, threading, time
 from multiprocessing import Pipe, Process
 
 PORT = 18553
@@ -8,6 +8,9 @@ PLAIN = """fn handle(request: Request) -> Response {
     }
     if request.path == "/exit" {
         spawn(fn() { Process.exit(0) })
+    }
+    if request.path == "/error" {
+        spawn(fn() { let missing = [1][3] })
     }
     return Response.text("hello")
 }
@@ -197,16 +200,16 @@ def lost(binary, count, stops):
 
 
 def ends(binary, turns):
-    for how in ("SIGTERM", "SIGINT", "exit", "SIGABRT", "SIGKILL"):
+    for how in ("SIGTERM", "SIGINT", "exit", "error", "SIGABRT", "SIGKILL"):
         lost, total = [], 0
         for turn in range(turns):
             server = Server(binary)
 
             def end():
                 time.sleep(random.Random(turn).uniform(0.05, 0.3))
-                if how == "exit":
+                if how in ("exit", "error"):
                     link = connect()
-                    link.sendall(b"GET /exit HTTP/1.1\r\nx-request-id: exit\r\n\r\n")
+                    link.sendall(b"GET /%s HTTP/1.1\r\nx-request-id: end\r\n\r\n" % how.encode())
                 else:
                     server.child.send_signal(getattr(signal, how))
                 server.child.wait(timeout=30)
@@ -214,6 +217,8 @@ def ends(binary, turns):
             answered = crowd(10**9, b"/", end)
             seen = {}
             for line in server.lines():
+                if not line.startswith(b"{"):
+                    continue
                 who, _, turned = json.loads(line)["request"][1:].partition("-")
                 if turned:
                     seen.setdefault(int(who), []).append(int(turned))
@@ -224,9 +229,78 @@ def ends(binary, turns):
         print(f"{how:8} {turns} times, {total} answers: lines lost each time, median {sorted(lost)[turns // 2]}, most {max(lost)}", flush=True)
 
 
+def rate(link, count, path=b"/"):
+    for turn in range(count):
+        link.sendall(b"GET %s HTTP/1.1\r\nx-request-id: c0-%d\r\n\r\n" % (path, turn))
+        answer(link)
+
+
+def wakes(pid):
+    info = (ctypes.c_uint64 * 64)()
+    assert ctypes.CDLL(None).proc_pid_rusage(pid, 4, info) == 0
+    return info[4] + info[5], (info[2] + info[3]) / 1e3
+
+
+def size(pid):
+    return int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout) / 1024
+
+
+def rest(binary):
+    server = Server(binary)
+    rate(connect(), 2000)
+    time.sleep(1)
+    before = wakes(server.child.pid)
+    time.sleep(5)
+    woken, spent = (now - then for now, then in zip(wakes(server.child.pid), before))
+    print(f"idle after 2,000 requests, for 5 s: {woken} wake-ups, {spent:.0f} thousand ticks of processor time", flush=True)
+    server.stop()
+
+    mine, theirs = os.openpty()
+    server = Server(binary, errors=theirs)
+    late, link = 0, connect()
+    for turn in range(500):
+        rate(link, 1)
+        if not select.select([mine], [], [], 0.0005)[0]:
+            late += 1
+            select.select([mine], [], [], 0.1)
+        while select.select([mine], [], [], 0)[0]:
+            os.read(mine, 4096)
+    server.stop()
+    print(f"a terminal: {late} of 500 lines came later than 0.5 ms after the answer", flush=True)
+
+    read, write = os.pipe()
+    server = Server(binary, errors=write)
+    os.close(write)
+    os.close(read)
+    rate(connect(), 2000)
+    before = size(server.child.pid)
+    crowd(3000, b"/", lambda: None)
+    print(f"a closed pipe: 96,000 more requests, {before:.1f} -> {size(server.child.pid):.1f} MB", flush=True)
+    server.stop()
+
+    read, write = os.pipe()
+    server = Server(binary, errors=write)
+    os.close(write)
+    rate(connect(), 100)
+    before, stuck = size(server.child.pid), 0
+    links = []
+    for _ in range(64):
+        links.append(connect())
+        links[-1].settimeout(0.1)
+        try:
+            rate(links[-1], 100, b"/" + b"x" * 1000)
+        except TimeoutError:
+            stuck += 1
+    print(f"a full pipe that nobody reads: {stuck} of 64 connections wait, {before:.1f} -> {size(server.child.pid):.1f} MB", flush=True)
+    server.child.kill()
+    server.child.wait()
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "same":
         same(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    elif sys.argv[1] == "rest":
+        rest(sys.argv[2])
     elif sys.argv[1] == "ends":
         ends(sys.argv[2], int(sys.argv[3]))
     else:

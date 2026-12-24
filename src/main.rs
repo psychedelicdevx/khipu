@@ -241,11 +241,14 @@ fn run_program(path: &str, source: &str) {
         parse(source).and_then(|program| Interpreter::beside(files).run_main(&program))
     {
         khipu::record::ending(khipu::task::Unfinished::default());
+        khipu::log::catch_up();
         eprintln!("{}", error.report(path, source));
         process::exit(1);
     }
     let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
-    warn_of(khipu::record::ending(left), "the program");
+    let left = khipu::record::ending(left);
+    khipu::log::settle(std::time::Duration::from_secs(1));
+    warn_of(left, "the program");
 }
 
 fn warn_of(left: khipu::task::Unfinished, what: &str) {
@@ -708,6 +711,7 @@ fn test_files(paths: &[String]) {
             test_failed(path, None, &error, None, &source);
         }
     }
+    khipu::log::settle(std::time::Duration::from_secs(1));
     if json {
         println!(
             "{}",
