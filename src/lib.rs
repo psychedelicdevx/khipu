@@ -22,6 +22,8 @@ pub mod allow;
 pub mod api;
 pub mod auth;
 mod bigint;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod build;
 pub mod checker;
 pub mod cli;
 pub mod codes;
@@ -52,9 +54,14 @@ pub mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod metrics;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mysql;
 pub mod names;
 pub mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod new;
 mod number;
+pub mod pack;
 pub mod package;
 pub mod parser;
 mod places;
@@ -63,6 +70,7 @@ pub mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
 pub mod property;
+mod ranges;
 pub mod record;
 mod records;
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,9 +83,14 @@ pub mod task;
 #[cfg(test)]
 mod testing;
 mod text;
+pub mod time;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod timer;
 pub mod value;
 pub mod vm;
 pub mod wasmgen;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod watch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod web;
 

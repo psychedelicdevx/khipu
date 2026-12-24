@@ -45,6 +45,11 @@ const FREE: &[&str] = &[
     "bytes_from#",
     "contract#",
     "show#",
+    "range#",
+    "turns#",
+    "after#",
+    "each#",
+    "key#",
     "websocket_request#",
     "websocket_protocols#",
     "match_path#",
@@ -102,6 +107,7 @@ const FREE: &[&str] = &[
     "decimal_parse#",
     "decimal_divide#",
     "decimal_format#",
+    "time_at#",
 ];
 
 #[test]
@@ -109,6 +115,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
     let natives: Vec<&str> = crate::value::NATIVES
         .iter()
         .chain(crate::stdlib::NATIVES.iter())
+        .chain(crate::ranges::NATIVES.iter())
         .chain(crate::http::NATIVES.iter())
         .chain(crate::db::NATIVES.iter())
         .chain(crate::log::NATIVES.iter())
@@ -124,6 +131,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::records::NATIVES)
         .chain(crate::bigint::NATIVES)
         .chain(crate::decimal::NATIVES)
+        .chain(crate::time::NATIVES.iter())
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

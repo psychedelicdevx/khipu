@@ -5,12 +5,11 @@ A package is a folder of Khipu code with a `main.kp`. Packages come straight fro
 ## Start a project
 
 ```bash
-mkdir shop
+khipu new shop
 cd shop
-khipu init
 ```
 
-`khipu init` creates two files. `main.kp` is a one-line program, and `khipu.json` describes the project:
+`khipu new` makes a folder with two files. `main.kp` is a small program with a test, and `khipu.json` describes the project:
 
 ```text
 {
@@ -30,6 +29,8 @@ khipu run
 ```text
 hello from shop
 ```
+
+`khipu new --server shop` starts with a web server of two routes instead, and `khipu new --package colors` with a package. All three pass `khipu test main.kp` as they are. In a folder that has your files already, `khipu init` writes `khipu.json` and leaves the rest alone.
 
 ## Add a package
 

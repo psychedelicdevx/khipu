@@ -718,6 +718,8 @@ Conditions and the logical operators need a `bool`; Khipu has no truthiness. Ari
 | `true < 1` | `cannot use '<' on bool and number` |
 | `5(1)` | `number is not a function` |
 | `for k in { a: 1 } { }` | `for needs a list or a string, got record, try 'for key in keys(record)'` |
+| `for i, x in 5 { }` | `for needs a list, a string or a record, got number` |
+| `0.."a"` | `a range needs numbers, got string` |
 
 ```js
 if 1 {

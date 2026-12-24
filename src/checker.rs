@@ -1,5 +1,6 @@
 mod files;
 mod narrow;
+mod ranges;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -1727,6 +1728,11 @@ impl Checker {
             }
         }
 
+        if let Expr::Variable(name) = callee
+            && let Some(found) = self.range_call(name, args)?
+        {
+            return Ok(found);
+        }
         let callee_type = match callee {
             Expr::Variable(name) => {
                 self.mark_global(name);
