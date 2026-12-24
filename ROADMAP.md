@@ -18,6 +18,9 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 11. Documentation | `██████████` 5 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
+| 14. Everyday language | `░░░░░░░░░░` 0 / 9 |
+| 15. A wider library | `░░░░░░░░░░` 0 / 12 |
+| 16. Tools | `░░░░░░░░░░` 0 / 11 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which was issue #32 and is fixed, an hour now peaks at 35.7 MB; the full run on an idle machine is still owed)
 
@@ -239,6 +242,55 @@ A program that writes Khipu, an editor, a commit hook or a script, works from wh
 - [x] Record and replay: `khipu run --record` writes every input the program takes, the clock, random numbers, files, the network and the order tasks ran in, and `khipu replay` runs it again exactly, so a failure seen once can be run again
 - [x] Structural edits: `khipu rename`, `khipu move` and `khipu extract` change a program by its syntax tree with a diff in `--json`, and the language server gets rename and go-to-definition from the same code
 - [x] `khipu check`, `test`, `run`, `api` and the edits served over the Model Context Protocol by one command, as the language server serves editors
+
+---
+
+## Phase 14: Everyday language
+
+What a program in another language takes for granted and Khipu still lacks.
+
+- [ ] Numbers and text as people write them: `1_000_000`, `0xff`, `0b1010`, `1e-9`, `\u{1f600}`, `\r`, text over several lines, and `+=`, `-=`, `*=`, `/=`, `%=`
+- [ ] Bit operations on whole numbers
+- [ ] Patterns that look inside: nested variants, structs, records and lists, several patterns in one arm, a condition on an arm, ranges, and `let` that takes a value apart
+- [ ] Errors a program can catch and go on from, with their code, message and line, also around tasks and requests, and code that runs on the way out
+- [ ] Parameters with a default, arguments by name, `|>`, and names for types
+- [ ] `for index, value in list`, ranges with a step and an end that counts, and loops over text and the fields of a record
+- [ ] Structs and enums with type parameters
+- [ ] Interfaces: what a type must be able to do, checked before the program runs
+- [ ] `Map` and `Set`: keys that are not known in advance, in constant time, in the order they were added
+
+---
+
+## Phase 15: A wider library
+
+- [ ] `Time`: now, dates, calendars, time zones, durations, formatting and parsing, `sleep`, timers, and a `select` that gives up after a while
+- [ ] `Regex`: matching in linear time, groups, replacing and splitting
+- [ ] `Hash`, `Base64`, `Hex`, `Url` and `Uuid`
+- [ ] `Csv` and `Toml`, read and written, with errors that name the line
+- [ ] Folders, paths and what is known about a file; temporary files; watching for changes
+- [ ] Running other programs, with input, output and an exit code
+- [ ] `Net`: TCP and UDP, client and server, with TLS
+- [ ] `Mail`: a message with attachments, sent over SMTP
+- [ ] `Mysql`, with the same calls as `Postgres` and `Sqlite`, and migrations for all three
+- [ ] Forms and uploads, server-sent events, CORS and a folder of files in one call for `Http`
+- [ ] More for lists, text, numbers and random values with a seed
+- [ ] `Zip`, `Gzip` and `Tar`
+
+---
+
+## Phase 16: Tools
+
+- [ ] `khipu --help`, `khipu --version`, `khipu new`, and suggestions for a mistyped command
+- [ ] `khipu build`: one executable file with the program inside
+- [ ] `khipu watch`: run or test again when a file changes
+- [ ] A debugger: breakpoints, steps, calls and variables, in the terminal and in editors
+- [ ] `khipu test` by name, in parallel, with coverage; `khipu bench` for a program's own benchmarks
+- [ ] `khipu profile`: where the time and the memory of a program go
+- [ ] `khipu lint` and `khipu doc`
+- [ ] References, symbols, signatures, quick fixes and inlay hints in editors
+- [ ] A prompt with history, completion and several lines
+- [ ] Packages with versions, a lock file and checked contents
+- [ ] Twenty programs people would really write, each with tests
 
 ---
 
