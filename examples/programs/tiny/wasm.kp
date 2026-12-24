@@ -172,7 +172,7 @@ struct Writer {
 }
 
 fn write(function: Function, functions: list<Function>) -> Writer {
-    let writer = Writer { functions: functions, names: function.params.slice(0, function.params.len()), steps: [] }
+    let writer = Writer { functions: functions, names: function.params[0..], steps: [] }
     writer.run(function.body)
     writer.step("i32.const 0", [65, 0])
     return writer
@@ -207,7 +207,7 @@ struct Module {
 fn as_text(function: Function, writer: Writer) -> string {
     let params = function.params.map(fn(name: string) -> string { return " (param $${name} i32)" }).join("")
     let lines = ["  (func $${function.name} (export \"${function.name}\")${params} (result i32)"]
-    for name in writer.names.slice(function.params.len(), writer.names.len()) {
+    for name in writer.names[function.params.len()..] {
         lines.push("    (local $${name} i32)")
     }
     let depth = 2
