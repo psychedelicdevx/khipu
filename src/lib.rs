@@ -29,6 +29,8 @@ pub mod cost;
 pub mod db;
 pub mod edit;
 mod encoding;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ending;
 pub mod error;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod feed;
