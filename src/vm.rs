@@ -14,8 +14,8 @@ use crate::library::Library;
 use crate::parser::{Op, Parser};
 use crate::task;
 use crate::value::{
-    Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, StructDef,
-    Value, append_text, binary, charge, equal, expected, holds, write_number,
+    Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, Shape,
+    StructDef, Value, append_text, binary, charge, equal, expected, holds, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
@@ -1085,7 +1085,12 @@ impl Vm {
                                 });
                             }
                             Value::Record(record) => {
-                                match get_field(record, name, &proto.caches[ip - 1]) {
+                                match get_field(
+                                    record,
+                                    name,
+                                    &proto.caches[ip - 1],
+                                    FieldCache::constant,
+                                ) {
                                     Ok(value) => {
                                         self.stack[target_at] = value;
                                         call_at!(target_at, argc, Some(target.clone()));
@@ -1203,9 +1208,13 @@ impl Vm {
                             }
                             Value::Record(record) => match &index {
                                 Value::Str(name) => {
-                                    if let Err(message) =
-                                        set_field(record, name, value, &proto.caches[ip - 1])
-                                    {
+                                    if let Err(message) = set_field(
+                                        record,
+                                        name,
+                                        value,
+                                        &proto.caches[ip - 1],
+                                        FieldCache::position,
+                                    ) {
                                         fail!(message);
                                     }
                                 }
@@ -1236,9 +1245,13 @@ impl Vm {
                         let target = self.stack.pop().expect("target");
                         match &target {
                             Value::Record(record) => {
-                                if let Err(message) =
-                                    set_field(record, name, value, &proto.caches[ip - 1])
-                                {
+                                if let Err(message) = set_field(
+                                    record,
+                                    name,
+                                    value,
+                                    &proto.caches[ip - 1],
+                                    FieldCache::constant,
+                                ) {
                                     fail!(message);
                                 }
                             }
@@ -1787,7 +1800,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
             bytes[position(index, bytes.len())?],
         ))),
         Value::Record(record) => match index {
-            Value::Str(name) => get_field(record, name, cache),
+            Value::Str(name) => get_field(record, name, cache, FieldCache::position),
             other => Err(format!(
                 "record fields are named with strings, got {}",
                 other.type_name()
@@ -1799,7 +1812,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
 
 fn field_of(target: &Value, name: &str, cache: &FieldCache) -> Result<Value, String> {
     match target {
-        Value::Record(record) => get_field(record, name, cache),
+        Value::Record(record) => get_field(record, name, cache, FieldCache::constant),
         Value::Instance(instance) => match cache.constant(&instance.def.fields, name) {
             Some(at) => Ok(instance.field(at).unwrap_or(Value::None)),
             None if instance.def.methods.iter().any(|(m, _)| &**m == name) => Err(format!(
@@ -1850,22 +1863,31 @@ pub fn position(index: &Value, len: usize) -> Result<usize, String> {
     }
 }
 
-fn get_field(record: &RefCell<Record>, name: &str, cache: &FieldCache) -> Result<Value, String> {
+type Find = fn(&FieldCache, &Shape, &str) -> Option<usize>;
+
+#[inline(always)]
+fn get_field(
+    record: &RefCell<Record>,
+    name: &str,
+    cache: &FieldCache,
+    find: Find,
+) -> Result<Value, String> {
     let record = record.borrow();
-    cache
-        .position(&record.shape, name)
+    find(cache, &record.shape, name)
         .and_then(|at| record.values.get(at).cloned())
         .ok_or_else(|| format!("record has no field '{name}'"))
 }
 
+#[inline(always)]
 fn set_field(
     record: &RefCell<Record>,
     name: &str,
     value: Value,
     cache: &FieldCache,
+    find: Find,
 ) -> Result<(), String> {
     let mut record = record.borrow_mut();
-    match cache.position(&record.shape, name) {
+    match find(cache, &record.shape, name) {
         Some(at) if at < record.values.len() => {
             record.values[at] = value;
             Ok(())
