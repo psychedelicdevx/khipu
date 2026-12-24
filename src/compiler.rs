@@ -135,6 +135,8 @@ pub enum Code {
     GetGlobalField(u32, u32),
     IndexLocals(u32, u32),
     JumpUnlessLocalConst(u32, u32, Op, u32),
+    IndexLocalConst(u32, u32),
+    IndexLocal(u32),
     ReturnBinary(Op),
     Loop(u32, u32),
 }
@@ -265,7 +267,11 @@ fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
         (Code::GetField(name), Code::GetLocal(slot)) => one(Code::GetLocalField(slot, name)),
         (Code::GetField(name), Code::GetGlobal(slot)) => one(Code::GetGlobalField(slot, name)),
         (Code::Index, Code::GetLocal(index)) => match before()? {
-            Code::GetLocal(list) => two(Code::IndexLocals(list, index)),
+            Code::GetLocal(list) if free(2) => two(Code::IndexLocals(list, index)),
+            _ => one(Code::IndexLocal(index)),
+        },
+        (Code::Index, Code::Constant(index)) => match before()? {
+            Code::GetLocal(list) => two(Code::IndexLocalConst(list, index)),
             _ => None,
         },
         (binary, Code::GetLocal(b)) => match (binary_op(binary)?, before()?) {

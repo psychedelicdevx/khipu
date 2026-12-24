@@ -1875,6 +1875,22 @@ impl Vm {
                             Err(fault) => raise!(fault),
                         }
                     }
+                    Code::IndexLocalConst(list, index) => {
+                        let target = &self.stack[base + list as usize];
+                        let index = &proto.constants[index as usize];
+                        match index_into(target, index, &proto.caches[ip - 1]) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
+                        }
+                    }
+                    Code::IndexLocal(index) => {
+                        let target = self.stack.pop().expect("target");
+                        let index = &self.stack[base + index as usize];
+                        match index_into(&target, index, &proto.caches[ip - 1]) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
+                        }
+                    }
                     Code::IndexLocals(list, index) => {
                         let value = match (
                             &self.stack[base + list as usize],
