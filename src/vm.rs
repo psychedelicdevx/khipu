@@ -15,7 +15,7 @@ use crate::parser::{Op, Parser};
 use crate::task;
 use crate::value::{
     Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, StructDef,
-    Value, append_text, binary, charge, equal, expected, write_number,
+    Value, append_text, binary, charge, equal, expected, holds, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
@@ -493,9 +493,8 @@ impl Vm {
                     let a = self.stack.pop().expect("operand");
                     let holds = match (&a, &b) {
                         (Value::Number(x), Value::Number(y)) => $fast(*x, *y),
-                        _ => match binary($op, a, b) {
-                            Ok(Value::Bool(holds)) => holds,
-                            Ok(_) => fail!("internal error: comparison did not give true or false"),
+                        _ => match holds($op, &a, &b) {
+                            Ok(holds) => holds,
                             Err(message) => fail!(message),
                         },
                     };
@@ -644,9 +643,8 @@ impl Vm {
                     let a = self.stack.pop().expect("operand");
                     let holds = match (&a, constant) {
                         (Value::Number(x), Value::Number(y)) => $fast(*x, *y),
-                        _ => match binary($op, a, constant.clone()) {
-                            Ok(Value::Bool(holds)) => holds,
-                            Ok(_) => fail!("internal error: comparison did not give true or false"),
+                        _ => match holds($op, &a, constant) {
+                            Ok(holds) => holds,
                             Err(message) => fail!(message),
                         },
                     };
@@ -1464,11 +1462,8 @@ impl Vm {
                         );
                         let holds = match (a, b) {
                             (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
-                            _ => match binary(op, a.clone(), b.clone()) {
-                                Ok(Value::Bool(holds)) => holds,
-                                Ok(_) => {
-                                    fail!("internal error: comparison did not give true or false")
-                                }
+                            _ => match holds(op, a, b) {
+                                Ok(holds) => holds,
                                 Err(message) => fail!(message),
                             },
                         };
@@ -1569,11 +1564,8 @@ impl Vm {
                         let constant = &proto.constants[c as usize];
                         let holds = match (local, constant) {
                             (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
-                            _ => match binary(op, local.clone(), constant.clone()) {
-                                Ok(Value::Bool(holds)) => holds,
-                                Ok(_) => {
-                                    fail!("internal error: comparison did not give true or false")
-                                }
+                            _ => match holds(op, local, constant) {
+                                Ok(holds) => holds,
                                 Err(message) => fail!(message),
                             },
                         };
