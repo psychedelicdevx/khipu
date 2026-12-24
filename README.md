@@ -93,7 +93,7 @@ New to the language? [The Khipu Book](book/README.md) teaches it chapter by chap
 All of it is online at [psychedelicdevx.github.io/khipu](https://psychedelicdevx.github.io/khipu/).
 
 - [The Khipu Book](book/README.md): the language, chapter by chapter, with examples that run
-- [The Khipu Language Reference](reference/README.md): exactly how everything behaves, every rule from the implementation, every example run
+- [The Khipu Language Reference](reference/README.md): exactly how everything behaves, every rule from the implementation, every example run, with the whole [grammar](reference/11-grammar.md) on one page
 - [The Standard Library Reference](reference/stdlib/README.md): every function, with an example and what it does on bad input
 - [Khipu Internals](internals/README.md): how the implementation works, for reviewing a change to it: the scheduler, the front end, the VM, the garbage collector and native code
 - [A tour of Khipu](docs/tour.md): the short reference: contracts, the standard library, tasks, packages, and where Khipu is strict

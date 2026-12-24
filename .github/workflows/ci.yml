@@ -55,6 +55,7 @@ jobs:
       - run: find examples benchmarks -name '*.kp' -exec ./target/release/khipu fmt --check {} +
       - run: ./target/release/khipu test examples/testing.kp
       - run: python3 scripts/check-docs.py
+      - run: python3 scripts/check-grammar.py
       - name: build the documentation site and check its links
         if: runner.os == 'Linux'
         run: |
