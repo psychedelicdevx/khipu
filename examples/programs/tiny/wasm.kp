@@ -1,0 +1,50 @@
+import { Expr, Function, Stmt, parser, read_functions } from "parser.kp"
+
+fn unsigned(value: number) -> list<number>
+    requires value >= 0 && value % 1 == 0 && value < 4294967296
+    ensures result.len() <= 5 && result.all(fn(byte: number) -> bool { return byte < 256 })
+    example unsigned(5) == [5]
+    example unsigned(300) == [172, 2]
+{
+    let found: list<number> = []
+    while value >= 128 {
+        found.push(value % 128 + 128)
+        value = (value / 128).floor()
+    }
+    found.push(value)
+    return found
+}
+
+fn signed(value: number) -> list<number>
+    requires value % 1 == 0 && value.abs() <= 2147483648
+    ensures result.len() <= 5 && result.all(fn(byte: number) -> bool { return byte >= 0 && byte < 256 })
+    example signed(-1) == [127]
+    example signed(64) == [192, 0]
+{
+    let found: list<number> = []
+    while value < -64 || value >= 64 {
+        let low = (value % 128 + 128) % 128
+        found.push(low + 128)
+        value = (value - low) / 128
+    }
+    found.push((value + 128) % 128)
+    return found
+}
+
+fn sized(items: list<list<number>>) -> list<number> {
+    return items.reduce(unsigned(items.len()), fn(all: list<number>, item: list<number>) -> list<number> { return all.concat(item) })
+}
+
+fn section(id: number, content: list<number>) -> list<number> {
+    return [id].concat(unsigned(content.len())).concat(content)
+}
+
+fn text_bytes(text: string) -> list<number> {
+    let data = text.to_bytes()
+    return unsigned(data.len()).concat(range(data.len()).map(fn(i: number) -> number { return data[i] }))
+}
+
+test "a list starts with its length" {
+    assert_eq(sized([[1, 2], [3]]), [2, 1, 2, 3])
+    assert_eq(section(7, text_bytes("ab")), [7, 3, 2, 97, 98])
+}
