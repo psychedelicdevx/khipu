@@ -169,7 +169,7 @@ In Khipu:
 - `Json.parse(Json.stringify(83 / 9)) == 83 / 9` is false. The number comes back one step away. It happens for 3,977 of 39,601 fractions `n / d` with both under 200. `stringify` writes the right digits and `to_number()` reads them back, so the fault was in how `Json.parse` reads a number. It has been fixed since, apart from this experiment, and the contract in `library.kp` and all of the changed texts below hold now.
 - `khipu test` refused to call a function with a local variable named `number`, `string` or `list`. Fixed.
 - `ensures result * b == a`, the first contract in the book, the tour and `examples/contracts.kp`, is wrong: `1 / 161 * 161` is `0.9999999999999999`. A hundred calls did not show it and a thousand do. The three now allow for rounding.
-- `khipu fmt` takes a clause that starts with `(` for a call: `requires (a ?? 0) > 0` becomes `requires(a ?? 0) > 0` and loses its indentation. It still means the same. Not changed here.
+- `khipu fmt` takes a clause that starts with `(` for a call: `requires (a ?? 0) > 0` becomes `requires(a ?? 0) > 0` and loses its indentation. It still means the same. It has been mended since, apart from this experiment.
 
 The library's other pairs hold: a string through JSON, a number and a string to text and back, bytes to a string and back, `split` and `join`. Of 2,000 changed JSON texts, 1,039 are read as a value that comes back, 926 are refused, and 35 do not come back, all of them with a number of many digits such as `234306664276406827`, for the reason above. `Json.parse` stops the program where a reader by hand gives `none`, so the second half cannot be written as a contract about it; that check is a script.
 
@@ -244,7 +244,7 @@ Also new is a bound on what built-in functions copy, 200 MB for a call. Without 
 |---|---|
 | At least 10 of the 13 faults | 11, each with the loop it is in |
 | No honest function reported | none: the 42 other programs with contracts in the examples, the book, the reference, the documentation and the experiments; the fourteen right pairs with 100 seeds each; the twelve functions of `slow.kp` |
-| At most 1.1 times as long | TIMES |
+| At most 1.1 times as long | 1.09 times: 3.98 s before and 4.34 s after for all 59 programs, the slow ones and the pairs among them; 1.03 times without `slow.kp` and `slow-held-out.kp` (sums of the processor time of each program, medians of five rounds, before and after in turn) |
 
 The two that are not reported are in `library_query`: the loop hangs only on a `+`, which the writer never writes and no changed text happened to contain. No call ran too long, so no rule could have seen it.
 
