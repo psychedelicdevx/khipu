@@ -277,3 +277,69 @@ test "a king castles only over squares nobody attacks" {
     let found = names(moves_of(read_fen("4kr2/8/8/8/8/8/8/R3K2R w KQ - 0 1")))
     assert(found.contains("e1c1") && !found.contains("e1g1"))
 }
+
+let corners = { "21": "q", "25": "kq", "28": "k", "91": "Q", "95": "KQ", "98": "K" }
+
+fn after(position: Position, move: Move) -> Position {
+    let board = position.board.slice(0, 120)
+    let piece = board[move.start]
+    let side = position.side
+    let castling = position.castling
+    let passed = 0
+    board[move.start] = 0
+    board[move.end] = piece
+    if piece == pawn * side {
+        if move.end == position.passed {
+            board[move.end + 10 * side] = 0
+        }
+        if (move.end - move.start).abs() == 20 {
+            passed = (move.start + move.end) / 2
+        }
+        if move.promotion > 0 {
+            board[move.end] = move.promotion * side
+        }
+    }
+    if piece == king * side && (move.end - move.start).abs() == 2 {
+        let corner = move.start + 3
+        if move.end < move.start {
+            corner = move.start - 4
+        }
+        board[corner] = 0
+        board[(move.start + move.end) / 2] = rook * side
+    }
+    if castling != "-" {
+        for place in [move.start, move.end] {
+            if keys(corners).contains("${place}") {
+                for wing in corners["${place}"] {
+                    castling = castling.replace(wing, "")
+                }
+            }
+        }
+    }
+    return Position { board: board, side: -side, castling: castling, passed: passed }
+}
+
+fn legal(position: Position) -> list<Position> {
+    let side = position.side
+    return moves_of(position).map(fn(move: Move) -> Position {
+        return after(position, move)
+    }).filter(fn(next: Position) -> bool {
+        return !is_attacked(next.board, next.board.index_of(king * side) ?? 0, -side)
+    })
+}
+
+test "a pinned piece stays" {
+    let position = read_fen("4r2k/8/8/8/8/8/4N3/4K3 w - - 0 1")
+    assert_eq(moves_of(position).len(), 10)
+    assert_eq(legal(position).len(), 4)
+}
+
+test "mate has no moves" {
+    assert_eq(legal(read_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")).len(), 0)
+}
+
+test "castling moves the rook and is gone" {
+    let next = after(read_fen("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1"), Move { start: 95, end: 97, promotion: 0 })
+    assert_eq(show(next).split("\n")[7], "R . . . . R K .")
+    assert_eq(next.castling, "")
+}
