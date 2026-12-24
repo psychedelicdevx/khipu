@@ -166,7 +166,7 @@ mod native {
     }
 
     pub fn address_native(args: &[Value]) -> Result<Value, String> {
-        Ok(Value::str(&address(&text(&args[0], "Limit.check")?)))
+        Ok(Value::str(&address(text(&args[0], "Limit.check")?)))
     }
 
     pub fn registry() -> &'static Registry {
@@ -416,7 +416,7 @@ return { allowed, tostring(tokens), wait }
                 "'rate' should refill 'burst' within {LONGEST_WAIT} seconds, got {rate} a second for a burst of {burst}"
             ));
         }
-        let outcome = allow(&name, &key, rate, burst);
+        let outcome = allow(name, key, rate, burst);
         Ok(Value::record(vec![
             (Rc::from("allowed"), Value::Bool(outcome.allowed)),
             (Rc::from("remaining"), Value::Number(outcome.remaining)),

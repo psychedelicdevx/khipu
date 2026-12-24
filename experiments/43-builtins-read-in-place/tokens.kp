@@ -1,0 +1,29 @@
+let source = "let total = price * count + shipping(country, weight) - discount\n".repeat(30)
+let letters = "abcdefghijklmnopqrstuvwxyz"
+
+fn tokens(text: string) -> list<string> {
+    let out: list<string> = []
+    let size = text.len()
+    let at = 0
+    while at < size {
+        let start = at
+        while at < size && letters.contains(text[at]) {
+            at = at + 1
+        }
+        if at > start {
+            out.push(text.slice(start, at))
+        } else {
+            if text[at] != " " && text[at] != "\n" {
+                out.push(text[at])
+            }
+            at = at + 1
+        }
+    }
+    return out
+}
+
+let count = 0
+for _ in range(50) {
+    count = count + tokens(source).len()
+}
+print(count)

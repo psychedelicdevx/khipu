@@ -59,9 +59,9 @@ mod native {
         let mut kid = None;
         for (name, field) in record.borrow().iter() {
             match &**name {
-                "hs256" => found.push(("HS256", text(field, "the key's hs256")?)),
-                "es256" => found.push(("ES256", text(field, "the key's es256")?)),
-                "kid" => kid = Some(text(field, "the key's kid")?),
+                "hs256" => found.push(("HS256", text(field, "the key's hs256")?.to_string())),
+                "es256" => found.push(("ES256", text(field, "the key's es256")?.to_string())),
+                "kid" => kid = Some(text(field, "the key's kid")?.to_string()),
                 other => {
                     return Err(format!(
                         "'key' has a field '{other}', and a key is {{ hs256: secret }} or {{ es256: key }} with an optional kid"
@@ -279,7 +279,7 @@ mod native {
     }
 
     pub fn verify_native(args: &[Value]) -> Result<Value, String> {
-        verify(&text(&args[0], "Jwt.verify")?, &key(&args[1])?, now()?)
+        verify(text(&args[0], "Jwt.verify")?, &key(&args[1])?, now()?)
     }
 
     pub fn keypair_native(_: &[Value]) -> Result<Value, String> {

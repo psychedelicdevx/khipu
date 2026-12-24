@@ -188,7 +188,7 @@ fn match_path(args: &[Value]) -> Result<Value, String> {
 
 fn json_parse(args: &[Value]) -> Result<Value, String> {
     let source = text(&args[0], "Json.parse")?;
-    serde_json::from_str(&source)
+    serde_json::from_str(source)
         .map(from_json)
         .map_err(|error| format!("invalid JSON: {error}"))
 }
