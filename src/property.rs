@@ -487,6 +487,9 @@ impl<'a> World<'a> {
                         || self.enums.contains_key(name)
                         || PURE.contains(&name)
                         || matches!(name, "contract#" | "show#" | "result#")
+                        || crate::ranges::NATIVES
+                            .iter()
+                            .any(|native| native.name == name)
                         || bound.contains(name) && !self.library.contains(name))
                     {
                         found.get_or_insert_with(|| format!("it uses {name}"));

@@ -1,3 +1,5 @@
+mod ranges;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -568,17 +570,7 @@ impl Parser {
             }
             Some(Token::For) => {
                 self.pos += 1;
-                let name = self.identifier()?;
-                let named = self.pos;
-                self.expect(Token::In)?;
-                let iterable = self.restricted_expression()?;
-                let body = self.inside(Scope::Loop, |parser| {
-                    let body = std::mem::replace(&mut parser.pos, named);
-                    parser.mention(Role::Let);
-                    parser.pos = body;
-                    parser.loop_body()
-                })?;
-                Ok(Stmt::For(name, iterable, body))
+                self.for_statement()
             }
             Some(Token::Import) => {
                 self.pos += 1;
@@ -863,9 +855,13 @@ impl Parser {
     }
 
     fn expression(&mut self) -> Result<Expr, Error> {
+        self.nested(Self::range)
+    }
+
+    fn nested(&mut self, read: fn(&mut Self) -> Result<Expr, Error>) -> Result<Expr, Error> {
         self.deeper()?;
         let result = self.beside(|parser| {
-            let found = parser.coalesce()?;
+            let found = read(parser)?;
             parser.taller()?;
             Ok(found)
         });
@@ -995,9 +991,7 @@ impl Parser {
                 }
                 Some(Token::LeftBracket) => {
                     self.pos += 1;
-                    let index = self.free_expression()?;
-                    self.expect(Token::RightBracket)?;
-                    expr = Expr::Index(Box::new(expr), Box::new(index));
+                    expr = self.index(expr)?;
                 }
                 Some(Token::Dot) => {
                     self.pos += 1;

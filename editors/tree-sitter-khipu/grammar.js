@@ -1,4 +1,5 @@
 const PREC = {
+  range: 0,
   coalesce: 1,
   or: 2,
   and: 3,
@@ -113,6 +114,7 @@ module.exports = grammar({
       seq(
         'for',
         field('name', $.identifier),
+        optional(seq(',', field('name', $.identifier))),
         'in',
         field('iterable', $._expression),
         field('body', $.block),
@@ -201,6 +203,7 @@ module.exports = grammar({
         $.parenthesized_expression,
         $.unary_expression,
         $.binary_expression,
+        $.range_expression,
         $.call_expression,
         $.index_expression,
         $.field_expression,
@@ -237,6 +240,23 @@ module.exports = grammar({
         ),
       ),
 
+    range_expression: ($) =>
+      prec.right(
+        PREC.range,
+        seq(
+          field('start', $._expression),
+          choice('..', '..='),
+          field('end', $._expression),
+          optional(seq('by', field('step', $._expression))),
+        ),
+      ),
+
+    slice: ($) =>
+      choice(
+        seq(optional(field('start', $._expression)), '..'),
+        seq(choice('..', '..='), field('end', $._expression)),
+      ),
+
     unary_expression: ($) =>
       prec(PREC.unary, seq(field('operator', choice('-', '!')), field('operand', $._expression))),
 
@@ -246,7 +266,7 @@ module.exports = grammar({
     arguments: ($) => seq('(', commaSep($._expression), ')'),
 
     index_expression: ($) =>
-      prec(PREC.call, seq(field('value', $._expression), '[', field('index', $._expression), ']')),
+      prec(PREC.call, seq(field('value', $._expression), '[', field('index', choice($._expression, $.slice)), ']')),
 
     field_expression: ($) =>
       prec(
