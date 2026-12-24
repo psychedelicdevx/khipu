@@ -8,13 +8,17 @@ FOLDER = os.path.realpath(tempfile.mkdtemp())
 SERVER = "benchmarks/http/server.kp"
 FILES = HERE + "/files.kp"
 ROUTES = {
-    "file": ("/file", SERVER, "file=benchmarks"),
-    "hello": ("/hello", SERVER, "file=benchmarks"),
-    "near": ("/near.txt", FILES, f"file={FOLDER}"),
-    "deep": ("/1/2/3/4/5/6/7/8/9/10/deep.txt", FILES, f"file={FOLDER}"),
-    "link": ("/link/near.txt", FILES, f"file={FOLDER}"),
-    "fresh": ("/large.bin", FILES, f"file={FOLDER}"),
-    "missing": ("/missing.txt", FILES, f"file={FOLDER}"),
+    "file": ("/file", SERVER, "benchmarks"),
+    "hello": ("/hello", SERVER, "benchmarks"),
+    "near": ("/near.txt", FILES, FOLDER),
+    "deep": ("/1/2/3/4/5/6/7/8/9/10/deep.txt", FILES, FOLDER),
+    "link": ("/link/near.txt", FILES, FOLDER),
+    "read": ("/read/near.txt", FILES, FOLDER),
+    "read-rel": ("/read/served.txt", FILES, "benchmarks/http"),
+    "read-deep": ("/read/1/2/3/4/5/6/7/8/9/10/deep.txt", FILES, FOLDER),
+    "read-link": ("/read/link/near.txt", FILES, FOLDER),
+    "large": ("/large.bin", FILES, FOLDER),
+    "missing": ("/missing.txt", FILES, FOLDER),
 }
 
 
@@ -31,9 +35,9 @@ def prepare():
 
 
 def turn(binary, listed, route, load):
-    path, program, given = ROUTES[route]
-    words = [binary, *(["--allow", f"{given},env,serve"] if listed else []), program]
-    env = {**os.environ, "PORT": PORT, "FOLDER": FOLDER}
+    path, program, folder = ROUTES[route]
+    words = [binary, *(["--allow", f"file={folder},env,serve"] if listed else []), program]
+    env = {**os.environ, "PORT": PORT, "FOLDER": folder}
     server = subprocess.Popen(words, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.4)
@@ -62,6 +66,6 @@ try:
                 without = statistics.median(taken[binary, False])
                 middle = statistics.median(values)
                 name = os.path.basename(binary) + (" with a list" if listed else "")
-                print(f"{route:8} {load:5} {name:32} {middle:7.2f} us  {min(values):.2f}-{max(values):.2f}  {middle / without:.3f} of without", flush=True)
+                print(f"{route:9} {load:5} {name:32} {middle:7.2f} us  {min(values):.2f}-{max(values):.2f}  {middle / without:.3f} of without", flush=True)
 finally:
     shutil.rmtree(FOLDER)

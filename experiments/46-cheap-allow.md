@@ -1,5 +1,7 @@
 # Experiment 46 — a limit on files that costs nothing
 
+**No.** The build made for this gave an answer that `main` refuses, and by the rule written down below one such answer ends the experiment. A server runs in `app` with `--allow file=data` and reads the relative path `data/name.txt`. Someone renames `app` to `app.old` and puts another folder in its place. The program still stands in `app.old`, so `main` refuses; the new build answered with the file in the new `app/data`. Nothing in `src/` was changed. [What ended it](#what-ended-it) has the details.
+
 ## Context
 
 `khipu --allow file=data main.kp` follows every path a program opens to where it really leads, and refuses it when that is outside `data`. [Experiment 34](34-served-file-read-once.md) made a served file 2.87× cheaper, and only 1.52× cheaper with a list, because the check costs more than reading the file. A limit that costs speed is a limit people switch off.
@@ -64,3 +66,37 @@ Written before any change was measured. Processor time of the server for a reque
 "Slower" means a median above the highest run of the other build. A difference under 5% is taken as nothing.
 
 **Expected.** 1.02× for `Response.file`, since it makes the same one call. 1.05× for `File.read`. A path through a link inside stays as slow as it is today, less the current folder.
+
+## What was built
+
+Candidates 1 and 2 together, `first.patch`, for `main` at b7bf7c5:
+
+- A path to read is made whole as text, by putting the folder the program was started in before a relative one. If the result begins with a given folder and has no `..`, it is opened with links refused, and the open file is asked where it lies (`F_GETPATH`), which must be the same path, letter for letter. That catches another case of the same name and the other names macOS has for the start of a path.
+- For a kept file one `getattrlist` with links refused answers with the path and with everything that `stat` was asked for.
+- Everything else is followed as on `main`, and the path that was found is opened with links refused. A link put there after the check gives an error, and the program gets a refusal. Writing and appending always go this way.
+- Linux would do the same with `openat2`. That part was never compiled into Khipu, since the target is not installed here. `openat2.pl` asks a Linux 7.2 the same questions: it opened the plain paths and refused every link, in the middle and at the end, to a file and to nothing, for reading, creating and appending.
+
+## What ended it
+
+`moved.py` starts a server, asks 200 times so that the file is kept, changes the folders and asks again, with `Response.file` and with `File.read`. Of 18 cases, nine changes with a relative and with a whole path, 16 are the same on both builds and two are not:
+
+| Asked for `data/name.txt`, after | `main` | The new build |
+|---|---|---|
+| `app` was renamed and another folder put in its place | refused | the file in the new folder |
+| the same, with hard links to the old files in the new folder | refused | the file |
+
+The remembered folder is the mistake. `/…/app/data/name.txt` was the right name of the file when the program started, and after the rename it is the name of another file. That file lies inside the folder that was given, so nothing outside `data` could be read this way. It is still a file the program had not asked for, and `main` refuses it.
+
+The generated trees did not find it: 1,500 trees with 36,000 questions gave the same answers and the same trees as `main`, because no tree moved the folder a program runs in. An earlier run of 1,000 had found 163 answers that differed in another way. Most were a different error text (`Is a directory` for `Not a directory`), and some were a file given where `main` gives an error, for a path that goes through a file and back with `..`; none was a refusal. Those were mended before the 1,500. A test that finds nothing says something only about what it tries.
+
+## What was not run
+
+The runs stopped when this was found. There is no timing of this build, no count of what a swapped link reaches in it, and 1,500 trees of the 3,000 that were asked for. Of `main` there is a count: while another process swaps a link between inside and outside, `swapped.py`, one second each, 8 connections, `main` at 6164290:
+
+| | A link moves | A folder and a link change places |
+|---|---|---|
+| `Response.file` | 372 of 20,604 answers from outside | 110 of 10,542 |
+| `File.read` | 248 of 9,305 | 34 of 12,446 |
+| `File.append` | 138 of 12,936 written outside | 38 of 12,606 |
+
+The reference says that someone who can change the links while the program runs can lead it elsewhere, so this is known and not new.
