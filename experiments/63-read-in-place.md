@@ -168,7 +168,7 @@ Three wrong versions were built to see whether this would find a mistake:
 
 One file in a hundred was too few, so the test with things of several shapes was added, and everything was compared again. `generate.py` finds none of the three in 300 programs. It covers ordinary programs, and the edges rest on the other one.
 
-The five new tests hold on `main` as well: they say what a comparison did before, in which order it reads, which error it gives with which line and notes, and what it costs.
+The four new tests hold on `main` as well: they say what a comparison did before, in which order it reads, which error it gives with which line and notes, and what it costs.
 
 ## What was left out
 
