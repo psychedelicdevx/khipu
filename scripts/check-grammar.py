@@ -68,31 +68,57 @@ class Broken(Exception):
     pass
 
 
+STRING = re.compile(r'r?("""|")')
+ESCAPE = re.compile(r'\\(?:[nrt0"\\$]|u\{[0-9a-fA-F]+\})')
+
+
 def string(text, at):
-    codes, end = [], at + 1
+    opened = STRING.match(text, at)
+    raw, quotes = text[at] == "r", opened[1]
+    codes, start = [], opened.end()
+    rows = len(quotes) == 3 and re.compile(r"[ \t]*\r?\n").match(text, start)
+    end = start
     while True:
-        if end >= len(text) or text[end] == "\n":
+        if end >= len(text) or text[end] == "\n" and not rows:
             raise Broken
-        if text[end] == '"':
-            return codes, end + 1
-        if text[end] == "\\":
-            if text[end + 1 : end + 2] not in list('nt"\\$'):
+        if text.startswith(quotes, end):
+            if rows:
+                *lines, margin = re.split(r"\r?\n", text[rows.end() - 1 : end])[1:]
+                if margin.strip(" \t") or any(line.strip(" \t") and not line.startswith(margin) for line in lines):
+                    raise Broken
+            return codes, end + len(quotes)
+        if text[end] == "\\" and not raw:
+            escape = ESCAPE.match(text, end)
+            if not escape:
                 raise Broken
-            end += 2
-        elif text.startswith("${", end):
+            end = escape.end()
+        elif text.startswith("${", end) and not raw:
             start, depth = end + 2, 1
             end = start
             while depth:
                 if end >= len(text) or text[end] == "\n":
                     raise Broken
                 if text[end] == '"':
-                    end = string(text, end)[1]
+                    raw = text[end - 1] == "r" and not re.match(r"\w", text[end - 2])
+                    closed = string(text, end - raw)[1]
+                    if "\n" in text[end:closed]:
+                        raise Broken
+                    end, raw = closed, False
                     continue
                 depth += {"{": 1, "}": -1}.get(text[end], 0)
                 end += 1
             codes.append(text[start : end - 1])
         else:
             end += 1
+
+
+def comment(text, at):
+    depth = 0
+    for mark in re.compile(r"/\*|\*/").finditer(text, at):
+        depth += 1 if mark[0] == "/*" else -1
+        if depth == 0:
+            return mark.end()
+    raise Broken
 
 
 def tokens(text):
@@ -105,7 +131,9 @@ def tokens(text):
             at += 1
         elif text.startswith("//", at):
             at = text.find("\n", at) if "\n" in text[at:] else len(text)
-        elif text[at] == '"':
+        elif text.startswith("/*", at):
+            at = comment(text, at)
+        elif STRING.match(text, at):
             codes, end = string(text, at)
             if not all(fits(tokens(code), "expression") for code in codes):
                 raise Broken
@@ -168,7 +196,7 @@ def fits(words, start):
             return {at + 1} if at < len(words) and words[at][0] == rule else set()
         if rule == "string":
             return {at + 1} if at < len(words) and words[at][0] == "string" else set()
-        if rule == "literal" and (bare or at >= len(words) or not words[at][1][0].isupper()):
+        if rule == "literal" and (bare or at >= len(words) or not words[at][1][:1].isupper()):
             return set()
         if rule == "primary" and at < len(words) and words[at][0] == "template":
             return {at + 1}
