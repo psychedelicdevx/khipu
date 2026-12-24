@@ -61,6 +61,7 @@
   "while"
   "for"
   "in"
+  "by"
   (break_statement)
   (continue_statement)
 ] @keyword.repeat
@@ -77,7 +78,7 @@
 (select_statement keyword: (identifier) @keyword.conditional)
 
 [
-  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>"
+  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>" ".." "..="
 ] @operator
 
 ["." "?." "," ":" "?"] @punctuation.delimiter

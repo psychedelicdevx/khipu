@@ -283,3 +283,30 @@ fn pure() uses none {
       (identifier)
       (none))
     (block)))
+
+================================================================================
+Loops over ranges and with two names
+================================================================================
+
+for i in 10..=0 by -1 {}
+for i, x in xs[1..] {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (for_statement
+    name: (identifier)
+    iterable: (range_expression
+      start: (number)
+      end: (number)
+      step: (unary_expression
+        operand: (number)))
+    body: (block))
+  (for_statement
+    name: (identifier)
+    name: (identifier)
+    iterable: (index_expression
+      value: (identifier)
+      index: (slice
+        start: (number)))
+    body: (block)))

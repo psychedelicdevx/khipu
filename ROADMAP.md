@@ -18,7 +18,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 11. Documentation | `██████████` 5 / 5 |
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
-| 14. Everyday language | `░░░░░░░░░░` 0 / 9 |
+| 14. Everyday language | `█░░░░░░░░░` 1 / 9 |
 | 15. A wider library | `░░░░░░░░░░` 0 / 12 |
 | 16. Tools | `███░░░░░░░` 3 / 11 |
 
@@ -254,7 +254,7 @@ What a program in another language takes for granted and Khipu still lacks.
 - [ ] Patterns that look inside: nested variants, structs, records and lists, several patterns in one arm, a condition on an arm, ranges, and `let` that takes a value apart
 - [ ] Errors a program can catch and go on from, with their code, message and line, also around tasks and requests, and code that runs on the way out
 - [ ] Parameters with a default, arguments by name, `|>`, and names for types
-- [ ] `for index, value in list`, ranges with a step and an end that counts, and loops over text and the fields of a record
+- [x] `for index, value in list`, ranges with a step and an end that counts, and loops over text and the fields of a record
 - [ ] Structs and enums with type parameters
 - [ ] Interfaces: what a type must be able to do, checked before the program runs
 - [ ] `Map` and `Set`: keys that are not known in advance, in constant time, in the order they were added
