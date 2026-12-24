@@ -279,6 +279,24 @@ print(empty.sum(), empty.min())
 | a list of another type | `list.sum needs a list<number>, got list<string>` |
 | an item that turns out not to be a number | `sum needs a number, got string` |
 
+## product, average, median
+
+```text
+fn list.product(self: list<number>) -> number
+fn list.average(self: list<number>) -> number?
+fn list.median(self: list<number>) -> number?
+```
+
+All numbers multiplied with each other, their sum divided by how many there are, and the one in the middle once they are in order. With an even count `median` is halfway between the two in the middle. An empty list has the product 1, and `none` as its average and median.
+
+```js
+print([2, 3, 4].product(), [1, 2, 6].average(), [9, 1, 2].median(), [9, 1, 2, 4].median())
+```
+
+```output
+24 3 2 3
+```
+
 ## map
 
 ```text

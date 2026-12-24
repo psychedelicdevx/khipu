@@ -401,6 +401,43 @@ fn list#sum(self: list<number>) -> number
     return sum#(self)
 }
 
+fn list#product(self: list<number>) -> number
+    costs len(self)
+    example [2, 3, 4].product() == 24
+{
+    let total = 1
+    for item in self {
+        total = total * item
+    }
+    return total
+}
+
+fn list#average(self: list<number>) -> number?
+    costs len(self)
+    example [1, 2, 6].average() == 3
+{
+    if len(self) == 0 {
+        return none
+    }
+    return sum#(self) / len(self)
+}
+
+fn list#median(self: list<number>) -> number?
+    costs len(self) * log(len(self))
+    example [9, 1, 2].median() == 2
+    example [4, 1, 2, 9].median() == 3
+{
+    if len(self) == 0 {
+        return none
+    }
+    let ordered = sorted#(self)
+    let middle = math#("floor", len(self) / 2)
+    if len(self) % 2 == 1 {
+        return ordered[middle]
+    }
+    return ordered[middle - 1] / 2 + ordered[middle] / 2
+}
+
 fn list#min(self: list<number>) -> number?
     costs len(self)
     example [3, 1].min() == 1

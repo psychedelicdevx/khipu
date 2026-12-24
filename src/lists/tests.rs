@@ -66,3 +66,15 @@ fn last_index_of_compares_as_index_of_does() {
     assert_eq!(shown(&format!("{mixed}xs.last_index_of({{ x: 1 }})")), "2");
     assert_eq!(shown(&format!("{mixed}xs.last_index_of(true)")), "none");
 }
+
+#[test]
+fn an_empty_list_has_no_average() {
+    let empty = "let empty: list<number> = []\n";
+    assert_eq!(shown(&format!("{empty}empty.average()")), "none");
+    assert_eq!(shown(&format!("{empty}empty.median()")), "none");
+    assert_eq!(shown(&format!("{empty}empty.product()")), "1");
+    assert_eq!(
+        error("[\"a\"].average()").message,
+        "list.average needs a list<number>, got list<string>"
+    );
+}
