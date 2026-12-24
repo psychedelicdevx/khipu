@@ -1,7 +1,7 @@
 use super::{OWN, SHOWN, TAKEN, decode, encode};
 use crate::value::Value;
 
-const FREE: [&str; 63] = [
+const FREE: [&str; 65] = [
     "len",
     "push",
     "range",
@@ -47,6 +47,8 @@ const FREE: [&str; 63] = [
     "show#",
     "websocket_request#",
     "websocket_protocols#",
+    "form#",
+    "upload_bytes#",
     "match_path#",
     "json_parse#",
     "json_stringify#",

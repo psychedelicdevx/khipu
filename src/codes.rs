@@ -282,6 +282,17 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "K920",
+        ANY,
+        &[
+            "the request does not hold a form, *",
+            "the form does not say what separates its parts",
+            "the form is broken: *",
+            "the form has more than * parts",
+            "the * '*' of the form is larger than * bytes",
+        ],
+    ),
+    (
         "K904",
         ANY,
         &[
@@ -424,6 +435,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "select can only receive *",
             "repeat would make *",
             "unknown HTTP method '*'",
+            "* has no option *",
         ],
     ),
 ];

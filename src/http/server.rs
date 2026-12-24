@@ -173,6 +173,7 @@ pub(super) fn id(value: &Value) -> u64 {
 }
 
 pub use super::client::fetch;
+use super::refusal::refused;
 pub(super) use super::request::{
     Parsed, Raw, build_request, parse_request, read_request, take_request,
 };
@@ -367,6 +368,16 @@ fn answer(
     let returned = match vm.call(handler.clone(), vec![request]) {
         Ok(value) => value,
         Err(error) => {
+            if let Some(status) = refused(&error.message) {
+                let _ = write_response(
+                    lock(&stream).as_mut(),
+                    status,
+                    error.message.as_bytes(),
+                    &Value::record(Vec::new()),
+                    keep_alive,
+                );
+                return status;
+            }
             raised(&error);
             write_response(
                 lock(&stream).as_mut(),

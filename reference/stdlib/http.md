@@ -324,6 +324,91 @@ print(total(Request { method: "POST", path: "/", query: "", query_params: {}, he
 5
 ```
 
+## Request.form, Request.form_with
+
+```text
+fn Request.form(self) -> Form
+fn Request.form_with(self, options: record) -> Form
+```
+
+What a page sent with a `<form>`: fields as `application/x-www-form-urlencoded`, or fields and files as `multipart/form-data`.
+
+```js
+fn sign(request: Request) -> Response {
+    let form = request.form()
+    let photo = form.file("photo")
+    if photo == none {
+        return Response.error(400, "a photo is missing")
+    }
+    photo.save("photo.png")
+    return Response.text("thank you ${form.get("name") ?? "stranger"}, ${photo.size} bytes")
+}
+
+Http.serve(8080, sign)
+```
+
+The options keep a form small, and all of them may be left out. `max_body` of [`serve_with`](#serve-serve_with) holds for the whole request.
+
+| Option | Means | Without it |
+|---|---|---|
+| `max_parts` | the most fields and files | 1000 |
+| `max_field` | the most bytes in one field | 1048576 |
+| `max_file` | the most bytes in one file | no limit but `max_body` |
+
+A request that is not such a form is the client's mistake: when the handler does not go on, the client gets the message below with the status beside it, and nothing goes to the log.
+
+| Case | Error | Status |
+|---|---|---|
+| another content type | `the request does not hold a form, its content type is 'application/json'` | 415 |
+| no boundary in the content type | `the form does not say what separates its parts` | 400 |
+| a body cut short or badly written | `the form is broken: the last part does not end`, or another reason in its place | 400 |
+| more parts than allowed | `the form has more than 1000 parts` | 413 |
+| a field or file that is too large | `the file 'photo' of the form is larger than 2000 bytes` | 413 |
+
+## Form
+
+```text
+struct Form {
+    fields: list<list<string>>,
+    files: list<Upload>,
+}
+fn Form.get(self, name: string) -> string?
+fn Form.all(self, name: string) -> list<string>
+fn Form.file(self, name: string) -> Upload?
+```
+
+`fields` holds a `[name, value]` pair for each field, in the order they came. `get` gives the value of a field, the last one when it came several times, and `none` when it did not come; `all` gives every value, as for a group of checkboxes; `file` gives the first file with that name.
+
+```js
+let request = Request { method: "POST", path: "/", query: "", query_params: {}, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=Ada+L.&tag=a&tag=b", bytes: bytes([]) }
+let form = request.form()
+print(form.get("name"), form.all("tag"), form.get("age"))
+```
+
+```output
+Ada L. ["a", "b"] none
+```
+
+## Upload
+
+```text
+struct Upload {
+    name: string,
+    file_name: string,
+    type: string,
+    size: number,
+    held: any,
+}
+fn Upload.bytes(self) -> bytes
+fn Upload.save(self, path: string) uses File
+```
+
+A file in a form. `name` is the name of the field, `file_name` what the client calls the file, without folders, `type` the content type the client gave it, `application/octet-stream` without one, and `size` its bytes. `bytes` reads it and `save` writes it to a path. A browser sends a file with the name `""` and no bytes for a file field left empty.
+
+The name and the type are what the client says, so look at the bytes before you trust them, and keep files under names of your own: two clients may send the same.
+
+`save` stops with the errors of [`File.write_bytes`](file.md#write_bytes).
+
 ## Request.is_websocket, Request.protocol
 
 ```text
