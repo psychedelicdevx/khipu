@@ -7,8 +7,12 @@ use super::{from_json, to_json};
 use crate::value::{List, Nesting, Record, Shape, Value, charge, expect_str};
 
 const MAX_DEPTH: usize = 127;
-const MAX_DIGITS: usize = 19;
 const KNOWN: usize = 8;
+
+const POWERS: [f64; 20] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19,
+];
 
 type Layout = (Shape, Rc<[u32]>);
 
@@ -81,6 +85,13 @@ impl<'a> Reader<'a> {
         found
     }
 
+    fn another(&mut self, end: u8) -> Option<bool> {
+        self.blanks();
+        let byte = self.peek()?;
+        self.at += 1;
+        (byte == b',' || byte == end).then_some(byte == b',')
+    }
+
     fn value(&mut self) -> Option<Value> {
         self.blanks();
         match self.peek()? {
@@ -105,36 +116,40 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn number(&mut self) -> Option<f64> {
-        let rest = &self.text.as_bytes()[self.at..];
-        let negative = rest[0] == b'-';
-        let start = usize::from(negative);
-        let (mut digits, mut scale) = (0u64, 1u64);
-        let mut at = start;
-        let mut point = None;
-        while let Some(byte) = rest.get(at) {
-            match byte {
-                b'0'..=b'9' => {
-                    digits = digits.wrapping_mul(10).wrapping_add(u64::from(byte - b'0'));
-                    if point.is_some() {
-                        scale = scale.wrapping_mul(10);
-                    }
-                }
-                b'.' if point.is_none() => point = Some(at),
-                b'.' | b'e' | b'E' => return self.long_number(),
-                _ => break,
-            }
-            at += 1;
+    fn digits(&mut self, mut number: u64) -> u64 {
+        while let Some(digit @ b'0'..=b'9') = self.peek() {
+            number = number
+                .wrapping_mul(10)
+                .wrapping_add(u64::from(digit - b'0'));
+            self.at += 1;
         }
-        let whole = point.unwrap_or(at) - start;
-        if whole == 0 || whole > 1 && rest[start] == b'0' || point == Some(at - 1) {
+        number
+    }
+
+    fn number(&mut self) -> Option<f64> {
+        let start = self.at;
+        let negative = self.peek() == Some(b'-');
+        self.at += usize::from(negative);
+        let (first, zero) = (self.at, self.peek() == Some(b'0'));
+        let mut digits = self.digits(0);
+        let whole = self.at - first;
+        if whole == 0 || whole > 1 && zero {
             return None;
         }
-        if at - start > MAX_DIGITS {
+        let mut places = 0;
+        if self.peek() == Some(b'.') {
+            self.at += 1;
+            digits = self.digits(digits);
+            places = self.at - first - whole - 1;
+            if places == 0 {
+                return None;
+            }
+        }
+        if whole + places >= POWERS.len() || matches!(self.peek(), Some(b'e' | b'E')) {
+            self.at = start;
             return self.long_number();
         }
-        self.at += at;
-        let size = digits as f64 / scale as f64;
+        let size = digits as f64 / POWERS[places];
         Some(if negative { -size } else { size })
     }
 
@@ -153,10 +168,12 @@ impl<'a> Reader<'a> {
     }
 
     fn name(&mut self) -> Option<Cow<'a, str>> {
-        let mut found = Deserializer::from_str(&self.text[self.at..]).into_iter::<&str>();
-        if let Some(Ok(name)) = found.next() {
-            self.at += found.byte_offset();
-            return Some(name.into());
+        let rest = &self.text[self.at + 1..];
+        let special = |byte: u8| byte == b'"' || byte == b'\\' || byte < b' ';
+        let end = rest.bytes().position(special)?;
+        if rest.as_bytes()[end] == b'"' {
+            self.at += end + 2;
+            return Some(rest[..end].into());
         }
         self.string().map(Cow::from)
     }
@@ -178,11 +195,8 @@ impl<'a> Reader<'a> {
             loop {
                 let item = self.value()?;
                 self.values.push(item);
-                if self.eat(b']') {
+                if !self.another(b']')? {
                     break;
-                }
-                if !self.eat(b',') {
-                    return None;
                 }
             }
         }
@@ -206,11 +220,8 @@ impl<'a> Reader<'a> {
                 }
                 let value = self.value()?;
                 self.values.push(value);
-                if self.eat(b'}') {
+                if !self.another(b'}')? {
                     break;
-                }
-                if !self.eat(b',') {
-                    return None;
                 }
             }
         }
