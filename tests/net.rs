@@ -442,3 +442,76 @@ print(Smtp.connect("smtp://localhost:PORT?sslmode=disable").send(mail)[0].accept
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_line_end_in_any_field_of_a_mail_stops_it_before_the_server_hears_of_it() {
+    let dir = folder("lines");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fields = [
+        ("subject", r#"subject: "Hi${end}Bcc: eve@example.com""#),
+        (
+            "sender",
+            r#"sender: "Ada${end}Bcc: eve@example.com <ada@example.com>""#,
+        ),
+        (
+            "sender",
+            r#"sender: "ada@example.com>${end}RCPT TO:<eve@example.com""#,
+        ),
+        ("to", r#"to: ["bob@example.com${end}"]"#),
+        (
+            "to",
+            r#"to: ["Bob${end}Cc: eve@example.com <bob@example.com>"]"#,
+        ),
+        (
+            "cc",
+            r#"cc: ["bob@example.com>${end}DATA${end}<bob@example.com"]"#,
+        ),
+        ("bcc", r#"bcc: ["${end}bob@example.com"]"#),
+        (
+            "reply_to",
+            r#"reply_to: "Ada${end}Cc: eve@example.com <ada@example.com>""#,
+        ),
+        (
+            "X-Note",
+            r#"headers: { "X-Note": "a${end}Bcc: eve@example.com" }"#,
+        ),
+        (
+            "name",
+            r#"attachments: [Attachment { name: "a.txt${end}Bcc: eve@example.com", data: "" }]"#,
+        ),
+        (
+            "kind",
+            r#"attachments: [Attachment { name: "a", data: "", kind: "text/plain${end}X: y" }]"#,
+        ),
+    ];
+    for (name, field) in fields {
+        for end in ["[10]", "[13]", "[13, 10]"] {
+            let mut all = String::new();
+            for (other, value) in [
+                ("sender", r#"sender: "ada@example.com""#),
+                ("to", r#"to: ["bob@example.com"]"#),
+                ("subject", r#"subject: "Hi""#),
+            ] {
+                all += if other == name { field } else { value };
+                all += ", ";
+            }
+            if !["sender", "to", "subject"].contains(&name) {
+                all += field;
+            }
+            let source = format!(
+                "let end = bytes({end}).to_string()\nSmtp.connect(\"smtp://localhost:{port}?sslmode=disable\").send(Mail {{ {} }})",
+                all.trim_end_matches(", ")
+            );
+            std::fs::write(dir.join("main.kp"), &source).unwrap();
+            let (_, _, told) = khipu(&dir, &["main.kp"]);
+            assert!(
+                told.starts_with(&format!("error[K402]: '{name}' should be ")),
+                "{source}\n{told}"
+            );
+        }
+    }
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
