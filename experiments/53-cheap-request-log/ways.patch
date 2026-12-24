@@ -1,0 +1,176 @@
+diff --git a/src/http/server.rs b/src/http/server.rs
+index b20376c..29feffd 100644
+--- a/src/http/server.rs
++++ b/src/http/server.rs
+@@ -606,16 +606,20 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
+         }
+         if let Some((method, path, started)) = access {
+             let ms = (started.elapsed().as_secs_f64() * 1e6).round() / 1e3;
+-            crate::log::write(
+-                crate::log::INFO,
+-                "served a request",
+-                &[
+-                    crate::log::field("method", method),
+-                    crate::log::field("path", path),
+-                    crate::log::field("status", status),
+-                    crate::log::field("ms", ms),
+-                ],
+-            );
++            if *crate::log::WAY > 0 {
++                crate::log::served(&method, &path, status, ms);
++            } else {
++                crate::log::write(
++                    crate::log::INFO,
++                    "served a request",
++                    &[
++                        crate::log::field("method", method),
++                        crate::log::field("path", path),
++                        crate::log::field("status", status),
++                        crate::log::field("ms", ms),
++                    ],
++                );
++            }
+         }
+         crate::log::enter(None);
+         conn.served += 1;
+diff --git a/src/log.rs b/src/log.rs
+index 3ddd04e..80cdf54 100644
+--- a/src/log.rs
++++ b/src/log.rs
+@@ -156,6 +156,136 @@ pub fn enabled(level: usize) -> bool {
+     level >= LOWEST.load(Ordering::Relaxed)
+ }
+ 
++pub static WAY: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| {
++    std::env::var("KHIPU_WAY")
++        .ok()
++        .and_then(|way| way.parse().ok())
++        .unwrap_or(0)
++});
++
++thread_local! {
++    static SECOND: RefCell<(u64, String)> = const { RefCell::new((u64::MAX, String::new())) };
++    static LINE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
++}
++
++struct Out {
++    lines: Vec<u8>,
++    spare: Vec<u8>,
++    writing: bool,
++}
++static OUT: std::sync::Mutex<Out> = std::sync::Mutex::new(Out {
++    lines: Vec::new(),
++    spare: Vec::new(),
++    writing: false,
++});
++static HOLDER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
++pub static LOCKED: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++fn put_time(out: &mut Vec<u8>) {
++    let millis = crate::record::clock(|| {
++        std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .map_or(0, |time| {
++                u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
++            })
++    });
++    SECOND.with_borrow_mut(|(second, text)| {
++        if *second != millis / 1000 {
++            *second = millis / 1000;
++            *text = stamp(millis);
++        }
++        out.extend_from_slice(&text.as_bytes()[..text.len() - 4]);
++    });
++    let part = (millis % 1000) as u32;
++    out.extend([
++        b'0' + (part / 100) as u8,
++        b'0' + (part / 10 % 10) as u8,
++        b'0' + (part % 10) as u8,
++        b'Z',
++    ]);
++}
++
++fn drain_out() {
++    let mut out = OUT.lock().unwrap();
++    out.writing = true;
++    while !out.lines.is_empty() {
++        let spare = std::mem::take(&mut out.spare);
++        let mut lines = std::mem::replace(&mut out.lines, spare);
++        drop(out);
++        let _ = std::io::stderr().lock().write_all(&lines);
++        lines.clear();
++        out = OUT.lock().unwrap();
++        out.spare = lines;
++    }
++    out.writing = false;
++}
++
++pub fn served(method: &str, path: &str, status: u16, ms: f64) {
++    if !enabled(INFO) {
++        return;
++    }
++    LINE.with_borrow_mut(|out| {
++        out.clear();
++        out.extend_from_slice(b"{\"time\":\"");
++        put_time(out);
++        out.extend_from_slice(
++            b"\",\"level\":\"info\",\"message\":\"served a request\",\"request\":",
++        );
++        let _ = serde_json::to_writer(&mut *out, current().as_deref().unwrap_or_default());
++        out.extend_from_slice(b",\"method\":");
++        let _ = serde_json::to_writer(&mut *out, method);
++        out.extend_from_slice(b",\"path\":");
++        let _ = serde_json::to_writer(&mut *out, path);
++        out.extend_from_slice(b",\"status\":");
++        let _ = serde_json::to_writer(&mut *out, &status);
++        out.extend_from_slice(b",\"ms\":");
++        let _ = serde_json::to_writer(&mut *out, &ms);
++        out.extend_from_slice(b"}\n");
++        match *WAY {
++            1 => {
++                let _ = std::io::stderr().lock().write_all(out);
++            }
++            2 => {}
++            3 => {
++                let mut all = OUT.lock().unwrap();
++                all.lines.extend_from_slice(out);
++                let busy = all.writing;
++                drop(all);
++                if !busy {
++                    drain_out();
++                }
++            }
++            4 => {
++                let mut all = OUT.lock().unwrap();
++                let first = all.lines.is_empty();
++                all.lines.extend_from_slice(out);
++                drop(all);
++                if first {
++                    HOLDER
++                        .get_or_init(|| {
++                            std::thread::spawn(|| {
++                                loop {
++                                    if OUT.lock().unwrap().lines.is_empty() {
++                                        std::thread::park();
++                                        continue;
++                                    }
++                                    std::thread::sleep(std::time::Duration::from_millis(1));
++                                    drain_out();
++                                }
++                            })
++                            .thread()
++                            .clone()
++                        })
++                        .unpark();
++                }
++            }
++            _ => {
++                let _ = unsafe { libc::write(2, out.as_ptr().cast(), out.len()) };
++            }
++        }
++    });
++}
++
+ pub fn write(level: usize, message: &str, fields: &[(String, Json)]) {
+     if !enabled(level) {
+         return;
