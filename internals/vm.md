@@ -50,7 +50,8 @@ struct Frame {
 | Jumps | `Jump`, `JumpIfFalse`, and for `&&`, `\|\|`, `??` and `?.` the forms that keep the value they tested: `JumpIfFalseKeep`, `JumpIfTrueKeep`, `JumpIfNotNoneKeep`, `JumpIfNoneKeep`; `CheckBool` tests the right side of `&&` and `\|\|` |
 | Calls | `Call`, `CallGlobal`, `Invoke`, `Return`, `Closure` |
 | Data | `List`, `Record`, `MakeStruct`, `Index`, `SetIndex`, `GetField`, `SetField`, `MakeStructDef`, `MakeEnumDef` |
-| Strings | `TextStart`, `TextConst`, `TextLocal`, `TextValue` |
+| Strings | `TextStart`, `TextConst`, `TextLocal`, `TextValue`, `TextFrom`, `TextAdd` |
+| `x = x + a + b` | `AddToLocal`, `JoinLocal`, `AddToUnder`, `JoinGlobal` |
 | `match` and `for` | `Test`, `Squash`, `MatchFail`, `IterInit`, `ForNext` |
 | Modules | `Import`, `ImportName` |
 | Native code | `Loop` |
@@ -71,7 +72,11 @@ An instruction may only be taken back if nothing jumps to the place after it. `h
 
 A few statements choose the shorter form directly. `x = x + e` and `x = x - e`, when `x` is a global or a local without a cell, compile to `e` followed by `UpdateGlobal` or `UpdateLocal`, or to `UpdateGlobalConst` or `UpdateLocalConst` when `e` is a number written out. So `x` is read after `e` has run, not before. In the VM the `update!` macro changes a number in place, and appends to a string in place through `Rc::make_mut`, which copies only a string that has another owner. [Experiment 5](../experiments/5-strings-without-the-allocator.md) measured what losing that would cost: building a string piece by piece becomes quadratic.
 
-A template and the string literals and templates joined to it with `+` become one build. `text_parts` flattens them, `template` merges literals that are next to each other, `TextStart` pushes a new string with room for the expected length, and the others append to it where it lies on the stack. The VM keeps one `spare` string, the last one it popped that had no other owner, and `TextStart` writes into its buffer when it is not much too large.
+A template and the string literals and templates joined to it with `+` become one build. `Piece::push` flattens them and merges literals that are next to each other, `TextStart` pushes a new string with room for the expected length, and the others append to it where it lies on the stack. The VM keeps one `spare` string, the last one it popped that had no other owner, and `TextStart` writes into its buffer when it is not much too large.
+
+A longer chain such as `"<td>" + cell + "</td>"` is built the same way as soon as it is certain to be text. The compiler knows no types, so it looks for the first operand that is a string literal or a template: from there on every `+` either joins text or fails. `text_chain` finds that place. What stands before a literal is compiled as it always was, and `TextFrom` then takes its value over: a string without another owner grows in place, one that is shared is copied once, with room for the rest, and anything else is the error `+` gives. Each later operand is evaluated and then added by `TextAdd`, which refuses what is not text. So the operands run from left to right, and one that is refused stops the program before the next has run, as separate `+`s would. A template that comes later in the chain is added by a plain `+` first, since its parts run before that `+` can fail.
+
+`x = x + a + b` would copy `x` for its first `+`, because the variable still holds it, and a loop would be quadratic. `append` compiles it so that the parts are joined with each other first. For a local, `a` is evaluated and `AddToLocal` looks at it and at `x` where it lies. If both are strings, `a` becomes the start of what is added, and the `+`s that follow work on it; at the end `JoinLocal` finds text on the stack and appends it to `x` in place. If not, `AddToLocal` adds them as they are, the `+`s go on from there, and `JoinLocal` stores the result. It can tell the two apart by the value alone, since the result is text only if `x` was. This needs `x` to stay as it is while the operands run. A local without a cell can only be changed by a `match` with a block in one of them, which `assigns` finds, and then the statement is compiled as it is written. A global can be changed by any call, so it is read first and stays on the stack under the parts: `AddToUnder` leaves `none` there when there is nothing to append, and `JoinGlobal` puts the text it finds there back into the variable, whose own value is let go, and appends to it.
 
 ## Where a variable lives
 
