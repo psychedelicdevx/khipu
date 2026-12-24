@@ -148,3 +148,39 @@ test "a new network has no idea" {
     assert_eq(found.len(), 10)
     assert(found.all(fn(chance: number) -> bool { return chance < 0.5 }))
 }
+
+fn teach(network: Network, dots: list<number>, digit: number, rate: number) {
+    let hidden = network.hidden(dots)
+    let errors = chances(network.second.sums(hidden))
+    errors[digit] = errors[digit] - 1
+    let blame = range(hidden.len()).map(fn(i: number) -> number {
+        if hidden[i] == 0 {
+            return 0
+        }
+        return dot(network.second.weights.map(fn(row: list<number>) -> number { return row[i] }), errors)
+    })
+    network.second.learn(hidden, errors, rate)
+    network.first.learn(dots, blame, rate)
+}
+
+fn train(network: Network, rounds: number, chance: Chance, noise: number) {
+    for round in range(rounds) {
+        let digit = round % 10
+        teach(network, draw(digit, chance, noise), digit, 0.05)
+    }
+}
+
+fn score(network: Network, tries: number, chance: Chance, noise: number) -> number {
+    let right = range(tries).count(fn(i: number) -> bool { return network.best(draw(i % 10, chance, noise)) == i % 10 })
+    return right / tries
+}
+
+test "learning helps" {
+    let chance = Chance { seed: 11 }
+    let network = new_network(24, chance)
+    let before = score(network, 200, chance, 0.02)
+    train(network, 4000, chance, 0.02)
+    let after = score(network, 200, chance, 0.02)
+    assert(before < 0.3, "it knew ${before} before")
+    assert(after > 0.9, "it knows ${after} now")
+}
