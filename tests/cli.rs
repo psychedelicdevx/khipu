@@ -147,21 +147,23 @@ fn a_loop_without_an_end_leaves_the_other_tasks_their_turns() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn woven_loops_without_an_end_give_way_to_a_new_task_and_to_a_waiting_one() {
-    let dir = std::env::temp_dir().join(format!("khipu-cli-woven-{}", std::process::id()));
+fn gives_way(name: &str, endless: &str, tasks: usize) {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-way-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let program = format!(
         "let out = channel()
 let questions = channel()
+fn fib(n: number) -> number {{
+    if n < 2 {{
+        return n
+    }}
+    return fib(n - 1) + fib(n - 2)
+}}
 fn forever(seed: number) {{
     let total = seed
+    let items = range(1000).map(fn(n) {{ return n }})
     let i = 0
-    while i < 1 / 0 {{
-        total = (total + i * 7) % 1000003
-        i = i + 1
-    }}
+{endless}
     send(out, \"never\")
 }}
 fn answer() {{
@@ -169,31 +171,75 @@ fn answer() {{
         send(receive(questions), \"a waiting task\")
     }}
 }}
-for _ in range({workers} * 4) {{
+for _ in range({tasks}) {{
     spawn(answer)
 }}
-for seed in range({workers} * 3) {{
+for seed in range({tasks}) {{
     spawn(forever, seed)
 }}
-let count = 0
-for i in range(60000000) {{
-    count = count + i % 7
+for _ in range(20) {{
+    spawn(fn() {{ send(out, \"a new task\") }})
+    print(receive(out))
+    let reply = channel()
+    send(questions, reply)
+    print(receive(reply))
 }}
-spawn(fn() {{ send(out, \"a new task\") }})
-print(receive(out))
-let reply = channel()
-send(questions, reply)
-print(receive(reply))
 "
     );
-    std::fs::write(dir.join("woven.kp"), program).unwrap();
-    let (code, out, err) = khipu(&["woven.kp"], &dir);
+    std::fs::write(dir.join("way.kp"), program).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .arg("way.kp")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut ended = false;
+    while !ended && std::time::Instant::now() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        ended = child.try_wait().unwrap().is_some();
+    }
+    let _ = child.kill();
+    let done = child.wait_with_output().unwrap();
+    let out = String::from_utf8_lossy(&done.stdout);
+    let err = String::from_utf8_lossy(&done.stderr);
+    let answers = out.lines().count();
+    let missing = ["a new task", "a waiting task"][answers % 2];
+    assert!(
+        ended,
+        "{name}: {missing} got no turn in 60 s, after {answers} answers\n{err}"
+    );
     assert_eq!(
-        (code, out.as_str()),
-        (0, "a new task\na waiting task\n"),
-        "{err}"
+        out,
+        "a new task\na waiting task\n".repeat(20),
+        "{name}: {err}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn loops_without_an_end_give_way_to_a_new_task_and_to_a_waiting_one() {
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let step = "total = (total + i * 7) % 1000003";
+    let count = format!("while i < 1 / 0 {{\n{step}\ni = i + 1\n}}");
+    gives_way("woven", &count, workers * 3);
+    gives_way("while", &count, workers);
+    for (name, body) in [
+        ("range", step),
+        (
+            "list",
+            "for i in items { total = (total + i * 7) % 1000003 }",
+        ),
+        ("call", "total = (total + fib(32)) % 1000003"),
+        (
+            "inner",
+            &format!("for i in range(1000000000000) {{ {step} }}"),
+        ),
+    ] {
+        let endless = format!("for i in range(1000000000000) {{ {body} }}");
+        gives_way(name, &endless, workers);
+    }
 }
 
 #[test]
