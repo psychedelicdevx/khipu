@@ -201,6 +201,70 @@ print(left)
 
 With Postgres, MySQL or an SQLite file, the outer `Database` works inside the function, but on another connection: it does not see the changes, and they are not undone together.
 
+## Migrate.run
+
+```text
+fn Migrate.run(db: Database, folder: string) -> list<string> uses Database, File
+```
+
+Applies the `.sql` files of a folder that this database has not seen, in the order of their numbers, and gives the names of those it applied. A name starts with a number and `_`, as in `001_users.sql`; other files in the folder are left alone. A file may hold many statements, separated by `;`.
+
+```js
+File.write("001_users.sql", "create table users (id integer primary key, name text)")
+File.write("002_first.sql", "insert into users (name) values ('ada'); insert into users (name) values ('bo')")
+let db = Sqlite.connect("shop.db")
+print(Migrate.run(db, "."))
+print(Migrate.run(db, "."))
+print(db.one("select count(*) as n from users", []).n)
+```
+
+```output
+["001_users.sql", "002_first.sql"]
+[]
+2
+```
+
+The names, a checksum of each file and the time it was applied are kept in a table `khipu_migrations`. Several servers may start at the same moment: a lock in the database lets one apply a file while the others wait, up to a minute with MySQL and SQLite. Line ends do not count in the checksum.
+
+In Postgres and SQLite each file runs in a transaction of its own, so one that fails leaves nothing behind. MySQL commits at every `create`, `alter` and `drop`, so there a file that fails after its first statement stays half applied, and `Migrate.run` refuses to go on until that is put right by hand. One statement in each file avoids it.
+
+| Case | Error |
+|---|---|
+| a statement that fails | `migration 002_first.sql: ` and the database's own error |
+| a file that was changed after it was applied | `migration 001_users.sql was changed after it was applied; put it back and write a new one` |
+| an applied file that is gone | `migration 001_users.sql was applied to this database and is not in the folder` |
+| a new file with a number below one that is applied | `migration 003_late.sql comes before 010_more.sql, which is applied already; give it a higher number` |
+| two files with one number | `migration 1_a.sql has the same number as 001_b.sql` |
+| another name | `migration users.sql should start with a number and '_', as in 001_users.sql` |
+| a `commit` or `rollback` in a file | `migration 002_first.sql: it ended the transaction it runs in; leave out begin, commit and rollback` |
+| MySQL, after a file that failed halfway | `migration 002_first.sql stopped halfway; undo by hand what it did, then delete its row from khipu_migrations` |
+| the `Database` of a transaction | `a transaction cannot hold migrations; each file has one of its own` |
+
+## Migrate.status
+
+```text
+fn Migrate.status(db: Database, folder: string) -> list<record> uses Database, File
+```
+
+What `Migrate.run` would find, without changing anything: a record for each file with its `name`, its `state` and the time it was `applied`, or `none`. The state is `applied`, `waiting`, `changed`, `missing` for a file that was applied and is gone, or `halfway`.
+
+```js
+File.write("001_users.sql", "create table users (id integer primary key, name text)")
+File.write("002_first.sql", "insert into users (name) values ('ada'); insert into users (name) values ('bo')")
+let db = Sqlite.connect(":memory:")
+print(Migrate.status(db, ".").map(fn(file: record) -> any { return file.state }))
+Migrate.run(db, ".")
+for file in Migrate.status(db, ".") {
+    print(file.name, file.state)
+}
+```
+
+```output
+["waiting", "waiting"]
+001_users.sql applied
+002_first.sql applied
+```
+
 ## close
 
 ```text

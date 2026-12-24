@@ -342,6 +342,32 @@ Columns arrive as Khipu values: integers and reals both as numbers, so an intege
 
 A file database has a pool of connections like a Postgres URL, up to 20 per path, shared by every worker of `Http.serve`. Only one connection writes to a file at a time; another that wants to write waits up to five seconds for it and then stops with `sqlite error: database is locked`. A memory database has a single connection, because a second one would be a second, empty database, so handlers take turns with it, and a query on `db` from inside one of its own transactions stops with an error saying the connection is in use; use the `Database` the transaction hands to `body`. `close()` closes the idle connections, which for a memory database ends it: a later call starts on an empty one.
 
+## Migrate
+
+The tables of a program change with the program, and every database it runs on has to follow. `Migrate.run(db, folder)` does that from a folder of numbered files, one for each change:
+
+```text
+migrations/001_users.sql
+migrations/002_notes.sql
+migrations/003_age_of_users.sql
+```
+
+Each file holds SQL, such as `alter table users add column age integer`. Call it when the program starts, before the first query. It applies the files this database has not seen, in order, and gives their names:
+
+```js
+File.write("001_users.sql", "create table users (id integer primary key, name text)")
+let db = Sqlite.connect("app.db")
+for name in Migrate.run(db, ".") {
+    print("applied", name)
+}
+```
+
+```output
+applied 001_users.sql
+```
+
+What was applied is kept in the database, in a table called `khipu_migrations`, so the next start applies nothing, and ten servers starting together apply each file once. A file that was applied must stay as it is: if one is changed or gone, `Migrate.run` stops the program, because the database no longer matches the folder. To change something again, write the next file. `Migrate.status(db, folder)` says of every file whether it is applied, without changing anything.
+
 ## Redis
 
 `Redis.connect(url)` gives a client for a URL like `redis://:password@host:6379/0`, or `rediss://` for TLS. When the URL has a password the client signs in with `AUTH`, as `user:password@` for a Redis 6 user, and when it ends in a database number it picks that database with `SELECT`. Each command is a method named after the Redis one: `get`, `set`, `del`, `incr`, `expire`, `ttl` and `exists` for strings; `hget`, `hset`, `hgetall` and `hdel` for hashes; `lpush`, `rpush`, `lpop`, `rpop`, `lrange` and `llen` for lists; and `publish` and `subscribe` for messages:

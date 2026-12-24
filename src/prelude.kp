@@ -742,6 +742,22 @@ struct Sqlite {
     }
 }
 
+struct Migrate {
+    fn run(db: Database, folder: string) -> list<string> uses Database, File
+        example Migrate.run != none
+    {
+        let files = File.list(folder).filter(fn(name: string) -> bool { return name.ends_with(".sql") }).map(fn(name: string) -> list { return [name, File.read(folder + "/" + name)] })
+        return db_migrate#(db.pool, db.lease, files)
+    }
+
+    fn status(db: Database, folder: string) -> list<record> uses Database, File
+        example Migrate.status != none
+    {
+        let files = File.list(folder).filter(fn(name: string) -> bool { return name.ends_with(".sql") }).map(fn(name: string) -> list { return [name, File.read(folder + "/" + name)] })
+        return db_migrations#(db.pool, db.lease, files)
+    }
+}
+
 struct Redis {
     pool: number,
 
