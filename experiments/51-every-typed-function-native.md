@@ -71,7 +71,7 @@ A second copy of the interpreter came to 1.00 in the median. So the first ceilin
 
 The two ceilings had to agree, and they do not. By hand gives `handler` 2×, while the loop of the interpreter is about a quarter of its time.
 
-The first explanation was that the programs by hand make fewer values. It is wrong. Calls of `malloc`, counted:
+An earlier reading of this experiment was that the programs by hand make fewer values. It was wrong, and counting the calls of `malloc` corrected it:
 
 | | bytecode | by hand |
 |---|---|---|
@@ -142,9 +142,44 @@ Up to 26% of the samples could not be given to a kind. Calls pass a third once, 
 
 ## What would have to be attacked instead
 
-For native code: the counting and the helpers, as said above. That needs a compiler that knows how long a value is held, and it was not tried.
+For native code, what the next design has to do and this one does not:
 
-What native code cannot give at all is the memory, since the programs by hand make as many blocks. These are the largest places. Values that are made or counted and need not be. The shares are of the whole time of the program on the bytecode, from three runs of samples. *At most* is what would be saved if the cost named beside it were gone completely, so it is a ceiling and not a forecast.
+- no reference counts where a value is only read;
+- the helpers inlined, such as reading a field;
+- calls between Khipu functions that never touch the bytecode.
+
+Two estimates say what that could give in the median: 1.46× with the loop and the counting for nothing, from one round of samples, and 1.70× by hand. Neither was reached by anything a compiler made.
+
+### Counting, which the bytecode could save by itself
+
+A build that notes every count that goes up gives the number, and two builds that take and give back each count one and three times more give the price: 7 to 13 cycles for a count up and the count down that belongs to it. The price is on the high side, since the added pairs are not as well folded into the code around them as the real ones. So all shares here are *at most*. They are for the counting alone: an instruction that no longer puts the value on the stack saves a little more.
+
+| | counts changed in a run, up and down | all of them, share of the cycles | of these, a value loaded only to be read | which would give at most |
+|---|---|---|---|---|
+| words | 37.9 million | 24% | 72% | 1.20× |
+| inventory | 62.1 million | 40% | 32% | 1.15× |
+| table | 8.0 million | 9% | 91% | 1.09× |
+| page | 9.4 million | 13% | 58% | 1.08× |
+| handler | 9.8 million | 11% | about 35% | 1.04× |
+| tree | 21.6 million | 10% | none | 1.00× |
+
+`slugs` changes about 4 million, 5% in all, and `json` 1.5 million, under 1%.
+
+The largest place in each of the three programs that were asked about:
+
+| | where | counts changed | at most | can the bytecode avoid it alone? |
+|---|---|---|---|---|
+| page | `Html.escape` loads a text and ten constants for its five calls of `replace` | 4.6 million | 6.5% | yes, a built-in only reads its arguments |
+| table | the list, the record and the name are loaded to be indexed: `cells[1]`, `sums[city]` | 3.9 million | 4.4% | yes, the instruction can read them where they lie, as `IndexLocals` does for two locals |
+| handler | a `for` holds the item it is at: the routes, and the search through `items` | 1.5 million | 1.7% | not simply, since the loop may change the list it goes through |
+
+None of these is worth much on its own. What they share with `words` and `inventory` is one pattern: a value is put on the stack, counted, read by the next instruction and dropped. `entry[0] == word` does it three times.
+
+**Proposed as an experiment, not built:** an operand that an index, a comparison or a built-in only reads is read where it lies, a local, a constant or a field, without being counted. It should be kept if at least two of the eight programs are **1.1×** faster, none of the eight and none of the suite is slower than 1.02×, and at least 2,000 generated programs give the same answers. The table says 1.20× for `words` and 1.15× for `inventory` at most, so the room is small. The value must stay alive while it is read, also when a built-in changes the list or record it came from, and that is where such a change could go wrong.
+
+### Memory
+
+Native code cannot give this at all, since the programs by hand make as many blocks. The shares are of the whole time of the program on the bytecode, from three runs of samples. *At most* is what would be saved if the cost named beside it were gone completely.
 
 | | where | what is made without need | at most |
 |---|---|---|---|
@@ -170,6 +205,8 @@ cp $E/hand.rs examples/ && cargo build --release --example hand
 python3 $E/measure.py 9 <khipu before>,<khipu mended> <hand>
 python3 $E/bound.py <khipu> <khipu with the draft>
 python3 $E/where.py <khipu, built with line tables>
+git apply $E/counts.patch   # then build with COUNTS=9, COUNTS=1 and COUNTS=3
+TOP=30 python3 $E/pair.py <khipu> <COUNTS=9> <COUNTS=1> <COUNTS=3>
 clang -O2 -dynamiclib -o allocations.dylib $E/allocations.c && DYLD_INSERT_LIBRARIES=./allocations.dylib <khipu> $E/handler.kp
 ```
 
