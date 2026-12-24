@@ -65,6 +65,8 @@ pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 pub mod stdlib;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod suite;
 pub mod task;
 #[cfg(test)]
 mod testing;

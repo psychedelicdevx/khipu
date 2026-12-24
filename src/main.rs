@@ -2,15 +2,13 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process;
-use std::sync::Arc;
 use std::thread;
 
 use khipu::checker::Files;
 use khipu::error::{self, Error};
 use khipu::interpreter::{Interpreter, Value};
-use khipu::parser::{Expr, Parser, Stmt};
-use khipu::property::{Cost, Measured, Outcome};
-use khipu::{format, lexer, lsp, parser, property};
+use khipu::parser::Parser;
+use khipu::{format, lsp, parser};
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,7 +43,8 @@ fn main() {
         .stack_size(khipu::STACK_SIZE)
         .spawn(move || match args.get(1).map(String::as_str) {
             Some("fmt") => format_files(&args[2..]),
-            Some("test") => test_files(&args[2..]),
+            #[cfg(not(target_arch = "wasm32"))]
+            Some("test") => process::exit(khipu::suite::run(&args[2..])),
             Some("check") => check_files(&args[2..]),
             Some("api") => api(&args[2..]),
             Some("explain") => explain(&args[2..]),
@@ -248,30 +247,8 @@ fn run_program(path: &str, source: &str) {
     let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
     let left = khipu::record::ending(left);
     khipu::log::settle(std::time::Duration::from_secs(1));
-    warn_of(left, "the program");
-}
-
-fn warn_of(left: khipu::task::Unfinished, what: &str) {
-    for (names, doing) in [
-        (left.waiting, "waiting on a channel"),
-        (left.running, "running"),
-    ] {
-        if names.is_empty() {
-            continue;
-        }
-        let tasks = match names.len() {
-            1 => "1 task was".to_string(),
-            count => format!("{count} tasks were"),
-        };
-        let message = format!(
-            "{what} ended while {tasks} still {doing}: {}",
-            names.join(", ")
-        );
-        if error::json() {
-            eprintln!("{}", json!({ "kind": "warning", "message": message }));
-        } else {
-            eprintln!("warning: {message}");
-        }
+    for warning in left.warnings("the program") {
+        eprintln!("{warning}");
     }
 }
 
@@ -433,296 +410,6 @@ fn check_files(paths: &[String]) {
         }
     }
     if failed {
-        process::exit(1);
-    }
-}
-
-fn test_failed(
-    path: &str,
-    title: Option<&str>,
-    error: &Error,
-    expected: Option<&str>,
-    source: &str,
-) {
-    if error::json() {
-        let mut line = json!({ "file": path, "test": title, "passed": false, "error": error.to_json(path, source) });
-        if let Some(text) = expected {
-            line["expected"] = json!(text);
-        }
-        println!("{line}");
-        return;
-    }
-    if let Some(title) = title {
-        println!("  ✗ {title}");
-        eprintln!("{}", error.render(path, source));
-        if let Some(text) = expected {
-            let pad = " ".repeat(error.line.to_string().len());
-            eprintln!("{pad} = the test should fail with {text:?}");
-        }
-        eprintln!();
-    } else {
-        eprintln!("{}", error.render(path, source));
-    }
-}
-
-fn contract_tried(path: &str, name: &str, outcome: &Outcome, source: &str) {
-    if error::json() {
-        let mut line = json!({ "file": path, "function": name });
-        match outcome {
-            Outcome::Held(calls) => {
-                line["passed"] = json!(true);
-                line["calls"] = json!(calls);
-            }
-            Outcome::Broke { call, error } => {
-                line["passed"] = json!(false);
-                line["call"] = json!(call);
-                line["error"] = error.to_json(path, source);
-            }
-            Outcome::Needs(needed) => {
-                line["passed"] = json!(null);
-                line["needs"] = json!(needed);
-            }
-            Outcome::Skipped(reason) => {
-                line["passed"] = json!(null);
-                line["skipped"] = json!(reason);
-            }
-            Outcome::TooLong(call) => {
-                line["passed"] = json!(null);
-                line["skipped"] = json!("calls run too long to test");
-                line["call"] = json!(call);
-            }
-        }
-        println!("{line}");
-        return;
-    }
-    match outcome {
-        Outcome::Held(1) => println!("  ✓ {name}: 1 random call"),
-        Outcome::Held(calls) => println!("  ✓ {name}: {calls} random calls"),
-        Outcome::Broke { call, error } => {
-            println!("  ✗ {name}: {call}");
-            eprintln!("{}\n", error.render(path, source));
-        }
-        Outcome::Needs(needed) => println!("  ○ {name}: random calls, which needs {needed}"),
-        Outcome::Skipped(reason) => println!("  - {name}: no random calls, {reason}"),
-        Outcome::TooLong(call) => {
-            println!("  - {name}: calls run too long to test, such as {call}");
-        }
-    }
-}
-
-fn cost_measured(path: &str, cost: &Cost, source: &str) {
-    let Cost {
-        name,
-        text,
-        measured,
-    } = cost;
-    if error::json() {
-        let mut line = json!({ "file": path, "function": name, "costs": text });
-        match measured {
-            Measured::Kept(size) => {
-                line["passed"] = json!(true);
-                line["largest"] = json!(size);
-            }
-            Measured::Broke(error) => {
-                line["passed"] = json!(false);
-                line["error"] = error.to_json(path, source);
-            }
-            Measured::Skipped(reason) => {
-                line["passed"] = json!(null);
-                line["skipped"] = json!(reason);
-            }
-        }
-        println!("{line}");
-        return;
-    }
-    match measured {
-        Measured::Kept(size) => println!("  ✓ {name}: costs {text}, up to a size of {size}"),
-        Measured::Broke(error) => {
-            println!("  ✗ {name}: costs {text}");
-            eprintln!("{}\n", error.render(path, source));
-        }
-        Measured::Skipped(reason) => println!("  - {name}: costs not measured, {reason}"),
-    }
-}
-
-const AFTER_A_TEST: std::time::Duration = std::time::Duration::from_secs(1);
-const FOR_THE_KNOWN: std::time::Duration = std::time::Duration::from_millis(50);
-
-fn stopped_it(error: &Error) -> bool {
-    error.stage.is_none() && error.needs().is_none()
-}
-
-fn verdict(errors: Vec<Error>, fails: Option<&str>, line: usize) -> Option<Error> {
-    let Some(text) = fails else {
-        return errors.into_iter().next();
-    };
-    if errors.is_empty() {
-        return Some(Error::new(
-            line,
-            format!("the test should fail with {text:?}, but it ended without an error"),
-        ));
-    }
-    errors
-        .into_iter()
-        .find(|error| !stopped_it(error) || !error.message.contains(text))
-}
-
-fn test_files(paths: &[String]) {
-    if paths.is_empty() {
-        eprintln!("{}", error::plain("usage: khipu test <file.kp>..."));
-        process::exit(2);
-    }
-    let json = error::json();
-    let (mut passed, mut failed, mut unimplemented) = (0, 0, 0);
-    for path in paths {
-        let source = read(path);
-        let parsed = if source == khipu::stdlib::PRELUDE {
-            lexer::lex_prelude(&source).and_then(|tokens| Parser::new(tokens).parse_program())
-        } else {
-            Parser::parse(&source)
-        };
-        let program = match parsed {
-            Ok(program) => program,
-            Err(error) => {
-                test_failed(path, None, &error, None, &source);
-                failed += 1;
-                continue;
-            }
-        };
-        let unwritten = parser::unwritten_functions(&program);
-        let whole = program.clone();
-        let (tests, setup): (Vec<_>, Vec<_>) = program
-            .into_iter()
-            .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
-        let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
-        khipu::task::keep_failures(khipu::task::next_id());
-        khipu::http::skip_serving(true);
-        let ran = interpreter.run(&setup);
-        khipu::http::skip_serving(false);
-        if let Err(error) = ran {
-            let error = khipu::task::failures().into_iter().next().unwrap_or(error);
-            test_failed(path, None, &error, None, &source);
-            failed += 1;
-            continue;
-        }
-        if !json {
-            println!("{path}");
-        }
-        unimplemented += unwritten.len();
-        for (line, name) in unwritten {
-            if json {
-                println!(
-                    "{}",
-                    json!({ "file": path, "function": name, "line": line, "unimplemented": true })
-                );
-            } else {
-                println!("  ○ {name} is unimplemented");
-            }
-        }
-        let mut endless = std::collections::HashSet::new();
-        for (line, stmt) in tests {
-            let Stmt::Test(title, fails, body) = stmt else {
-                unreachable!()
-            };
-            let call = Expr::Call(
-                Box::new(Expr::Function {
-                    name: format!("test {title}"),
-                    type_params: Vec::new(),
-                    params: Vec::new(),
-                    param_types: Vec::new(),
-                    returns: None,
-                    uses: None,
-                    costs: None,
-                    body: Arc::new(body),
-                }),
-                Vec::new(),
-            );
-            let first = khipu::task::next_id();
-            let ran = interpreter.run(&vec![(line, Stmt::Expr(call))]);
-            let ended = ran.is_ok();
-            let mut left = khipu::task::unfinished_since(first, FOR_THE_KNOWN, true);
-            if left.running.iter().any(|name| !endless.contains(name)) {
-                let rest = AFTER_A_TEST - FOR_THE_KNOWN;
-                left = khipu::task::unfinished_since(first, rest, true);
-                endless.extend(left.running.iter().cloned());
-            }
-            let mut errors = khipu::task::failures();
-            if let Err(error) = ran
-                && (errors.is_empty() || !error.message.starts_with("deadlock:"))
-            {
-                errors.insert(0, error);
-            }
-            let any = !errors.is_empty();
-            let failure = verdict(errors, fails.as_deref(), line);
-            let ended = ended && failure.is_none();
-            match failure {
-                None if json => {
-                    passed += 1;
-                    println!("{}", json!({ "file": path, "test": title, "passed": true }));
-                }
-                None => {
-                    passed += 1;
-                    println!("  ✓ {title}");
-                }
-                Some(error) => {
-                    if let Some(needed) = error.needs() {
-                        if json {
-                            println!(
-                                "{}",
-                                json!({ "file": path, "test": title, "passed": null, "needs": needed })
-                            );
-                        } else {
-                            println!("  ○ {title}, which needs {needed}");
-                        }
-                        continue;
-                    }
-                    failed += 1;
-                    let expected = fails.as_deref().filter(|_| any && stopped_it(&error));
-                    test_failed(path, Some(&title), &error, expected, &source);
-                }
-            }
-            if ended {
-                warn_of(left, &format!("the test '{title}'"));
-            }
-        }
-        let contracts = if source == khipu::stdlib::PRELUDE {
-            Vec::new()
-        } else {
-            property::check_contracts(&whole, &mut interpreter)
-        };
-        for (name, outcome) in contracts {
-            match outcome {
-                Outcome::Held(_) => passed += 1,
-                Outcome::Broke { .. } => failed += 1,
-                Outcome::Needs(_) | Outcome::Skipped(_) | Outcome::TooLong(_) => {}
-            }
-            contract_tried(path, &name, &outcome, &source);
-        }
-        for cost in property::check_costs(&whole, &mut interpreter) {
-            match cost.measured {
-                Measured::Kept(_) => passed += 1,
-                Measured::Broke(_) => failed += 1,
-                Measured::Skipped(_) => {}
-            }
-            cost_measured(path, &cost, &source);
-        }
-        for error in khipu::task::failures() {
-            failed += 1;
-            test_failed(path, None, &error, None, &source);
-        }
-    }
-    khipu::log::settle(std::time::Duration::from_secs(1));
-    if json {
-        println!(
-            "{}",
-            json!({ "passed": passed, "failed": failed, "unimplemented": unimplemented })
-        );
-    } else if unimplemented > 0 {
-        println!("\n{passed} passed, {failed} failed, {unimplemented} unimplemented");
-    } else {
-        println!("\n{passed} passed, {failed} failed");
-    }
-    if failed > 0 {
         process::exit(1);
     }
 }
