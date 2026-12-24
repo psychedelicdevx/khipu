@@ -14,8 +14,8 @@ use crate::library::Library;
 use crate::parser::{Op, Parser};
 use crate::task;
 use crate::value::{
-    Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, StructDef,
-    Value, append_text, binary, charge, equal, expected, write_number,
+    Closure, EnumValue, FieldCache, Fields, GlobalStore, Globals, Instance, Record, Shape,
+    StructDef, Value, append_text, binary, charge, equal, expected, holds, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
@@ -493,9 +493,8 @@ impl Vm {
                     let a = self.stack.pop().expect("operand");
                     let holds = match (&a, &b) {
                         (Value::Number(x), Value::Number(y)) => $fast(*x, *y),
-                        _ => match binary($op, a, b) {
-                            Ok(Value::Bool(holds)) => holds,
-                            Ok(_) => fail!("internal error: comparison did not give true or false"),
+                        _ => match holds($op, &a, &b) {
+                            Ok(holds) => holds,
                             Err(message) => fail!(message),
                         },
                     };
@@ -516,6 +515,47 @@ impl Vm {
                             if expected == 1 { "" } else { "s" },
                             $argc
                         ));
+                    }
+                    if let Some(forward) = function.proto.forward
+                        && self.budget > 1
+                        && self.frames.len() + 1 < MAX_FRAMES
+                    {
+                        let native = match &function.globals.borrow().values[forward.slot as usize]
+                        {
+                            Some(Value::Native(native)) => Some(*native),
+                            _ => None,
+                        };
+                        if let Some(native) = native {
+                            let args_at: usize = $base;
+                            self.budget -= 1;
+                            match native.call(&self.stack[args_at..args_at + $argc]) {
+                                Ok(value) => {
+                                    self.stack.truncate($return_to);
+                                    self.stack.push(if forward.returns {
+                                        value
+                                    } else {
+                                        Value::None
+                                    });
+                                    continue;
+                                }
+                                Err(message) if message == task::BLOCKED => {
+                                    self.frames.push(Frame {
+                                        closure: Rc::clone(&closure),
+                                        ip,
+                                        base,
+                                        return_to,
+                                    });
+                                    self.frames.push(Frame {
+                                        closure: function,
+                                        ip: 0,
+                                        base: args_at,
+                                        return_to: $return_to,
+                                    });
+                                    return Err(Error::new(0, message));
+                                }
+                                Err(message) => fail!(message.trim_start_matches('\u{1}')),
+                            }
+                        }
                     }
                     if !self.preemptive
                         && let Some(native) = crate::native::entry(&function)
@@ -644,9 +684,8 @@ impl Vm {
                     let a = self.stack.pop().expect("operand");
                     let holds = match (&a, constant) {
                         (Value::Number(x), Value::Number(y)) => $fast(*x, *y),
-                        _ => match binary($op, a, constant.clone()) {
-                            Ok(Value::Bool(holds)) => holds,
-                            Ok(_) => fail!("internal error: comparison did not give true or false"),
+                        _ => match holds($op, &a, constant) {
+                            Ok(holds) => holds,
                             Err(message) => fail!(message),
                         },
                     };
@@ -1024,6 +1063,21 @@ impl Vm {
                         };
                         let argc = argc as usize;
                         let target_at = self.stack.len() - argc - 1;
+                        if let Some(kind) = crate::library::kind(&self.stack[target_at]) {
+                            let of = self.stack[target_at].type_name();
+                            let Some(function) = self.library.called(kind, name) else {
+                                fail!(format!("{of} has no method '{name}'"));
+                            };
+                            let expected = function.proto.arity as usize;
+                            if expected != argc + 1 {
+                                fail!(format!(
+                                    "{of}.{name} expects {} argument{}, got {argc}",
+                                    expected.saturating_sub(1),
+                                    if expected == 2 { "" } else { "s" }
+                                ));
+                            }
+                            enter!(function, argc + 1, target_at, target_at)
+                        }
                         let target = self.stack[target_at].clone();
                         match &target {
                             Value::Instance(instance) => {
@@ -1087,44 +1141,18 @@ impl Vm {
                                 });
                             }
                             Value::Record(record) => {
-                                match get_field(record, name, &proto.caches[ip - 1]) {
+                                match get_field(
+                                    record,
+                                    name,
+                                    &proto.caches[ip - 1],
+                                    FieldCache::constant,
+                                ) {
                                     Ok(value) => {
                                         self.stack[target_at] = value;
                                         call_at!(target_at, argc, Some(target.clone()));
                                     }
                                     Err(message) => fail!(message),
                                 }
-                            }
-                            Value::List(_)
-                            | Value::Str(_)
-                            | Value::Number(_)
-                            | Value::Bool(_)
-                            | Value::Bytes(_)
-                            | Value::Channel(_) => {
-                                let kind = match &target {
-                                    Value::List(_) => 0,
-                                    Value::Str(_) => 1,
-                                    Value::Number(_) => 2,
-                                    Value::Bool(_) => 3,
-                                    Value::Bytes(_) => 4,
-                                    _ => 5,
-                                };
-                                let Some(method) = self.library.method(kind, name) else {
-                                    fail!(format!("{} has no method '{name}'", target.type_name()));
-                                };
-                                let Value::Function(function) = method else {
-                                    fail!("internal error: built-in method is not a function");
-                                };
-                                let expected = function.proto.arity as usize;
-                                if expected != argc + 1 {
-                                    fail!(format!(
-                                        "{}.{name} expects {} argument{}, got {argc}",
-                                        target.type_name(),
-                                        expected.saturating_sub(1),
-                                        if expected == 2 { "" } else { "s" }
-                                    ));
-                                }
-                                enter!(function, argc + 1, target_at, target_at)
                             }
                             Value::None => fail!(format!(
                                 "cannot read field '{name}' of none, use '?.{name}' if it might be none"
@@ -1205,9 +1233,13 @@ impl Vm {
                             }
                             Value::Record(record) => match &index {
                                 Value::Str(name) => {
-                                    if let Err(message) =
-                                        set_field(record, name, value, &proto.caches[ip - 1])
-                                    {
+                                    if let Err(message) = set_field(
+                                        record,
+                                        name,
+                                        value,
+                                        &proto.caches[ip - 1],
+                                        FieldCache::position,
+                                    ) {
                                         fail!(message);
                                     }
                                 }
@@ -1238,9 +1270,13 @@ impl Vm {
                         let target = self.stack.pop().expect("target");
                         match &target {
                             Value::Record(record) => {
-                                if let Err(message) =
-                                    set_field(record, name, value, &proto.caches[ip - 1])
-                                {
+                                if let Err(message) = set_field(
+                                    record,
+                                    name,
+                                    value,
+                                    &proto.caches[ip - 1],
+                                    FieldCache::constant,
+                                ) {
                                     fail!(message);
                                 }
                             }
@@ -1464,11 +1500,8 @@ impl Vm {
                         );
                         let holds = match (a, b) {
                             (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
-                            _ => match binary(op, a.clone(), b.clone()) {
-                                Ok(Value::Bool(holds)) => holds,
-                                Ok(_) => {
-                                    fail!("internal error: comparison did not give true or false")
-                                }
+                            _ => match holds(op, a, b) {
+                                Ok(holds) => holds,
                                 Err(message) => fail!(message),
                             },
                         };
@@ -1569,11 +1602,8 @@ impl Vm {
                         let constant = &proto.constants[c as usize];
                         let holds = match (local, constant) {
                             (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
-                            _ => match binary(op, local.clone(), constant.clone()) {
-                                Ok(Value::Bool(holds)) => holds,
-                                Ok(_) => {
-                                    fail!("internal error: comparison did not give true or false")
-                                }
+                            _ => match holds(op, local, constant) {
+                                Ok(holds) => holds,
                                 Err(message) => fail!(message),
                             },
                         };
@@ -1603,10 +1633,11 @@ impl Vm {
                         continue 'frames;
                     }
                     Code::Loop(index, exit) => {
-                        if self.budgeted || proto.loops.get(index as usize).is_none() {
+                        let Some(source) = proto.loops.get(index as usize).filter(|source| {
+                            !self.budgeted && (self.meets || !crate::native::refused(source))
+                        }) else {
                             continue;
-                        }
-                        let source = &proto.loops[index as usize];
+                        };
                         let Some(mut values) = self.loop_values(&closure, base, source) else {
                             continue;
                         };
@@ -1795,7 +1826,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
             bytes[position(index, bytes.len())?],
         ))),
         Value::Record(record) => match index {
-            Value::Str(name) => get_field(record, name, cache),
+            Value::Str(name) => get_field(record, name, cache, FieldCache::position),
             other => Err(format!(
                 "record fields are named with strings, got {}",
                 other.type_name()
@@ -1807,7 +1838,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
 
 fn field_of(target: &Value, name: &str, cache: &FieldCache) -> Result<Value, String> {
     match target {
-        Value::Record(record) => get_field(record, name, cache),
+        Value::Record(record) => get_field(record, name, cache, FieldCache::constant),
         Value::Instance(instance) => match cache.constant(&instance.def.fields, name) {
             Some(at) => Ok(instance.field(at).unwrap_or(Value::None)),
             None if instance.def.methods.iter().any(|(m, _)| &**m == name) => Err(format!(
@@ -1858,22 +1889,31 @@ pub fn position(index: &Value, len: usize) -> Result<usize, String> {
     }
 }
 
-fn get_field(record: &RefCell<Record>, name: &str, cache: &FieldCache) -> Result<Value, String> {
+type Find = fn(&FieldCache, &Shape, &str) -> Option<usize>;
+
+#[inline(always)]
+fn get_field(
+    record: &RefCell<Record>,
+    name: &str,
+    cache: &FieldCache,
+    find: Find,
+) -> Result<Value, String> {
     let record = record.borrow();
-    cache
-        .position(&record.shape, name)
+    find(cache, &record.shape, name)
         .and_then(|at| record.values.get(at).cloned())
         .ok_or_else(|| format!("record has no field '{name}'"))
 }
 
+#[inline(always)]
 fn set_field(
     record: &RefCell<Record>,
     name: &str,
     value: Value,
     cache: &FieldCache,
+    find: Find,
 ) -> Result<(), String> {
     let mut record = record.borrow_mut();
-    match cache.position(&record.shape, name) {
+    match find(cache, &record.shape, name) {
         Some(at) if at < record.values.len() => {
             record.values[at] = value;
             Ok(())

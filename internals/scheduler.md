@@ -295,11 +295,13 @@ Task numbers are recorded at `spawn` and used again, since they are what the lin
 
 ## Loops inside tasks
 
-A loop in a task's function compiles to a native kernel like a loop in the top level, which is what Experiment 4 ([experiments/4-kernels-inside-tasks.md](../experiments/4-kernels-inside-tasks.md)) changed. The `Loop` instruction in `src/vm.rs` asks one flag:
+A loop in a task's function compiles to a native kernel like a loop in the top level, which is what Experiment 4 ([experiments/4-kernels-inside-tasks.md](../experiments/4-kernels-inside-tasks.md)) changed. The `Loop` instruction in `src/vm.rs` asks two things before it gathers the loop's variables:
 
 ```excerpt src/vm.rs
-                        if self.budgeted || proto.loops.get(index as usize).is_none() {
+                            !self.budgeted && (self.meets || !crate::native::refused(source))
 ```
+
+`refused` is true for a loop native code has turned down, which it does for good, so such a loop costs nothing more each time it starts. A VM whose loops may be woven asks all the same, since a loop that is turned down alone can still be woven.
 
 `budgeted` is set only by `run_with_budget`, the caller that must be able to stop a program that never ends. A task's VM is preemptive but not budgeted, so its loops compile, each worker compiling its own copy, since the unpacked `Proto` and its tiers belong to the worker's thread. Function kernels are still gated on `!self.preemptive`, so a task's functions run on the bytecode and a task recursing deep still yields in the middle, as `tasks_take_turns_inside_deep_recursion` in `src/interpreter/tests.rs` requires.
 

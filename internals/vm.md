@@ -290,10 +290,11 @@ The caller pushes the arguments, and those places on the stack become the first 
 All calls of Khipu functions go through the `enter!` macro in `execute`. In order, it:
 
 1. compares the number of arguments with `arity`;
-2. asks native code for the function, unless the VM is preemptive;
-3. checks the depth;
-4. takes 1 off `budget`, and yields if a preemptive VM has used it up;
-5. pushes the caller as a `Frame` and makes the callee the running function.
+2. calls the built-in itself, if the function does nothing but hand its arguments to one, as described in [Methods](#methods);
+3. asks native code for the function, unless the VM is preemptive;
+4. checks the depth;
+5. takes 1 off `budget`, and yields if a preemptive VM has used it up;
+6. pushes the caller as a `Frame` and makes the callee the running function.
 
 `Return` takes the result off the stack, cuts the stack to `return_to`, which removes the arguments, the locals and the callee if it was pushed, puts the result there and restores the caller. When there is no caller, the result is what `execute` returns. A Khipu call therefore uses no Rust stack, and neither does `xs.map(f)`, since `map` is written in Khipu in `src/prelude.kp`. Only `Import` runs a program inside a program: `run_module` makes a new `Interpreter`, with its own `Vm`, for the file.
 
@@ -326,7 +327,7 @@ fn string#upper(self: string) -> string
 }
 ```
 
-`string#upper` is an ordinary global, and `Library::method` in `src/library.rs` looks for it under that name at the first call and keeps it in the table of its kind. `upper#` is a built-in from `NATIVES` in `src/stdlib.rs`. So a method such as `"ab".upper()` is a Khipu call that makes a built-in call, and the checker takes its type from the signature in the prelude. `mark_builtin` sets `builtin` on every `Proto` of the prelude, which only matters for errors.
+`string#upper` is an ordinary global, and `Library::method` in `src/library.rs` looks for it under that name at the first call and keeps it in the table of its kind. `Library::called` stands in front of the table and remembers 64 of the last names by their address, so a call does not hash its name each time. `upper#` is a built-in from `NATIVES` in `src/stdlib.rs`. So a method such as `"ab".upper()` is a Khipu call that makes a built-in call, and the checker takes its type from the signature in the prelude. `mark_builtin` sets `builtin` on every `Proto` of the prelude, which matters for errors and for one short cut. A function of the prelude like `string#upper`, whose code only pushes its arguments in order, calls a built-in and returns, gets a `Forward` with the slot of that built-in. `enter!` then calls it on the arguments where they lie, without a frame. Nobody can tell: the call takes its 1 off `budget`, a call that would be too deep with a frame is refused, an error gets the line and the calls it had, since frames of the prelude are never shown, and a built-in that blocks gets the frame after all, so that it runs again as before. When the budget is about to run out the call takes the ordinary way and yields there.
 
 When the global is not there, `Library::find` compiles that one piece of the prelude and what it names. This happens in two places. A function imported from a module calls its methods through the `Vm` that runs it, and the main program may not name them. And a task has its own `Vm`, whose library is the `TASK_LIBRARY` of its thread: it starts with the built-ins only and grows by the methods the tasks of that thread call. The parsed pieces are shared by all threads, so a thread only compiles.
 
@@ -334,7 +335,7 @@ Rust code that needs a struct of the library by name goes through `Library::find
 
 ### Handing over to native code
 
-There are two places. The first is step 2 of `enter!`:
+There are two places. The first is step 3 of `enter!`:
 
 ```excerpt src/vm.rs
                     if !self.preemptive

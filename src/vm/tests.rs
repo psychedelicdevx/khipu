@@ -1,4 +1,4 @@
-use crate::testing::run_files;
+use crate::testing::{error, number, run, run_files, string};
 use crate::value::Value;
 
 const GEOMETRY: &str = "let pi = 3\nfn area(r) {\n  return pi * r * r\n}\n";
@@ -279,4 +279,229 @@ fn a_function_from_a_module_calls_methods_the_program_never_names() {
     let shown = result.unwrap().unwrap().to_string();
     assert!(shown.starts_with("321 {len: "), "{shown}");
     assert!(!shown.contains("reversed"), "{shown}");
+}
+
+#[test]
+fn one_place_reads_and_writes_fields_of_every_shape_that_comes_by() {
+    let source = "struct P {\n    name: string,\n    id: number,\n}\nstruct Q {\n    id: number,\n    more: number,\n    name: string,\n}\nlet rows: list<any> = [{ id: 1, name: \"a\" }, { name: \"b\", id: 2 }, P { name: \"c\", id: 3 }, { more: 0, name: \"d\", id: 4 }, Q { id: 5, more: 0, name: \"e\" }, { id: 6, name: \"f\" }]\nlet out = \"\"\nfor _ in range(2) {\n    for row in rows {\n        row.id = row.id + 10\n        out = out + row.name + \"${row.id} \"\n    }\n}\nout";
+    assert_eq!(
+        string(source),
+        "a11 b12 c13 d14 e15 f16 a21 b22 c23 d24 e25 f26 "
+    );
+}
+
+#[test]
+fn a_field_that_is_missing_is_missed_after_the_place_has_found_it_in_others() {
+    let read = "fn name(row: any) -> any {\n    return row.name\n}\nlet rows: list<any> = [{ id: 1, name: \"a\" }, { name: \"b\" }, { id: 1 }]\nfor row in rows {\n    name(row)\n}";
+    let failed = error(read);
+    assert_eq!(
+        (failed.line, failed.message.as_str()),
+        (2, "record has no field 'name'")
+    );
+    let write = "let rows: list<any> = [{ id: 1, name: \"a\" }, { id: 1 }]\nfor row in rows {\n    row.name = \"b\"\n}";
+    let failed = error(write);
+    assert_eq!(failed.line, 3);
+    assert!(
+        failed.message.starts_with("record has no field 'name'"),
+        "{failed:?}"
+    );
+}
+
+#[test]
+fn a_name_in_an_index_may_change_at_the_same_place() {
+    let source = "let row: any = { a: 1, b: 2, c: 3 }\nlet out = 0\nfor name in [\"a\", \"b\", \"c\", \"a\"] {\n    row[name] = row[name] * 10\n    out = out * 1000 + row[name]\n}\nout";
+    assert_eq!(number(source), 10_020_030_100.0);
+}
+
+#[test]
+fn the_first_of_two_fields_with_one_name_is_read_every_time() {
+    let source = "let texts = [\"{\\\"a\\\": 1, \\\"b\\\": 2}\", \"{\\\"b\\\": 3, \\\"a\\\": 4, \\\"a\\\": 5}\"]\nlet out: list<any> = []\nfor text in texts {\n    let row = Json.parse(text)\n    for _ in range(3) {\n        out.push(row.a)\n    }\n}\nout.join(\" \")";
+    let shown = string(source);
+    let (first, second) = shown.split_at(6);
+    assert_eq!(first, "1 1 1 ");
+    let each: Vec<_> = second.split(' ').collect();
+    assert!(each.len() == 3 && each.iter().all(|value| *value == each[0]));
+}
+
+#[test]
+fn one_call_finds_the_method_of_whatever_it_is_called_on() {
+    let source = "struct A {\n    n: number,\n    fn len(self) -> number {\n        return self.n\n    }\n}\nstruct B {\n    n: number,\n    fn other(self) -> number {\n        return -1\n    }\n    fn len(self) -> number {\n        return self.n * 2\n    }\n}\nenum E {\n    len(number),\n}\nlet things: list<any> = [\"abc\", [1, 2], A { n: 7 }, \"four\".to_bytes(), B { n: 9 }, { len: fn() -> number { return 11 } }]\nlet out: list<any> = []\nfor _ in range(2) {\n    for thing in things {\n        out.push(thing.len())\n    }\n}\nlet kinds: any = E\nout.join(\" \") + \"${kinds.len(5)}\"";
+    assert_eq!(string(source), "3 2 7 4 18 11 3 2 7 4 18 11E.len(5)");
+}
+
+#[test]
+fn a_field_that_holds_a_function_can_be_replaced_while_it_runs() {
+    let source = "let row: any = { go: none, seen: \"\" }\nrow.go = fn(n: number) -> number {\n    row.go = fn(n: number) -> number { return n * 100 }\n    return n + row.go(n)\n}\n[row.go(1), row.go(2), row.go(3)].join(\" \")";
+    assert_eq!(string(source), "101 200 300");
+}
+
+#[test]
+fn tasks_read_other_shapes_at_the_same_place() {
+    let source = "let done = channel()\nfn walk(rows: any, by: number) {\n    let sum = 0\n    for _ in range(300) {\n        for row in rows {\n            sum = sum + row.id + row.name.len()\n        }\n    }\n    send(done, sum * by)\n}\nlet first: list<any> = [{ id: 1, name: \"ab\" }, { name: \"abc\", id: 2 }]\nlet second: list<any> = [{ name: \"\", more: 1, id: 5 }]\nspawn(walk, first, 1)\nspawn(walk, second, 10000)\nwalk(first, 100000000)\nlet all = 0\nfor _ in range(3) {\n    all = all + receive(done)\n}\nall";
+    assert_eq!(number(source), 240_015_002_400.0);
+}
+
+#[test]
+fn strings_are_compared_by_what_they_hold() {
+    let source = "let same = \"é🧶\"\nlet values: list<any> = [\"\", \"a\", \"b\", \"ab\", \"é\", \"e\u{301}\", same, same, none]\nlet out = \"\"\nfor a in values {\n    for b in values {\n        if a == b {\n            out = out + \"1\"\n        } else {\n            out = out + \"0\"\n        }\n        if a != b {\n            out = out + \"x\"\n        }\n    }\n    if a == \"ab\" {\n        out = out + \"!\"\n    }\n    if a != \"\" {\n        out = out + \"?\"\n    }\n    out = out + \" \"\n}\nout";
+    let row = |same: &[usize], end: &str| {
+        let cells: String = (0..9)
+            .map(|at| if same.contains(&at) { "1" } else { "0x" })
+            .collect();
+        format!("{cells}{end} ")
+    };
+    let rows = [
+        row(&[0], ""),
+        row(&[1], "?"),
+        row(&[2], "?"),
+        row(&[3], "!?"),
+        row(&[4], "?"),
+        row(&[5], "?"),
+        row(&[6, 7], "?"),
+        row(&[6, 7], "?"),
+        row(&[8], "?"),
+    ];
+    assert_eq!(string(source), rows.concat());
+}
+
+#[test]
+fn a_string_and_another_type_are_compared_as_before() {
+    let failed = error("let a: any = \"1\"\nlet b: any = 1\nif a == b {\n    print(a)\n}");
+    assert_eq!(
+        (failed.line, failed.message.as_str()),
+        (3, "cannot use '==' on string and number")
+    );
+    let failed = error(
+        "fn f(a: any, b: any) -> bool {\n    if a < b {\n        return true\n    }\n    return false\n}\nf(\"a\", \"b\")",
+    );
+    assert_eq!(
+        (failed.line, failed.message.as_str()),
+        (2, "cannot use '<' on string and string")
+    );
+}
+
+#[test]
+fn an_error_in_a_function_called_without_a_frame_has_the_line_and_the_calls_of_its_caller() {
+    let failed = error(
+        "fn inner(xs: any) -> any {\n    let own = 5\n    return xs.sum()\n}\nfn outer(xs: any) -> any {\n    return inner(xs)\n}\nouter([1])\nouter([\"a\"])",
+    );
+    assert_eq!(failed.line, 3);
+    assert_eq!(failed.message, "sum needs a number, got string");
+    let calls = failed.calls.unwrap();
+    assert_eq!(calls.locals, [("own".into(), "5".into())]);
+    let shown: Vec<_> = calls.shown.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        shown,
+        [
+            "in inner(xs = [\"a\"]), called on line 6",
+            "in outer(xs = [\"a\"]), called on line 9",
+        ]
+    );
+}
+
+#[test]
+fn a_function_called_without_a_frame_still_needs_room_for_one() {
+    let deepest = |last: &str| {
+        let fits = |n: usize| {
+            run(&format!(
+                "fn down(n: number, text: any) -> any {{\n    if n == 0 {{\n        return {last}\n    }}\n    let more = down(n - 1, text)\n    return more\n}}\ndown(5000, \"abc\")\ndown({n}, \"abc\")"
+            ))
+            .is_ok()
+        };
+        (9_990..10_010).take_while(|n| fits(*n)).last().unwrap()
+    };
+    assert_eq!(deepest("text"), deepest("text.len()") + 1);
+}
+
+#[test]
+fn a_function_that_only_forwards_can_be_passed_around() {
+    let source = "let show = Json.stringify\nlet all: list<any> = [1, \"a\", [2]]\nall.map(Json.stringify).join(\"|\") + show({ a: 1 })";
+    assert_eq!(string(source), "1|\"a\"|[2]{\"a\":1}");
+    let failed = error("let show: any = Json.stringify\nshow(1, 2)");
+    assert_eq!(
+        (failed.line, failed.message.as_str()),
+        (2, "stringify expects 1 argument, got 2")
+    );
+}
+
+#[test]
+fn the_clauses_of_a_function_that_forwards_are_checked() {
+    let source = "fn size(text: string) -> number\n    requires text != \"\"\n    ensures result < 4\n{\n    return text.len()\n}\n";
+    let failed = error(&format!("{source}size(\"abc\")\nsize(\"\")"));
+    assert_eq!(failed.line, 8);
+    assert!(failed.message.starts_with("size requires"), "{failed:?}");
+    let failed = error(&format!("{source}size(\"abc\")\nsize(\"abcd\")"));
+    assert!(failed.message.starts_with("size ensures"), "{failed:?}");
+}
+
+#[test]
+fn a_call_without_a_frame_and_a_comparison_cost_what_they_did() {
+    let work = |call: &str| {
+        let mut interpreter = crate::interpreter::Interpreter::new();
+        crate::testing::run_in(
+            &mut interpreter,
+            "fn sizes(text: string, n: number) -> number {\n    let sum = 0\n    for _ in range(n) {\n        sum = sum + text.len()\n        if text == \"abcdefgh\" {\n            sum = sum + 1\n        }\n    }\n    return sum\n}",
+        )
+        .unwrap();
+        let call = crate::parser::Parser::parse(call).unwrap();
+        interpreter.work_of(&call, 100).unwrap()
+    };
+    let (short, long) = (
+        work("sizes(\"abcdefgh\", 10)"),
+        work("sizes(\"abcdefgh\", 110)"),
+    );
+    assert_eq!(long - short, 1_800);
+    assert_eq!(
+        work("sizes(\"abc\", 110)") - work("sizes(\"abc\", 10)"),
+        500
+    );
+}
+
+#[test]
+fn more_methods_than_are_remembered_are_all_found() {
+    let calls = [
+        ("text.len()", "3"),
+        ("text.upper()", "ABC"),
+        ("text.chars().len()", "3"),
+        ("text.contains(\"b\")", "true"),
+        ("text.starts_with(\"b\")", "false"),
+        ("text.ends_with(\"c\")", "true"),
+        ("text.index_of(\"c\")", "2"),
+        ("text.slice(1, 2)", "b"),
+        ("text.repeat(2)", "abcabc"),
+        ("list.len()", "4"),
+        ("list.first()", "4"),
+        ("list.last()", "2"),
+        ("list.contains(9)", "false"),
+        ("list.index_of(1)", "1"),
+        ("list.sum()", "10"),
+        ("list.min()", "1"),
+        ("list.max()", "4"),
+        ("list.sorted().join(\"\")", "1234"),
+        ("list.reversed().join(\"\")", "2314"),
+        ("(7).to_string()", "7"),
+        ("true.to_string()", "true"),
+    ];
+    let mut source = String::from("let text = \"abc\"\nlet list = [4, 1, 3, 2]\n");
+    let mut wanted = String::new();
+    for function in 0..12 {
+        let shown: Vec<String> = (0..calls.len())
+            .map(|at| calls[(at + function) % calls.len()].0.to_string())
+            .map(|call| format!("${{{call}}}"))
+            .collect();
+        source += &format!(
+            "fn f{function}() -> string {{\n    return '{}'\n}}\n",
+            shown.join(" ")
+        );
+        wanted += &(0..calls.len())
+            .map(|at| calls[(at + function) % calls.len()].1)
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    let all: Vec<String> = (0..12).map(|function| format!("f{function}()")).collect();
+    source += &format!(
+        "fn all() -> string {{\n    return {}\n}}\nall()\nall()",
+        all.join(" + ")
+    );
+    assert_eq!(string(&source.replace('\'', "\"")), wanted);
 }
