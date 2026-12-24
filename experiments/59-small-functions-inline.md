@@ -30,3 +30,33 @@ If the ceiling is there, what is built is kept only if all of this holds:
 - fewer than 500 lines in `src/`.
 
 What must not change: the line and the list of calls below an error, the limit on recursion, `costs` and the turns charged, `requires` and `ensures`, a function given a new value while the program runs, the names a profiler shows, recording and replay. A function for which one of them stands in the way is left out, and counted.
+
+## The ceiling
+
+Milliseconds for the whole process, the median of fifteen runs with the range.
+
+| | as it is | once more | inline by hand | |
+|---|---|---|---|---|
+| `calls` | 33.4 (24.0 to 41.3) | 33.5 | 20.0 (18.9 to 22.1) | **1.67×** |
+| `closures` | 157.9 (157.5 to 159.4) | 158.1 | 38.1 (37.9 to 38.7) | **4.14×** |
+| `inventory` | 182.6 (180.6 to 184.6) | 183.4 | 131.5 (128.3 to 136.2) | **1.39×** |
+| `tree` | 186.2 (182.9 to 193.3) | 186.0 | 156.8 (153.0 to 170.2) | 1.19× |
+| `words` | 175.7 (172.0 to 180.7) | 174.8 | 173.3 (172.0 to 175.7) | 1.01× |
+| `handler` | 102.1 (99.4 to 106.0) | 102.0 | 97.2 (95.3 to 98.7) | 1.05× |
+
+Three of the six are over 1.3×, so there is something to build. The median is 1.29×. At the sustained size of the suite, with start-up a larger share, `calls` gives 1.14× and `closures` 2.83×.
+
+`tree` was written five ways: one level put inline 0.91×, two levels 1.19×, and with the test for `none` in front of each call that is left 1.14× and 1.14×; that test alone 0.91×. So a function put into itself once costs more than it saves.
+
+Which calls count, and what stops them today:
+
+| | the call | what stops it |
+|---|---|---|
+| `calls` | `identity(i)`, 1 for each turn | nothing: the loop and the function are native code, and the call between the two is made |
+| `closures` | `next()`, 1 for each turn | the same, and `count`, the closure's variable, is read from memory and written back each time |
+| `inventory` | `sell(item, wanted)`, 5 million | a record with a string in it and a comparison of strings: neither the loop nor the function can be native, so it is a call from the bytecode |
+| `tree` | `build` and `walk`, 5.9 million | the same, and both call themselves |
+| `words` | `count`, 500 | it is not small, and nothing else is called: the time is in its loop |
+| `handler` | several for each request, most of them functions of the prelude around one built-in | most of those are entered without a frame since experiment 55, and the three handlers are called through a value |
+
+So the calls that count are of two kinds, in two places: between two native functions, and between two functions on the bytecode.
