@@ -21,9 +21,11 @@ for round in $(seq $rounds); do
             tasks-128) set -- 1 $bin/engine $bin/m/s128.mlmodelc ane 100 1 ;;
             tasks-1024) set -- 5 $bin/engine $bin/m/s1024.mlmodelc ane 100 5 ;;
             tasks-4096) set -- 10 $bin/engine $bin/m/s4096.mlmodelc ane 100 10 ;;
+            now) set -- 1 $bin/khipu-now $small ;;
+            mock) set -- 1 /usr/bin/env KHIPU_WORKERS=1 KHIPU_BATCH=32 KHIPU_LANES=32 $bin/khipu-mock $small ;;
             shader) set -- 200 $bin/shader 200 ;;
             processor) set -- 2 $bin/engine $bin/crunch.mlmodelc cpu 100 2 ;;
         esac
-        echo "$name $($bin/meter 4 1.5 "$@")"
+        echo "$name $($bin/meter 3.8 1.5 "$@")"
     done
 done

@@ -4,7 +4,7 @@ import sys
 
 HOST = re.compile(r"\b(print|send|receive|spawn|push|channel|read|write|sleep|open|fetch|serve|assert|error|random|input|time|now)\b\(")
 TEXT = re.compile(r'"')
-MEMORY = re.compile(r"\w\[|\.\w")
+MEMORY = re.compile(r"\w\[|[A-Za-z_)\]]\.\w")
 CALL = re.compile(r"\b(?!while\b|for\b|if\b|range\b|and\b|or\b|not\b|floor\b)([a-z_]\w*)\s*\(")
 FRACTION = re.compile(r"/|\b\d+\.\d")
 LOOP = re.compile(r"^\s*(for|while)\b")

@@ -12,7 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { PERIOD = 10000000, LIMIT = 40000, NEURAL_ENERGY = 39, COALITION_FLAVOR = 20 };
+enum { PERIOD = 10000000, LIMIT = 40000, TAIL = 4, NEURAL_ENERGY = 39, COALITION_FLAVOR = 20 };
 
 typedef struct {
     uint32_t key;
@@ -92,10 +92,12 @@ int main(int parts, char **words) {
     }
     double ended = seconds();
     engine = neural() - engine;
-    while (seconds() - ended < 2 * rest) sample(queue);
-    double low = (mean(opened, begun) + mean(ended + rest, ended + 2 * rest)) / 2;
+    while (seconds() - ended < TAIL + rest) sample(queue);
+    double first = mean(opened, begun), last = mean(ended + TAIL, ended + TAIL + rest), low = (first + last) / 2;
     double sum = 0;
-    for (int i = 1; i < count; i++) if (at[i] >= begun && at[i] < ended + rest) sum += (watts[i] - low) * (at[i] - at[i - 1]);
+    for (int i = 1; i < count; i++) if (at[i] >= begun && at[i] < ended + TAIL) sum += (watts[i] - low) * (at[i] - at[i - 1]);
     printf("%d runs, %.1f ms, whole machine above rest %.1f mJ, booked %.1f mJ, engine %.1f mJ, rest %.2f and %.2f W\n", runs,
-        (ended - begun) / runs * 1e3, sum / runs * 1e3, booked / runs * 1e3, engine / runs * 1e3, mean(opened, begun), mean(ended + rest, ended + 2 * rest));
+        (ended - begun) / runs * 1e3, sum / runs * 1e3, booked / runs * 1e3, engine / runs * 1e3, first, last);
+    if (getenv("TRACE"))
+        for (int i = 1; i < count; i++) if (watts[i] != watts[i - 1]) fprintf(stderr, "%.2f s %.2f W\n", at[i] - begun, watts[i]);
 }
