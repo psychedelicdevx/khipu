@@ -75,7 +75,7 @@ if Process.args().contains("fail") {
     );
     here.write(
         "shop/lib/sums.kp",
-        "fn total(items: list<number>) -> number\n    requires items.len() > 0\n{\n    let sum = 0\n    for item in items {\n        sum = sum + item\n    }\n    return sum\n}\n",
+        "fn total(items: list<number>) -> number {\n    if items.is_empty() {\n        return items[0]\n    }\n    let sum = 0\n    for item in items {\n        sum = sum + item\n    }\n    return sum\n}\n",
     );
     here.write("shop/pages/home.html", "<p>é</p>");
     here.write("shop/pages/parts/foot.html", "");
@@ -109,11 +109,8 @@ if Process.args().contains("fail") {
 
     let (code, _, err) = run(&app, &["fail"], &away.0);
     assert_eq!(code, 1);
-    assert!(
-        err.contains("shop/lib/sums.kp:2") || err.contains("lib/sums.kp:2"),
-        "{err}"
-    );
-    assert!(err.contains("requires items.len() > 0"), "{err}");
+    assert!(err.contains(" --> shop/lib/sums.kp:3"), "{err}");
+    assert!(err.contains("return items[0]"), "{err}");
     let (code, _, err) = run(&app, &["write"], &away.0);
     assert_eq!(code, 1);
     assert!(

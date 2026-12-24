@@ -35,6 +35,8 @@ mod native {
 
     use super::{MANIFEST, valid_name};
 
+    type Manifest = Map<String, Json>;
+
     const LOCK: &str = "khipu.lock";
     const STORE: &str = ".khipu/packages";
 
@@ -119,7 +121,7 @@ mod native {
         }
     }
 
-    pub fn project(file: &Path) -> Result<Option<(PathBuf, Map<String, Json>)>, String> {
+    pub fn project(file: &Path) -> Result<Option<(PathBuf, Manifest)>, String> {
         let file = file
             .canonicalize()
             .map_err(|error| format!("cannot open {}: {error}", file.display()))?;
