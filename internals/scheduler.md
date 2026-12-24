@@ -90,6 +90,8 @@ A task that has just given way can run again at once, so with this alone a new t
 - The worker must have fewer than `MOST_AT_ONCE`, 4, tasks that can run.
 - There must be more jobs than workers on their way to fetch one (`coming`), which counts the threads that are still starting.
 
+A job that was just taken runs at once, before the other tasks in `ready`. At the back of `ready` it could end up behind a task that blocks the thread in a built-in, such as `File.read` on a pipe. It would then wait for as long as that lasts, on a worker it can no longer leave, while others sleep.
+
 `start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks that it was given a closure and the number of arguments; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker that is busy takes no new one but in the cases just named, or as a partner for a task at a loop.
 
 Before resuming a task the worker sets two thread-locals, `CURRENT` to the worker and task numbers and `RUNNING` to the task's `Program`, and clears both afterwards. Everything a task does that touches the scheduler, `spawn`, `receive`, `select`, reads them, so a task spawned from a task belongs to the same program as its spawner.
