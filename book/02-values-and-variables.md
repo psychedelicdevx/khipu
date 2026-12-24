@@ -26,6 +26,17 @@ print(1_000_000, 2.5e6, 1e-3, 0xff, 0b1010)
 1000000 2500000 0.001 255 10
 ```
 
+The bits of whole numbers have operators too: `&`, `|`, `^`, `~`, `<<` and `>>`. They are handy for flags and colours, and a number that has a fraction or is too large for them is an error:
+
+```js
+let colour = 0xff8800
+print((colour >> 8) & 0xff, colour & 0xff == 0)
+```
+
+```text
+136 true
+```
+
 ## Strings
 
 Strings use double quotes, and `+` joins them:
