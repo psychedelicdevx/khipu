@@ -43,7 +43,7 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `==` `!=` `<=` `>=` | comparison |
 | `&&` `\|\|` | logical and, or |
 | `??` | fall back when the left side is `none` |
-| `?.` | read a field unless the value is `none` |
+| `?.` | read a field or call a method unless the value is `none` |
 | `->` | the return type of a function |
 | `=>` | an arm of `match` or `select` |
 

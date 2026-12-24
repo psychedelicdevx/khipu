@@ -435,7 +435,7 @@ A value of type `T?` must be handled before it is used as a `T`. The checker rej
 | `x + 1` and every other operator except `==` and `!=` | `cannot use '+' on number? and number` |
 | passing it where `T` is expected | `argument 1 of 'f' should be number, got number? (it might be none, use ?? to give a fallback)` |
 
-`x ?? fallback` gives `x` unless it is `none`, and `fallback` otherwise. `x?.field` gives `none` when `x` is `none` and the field otherwise. Its type is `T?` when `x` is optional and the field is `T`; the field's own type when `x` is a struct that is not optional; and `any` when `x` is a `record`, `any`, `none` or a type parameter. Comparing a `T?` with `==` or `!=` needs no handling. A field read on a value of type `none` is `cannot read field 'name' of none, use '?.name' if it might be none`.
+`x ?? fallback` gives `x` unless it is `none`, and `fallback` otherwise. `x?.field` gives `none` when `x` is `none` and the field otherwise, and `x?.method()` calls a method in the same way. Its type is `T?` when `x` is optional and the field is `T`; the field's own type when `x` is a struct that is not optional; and `any` when `x` is a `record`, `any`, `none` or a type parameter. Comparing a `T?` with `==` or `!=` needs no handling. A field read on a value of type `none` is `cannot read field 'name' of none, use '?.name' if it might be none`.
 
 ```js
 struct Point {
