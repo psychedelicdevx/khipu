@@ -166,6 +166,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "record fields are named with strings, *",
             "cannot index into *",
             "strings can't be changed in place",
+            "a key must be *",
+            "a key of this map must be *",
+            "NaN cannot be a key, *",
         ],
     ),
     (
@@ -200,6 +203,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &[
             "index * is out of range, *",
             "* index * is outside a list of length *",
+            "the map has no key *",
         ],
     ),
     ("K403", ANY, &["too much recursion: *"]),
@@ -207,7 +211,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K405",
         ANY,
-        &["invalid JSON: *", "* cannot be written as JSON"],
+        &[
+            "invalid JSON: *",
+            "* cannot be written as JSON",
+            "only a map with string keys can *",
+        ],
     ),
     ("K601", ANY, &["deadlock: *"]),
     (

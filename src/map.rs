@@ -1,7 +1,7 @@
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::sync::LazyLock;
 
-use crate::value::{MAX_DEPTH, Nesting, Value, charge, equal};
+use crate::value::{MAX_DEPTH, Native, Nesting, Value, charge, equal, expected};
 
 pub type Map = Table<Value>;
 pub type Set = Table<()>;
@@ -226,6 +226,188 @@ impl<T> Table<T> {
             self.slots[at] = slot & !PLACE | to;
         }
     }
+}
+
+pub static NATIVES: [Native; 13] = [
+    native("map_of#", map_of),
+    native("map_from#", map_from),
+    native("map_get#", get),
+    native("map_get_or#", get_or),
+    native("map_remove#", map_remove),
+    native("map_values#", values),
+    native("map_entries#", entries),
+    native("set_from#", set_from),
+    native("set_add#", add),
+    native("set_remove#", set_remove),
+    native("table_has#", has),
+    native("table_keys#", keys),
+    native("table_clear#", clear),
+];
+
+const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
+    Native { name, function }
+}
+
+fn map_of(args: &[Value]) -> Result<Value, String> {
+    let mut map = Map::default();
+    for [key, value] in args.as_chunks().0 {
+        map.insert(key.clone(), value.clone())?;
+    }
+    charge(args.len());
+    Ok(Value::map(map))
+}
+
+fn map_from(args: &[Value]) -> Result<Value, String> {
+    let mut map = Map::default();
+    match &args[0] {
+        Value::Map(other) => map.clone_from(&other.borrow()),
+        Value::Record(record) => {
+            for (name, value) in record.borrow().iter() {
+                map.insert(Value::str(name), value.clone())?;
+            }
+        }
+        Value::List(pairs) => {
+            for (at, pair) in pairs.borrow().iter().enumerate() {
+                let found = match &pair {
+                    Value::List(pair) => match &*pair.borrow().values() {
+                        [key, value] => {
+                            map.insert(key.clone(), value.clone())?;
+                            continue;
+                        }
+                        items => format!("a list of {}", items.len()),
+                    },
+                    other => other.type_name().to_string(),
+                };
+                return Err(format!(
+                    "Map.from needs pairs like [key, value], got {found} at index {at}"
+                ));
+            }
+        }
+        other => {
+            let wanted = "a list of pairs, a record or a map";
+            return Err(expected("Map.from", wanted, other.type_name()));
+        }
+    }
+    charge(map.len());
+    Ok(Value::map(map))
+}
+
+fn set_from(args: &[Value]) -> Result<Value, String> {
+    let mut set = Set::default();
+    match &args[0] {
+        Value::Set(other) => set.clone_from(&other.borrow()),
+        Value::List(items) => {
+            for item in items.borrow().iter() {
+                set.insert(item, ())?;
+            }
+        }
+        other => return Err(expected("Set.from", "a list or a set", other.type_name())),
+    }
+    charge(set.len());
+    Ok(Value::set(set))
+}
+
+fn no_map(what: &str, found: &Value) -> Result<Value, String> {
+    Err(expected(what, "a map", found.type_name()))
+}
+
+fn no_set(what: &str, found: &Value) -> Result<Value, String> {
+    Err(expected(what, "a set", found.type_name()))
+}
+
+fn get(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Map(map) => Ok(map.borrow().get(&args[1])?.cloned().unwrap_or(Value::None)),
+        other => no_map("get", other),
+    }
+}
+
+fn get_or(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Map(map) => Ok(map.borrow().get(&args[1])?.unwrap_or(&args[2]).clone()),
+        other => no_map("get_or", other),
+    }
+}
+
+fn map_remove(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Map(map) => Ok(map.borrow_mut().remove(&args[1])?.unwrap_or(Value::None)),
+        other => no_map("remove", other),
+    }
+}
+
+fn values(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Map(map) => {
+            let map = map.borrow();
+            charge(map.len());
+            Ok(Value::list(
+                map.iter().map(|(_, held)| held.clone()).collect(),
+            ))
+        }
+        other => no_map("values", other),
+    }
+}
+
+fn entries(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Map(map) => {
+            let map = map.borrow();
+            charge(map.len());
+            let pair = |(key, held): (&Value, &Value)| Value::list(vec![key.clone(), held.clone()]);
+            Ok(Value::list(map.iter().map(pair).collect()))
+        }
+        other => no_map("entries", other),
+    }
+}
+
+fn add(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Set(set) => {
+            let known = set.borrow_mut().insert(args[1].clone(), ())?;
+            Ok(Value::Bool(known.is_none()))
+        }
+        other => no_set("add", other),
+    }
+}
+
+fn set_remove(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Set(set) => Ok(Value::Bool(set.borrow_mut().remove(&args[1])?.is_some())),
+        other => no_set("remove", other),
+    }
+}
+
+fn has(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Map(map) => Ok(Value::Bool(map.borrow().has(&args[1])?)),
+        Value::Set(set) => Ok(Value::Bool(set.borrow().has(&args[1])?)),
+        other => no_map("has", other),
+    }
+}
+
+#[must_use]
+pub fn all_keys(value: &Value) -> Option<Value> {
+    let keys: Vec<Value> = match value {
+        Value::Map(map) => map.borrow().keys().cloned().collect(),
+        Value::Set(set) => set.borrow().keys().cloned().collect(),
+        _ => return None,
+    };
+    charge(keys.len());
+    Some(Value::list(keys))
+}
+
+fn keys(args: &[Value]) -> Result<Value, String> {
+    all_keys(&args[0]).map_or_else(|| no_map("keys", &args[0]), Ok)
+}
+
+fn clear(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Map(map) => map.borrow_mut().clear(),
+        Value::Set(set) => set.borrow_mut().clear(),
+        other => return no_map("clear", other),
+    }
+    Ok(Value::None)
 }
 
 #[cfg(test)]

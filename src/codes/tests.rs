@@ -1,12 +1,14 @@
 use super::*;
 use crate::error::Error;
 
-const FRAGMENTS: [&str; 14] = [
+const FRAGMENTS: [&str; 16] = [
     "it does not exist",
     ", but it returned ",
     "internal server error",
     "permessage-deflate; server_no_context_takeover; client_no_context_takeover",
     "out of time",
+    "a map",
+    "a set",
     "a string",
     "a number",
     "a bool",

@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use crate::map::Map;
 use crate::value::{Closure, EnumValue, Globals, Instance, List, Record, StructDef, Value};
 
 pub enum Tracked {
@@ -12,6 +13,7 @@ pub enum Tracked {
     Struct(Weak<StructDef>),
     Cell(Weak<RefCell<Value>>),
     Globals(Weak<RefCell<Globals>>),
+    Map(Weak<RefCell<Map>>),
 }
 
 enum Live {
@@ -23,6 +25,7 @@ enum Live {
     Struct(Rc<StructDef>),
     Cell(Rc<RefCell<Value>>),
     Globals(Rc<RefCell<Globals>>),
+    Map(Rc<RefCell<Map>>),
 }
 
 const MIN_THRESHOLD: usize = 32_768;
@@ -39,6 +42,7 @@ impl Tracked {
             Tracked::Struct(weak) => weak.strong_count() > 0,
             Tracked::Cell(weak) => weak.strong_count() > 0,
             Tracked::Globals(weak) => weak.strong_count() > 0,
+            Tracked::Map(weak) => weak.strong_count() > 0,
         }
     }
 }
@@ -106,6 +110,7 @@ impl Live {
             Live::Struct(rc) => address(rc),
             Live::Cell(rc) => address(rc),
             Live::Globals(rc) => address(rc),
+            Live::Map(rc) => address(rc),
         }
     }
 
@@ -119,6 +124,7 @@ impl Live {
             Live::Struct(rc) => Rc::strong_count(rc),
             Live::Cell(rc) => Rc::strong_count(rc),
             Live::Globals(rc) => Rc::strong_count(rc),
+            Live::Map(rc) => Rc::strong_count(rc),
         }
     }
 
@@ -132,6 +138,7 @@ impl Live {
             Live::Struct(rc) => Tracked::Struct(Rc::downgrade(rc)),
             Live::Cell(rc) => Tracked::Cell(Rc::downgrade(rc)),
             Live::Globals(rc) => Tracked::Globals(Rc::downgrade(rc)),
+            Live::Map(rc) => Tracked::Map(Rc::downgrade(rc)),
         }
     }
 
@@ -178,6 +185,11 @@ impl Live {
                     visit_values(globals.values.iter().flatten(), visit);
                 }
             }
+            Live::Map(map) => {
+                if let Ok(map) = map.try_borrow() {
+                    visit_values(map.iter().map(|(_, value)| value), visit);
+                }
+            }
         }
     }
 
@@ -208,6 +220,11 @@ impl Live {
                     globals.values.clear();
                 }
             }
+            Live::Map(map) => {
+                if let Ok(mut map) = map.try_borrow_mut() {
+                    map.clear();
+                }
+            }
             Live::Closure(_) | Live::Enum(_) | Live::Struct(_) => {}
         }
     }
@@ -234,6 +251,7 @@ fn heap_address(value: &Value) -> Option<usize> {
         Value::Enum(rc) => address(rc),
         Value::StructDef(rc) => address(rc),
         Value::Cell(rc) => address(rc),
+        Value::Map(rc) => address(rc),
         Value::Number(_)
         | Value::Bool(_)
         | Value::None
@@ -241,7 +259,8 @@ fn heap_address(value: &Value) -> Option<usize> {
         | Value::Bytes(_)
         | Value::Native(_)
         | Value::EnumDef(_)
-        | Value::Channel(_) => return None,
+        | Value::Channel(_)
+        | Value::Set(_) => return None,
     })
 }
 
@@ -255,6 +274,7 @@ fn upgrade(tracked: &Tracked) -> Option<Live> {
         Tracked::Struct(weak) => Live::Struct(weak.upgrade()?),
         Tracked::Cell(weak) => Live::Cell(weak.upgrade()?),
         Tracked::Globals(weak) => Live::Globals(weak.upgrade()?),
+        Tracked::Map(weak) => Live::Map(weak.upgrade()?),
     })
 }
 

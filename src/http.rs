@@ -149,6 +149,18 @@ pub(crate) fn to_json(value: &Value) -> Result<Json, String> {
                 .map(|(name, value)| Ok((name.to_string(), to_json(value)?)))
                 .collect::<Result<_, String>>()?,
         ),
+        Value::Map(map) => Json::Object(
+            map.borrow()
+                .iter()
+                .map(|(key, value)| match key {
+                    Value::Str(key) => Ok((key.to_string(), to_json(value)?)),
+                    other => Err(format!(
+                        "only a map with string keys can be written as JSON, got the key {other}"
+                    )),
+                })
+                .collect::<Result<_, String>>()?,
+        ),
+        Value::Set(set) => Json::Array(set.borrow().keys().map(to_json).collect::<Result<_, _>>()?),
         other => return Err(format!("a {} cannot be written as JSON", other.type_name())),
     })
 }
