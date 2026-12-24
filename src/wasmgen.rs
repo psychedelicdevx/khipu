@@ -219,7 +219,9 @@ pub(crate) fn unsupported_kernel(kernel: &Kernel) -> bool {
                 )
             }
             Stmt::If(_, then, otherwise) => in_block(kernel, then) || in_block(kernel, otherwise),
-            Stmt::While(_, body) | Stmt::For { body, .. } => in_block(kernel, body),
+            Stmt::While(_, body) | Stmt::For { body, .. } | Stmt::Begin { fresh: body, .. } => {
+                in_block(kernel, body)
+            }
             _ => false,
         })
     }
@@ -600,6 +602,7 @@ impl Emitter<'_> {
                 self.labels -= 2;
                 self.out.extend_from_slice(&[END, END]);
             }
+            Stmt::Begin { fresh, .. } => self.block(fresh),
             Stmt::Break => {
                 let (_, after) = self.loops.last().expect("break inside a loop");
                 self.out.push(BR);

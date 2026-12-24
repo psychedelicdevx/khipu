@@ -207,7 +207,7 @@ A returned record or struct is built from the same buffer. `Native::shape` keeps
 Globals and captured variables go through a second buffer of 16 slots. `load_globals` fills it, checking kinds again, and `store_globals` writes it back if a kernel of the group assigns to any of them:
 
 ```excerpt src/native.rs
-    let outcome = run(native, raw, out, Some(&mut buffer), depth);
+    let outcome = run(native, raw, out, Some(&mut buffer), depth, turns);
     if native.kernel.writes_globals && !matches!(outcome, Ok(None)) {
         store_globals(native, globals, values, &buffer);
     }
@@ -234,10 +234,11 @@ pub struct Context {
     pub length: f64,
     pub globals: usize,
     pub remainder: f64,
+    pub turns: usize,
 }
 ```
 
-The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `line` at 8, `wrote` at 12, `index` at 16, `length` at 24, `globals` at 32 and `remainder` at 40. Except for the last, which is `REMAINDER`, those offsets are plain numbers in the lowering, not computed from the structure, so the fields cannot be moved without changing them.
+The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `line` at 8, `wrote` at 12, `index` at 16, `length` at 24, `globals` at 32, `remainder` at 40 and `turns` at 48. Except for the last two, which are `REMAINDER` and `TURNS`, those offsets are plain numbers in the lowering, not computed from the structure, so the fields cannot be moved without changing them.
 
 - `depth` starts at the number of frames the interpreter has, so recursion that alternates between bytecode and native code is counted once. Each kernel adds one on entry and takes one off at its exit.
 - `error` is 0 while all is well, and otherwise says which fault happened.
@@ -245,6 +246,7 @@ The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `l
 - `wrote` is set to 1 by every store into a list, every `push` and every store into a list of structs.
 - `globals` is the address of the globals buffer, or 0 when the kernel uses none.
 - `remainder` is where the slow path of `%` leaves its answer.
+- `turns` is the address of a `Turns`, in which a `for` loop that leaves early notes where it was, or 0 for a function's kernel.
 
 `run` makes a new `Context` on the stack for each call.
 
@@ -397,11 +399,11 @@ These blocks are the smaller part of it. The generated code loads and stores thr
 - **A cached data pointer is never stale.** Only `push` can move a list's memory. It is allowed only where the kernel that caches the pointer is the one that pushes, and no kernel that was passed a list can grow it. No interpreter code runs during a kernel, so nothing else can.
 - **A bool in memory is 0 or 1.** A kernel stores bytes directly into a `Vec<bool>`, where any other byte would be undefined behaviour. Every bool in the IR comes from a constant, a comparison, or an operation on two such values, and `!` is an exclusive or with 1.
 - **Buffers do not overlap where it matters.** `call` passes one buffer for both arguments and results, which is sound because the wrapper reads every argument before it stores a result. `run_loop` passes two, because a loop's kernel writes its variables back into the argument buffer at its exit, and the wrapper stores its result after that.
-- **The stack is large enough for `MAX_DEPTH` kernels.** This one is assumed, not checked: nothing in a kernel looks at the stack pointer, and the depth count is what stops recursion, whatever the size of a frame. The top level runs on a 256 MiB stack, and tasks and HTTP workers on 16 MiB.
+- **The stack is large enough for `MAX_DEPTH` kernels.** This one is assumed, not checked: nothing in a kernel looks at the stack pointer, and the depth count is what stops recursion, whatever the size of a frame. The top level, HTTP workers and the workers of tasks all have a stack of 256 MiB, which for a task is also enough for the others that its worker may run on top of a paused calculation.
 
 ## Loops inside tasks
 
-How a loop in a task compiles, and that it holds its worker while it runs, is described in [the chapter on the scheduler](scheduler.md#loops-inside-tasks). What matters here is which gate applies where. A function's kernel needs `!self.preemptive`, and a loop's, woven or not, needs `!self.budgeted`:
+How a loop in a task compiles, and how it gives way to the worker's other tasks, is described in [the chapter on the scheduler](scheduler.md#loops-inside-tasks). What matters here is which gate applies where. A function's kernel needs `!self.preemptive`, and a loop's, woven or not, needs `!self.budgeted`:
 
 | VM | `preemptive` | `budgeted` | Functions | Loops |
 |---|---|---|---|---|
@@ -413,6 +415,24 @@ How a loop in a task compiles, and that it holds its worker while it runs, is de
 The gate is on entering native code from the bytecode, not on what a kernel calls. A loop inside a task still calls the functions of its group natively.
 
 A fault in a task's loop follows the same rules. If the kernel wrote nothing, the loop runs again on the bytecode; if it wrote, the `Fault` becomes the task's error at the recorded line. Either way `report` in `src/task.rs` prints it as it prints any other error of a task.
+
+### The checks that let a loop give way
+
+Code compiled on a worker of the tasks, where `task::wish()` answers, has checks that no other code has. They read the `Wish` of that worker, two words whose address is a constant in the code, since each worker compiles its own copy. The top level and the HTTP handlers run without them. There are three places:
+
+| Where | Reads | When asked |
+|---|---|---|
+| the end of a turn of the kernel's outermost loop | `wish.leave` | jumps to `exit` with the value `LEFT` |
+| the end of a turn of any other loop | `wish.limit`, against 0 | calls `khipu_pause` and goes on |
+| the start of every kernel | `wish.limit`, in place of the constant `MAX_DEPTH` | calls `khipu_pause`, unless the depth is really too great |
+
+The body of a loop can be so small that reading a word each turn costs a quarter of its time. A `for` loop whose body has no loop and no call therefore runs in pieces of `PIECE`, 4,096 turns: its header compares the position with the end of the piece instead of the end of the loop, and the check stands where a piece ends. A `while` has no position to count by and checks each turn.
+
+The loads are marked volatile. Without that Cranelift would see that nothing in the loop writes to the address and load it once, before the loop. Everything that happens after a check says yes is in blocks marked cold, and `khipu_pause` is called through a small function with the convention `PreserveAll`, like the slow path of `%`, so that the call does not make Cranelift keep the loop's values in memory.
+
+Leaving is an ordinary exit: the loop's variables are written back, and `run_loop` answers `Some(true)` in place of `Some(false)`. A `while` has no other state. A `for` has its position and its end, which the program cannot see, so it stores them in `Turns`; when the loop is entered again `Stmt::Begin` takes them from there instead of working out the range, which would run the program's own expressions a second time. A position beyond 2^53 has no exact number, and such a loop goes on without leaving.
+
+A loop over a list of lists or of structs does not leave, since entering it again would build its table from the whole list. It pauses instead.
 
 ## Woven loops
 
@@ -437,6 +457,8 @@ What qualifies is narrow, so that a woven kernel has no way to fail: the variabl
 `worth_weaving` decides how many copies, from two numbers that `Pace` reads off the lowered body. The chain is how many cycles a turn needs to wait for the turn before, with a fixed latency for each operation. The work is how many instructions a turn has, divided by eight for what the core retires in a cycle. Copies gain as long as their work fits into the chain of one. A loop that should gain less than 1.5× with two copies is left alone. The numbers were measured on an Apple M5.
 
 `run_woven` in `src/native.rs` compiles a kernel for one, two and four copies when each is first needed. It keeps account of the turns each entry was good for. A loop that is entered again and again for a few turns loses more by coming together than it gains, and is not woven again on that worker.
+
+A woven kernel has none of [the checks that let a loop give way](#the-checks-that-let-a-loop-give-way). `weave` compiles and runs it between two tasks, when `CURRENT` is empty, so `task::wish()` answers `None`. The count of turns in the loop does their work.
 
 ## WebAssembly
 

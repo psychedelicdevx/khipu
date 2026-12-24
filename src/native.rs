@@ -9,6 +9,19 @@ use crate::kernel::{
 };
 use crate::value::{Closure, GlobalStore, Instance, List, Record, Shape, StructDef, Value};
 
+pub const MAX_DEPTH: u32 = 10_000;
+pub const LEFT: f64 = 1.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Turns {
+    pub again: u64,
+    pub next: f64,
+    pub end: f64,
+}
+
+type Loop<'a> = Option<&'a mut Turns>;
+
 const CALLS_BEFORE_COMPILING: u32 = if cfg!(test) { 64 } else { 1_024 };
 
 #[derive(Clone, Copy)]
@@ -286,7 +299,13 @@ fn install(
         let kinds = &kernel.signature.params;
         let native = Native {
             target,
-            kernel: Box::leak(Box::new(kernel.clone())),
+            kernel: Box::leak(Box::new(Kernel {
+                leaves: kernels.len() == 1
+                    && kernel.loop_vars > 0
+                    && kernel.one_level()
+                    && kernel.enters_cheaply(),
+                ..kernel.clone()
+            })),
             arity: kinds.len() as u8,
             bool_params: kinds.iter().enumerate().fold(0, |mask, (at, kind)| {
                 mask | (u16::from(*kind == Kind::Bool) << at)
@@ -634,11 +653,12 @@ fn run_with_globals(
     globals: &GlobalStore,
     values: &[Value],
     depth: u32,
+    turns: Loop,
 ) -> Result<Option<f64>, Fault> {
     if native.kernel.globals.is_empty() {
-        return run(native, raw, out, None, depth);
+        return run(native, raw, out, None, depth, turns);
     }
-    run_between_globals(native, raw, out, globals, values, depth)
+    run_between_globals(native, raw, out, globals, values, depth, turns)
 }
 
 #[inline(never)]
@@ -649,12 +669,13 @@ fn run_between_globals(
     globals: &GlobalStore,
     values: &[Value],
     depth: u32,
+    turns: Loop,
 ) -> Result<Option<f64>, Fault> {
     let mut buffer = [0.0; 16];
     if load_globals(native, globals, values, &mut buffer).is_none() {
         return Ok(None);
     }
-    let outcome = run(native, raw, out, Some(&mut buffer), depth);
+    let outcome = run(native, raw, out, Some(&mut buffer), depth, turns);
     if native.kernel.writes_globals && !matches!(outcome, Ok(None)) {
         store_globals(native, globals, values, &buffer);
     }
@@ -666,7 +687,8 @@ pub fn run_loop(
     values: &mut [Value],
     globals: &GlobalStore,
     depth: u32,
-) -> Result<Option<()>, Fault> {
+    turns: &mut Turns,
+) -> Result<Option<bool>, Fault> {
     let guarded = native.kernel.closures.iter().all(|(var, guard)| {
         matches!(values.get(*var as usize), Some(Value::Function(closure))
             if Rc::ptr_eq(&closure.proto, &guard.0) && Rc::ptr_eq(&closure.globals, globals))
@@ -681,7 +703,15 @@ pub fn run_loop(
         return Ok(None);
     }
     let mut out = [0.0; 16];
-    let outcome = run_with_globals(native, &mut raw, Some(&mut out), globals, values, depth);
+    let outcome = run_with_globals(
+        native,
+        &mut raw,
+        Some(&mut out),
+        globals,
+        values,
+        depth,
+        Some(turns),
+    );
     if matches!(outcome, Ok(None)) {
         return Ok(None);
     }
@@ -700,7 +730,7 @@ pub fn run_loop(
             Kind::List(_) | Kind::Struct(_) | Kind::Closure | Kind::Text | Kind::None => {}
         }
     }
-    outcome.map(|_| Some(()))
+    outcome.map(|left| Some(left == Some(LEFT)))
 }
 
 #[must_use]
@@ -748,7 +778,7 @@ pub fn run_woven(source: &LoopSource, values: &mut [Value], copies: usize) -> Op
     let mut out = [0.0; 16];
     let ran = woven(source, values, copies).and_then(|native| {
         plain_arguments(&native, values, &mut raw)?;
-        run(&native, &mut raw, Some(&mut out), None, 0).ok()?
+        run(&native, &mut raw, Some(&mut out), None, 0, None).ok()?
     });
     let Some(state) = ran else {
         source.woven.set(Woven::Never);
@@ -812,7 +842,7 @@ fn enter(
     globals: &GlobalStore,
     depth: u32,
 ) -> Result<Option<Value>, Fault> {
-    let Some(value) = run_with_globals(native, raw, None, globals, &[], depth)? else {
+    let Some(value) = run_with_globals(native, raw, None, globals, &[], depth, None)? else {
         return Ok(None);
     };
     Ok(match native.returns {
@@ -1129,10 +1159,12 @@ mod backend {
         out: Option<&mut [f64; 16]>,
         globals: Option<&mut [f64; 16]>,
         depth: u32,
+        turns: super::Loop,
     ) -> Result<Option<f64>, Fault> {
         let mut context = Context {
             depth,
             globals: globals.map_or(0, |globals| globals.as_mut_ptr() as usize),
+            turns: turns.map_or(0, |turns| std::ptr::from_mut(turns) as usize),
             ..Context::default()
         };
         let raw = raw.as_mut_ptr();
@@ -1143,6 +1175,9 @@ mod backend {
         // arguments: the entry reads them all before it stores a result),
         // the context lives for the whole call, and its `globals` points at
         // 16 f64 slots that outlive it whenever the kernel reads a global.
+        // Its `turns` points at a `Turns` nothing else uses for a loop's
+        // kernel, the only kind that reads or writes one, and the `Wish` whose
+        // address the code holds is in the workers, which are never freed.
         let value = unsafe { (native.target)(&raw mut context, raw, out) };
         if context.error == 0 {
             return Ok(Some(value));
@@ -1213,6 +1248,7 @@ mod backend {
         _out: Option<&mut [f64; 16]>,
         _globals: Option<&mut [f64; 16]>,
         depth: u32,
+        _turns: super::Loop,
     ) -> Result<Option<f64>, Fault> {
         // SAFETY: both imports are provided by the page that instantiated this
         // module; `raw` holds 16 f64 slots at the given pointer.

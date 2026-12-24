@@ -1,0 +1,134 @@
+let kind = Process.env("KIND") ?? "while"
+let size = (Process.env("SIZE") ?? "1000").to_number() ?? 1000
+
+fn fib(n: number) -> number {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn with_while(n: number) -> number {
+    let total = 0
+    let i = 0
+    while i < n {
+        total = (total + i * 7) % 1000003
+        i = i + 1
+    }
+    return total
+}
+
+fn with_range(n: number) -> number {
+    let total = 0
+    for i in range(n) {
+        total = (total + i * 7) % 1000003
+    }
+    return total
+}
+
+fn with_list(n: number) -> number {
+    let items = [1]
+    for i in range(1000000) {
+        push(items, i)
+    }
+    let total = 0
+    for _ in range(n) {
+        for item in items {
+            total = (total + item * 7) % 1000003
+        }
+    }
+    return total
+}
+
+fn with_calls(n: number) -> number {
+    let total = 0
+    for _ in range(2) {
+        total = total + fib(n)
+    }
+    return total
+}
+
+fn with_turns(n: number) -> number {
+    let total = 0
+    for _ in range(2) {
+        for i in range(n) {
+            total = (total + i * 7) % 1000003
+        }
+    }
+    return total
+}
+
+fn calculate() -> number {
+    if kind == "while" {
+        return with_while(size)
+    }
+    if kind == "range" {
+        return with_range(size)
+    }
+    if kind == "list" {
+        return with_list(size)
+    }
+    if kind == "turns" {
+        return with_turns(size)
+    }
+    return with_calls(size)
+}
+
+fn calculate_for(reply: channel) {
+    send(reply, calculate())
+}
+
+fn calculate_woven(reply: channel) {
+    let parts = channel()
+    for _ in range(3) {
+        spawn(fn() { send(parts, with_while(size)) })
+    }
+    let total = 0
+    for _ in range(3) {
+        total = total + (receive(parts) ?? 0)
+    }
+    send(reply, total)
+}
+
+fn small_for(reply: channel) {
+    send(reply, 1)
+}
+
+let questions = channel()
+
+fn answer_questions() {
+    while true {
+        let reply = receive(questions)
+        send(reply, 1)
+    }
+}
+
+for _ in range(40) {
+    spawn(answer_questions)
+}
+
+fn answer(request: Request) -> Response {
+    let reply = channel()
+    if request.path == "/long" {
+        return Response.text("${calculate()}")
+    }
+    if request.path == "/long-task" {
+        if kind == "woven" {
+            spawn(calculate_woven, reply)
+        } else {
+            spawn(calculate_for, reply)
+        }
+        return Response.text("${receive(reply)}")
+    }
+    if request.path == "/small-new" {
+        spawn(small_for, reply)
+        return Response.text("${receive(reply)}")
+    }
+    if request.path == "/small-waiting" {
+        send(questions, reply)
+        return Response.text("${receive(reply)}")
+    }
+    return Response.text("1")
+}
+
+Http.serve((Process.env("PORT") ?? "8080").to_number() ?? 8080, answer)
