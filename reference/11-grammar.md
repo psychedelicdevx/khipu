@@ -144,6 +144,7 @@ escape        = "\" ( "n" | "t" | '"' | "\" | "$" ) ;
 interpolation = "${" expression "}" ;                          on one line
 newline       = the end of a line ;
 comment       = "//" { character } ;                           up to the end of the line
+              | "#!" { character } ;                           on the first line only
 ```
 
 The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.

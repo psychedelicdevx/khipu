@@ -316,7 +316,7 @@ Write the body, and the example starts to count. A program that calls the functi
 
 ## What a function uses
 
-A contract says what a function gives back. `uses` says what it reaches on the way: `File`, `Http`, `Process`, `Database` or `Redis`.
+A contract says what a function gives back. `uses` says what it reaches on the way: `File`, `Http`, `Process`, `Database`, `Redis` or `Time`.
 
 ```js
 fn load(path: string) -> list<string> uses File {

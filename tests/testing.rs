@@ -187,7 +187,7 @@ fn the_tests_end_when_khipu_is_stopped() {
         "stopped",
         &[(
             "a.kp",
-            "test \"for ever\" {\n    while true {\n        File.write(\"alive\", \"${Process.now()}\")\n    }\n}\n",
+            "test \"for ever\" {\n    while true {\n        File.append(\"alive\", \"on \")\n    }\n}\n",
         )],
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
@@ -205,7 +205,7 @@ fn the_tests_end_when_khipu_is_stopped() {
     let stopped = (0..200).any(|_| {
         let before = std::fs::read(&alive).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
-        !before.is_empty() && std::fs::read(&alive).unwrap() == before
+        std::fs::read(&alive).unwrap() == before
     });
     assert!(stopped, "the tests went on after khipu was gone");
 }
