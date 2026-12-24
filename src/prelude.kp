@@ -750,6 +750,32 @@ struct Hash {
     {
         return hash_file#(algorithm, path)
     }
+
+    fn start(algorithm: string) -> Hash
+        example Hash.start("sha256").finish() == Hash.sha256("")
+    {
+        let started = hash_start#(algorithm, none)
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn start_hmac(algorithm: string, key: any) -> Hash
+        example Hash.start_hmac("sha256", "key").finish() == Hash.hmac("sha256", "key", "")
+    {
+        let started = hash_start#(algorithm, [key])
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn add(self, data: any)
+        example Hash.start("sha256").add("abc") == none
+    {
+        hash_add#(self.id, data)
+    }
+
+    fn finish(self) -> string
+        example Hash.start("sha512").finish() == Hash.sha512("")
+    {
+        return hash_finish#(self.id)
+    }
 }
 
 struct Url {

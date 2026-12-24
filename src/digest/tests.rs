@@ -26,6 +26,39 @@ fn hashes_are_those_of_the_standards() {
 }
 
 #[test]
+fn pieces_give_the_hash_of_the_whole_and_finish_can_be_asked_again() {
+    assert!(boolean(
+        "let hash = Hash.start(\"sha256\")
+hash.add(\"a\")
+let first = hash.finish()
+hash.add(\"b\".to_bytes())
+hash.add(\"c\")
+first == Hash.sha256(\"a\") && hash.finish() == Hash.sha256(\"abc\") && hash.finish() == hash.finish()"
+    ));
+    assert!(boolean(
+        "let hash = Hash.start_hmac(\"sha512\", \"key\")
+hash.add(\"ab\")
+hash.add(\"c\")
+hash.finish() == Hash.hmac(\"sha512\", \"key\", \"abc\")"
+    ));
+}
+
+#[test]
+fn a_hash_nobody_holds_any_more_is_forgotten() {
+    let id = |source: &str| crate::testing::number(source) as u64;
+    let gone = id("let hash = Hash.start(\"sha256\")\nhash.id");
+    let mut left = super::open();
+    for _ in 0..500 {
+        if !left.contains(&gone) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        left = super::open();
+    }
+    panic!("hash {gone} is still kept");
+}
+
+#[test]
 fn a_file_is_hashed_in_pieces() {
     let path = std::env::temp_dir().join(format!("khipu-hash-{}", std::process::id()));
     std::fs::write(&path, "x".repeat(200_000)).unwrap();
@@ -38,4 +71,31 @@ fn a_file_is_hashed_in_pieces() {
         error("Hash.file(\"sha256\", \"/no/such/file\")").message,
         "cannot read /no/such/file: it does not exist"
     );
+}
+
+#[test]
+fn what_cannot_be_hashed_is_named() {
+    for (source, message) in [
+        ("Hash.sha256(7)", "Hash needs a string or bytes, got number"),
+        (
+            "Hash.hmac(\"sha256\", 7, \"a\")",
+            "the key of Hash needs a string or bytes, got number",
+        ),
+        (
+            "Hash.hmac(\"md5\", \"k\", \"a\")",
+            "Hash needs sha256, sha512 or unsafe_sha1 as its algorithm, got md5",
+        ),
+        (
+            "Hash.hmac(\"sha256\", none, \"a\")",
+            "the key of Hash needs a string or bytes, got none",
+        ),
+        (
+            "Hash { id: 0, owner: channel() }.finish()",
+            "'hash' should be made by Hash.start",
+        ),
+    ] {
+        let error = error(&format!("\n{source}"));
+        assert_eq!((error.line, error.message.as_str()), (2, message));
+        assert_eq!(crate::codes::code(message, "runtime"), Some("K402"));
+    }
 }
