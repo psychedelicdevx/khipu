@@ -11,8 +11,8 @@ fn shared_lengths(old: list<string>, new: list<string>) -> list<list<number>>
     let table = range(old.len() + 1).map(fn(_: number) -> list<number> {
         return range(width).map(fn(_: number) -> number { return 0 })
     })
-    for i in range(old.len()).reversed() {
-        for j in range(new.len()).reversed() {
+    for i in old.len() - 1..=0 by -1 {
+        for j in new.len() - 1..=0 by -1 {
             if old[i] == new[j] {
                 table[i][j] = table[i + 1][j + 1] + 1
             } else {
@@ -64,11 +64,11 @@ fn compare(old: list<string>, new: list<string>) -> list<Edit>
     while end < old.len().min(new.len()) - start && old[old.len() - 1 - end] == new[new.len() - 1 - end] {
         end = end + 1
     }
-    let left = old.slice(start, old.len() - end)
-    let right = new.slice(start, new.len() - end)
+    let left = old[start..old.len() - end]
+    let right = new[start..new.len() - end]
     let table = shared_lengths(left, right)
     let edits: list<Edit> = []
-    for line in old.slice(0, start) {
+    for line in old[..start] {
         edits.push(Edit.Same(line))
     }
     let i = 0
@@ -86,7 +86,7 @@ fn compare(old: list<string>, new: list<string>) -> list<Edit>
             j = j + 1
         }
     }
-    for line in old.slice(old.len() - end, old.len()) {
+    for line in old[old.len() - end..] {
         edits.push(Edit.Same(line))
     }
     return edits
@@ -144,11 +144,11 @@ fn hunks(edits: list<Edit>, around: number) -> list<Hunk>
             last = changed[next]
             next = next + 1
         }
-        let skipped = edits.slice(at, start)
+        let skipped = edits[at..start]
         old_line = old_line + old_side(skipped).len()
         new_line = new_line + new_side(skipped).len()
         at = (last + around + 1).min(edits.len())
-        let inside = edits.slice(start, at)
+        let inside = edits[start..at]
         found.push(Hunk { old_start: old_line, new_start: new_line, edits: inside })
         old_line = old_line + old_side(inside).len()
         new_line = new_line + new_side(inside).len()
@@ -158,7 +158,7 @@ fn hunks(edits: list<Edit>, around: number) -> list<Hunk>
 
 test "changes far apart are shown apart" {
     let old = range(1, 21).map(fn(n: number) -> string { return "line ${n}" })
-    let new = old.slice(0, 20)
+    let new = old[..20]
     new[1] = "second"
     new.remove(17)
     let shown = hunks(compare(old, new), 1).map(fn(hunk: Hunk) -> string { return hunk.show() })
