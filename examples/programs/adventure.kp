@@ -100,7 +100,7 @@ fn understand(line: string) -> Command
 {
     let words = line.lower().trim().split(" ").filter(fn(word: string) -> bool { return word != "" })
     let verb = words.first() ?? ""
-    let rest = words.slice(1, words.len())
+    let rest = words[1..]
     if verb == "go" && rest.len() > 0 {
         verb = rest[0]
     }
