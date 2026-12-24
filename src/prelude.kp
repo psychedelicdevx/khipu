@@ -1699,6 +1699,19 @@ struct Decimal {
         return Decimal { digits: decimal#("multiply", self.digits, other.digits) }
     }
 
+    fn divide(self, other: Decimal, places: number, rounding: string) -> Decimal
+        example Decimal.of(10).divide(Decimal.of(3), 2, "half_up") == Decimal.of(3.33)
+    {
+        return Decimal { digits: decimal_divide#(self.digits, other.digits, places, rounding) }
+    }
+
+    fn round(self, places: number, rounding: string) -> Decimal
+        example Decimal.of(1.005).round(2, "half_up") == Decimal.of(1.01)
+        example Decimal.of(1.005).round(2, "half_even") == Decimal.of(1)
+    {
+        return Decimal { digits: decimal_divide#(self.digits, "1", places, rounding) }
+    }
+
     fn negate(self) -> Decimal
         example Decimal.of(1.5).negate() == Decimal.of(-1.5)
     {

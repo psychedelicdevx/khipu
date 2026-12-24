@@ -100,6 +100,7 @@ const FREE: &[&str] = &[
     "decimal#",
     "decimal_of#",
     "decimal_parse#",
+    "decimal_divide#",
 ];
 
 #[test]

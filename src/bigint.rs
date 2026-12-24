@@ -239,6 +239,10 @@ impl Whole {
         Whole::new(!self.negative, self.limbs.clone())
     }
 
+    pub fn size(&self) -> Whole {
+        Whole::new(false, self.limbs.clone())
+    }
+
     pub fn order(&self, other: &Whole) -> Ordering {
         match (self.negative, other.negative) {
             (true, false) => Ordering::Less,

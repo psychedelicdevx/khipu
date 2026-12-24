@@ -16,7 +16,13 @@ pub static NATIVES: &[Native] = &[
         name: "decimal_parse#",
         function: decimal_parse,
     },
+    Native {
+        name: "decimal_divide#",
+        function: decimal_divide,
+    },
 ];
+
+const MOST_PLACES: f64 = 1000.0;
 
 struct Decimal {
     whole: Whole,
@@ -118,6 +124,48 @@ fn decimal_parse(args: &[Value]) -> Result<Value, String> {
         Some(found) => written(&found),
         None => Ok(Value::None),
     }
+}
+
+fn rounded(above: &Whole, below: &Whole, rounding: &Value) -> Result<Whole, String> {
+    let (quotient, rest) = above.over(below);
+    let negative = above.negative != below.negative;
+    let odd = quotient.to_string().ends_with(['1', '3', '5', '7', '9']);
+    let half = rest.size().plus(&rest.size()).order(&below.size());
+    let away = match text(rounding, "'rounding'")? {
+        "half_up" => half.is_ge(),
+        "half_even" => half.is_gt() || half.is_eq() && odd,
+        "up" => true,
+        "down" => false,
+        "floor" => negative,
+        "ceiling" => !negative,
+        _ => {
+            return Err(format!(
+                "'rounding' should be half_up, half_even, up, down, floor or ceiling, got {rounding:?}"
+            ));
+        }
+    };
+    if rest.is_zero() || !away {
+        return Ok(quotient);
+    }
+    Ok(quotient.plus(&Whole::new(negative, vec![1])))
+}
+
+fn decimal_divide(args: &[Value]) -> Result<Value, String> {
+    let (a, b) = (read(&args[0])?, read(&args[1])?);
+    let places = number(&args[2], "'places'")?;
+    if places.fract() != 0.0 || !(0.0..=MOST_PLACES).contains(&places) {
+        return Err(format!(
+            "'places' should be a whole number from 0 to {MOST_PLACES}, got {places}"
+        ));
+    }
+    if b.whole.is_zero() {
+        return Err("divide needs a number other than 0 to divide by".to_string());
+    }
+    let places = places as usize;
+    let above = shifted(&a.whole, b.places + places);
+    let below = shifted(&b.whole, a.places);
+    let whole = rounded(&above, &below, &args[3])?;
+    written(&Decimal { whole, places })
 }
 
 #[cfg(test)]

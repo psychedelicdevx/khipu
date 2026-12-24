@@ -61,3 +61,54 @@ fn amounts_are_exact() {
         "'digits' should be a decimal number as text, got \"1.\""
     );
 }
+
+#[test]
+fn every_way_of_rounding() {
+    let amounts = ["2.5", "3.5", "2.4", "2.6", "3", "-2.5", "-2.4", "-0.5"];
+    for (rounding, expected) in [
+        ("half_up", ["3", "4", "2", "3", "3", "-3", "-2", "-1"]),
+        ("half_even", ["2", "4", "2", "3", "3", "-2", "-2", "0"]),
+        ("up", ["3", "4", "3", "3", "3", "-3", "-3", "-1"]),
+        ("down", ["2", "3", "2", "2", "3", "-2", "-2", "0"]),
+        ("floor", ["2", "3", "2", "2", "3", "-3", "-3", "-1"]),
+        ("ceiling", ["3", "4", "3", "3", "3", "-2", "-2", "0"]),
+    ] {
+        for (amount, expected) in amounts.iter().zip(expected) {
+            let source = format!("Decimal.of({amount}).round(0, \"{rounding}\").to_string()");
+            assert_eq!(shown(&source), expected, "{amount} {rounding}");
+        }
+    }
+}
+
+#[test]
+fn division_has_the_places_asked_for() {
+    for (a, b, places, expected) in [
+        ("1", "3", 5, "0.33333"),
+        ("2", "3", 5, "0.66667"),
+        ("-2", "3", 0, "-1"),
+        ("1", "0.003", 2, "333.33"),
+        ("0.00001", "1000", 3, "0"),
+        ("10", "4", 9, "2.5"),
+    ] {
+        let source =
+            format!("Decimal.of({a}).divide(Decimal.of({b}), {places}, \"half_up\").to_string()");
+        assert_eq!(shown(&source), expected, "{a} / {b}");
+    }
+    let one = "let one = Decimal.of(1)\n";
+    for (call, message) in [
+        (
+            "divide(Decimal.of(0), 2, \"down\")",
+            "divide needs a number other than 0 to divide by",
+        ),
+        (
+            "round(-1, \"down\")",
+            "'places' should be a whole number from 0 to 1000, got -1",
+        ),
+        (
+            "round(1, \"nearest\")",
+            "'rounding' should be half_up, half_even, up, down, floor or ceiling, got \"nearest\"",
+        ),
+    ] {
+        assert_eq!(error(&format!("{one}one.{call}")).message, message);
+    }
+}

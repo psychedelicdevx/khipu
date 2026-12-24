@@ -47,6 +47,43 @@ print(total.to_string(), total.multiply(Decimal.of(0.075)).to_string(), 0.1 + 0.
 20.29 1.52175 0.30000000000000004
 ```
 
+## divide, round
+
+```text
+fn Decimal.divide(self, other: Decimal, places: number, rounding: string) -> Decimal
+fn Decimal.round(self, places: number, rounding: string) -> Decimal
+```
+
+A division may never end, so `divide` is told how many decimals to give and how to round the last one, and `round` does the same to an amount as it is. The ways to round are:
+
+| `rounding` | 2.5 | 3.5 | 2.4 | -2.5 | Rounds |
+|---|---|---|---|---|---|
+| `"half_up"` | 3 | 4 | 2 | -3 | to the nearest, a half away from zero, as on most bills |
+| `"half_even"` | 2 | 4 | 2 | -2 | to the nearest, a half to the even digit, as banks do, so that halves even out |
+| `"up"` | 3 | 4 | 3 | -3 | away from zero |
+| `"down"` | 2 | 3 | 2 | -2 | towards zero |
+| `"floor"` | 2 | 3 | 2 | -3 | to the smaller |
+| `"ceiling"` | 3 | 4 | 3 | -2 | to the larger |
+
+```js
+let bill = Decimal.of(100)
+let share = bill.divide(Decimal.of(3), 2, "down")
+let last = bill.subtract(share).subtract(share)
+print(share.to_string(), last.to_string())
+print(Decimal.of(1.005).round(2, "half_up").to_string())
+```
+
+```output
+33.33 33.34
+1.01
+```
+
+| Case | Error |
+|---|---|
+| dividing by 0 | `divide needs a number other than 0 to divide by` |
+| decimals below 0, above 1000 or not whole | `'places' should be a whole number from 0 to 1000, got -1` |
+| another way to round | `'rounding' should be half_up, half_even, up, down, floor or ceiling, got "nearest"` |
+
 ## compare
 
 ```text
