@@ -294,6 +294,47 @@ print([1, 2, 4].any(even), [1, 2, 4].all(even), [1, 2, 4].count(even), empty.all
 true false 2 true
 ```
 
+## count_by, group_by
+
+```text
+fn list.count_by<T, K>(self: list<T>, key: fn(T) -> K) -> map<K, number>
+fn list.group_by<T, K>(self: list<T>, key: fn(T) -> K) -> map<K, list<T>>
+```
+
+`key` gives each item a key, and the result is a [map](maps.md) from every key to how many items have it, or to a list of those items. The keys stand in the order they first came up.
+
+```js
+let words = ["fig", "pear", "nut", "plum"]
+print(words.count_by(fn(word) { return word[0] }))
+print(words.group_by(fn(word) { return word.len() }))
+```
+
+```output
+["f": 1, "p": 2, "n": 1]
+[3: ["fig", "nut"], 4: ["pear", "plum"]]
+```
+
+## to_map, to_set
+
+```text
+fn list.to_map<T, K, V>(self: list<T>, key: fn(T) -> K, value: fn(T) -> V) -> map<K, V>
+fn list.to_set<T>(self: list<T>) -> set<T>
+```
+
+`to_map` makes a map with a key and a value worked out from each item; where two items give the same key the later one counts. `to_set` is the same as `Set.from`.
+
+```js
+let people = [{ id: 7, name: "ann" }, { id: 9, name: "bo" }]
+let names = people.to_map(fn(p) { return p.id }, fn(p) { return p.name })
+print(names[9], [1, 2, 1].to_set())
+```
+
+```output
+bo Set.from([1, 2])
+```
+
+What can be a key, and the error for what cannot, is under [Keys](maps.md#keys).
+
 ## When the function given is wrong
 
 A function of the wrong type is found before the program runs:
