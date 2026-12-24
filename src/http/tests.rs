@@ -2153,6 +2153,29 @@ fn a_client_tries_again_when_the_server_is_busy() {
 }
 
 #[test]
+fn a_client_asks_for_several_pages_at_once_and_gives_them_in_order() {
+    let port = remote();
+    assert_eq!(
+        string(&format!(
+            "let urls: list<string> = []\nfor n in range(20) {{\n    urls.push(\"/${{n}}\")\n}}\nlet bodies: list<string> = []\nfor reply in Http.client({{ base: \"http://localhost:{port}\" }}).get_all(urls) {{\n    bodies.push(reply.body.trim())\n}}\nbodies.join(\",\")"
+        )),
+        (0..20)
+            .map(|n| format!("GET /{n}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let gone = free_port();
+    let message = error(&format!(
+        "Http.client({{}}).get_all([\"http://localhost:{port}/\", \"http://localhost:{gone}/\"])"
+    ))
+    .message;
+    assert!(
+        message.starts_with(&format!("cannot reach http://localhost:{gone}/: ")),
+        "{message}"
+    );
+}
+
+#[test]
 fn what_is_wrong_with_the_options_of_a_client_is_said() {
     for (options, message) in [
         ("{ base: 1 }", "'base' should be a string, got number"),

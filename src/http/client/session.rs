@@ -20,6 +20,7 @@ const REDIRECTS: usize = 10;
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LAST_PAUSE: Duration = Duration::from_secs(30);
 const PATIENT: Duration = Duration::from_secs(60);
+const AT_ONCE: usize = 8;
 const PRIVATE: [&str; 3] = ["authorization", "cookie", "proxy-authorization"];
 
 type Sent = Vec<(String, String)>;
@@ -362,4 +363,53 @@ pub fn request(args: &[Value]) -> Result<Value, String> {
     let body = text(&args[3], "request")?.as_bytes().to_vec();
     let order = client.order(method?, url?, headers(&args[4])?, body)?;
     Answer::read(client.send(&order)?, &order.url).map(Answer::value)
+}
+
+pub fn get_all(args: &[Value]) -> Result<Value, String> {
+    let client = named(&args[0])?;
+    let Value::List(urls) = &args[1] else {
+        return Err(format!(
+            "get_all needs a list of addresses, got {}",
+            args[1].type_name()
+        ));
+    };
+    let orders: Vec<Order> = urls
+        .borrow()
+        .iter()
+        .map(|url| client.order("GET", text(&url, "get_all")?, Vec::new(), Vec::new()))
+        .collect::<Result<_, _>>()?;
+    let left = left();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let answers: Vec<Mutex<Option<Result<Answer, String>>>> =
+        orders.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..AT_ONCE.min(orders.len()) {
+            scope.spawn(|| {
+                crate::http::refusal::until(left);
+                while let at = next.fetch_add(1, Ordering::SeqCst)
+                    && let Some(order) = orders.get(at)
+                {
+                    let answer = client.send(order).and_then(|a| Answer::read(a, &order.url));
+                    if answer.is_err() {
+                        next.store(orders.len(), Ordering::SeqCst);
+                    }
+                    *lock(&answers[at]) = Some(answer);
+                }
+            });
+        }
+    });
+    let answers: Vec<Answer> = {
+        let mut found = Vec::new();
+        for answer in &answers {
+            match lock(answer).take() {
+                Some(Err(message)) => return Err(message),
+                Some(Ok(answer)) => found.push(answer),
+                None => {}
+            }
+        }
+        found
+    };
+    Ok(Value::list(
+        answers.into_iter().map(Answer::value).collect(),
+    ))
 }

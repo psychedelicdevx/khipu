@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 46] = [
+pub const TAKEN: [&str; 47] = [
     "accept#",
     "append_file#",
     "args#",
@@ -35,6 +35,7 @@ pub const TAKEN: [&str; 46] = [
     "fetch_events#",
     "client#",
     "client_request#",
+    "client_get_all#",
     "file_exists#",
     "files#",
     "input#",

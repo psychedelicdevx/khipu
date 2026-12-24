@@ -1387,6 +1387,16 @@ struct HttpClient {
         return self.request("POST", url, json_stringify#(value), { "content-type": "application/json" })
     }
 
+    fn get_all(self, urls: list<string>) -> list<Response> uses Http
+        example Http.client({}).get_all([]).len() == 0
+    {
+        let replies: list<Response> = []
+        for parts in client_get_all#(self.id, urls) {
+            replies.push(Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] })
+        }
+        return replies
+    }
+
 }
 
 struct Http {
