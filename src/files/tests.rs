@@ -271,3 +271,25 @@ fn a_tree_is_walked_and_searched_without_following_links() {
         "cannot list AT/no: it does not exist"
     );
 }
+
+#[test]
+fn a_file_is_replaced_in_one_step_and_keeps_its_permissions_and_links() {
+    let folder = Folder::new("replace");
+    folder.does(
+        "File.replace(at + \"/one\", \"1\")\nFile.set_permissions(at + \"/one\", \"600\")\nFile.replace_bytes(at + \"/one\", bytes([50]))",
+    );
+    symlink("one", folder.0.join("link")).unwrap();
+    folder.does("File.replace(at + \"/link\", File.read(at + \"/one\") + \"3\")");
+    assert_eq!(folder.says("File.read(at + \"/one\")"), "23");
+    assert_eq!(folder.says("File.info(at + \"/one\").permissions"), "600");
+    assert_eq!(folder.says("File.info(at + \"/link\").link ?? \"\""), "one");
+    assert_eq!(folder.says("File.list(at).join(\" \")"), "link one");
+    assert_eq!(
+        folder.fails("File.replace(at, \"\")"),
+        "cannot write AT: it is a folder"
+    );
+    assert_eq!(
+        folder.fails("File.replace(at + \"/no/one\", \"\")"),
+        "cannot write AT/no/one: it does not exist"
+    );
+}

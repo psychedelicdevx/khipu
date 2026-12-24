@@ -294,3 +294,23 @@ print(File.list("notes"), File.list("backup"))
 | both paths lead to one file | `cannot copy a.txt to ./a.txt: they are the same file` |
 | a folder into itself | `cannot copy notes to notes/old: that is inside it` |
 
+## replace, replace_bytes
+
+```text
+fn File.replace(path: string, text: string) uses File
+fn File.replace_bytes(path: string, data: bytes) uses File
+```
+
+Makes the file hold exactly this, in one step: someone who reads it gets all of the old contents or all of the new, and after a crash or a power cut it holds one of the two. `write` empties the file first and then fills it. `replace` writes a new file beside the old one and puts it in its place once it is on disk, so it takes longer. The permissions stay as they were.
+
+```js
+File.replace("settings.json", Json.stringify({ theme: "dark" }))
+print(File.read("settings.json"))
+```
+
+```output
+{"theme":"dark"}
+```
+
+It fails as `write` does, and then the old contents are still there.
+

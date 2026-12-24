@@ -813,6 +813,18 @@ struct File {
     {
         move_file#(path, to)
     }
+
+    fn replace(path: string, text: string) uses File
+        example File.replace != none
+    {
+        replace_file#(path, text)
+    }
+
+    fn replace_bytes(path: string, data: bytes) uses File
+        example File.replace_bytes != none
+    {
+        replace_file#(path, data)
+    }
 }
 
 struct FileInfo {
