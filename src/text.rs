@@ -20,6 +20,8 @@ pub static NATIVES: &[Native] = &[
     native("reversed_text#", reversed),
     native("natural_key#", natural_key),
     native("distance#", distance),
+    native("wrap#", wrap),
+    native("dedent#", dedent),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -195,6 +197,62 @@ fn distance(args: &[Value]) -> Result<Value, String> {
         }
     }
     Ok(Value::Number(row[b.len()] as f64))
+}
+
+fn wrap(args: &[Value]) -> Result<Value, String> {
+    let whole = text(&args[0], "wrap")?;
+    let width = number(&args[1], "wrap")? as usize;
+    let mut lines: Vec<String> = Vec::new();
+    for paragraph in whole.lines() {
+        let mut line = String::new();
+        let mut used = 0;
+        for word in paragraph.split_whitespace() {
+            let mut size = word.chars().count();
+            let mut word = word;
+            if used > 0 && used + 1 + size <= width {
+                line.push(' ');
+                used += 1;
+            } else if used > 0 {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            while size > width {
+                let cut = word
+                    .char_indices()
+                    .nth(width)
+                    .map_or(word.len(), |(at, _)| at);
+                lines.push(word[..cut].to_string());
+                word = &word[cut..];
+                size -= width;
+            }
+            line.push_str(word);
+            used += size;
+        }
+        lines.push(line);
+    }
+    Ok(Value::list(lines.into_iter().map(Value::text).collect()))
+}
+
+fn dedent(args: &[Value]) -> Result<Value, String> {
+    let whole = text(&args[0], "dedent")?;
+    let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+    let filled = || whole.split('\n').filter(|line| !line.trim().is_empty());
+    let first = filled().next().unwrap_or("");
+    let shared = filled().fold(&first[..indent(first)], |shared, line| {
+        let same = shared.bytes().zip(line.bytes()).take_while(|(a, b)| a == b);
+        &shared[..same.count()]
+    });
+    let lines: Vec<&str> = whole
+        .split('\n')
+        .map(|line| {
+            let end = if line.ends_with('\r') { "\r" } else { "" };
+            if line.trim().is_empty() {
+                return end;
+            }
+            &line[shared.len()..]
+        })
+        .collect();
+    Ok(Value::text(lines.join("\n")))
 }
 
 #[cfg(test)]

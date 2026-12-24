@@ -442,6 +442,35 @@ coffee.....12.00
 | a width below 0 | `pad_end needs a whole number of 0 or more, got -1` |
 | a result over 1 GB | `center would make a string longer than 1 GB` |
 
+## wrap, dedent
+
+```text
+fn string.wrap(self: string, width: number) -> list<string>
+fn string.dedent(self: string) -> string
+```
+
+`wrap` gives the text as lines of at most `width` characters, broken between words, with one space where there were several. A word that is too long is cut. Line ends in the text stay, so an empty line between paragraphs is an empty line in the list. `dedent` takes away the spaces or tabs that every line begins with, and leaves lines of nothing but spaces empty.
+
+```js
+for line in "A khipu is a record kept in knotted cords.".wrap(16) {
+    print("| " + line.pad_end(16, " ") + " |")
+}
+print("    if ready {\n        go()\n    }".dedent())
+```
+
+```output
+| A khipu is a     |
+| record kept in   |
+| knotted cords.   |
+if ready {
+    go()
+}
+```
+
+| Case | Error |
+|---|---|
+| a width below 1 | `wrap needs a whole number of 1 or more, got 0` |
+
 ## to_number
 
 ```text

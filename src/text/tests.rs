@@ -160,3 +160,21 @@ fn the_distance_between_strings() {
         "distance needs strings of at most 10000 characters, got 10001"
     );
 }
+
+#[test]
+fn wrapping_and_taking_indentation_away() {
+    assert_eq!(shown("\"a  b\\n\\nc\".wrap(9)"), "[\"a b\", \"\", \"c\"]");
+    assert_eq!(
+        shown("\"a éèàùç bb\".wrap(2)"),
+        "[\"a\", \"éè\", \"àù\", \"ç\", \"bb\"]"
+    );
+    assert_eq!(shown("\"abcd e\".wrap(2)"), "[\"ab\", \"cd\", \"e\"]");
+    assert_eq!(shown("\"\".wrap(5)"), "[]");
+    assert_eq!(
+        error("\"a\".wrap(0)").message,
+        "wrap needs a whole number of 1 or more, got 0"
+    );
+    assert_eq!(string("\"\\ta\\n\\t b\\n   \\n\".dedent()"), "a\n b\n\n");
+    assert_eq!(string("\"  a\\n\\tb\".dedent()"), "  a\n\tb");
+    assert_eq!(string("\"\".dedent()"), "");
+}

@@ -82,6 +82,8 @@ const FREE: &[&str] = &[
     "reversed_text#",
     "natural_key#",
     "distance#",
+    "wrap#",
+    "dedent#",
 ];
 
 #[test]
