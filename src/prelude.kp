@@ -349,6 +349,18 @@ fn list#concat<T>(self: list<T>, other: list<T>) -> list<T>
     return concat#(self, other)
 }
 
+fn list#flat<T>(self: list<list<T>>) -> list<T>
+    example [[1, 2], [], [3]].flat() == [1, 2, 3]
+{
+    let out: list<T> = []
+    for part in self {
+        for item in part {
+            push(out, item)
+        }
+    }
+    return out
+}
+
 fn list#reversed<T>(self: list<T>) -> list<T>
     costs len(self)
     example [1, 2].reversed()[0] == 2
@@ -400,6 +412,18 @@ fn list#map<T, U>(self: list<T>, f: fn(T) -> U) -> list<U>
     let out: list<U> = []
     for item in self {
         push(out, f(item))
+    }
+    return out
+}
+
+fn list#flat_map<T, U>(self: list<T>, f: fn(T) -> list<U>) -> list<U>
+    example [1, 2].flat_map(fn(v) { return [v, v * 10] }) == [1, 10, 2, 20]
+{
+    let out: list<U> = []
+    for item in self {
+        for made in f(item) {
+            push(out, made)
+        }
     }
     return out
 }

@@ -188,6 +188,22 @@ print(items.concat([3]), items.reversed(), items)
 [1, 2, 3] [2, 1] [1, 2]
 ```
 
+## flat
+
+```text
+fn list.flat<T>(self: list<list<T>>) -> list<T>
+```
+
+One list of the items of all the lists in this one. It opens one level: a list inside those stays a list.
+
+```js
+print([[1, 2], [], [3]].flat(), [[[1], [2]], [[3]]].flat())
+```
+
+```output
+[1, 2, 3] [[1], [2], [3]]
+```
+
 ## sorted, sort_by
 
 ```text
@@ -268,6 +284,22 @@ print([1, 2, 3].map(fn(n: number) -> number { return n * n }))
 
 ```output
 [1, 4, 9]
+```
+
+## flat_map
+
+```text
+fn list.flat_map<T, U>(self: list<T>, f: fn(T) -> list<U>) -> list<U>
+```
+
+Like `map` for a function that gives a list, with all those lists joined into one. A function that gives an empty list for an item leaves it out.
+
+```js
+print(["a b", "", "c"].flat_map(fn(line: string) -> list<string> { return line.split(" ") }))
+```
+
+```output
+["a", "b", "", "c"]
 ```
 
 ## filter

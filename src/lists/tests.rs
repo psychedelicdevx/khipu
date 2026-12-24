@@ -36,3 +36,16 @@ fn chunks_and_windows_at_the_edges() {
         "windows needs a whole number of 1 or more, got 0"
     );
 }
+
+#[test]
+fn flat_opens_one_level_and_keeps_the_type() {
+    assert_eq!(shown("[[[1], [2]], [[3]]].flat()"), "[[1], [2], [3]]");
+    assert_eq!(
+        shown("let n: list<number> = [[1], [2]].flat()\nn"),
+        "[1, 2]"
+    );
+    assert_eq!(
+        error("let n: list<string> = [[1], [2]].flat()").message,
+        "'n' should be list<string>, got list<number>"
+    );
+}
