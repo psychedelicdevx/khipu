@@ -1681,6 +1681,30 @@ impl Vm {
                         };
                         self.stack.push(value);
                     }
+                    Code::BinaryLocal(b, op) => {
+                        let a = self.stack.pop().expect("operand");
+                        let value = match (&a, &self.stack[base + b as usize]) {
+                            (Value::Number(x), Value::Number(y)) => arithmetic(op, *x, *y),
+                            (_, b) => match binary(op, a, b.clone()) {
+                                Ok(value) => value,
+                                Err(message) => fail!(message),
+                            },
+                        };
+                        self.stack.push(value);
+                    }
+                    Code::JumpUnlessLocal(b, op, target) => {
+                        let a = self.stack.pop().expect("operand");
+                        let holds = match (&a, &self.stack[base + b as usize]) {
+                            (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
+                            (a, b) => match holds(op, a, b) {
+                                Ok(holds) => holds,
+                                Err(message) => fail!(message),
+                            },
+                        };
+                        if !holds {
+                            ip = target as usize;
+                        }
+                    }
                     Code::JumpUnlessLocals(a, b, op, target) => {
                         let (a, b) = (
                             &self.stack[base + a as usize],

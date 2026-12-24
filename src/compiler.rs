@@ -137,6 +137,8 @@ pub enum Code {
     JumpUnlessLocalConst(u32, u32, Op, u32),
     IndexLocalConst(u32, u32),
     IndexLocal(u32),
+    BinaryLocal(u32, Op),
+    JumpUnlessLocal(u32, Op, u32),
     ReturnBinary(Op),
     Loop(u32, u32),
 }
@@ -274,10 +276,13 @@ fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
             Code::GetLocal(list) => two(Code::IndexLocalConst(list, index)),
             _ => None,
         },
-        (binary, Code::GetLocal(b)) => match (binary_op(binary)?, before()?) {
-            (op, Code::GetLocal(a)) => two(Code::BinaryLocals(a, b, op)),
-            _ => None,
-        },
+        (binary, Code::GetLocal(b)) => {
+            let op = binary_op(binary)?;
+            match before() {
+                Some(Code::GetLocal(a)) if free(2) => two(Code::BinaryLocals(a, b, op)),
+                _ => one(Code::BinaryLocal(b, op)),
+            }
+        }
         _ => None,
     }
 }
@@ -646,6 +651,7 @@ impl Compiler<'_> {
             Code::Jump(_) => Code::Jump(target),
             Code::PopJump(count, _) => Code::PopJump(count, target),
             Code::JumpUnlessLocals(a, b, op, _) => Code::JumpUnlessLocals(a, b, op, target),
+            Code::JumpUnlessLocal(b, op, _) => Code::JumpUnlessLocal(b, op, target),
             Code::JumpUnlessLocalConst(s, c, op, _) => Code::JumpUnlessLocalConst(s, c, op, target),
             Code::Loop(index, _) => Code::Loop(index, target),
             Code::JumpIfFalse(_, check) => Code::JumpIfFalse(target, check),
@@ -714,6 +720,9 @@ impl Compiler<'_> {
             _ if state.label == here => None,
             Some(Code::BinaryLocals(a, b, op)) if comparison_op(*op) => {
                 Some(Code::JumpUnlessLocals(*a, *b, *op, 0))
+            }
+            Some(Code::BinaryLocal(b, op)) if comparison_op(*op) => {
+                Some(Code::JumpUnlessLocal(*b, *op, 0))
             }
             Some(Code::Less) => Some(Code::JumpUnlessLess(0)),
             Some(Code::LessEqual) => Some(Code::JumpUnlessLessEqual(0)),
