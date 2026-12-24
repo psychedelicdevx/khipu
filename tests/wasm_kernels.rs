@@ -306,6 +306,13 @@ while a < 4 {
     a = a + 1
     b = b * 3
 }
+let one = 0
+for i in range(4) {
+    one = one + 0.25
+}
+fn half(n: number) -> number {
+    return n / 2
+}
 ";
     let block = Parser::new(lex(source).unwrap()).parse_program().unwrap();
     let page = khipu::web::page("loops", source, &[], &block);
@@ -318,13 +325,14 @@ while a < 4 {
         const table = JSON.parse(/const table = (.*);/.exec(html)[1]);
         const compiled = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(kernels, "base64"))).exports;
         const khipu = { memory: new WebAssembly.Memory({ initial: 1 }) };
-        const env = new Function("compiled", "khipu", "let failed = 0;" + text("const env = {", "const { instance }") + "return env;")(compiled, khipu);
+        const env = new Function("compiled", "khipu", "data", "let failed = 0;" + text("const env = {", "const { instance }") + "return env;")(compiled, khipu, { table });
         const slots = new Float64Array(khipu.memory.buffer, 0, 16);
-        const start = [[0], [10], [1, 2]];
+        const names = table.map(([name]) => name.split("\u0000")[1] ?? name);
+        const start = { 2: [0], 6: [10], 11: [1, 2], 16: [0], half: [3] };
         const shown = table.map(([, arity], index) => {
-            slots.set(start[index]);
-            env.native_call(index, arity, 0, 0);
-            return Array.from(slots.slice(0, arity)).join(" ") + "|" + env.native_failed();
+            slots.set(start[names[index]]);
+            const returned = env.native_call(index, arity, 0, 0);
+            return names[index] + ": " + Array.from(slots.slice(0, arity)).join(" ") + "|" + returned + "|" + env.native_failed();
         });
         console.log(shown.join("\n"));
     "#;
@@ -336,7 +344,7 @@ while a < 4 {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "2.5|0\n2|0\n4 54|0\n",
+        "half: 3|1.5|0\n2: 2.5|0|0\n6: 2|0|0\n11: 4 54|0|0\n16: 1|0|0\n",
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -380,6 +388,10 @@ for i in range(7) {
     }
     half = half + i / 2
 }
+let one = 0
+for i in range(4) {
+    one = one + 0.25
+}
 let even = true
 for i in range(3) {
     even = !even
@@ -396,7 +408,7 @@ let deep = 0
 for i in range(3) {
     deep = deep + down(i * 100)
 }
-print(first(50), say(\"b\", 5), half, even, xs, text, deep)
+print(first(50), say(\"b\", 5), half, one, even, xs, text, deep)
 for i in range(5) {
     deep = deep + down(i * 3000)
 }
@@ -410,7 +422,7 @@ for i in range(5) {
         const text = (from, to) => html.slice(html.indexOf(from) + from.length, html.indexOf(to, html.indexOf(from)));
         const data = new Function(text("<script>", "const worker") + "return { program, runtime, kernels, table };")();
         const self = { postMessage: (shown) => process.stdout.write(shown.replace("\u0000", "")) };
-        new Function("self", text("new Blob([`", "`], {"))(self);
+        new Function("self", new Function("return `" + text("new Blob([`", "`], {") + "`")())(self);
         self.onmessage({ data });
     "#;
     let output = Command::new("node")
@@ -421,7 +433,7 @@ for i in range(5) {
     std::fs::remove_file(&path).unwrap();
     let shown = String::from_utf8_lossy(&output.stdout);
     assert!(
-        shown.starts_with("8 b10 5 false [0, 0, 1, 2] aaa 3\nerror[K403]: too much recursion"),
+        shown.starts_with("8 b10 5 1 false [0, 0, 1, 2] aaa 3\nerror[K403]: too much recursion"),
         "after a change to src/, run scripts/build-playground.sh first\n{shown}{}",
         String::from_utf8_lossy(&output.stderr)
     );
