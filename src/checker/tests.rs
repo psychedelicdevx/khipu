@@ -1099,6 +1099,18 @@ f() + Square { width: 1 }.width";
 }
 
 #[test]
+fn a_file_written_after_its_types_were_read_is_read_again_by_the_import() {
+    let old = "struct Dot { x: number }\nfn name() { return \"old\" }";
+    let main = "File.write(\"FILE\", \"struct Dot { x: number }\\nfn name() { return 1 + 1 }\")\nfn go() {\n    import { Dot, name } from \"dot.kp\"\n    let d: Dot = Dot { x: 3 }\n    return [d.x, name()]\n}\ngo()";
+    let file = std::env::temp_dir().join(format!("khipu-test-{}-type-late", std::process::id()));
+    let main = main.replace("FILE", &file.join("dot.kp").display().to_string());
+    assert_eq!(
+        shown("type-late", &[("dot.kp", old), ("main.kp", &main)]),
+        "[3, 2]"
+    );
+}
+
+#[test]
 fn a_built_in_struct_in_an_imported_one_is_the_same_struct() {
     let page = "struct Page { answer: Response }\nfn make() -> Page { return Page { answer: Response { status: 200, body: \"\", headers: {} } } }";
     let main = "import { Page, make } from \"page.kp\"\nfn status(r: Response) -> number { return r.status }\nfn of(p: Page) -> number { return status(p.answer) }\nof(make())";

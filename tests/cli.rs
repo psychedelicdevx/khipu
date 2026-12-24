@@ -147,6 +147,61 @@ fn a_loop_without_an_end_leaves_the_other_tasks_their_turns() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_module_that_a_task_imports_keeps_its_sum_when_its_loop_is_asked_to_give_way() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-paused-module-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("count.kp"),
+        "fn one(total: number, i: number) -> number
+    requires i != 40000
+{
+    return 1
+}
+fn count(n: number) -> number {
+    let total = 0
+    for i in range(n) {
+        total = total + one(total, i)
+    }
+    return total
+}
+let done = count(50000)
+",
+    )
+    .unwrap();
+    let load = "struct Point {
+    x: number
+}
+fn load(out: channel) {
+    let points = range(20000).map(fn(n) { return Point { x: n } })
+    for i in range(2) {
+        points[i].x = points[i].x + 1
+    }
+    import { done } from \"count.kp\"
+    send(out, done)
+}
+";
+    let tests: String = (0..6)
+        .map(|n| {
+            format!(
+                "test \"{n}\" fails \"(total = 40000, i = 40000)\" {{
+    let out = channel()
+    for _ in range(40) {{
+        spawn(load, out)
+    }}
+    receive(out)
+}}
+"
+            )
+        })
+        .collect();
+    std::fs::write(dir.join("load.kp"), format!("{load}{tests}")).unwrap();
+    let (code, out, err) = khipu(&["test", "load.kp"], &dir);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.ends_with("6 passed, 0 failed\n"), "{out}{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn gives_way(name: &str, endless: &str, tasks: usize) {
     let dir = std::env::temp_dir().join(format!("khipu-cli-way-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -717,6 +772,7 @@ fn test_waits_for_the_tasks_a_test_spawned() {
             "test \"as it should\" fails \"index 7 is out of range\" {\n    spawn(late, 5000000, 7)\n}\n",
             "test \"waiting\" {\n    spawn(stuck, channel())\n}\n",
             "test \"running\" {\n    spawn(busy)\n}\n",
+            "test \"both\" {\n    spawn(busy)\n    spawn(late, 30000000, 8)\n}\n",
             "test \"no tasks\" {\n}\n",
         ),
     )
@@ -725,7 +781,7 @@ fn test_waits_for_the_tasks_a_test_spawned() {
     assert_eq!(code, 1);
     assert_eq!(
         out,
-        "a.kp\n  ✗ after its end\n  ✗ while it waits\n  ✓ as it should\n  ✓ waiting\n  ✓ running\n  ✓ no tasks\n\n4 passed, 2 failed\n"
+        "a.kp\n  ✗ after its end\n  ✗ while it waits\n  ✓ as it should\n  ✓ waiting\n  ✓ running\n  ✗ both\n  ✓ no tasks\n\n4 passed, 3 failed\n"
     );
     let first =
         "error[K401]: in a spawned task: index 5 is out of range, the length is 1\n --> a.kp:6\n";
@@ -735,12 +791,14 @@ fn test_waits_for_the_tasks_a_test_spawned() {
         "{err}"
     );
     assert!(
-        err.ends_with(concat!(
-            "warning: the test 'waiting' ended while 1 task was still waiting on a channel: stuck\n",
+        err.contains(concat!(
+            "\nwarning: the test 'waiting' ended while 1 task was still waiting on a channel: stuck\n",
             "warning: the test 'running' ended while 1 task was still running: busy\n",
+            "error[K401]: in a spawned task: index 8 is out of range",
         )),
         "{err}"
     );
+    assert_eq!(err.matches("warning: ").count(), 2, "{err}");
     assert!(
         !err.contains("deadlock") && !err.contains("index 7"),
         "{err}"

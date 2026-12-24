@@ -271,7 +271,7 @@ A task from `spawn_with` carries a `done` callback. The websocket server starts 
 
 `khipu test` runs every test of a file in one program, so an error in a task must not end the process there. For each file `test_files` in `src/main.rs` calls `keep_failures` with the next task number. From then on `report` puts the error of a task into `failures` and notifies `wake`, and a top level that waits on a channel stops waiting, since the value may never come. An error of a task with a smaller number, one that an earlier file left running, is dropped.
 
-After a test's body, `unfinished_since` waits for the tasks numbered from the start of that test, as `unfinished` does below and for up to a second, and leaves out those in `serving`, which never end. Then `failures` hands over what was kept. A deadlock reported by the body is dropped when a task failed, because it is what the failure caused.
+After a test's body, `unfinished_since` waits for the tasks numbered from the start of that test, as `unfinished` does below and for up to a second, and leaves out those in `serving`, which never end. `test_files` keeps the names of the functions still running after such a second, and calls it with 50 milliseconds first and with the rest of the second only for a name it does not know. Then `failures` hands over what was kept. A deadlock reported by the body is dropped when a task failed, because it is what the failure caused.
 
 ## When the program ends
 
