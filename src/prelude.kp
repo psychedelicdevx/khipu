@@ -22,6 +22,18 @@ fn string#lower(self: string) -> string
     return lower#(self)
 }
 
+fn string#capitalize(self: string) -> string
+    example "two words".capitalize() == "Two words"
+{
+    return upper#(slice#(self, 0, 1)) + slice#(self, 1, len(self))
+}
+
+fn string#title(self: string) -> string
+    example "the old sea-dog".title() == "The Old Sea-Dog"
+{
+    return title#(self)
+}
+
 fn string#trim(self: string) -> string
     example " a ".trim() == "a"
 {

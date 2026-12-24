@@ -59,3 +59,13 @@ fn padding_counts_characters() {
         assert_eq!(error(&format!("\"a\".{call}")).message, message);
     }
 }
+
+#[test]
+fn only_first_letters_change() {
+    assert_eq!(string("\"élan VITAL\".capitalize()"), "Élan VITAL");
+    assert_eq!(string("\"\".capitalize()"), "");
+    assert_eq!(
+        string("\"don't stop, 2nd NASA\".title()"),
+        "Don't Stop, 2nd NASA"
+    );
+}

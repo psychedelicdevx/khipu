@@ -8,6 +8,7 @@ pub static NATIVES: &[Native] = &[
     native("count#", count),
     native("last_index_of#", last_index_of),
     native("padding#", padding),
+    native("title#", title),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -78,6 +79,21 @@ fn padding(args: &[Value]) -> Result<Value, String> {
     }
     let filled: String = fill.chars().cycle().take(count.max(0.0) as usize).collect();
     Ok(Value::text(filled))
+}
+
+fn title(args: &[Value]) -> Result<Value, String> {
+    let whole = text(&args[0], "title")?;
+    let mut out = String::with_capacity(whole.len());
+    let mut inside = false;
+    for c in whole.chars() {
+        if inside {
+            out.push(c);
+        } else {
+            out.extend(c.to_uppercase());
+        }
+        inside = c.is_alphanumeric() || inside && matches!(c, '\'' | '’');
+    }
+    Ok(Value::text(out))
 }
 
 #[cfg(test)]

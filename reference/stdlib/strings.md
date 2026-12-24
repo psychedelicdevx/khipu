@@ -36,6 +36,23 @@ print("Straße 5".upper(), "ÇA VA".lower())
 STRASSE 5 ça va
 ```
 
+## capitalize, title
+
+```text
+fn string.capitalize(self: string) -> string
+fn string.title(self: string) -> string
+```
+
+The string with its first character in upper case, and with the first letter of every word. Everything else stays as it is, so call `lower` first for a string in capitals. A word goes on over letters, digits and an apostrophe.
+
+```js
+print("two words".capitalize(), "the old sea-dog can't".title(), "NASA".lower().capitalize())
+```
+
+```output
+Two words The Old Sea-Dog Can't Nasa
+```
+
 ## trim, trim_start, trim_end
 
 ```text
