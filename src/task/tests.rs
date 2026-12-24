@@ -609,3 +609,48 @@ fn a_change_to_one_copy_is_not_seen_in_another() {
         "[{word: \"word\", tags: [\"word\"]}, {word: \"word\", tags: [\"word\"]}]"
     );
 }
+
+#[test]
+fn a_graph_counts_what_every_kind_of_node_holds() {
+    use super::{Graph, Node, PortableEnum, Slot};
+    let long = || "x".repeat(1_000_000);
+    let text = || Slot::Str(long());
+    let bytes = || Slot::Bytes(vec![0; 1_000_000]);
+    let nodes = vec![
+        Node::List(vec![text()]),
+        Node::Range(0, 125_000),
+        Node::Text(long()),
+        Node::Bytes(vec![0; 1_000_000]),
+        Node::Shape(vec![long()]),
+        Node::Record(0, vec![bytes()]),
+        Node::Cell(text()),
+        Node::Globals(std::sync::Arc::default(), vec![(0, bytes())]),
+        Node::StructDef(
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![(String::new(), text())],
+        ),
+        Node::StructDef(String::new(), vec![long()], Vec::new(), Vec::new()),
+        Node::Instance(0, vec![text()]),
+        Node::EnumDef(PortableEnum {
+            name: String::new(),
+            variants: vec![(long(), 0)],
+        }),
+        Node::Enum(0, 0, vec![text()]),
+    ];
+    for node in nodes {
+        let size = node.size();
+        assert!((1_000_000..1_001_000).contains(&size), "{size}");
+    }
+    let root = Graph {
+        nodes: Vec::new(),
+        roots: vec![text()],
+    };
+    assert!(root.size() >= 1_000_000);
+    let endless = Graph {
+        nodes: vec![Node::Range(i64::MIN, i64::MAX), Node::Range(0, i64::MAX)],
+        roots: Vec::new(),
+    };
+    assert!(endless.size() > 1 << 50);
+}

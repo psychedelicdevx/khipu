@@ -4,6 +4,18 @@ use std::time::Duration;
 
 pub struct Poller(RawFd);
 
+#[must_use]
+pub fn processor_time() -> Duration {
+    // SAFETY: rusage holds only integers, so all zeros is a valid value.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: the kernel writes one rusage into the live local.
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) };
+    let time = |spent: libc::timeval| {
+        Duration::from_secs(spent.tv_sec as u64) + Duration::from_micros(spent.tv_usec as u64)
+    };
+    time(usage.ru_utime) + time(usage.ru_stime)
+}
+
 fn check(result: libc::c_int) -> io::Result<libc::c_int> {
     if result < 0 {
         Err(io::Error::last_os_error())

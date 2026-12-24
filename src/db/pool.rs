@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 use super::{Config, Connection};
 
@@ -7,10 +9,13 @@ struct Pool {
     config: Config,
     idle: Vec<Connection>,
     open: usize,
+    waiting: usize,
+    freed: Arc<Condvar>,
 }
 
 struct Lease {
     pool: usize,
+    holder: ThreadId,
     connection: Option<Connection>,
 }
 
@@ -24,6 +29,7 @@ struct Pools {
 }
 
 pub const CAP: usize = 20;
+const PATIENCE: Duration = Duration::from_secs(30);
 
 static POOLS: Mutex<Option<Pools>> = Mutex::new(None);
 
@@ -70,6 +76,8 @@ fn add(pools: &mut Pools, config: Config, open: usize) -> usize {
             config,
             idle: Vec::new(),
             open,
+            waiting: 0,
+            freed: Arc::default(),
         },
     );
     pools.next_pool
@@ -85,18 +93,7 @@ pub fn release(id: usize) {
 const UNKNOWN: &str = "this database handle was not made by connect";
 
 pub fn take(id: usize) -> Result<Connection, String> {
-    let config = with(|pools| {
-        let pool = pools.pools.get_mut(&id).ok_or(UNKNOWN.to_string())?;
-        Ok(match pool.idle.pop() {
-            Some(connection) => Ok(connection),
-            None if pool.open >= pool.config.cap() => return Err(pool.config.full()),
-            None => {
-                pool.open += 1;
-                Err(pool.config.clone())
-            }
-        })
-    })?;
-    match config {
+    match reserve(id, PATIENCE)? {
         Ok(connection) => Ok(connection),
         Err(config) => Connection::open(&config).inspect_err(|_| {
             with(|pools| shrink(pools, id));
@@ -104,10 +101,61 @@ pub fn take(id: usize) -> Result<Connection, String> {
     }
 }
 
+fn reserve(id: usize, patience: Duration) -> Result<Result<Connection, Config>, String> {
+    let deadline = Instant::now() + patience;
+    let mut held = pools();
+    let mut waited = false;
+    loop {
+        let pools = held.get_or_insert_with(Pools::default);
+        let pool = pools.pools.get_mut(&id).ok_or(UNKNOWN)?;
+        pool.waiting -= usize::from(waited);
+        let me = std::thread::current().id();
+        let mut leases = pools.leases.values();
+        let stuck = crate::task::running().is_some()
+            || leases.any(|lease| lease.pool == id && lease.holder == me);
+        let free = pool.free();
+        if free > 0 && (waited || stuck || pool.waiting == 0) {
+            if free > 1 && pool.waiting > 0 {
+                pool.freed.notify_one();
+            }
+            return Ok(match pool.idle.pop() {
+                Some(connection) => Ok(connection),
+                None => {
+                    pool.open += 1;
+                    Err(pool.config.clone())
+                }
+            });
+        }
+        if stuck {
+            return Err(pool.config.full());
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            let mut message = pool.config.full();
+            message += &format!(", and none came free in {} seconds", patience.as_secs_f64());
+            return Err(message);
+        }
+        pool.waiting += 1;
+        waited = true;
+        let freed = Arc::clone(&pool.freed);
+        held = freed
+            .wait_timeout(held, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+    }
+}
+
+impl Pool {
+    fn free(&self) -> usize {
+        self.idle.len() + self.config.cap().saturating_sub(self.open)
+    }
+}
+
 pub fn give(id: usize, connection: Connection) {
     let dropped = with(|pools| match pools.pools.get_mut(&id) {
         Some(pool) if connection.reusable() => {
             pool.idle.push(connection);
+            pool.freed.notify_one();
             None
         }
         _ => {
@@ -127,6 +175,7 @@ pub fn forget(id: usize) {
 fn shrink(pools: &mut Pools, id: usize) {
     if let Some(pool) = pools.pools.get_mut(&id) {
         pool.open -= 1;
+        pool.freed.notify_one();
     }
 }
 
@@ -157,6 +206,7 @@ fn hold(pools: &mut Pools, id: usize, connection: Option<Connection>) -> u64 {
         pools.next_lease,
         Lease {
             pool: id,
+            holder: std::thread::current().id(),
             connection,
         },
     );
@@ -262,4 +312,56 @@ pub fn lease(config: Config, connection: Connection) -> (usize, u64) {
         let id = add(pools, config, 1);
         (id, hold(pools, id, Some(connection)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn memory() -> (Config, Connection) {
+        let config = Config::Sqlite(crate::sqlite::MEMORY.to_string());
+        let connection = Connection::open(&config).unwrap();
+        (config, connection)
+    }
+
+    #[test]
+    fn who_holds_a_connection_is_told_at_once_and_another_thread_waits_for_it() {
+        let (config, connection) = memory();
+        let full = config.full();
+        let (id, busy) = lease(config, connection);
+        assert_eq!(take(id).err(), Some(full.clone()));
+        std::thread::scope(|scope| {
+            let short = scope.spawn(|| reserve(id, Duration::from_millis(20)).err());
+            assert_eq!(
+                short.join().unwrap(),
+                Some(format!("{full}, and none came free in 0.02 seconds"))
+            );
+            let patient = scope.spawn(|| take(id).map(|connection| give(id, connection)));
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!patient.is_finished());
+            let _ = finish(busy, false);
+            assert_eq!(patient.join().unwrap(), Ok(()));
+        });
+        assert_eq!(counts(id), (1, 1));
+    }
+
+    #[test]
+    fn a_connection_that_comes_free_is_never_missed() {
+        let (config, connection) = memory();
+        let id = with(|pools| add(pools, config, 1));
+        give(id, connection);
+        std::thread::scope(|scope| {
+            for _ in 0..40 {
+                scope.spawn(|| {
+                    for _ in 0..200 {
+                        let held = take(id).unwrap();
+                        std::thread::yield_now();
+                        give(id, held);
+                    }
+                });
+            }
+        });
+        let state = with(|pools| (pools.pools[&id].waiting, pools.pools[&id].open));
+        assert_eq!(state, (0, 1));
+    }
 }

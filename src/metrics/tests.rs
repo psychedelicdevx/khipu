@@ -284,3 +284,16 @@ fn an_error_in_the_servers_own_recording_is_reported_once() {
     ));
     assert!(super::FAILED.load(std::sync::atomic::Ordering::Relaxed));
 }
+
+#[test]
+fn a_thread_takes_over_the_counters_of_one_that_ended() {
+    let shards = || super::lock(&super::SHARDS).len();
+    let count = || super::SHARD.with(|shard| std::sync::Arc::as_ptr(shard) as usize);
+    let first = std::thread::spawn(count).join().unwrap();
+    let before = shards();
+    let mut later = Vec::new();
+    for _ in 0..50 {
+        later.push(std::thread::spawn(count).join().unwrap());
+    }
+    assert!(shards() < before + 50, "{first} {later:?}");
+}

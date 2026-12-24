@@ -78,7 +78,7 @@ The compiler adds three globals that the bytecode of a function with a loop may 
 
 `unpack` works in passes so that shared and cyclic values come back shared and cyclic: it first makes every shared string and an empty list, record or cell for each such node, `build` then makes every function, type, instance and enum value, and `fill` puts the contents into the lists, records, cells, globals and instances. A list that is still the two ends `range` gave it crosses as those two numbers, and `unpack` makes the list of numbers, since a loop's kernel takes a list and not a range. `send` uses the same `pack`, and `receive` the same `unpack`, so a value sent on a channel is copied exactly as an argument to `spawn` is.
 
-`unpack` only reads the graph, and a graph holds nothing that belongs to one thread, so several threads may unpack one at the same time. `Http.serve` packs its handler once, gives each worker an `Arc` of the graph, and the last worker to make its copy frees it.
+`unpack` only reads the graph, and a graph holds nothing that belongs to one thread, so several threads may unpack one at the same time. `Http.serve` packs its handler once, gives each of its threads an `Arc` of the graph, and the last to make its copy frees it.
 
 ### Where a task runs
 
@@ -199,7 +199,7 @@ It wakes when its own wait is disarmed, and then loops to walk the channels agai
 
 ### Detecting a deadlock
 
-`live` starts at 1, for the top level, when `program()` makes the `World`, and a server adds 1 for each of its workers. When the top level is in a counted wait, it is counted in `blocked` too, so `blocked >= live` means the top level and every task spawned and not finished are all waiting on channels only the program could send to. No send can ever happen. The loop above then ends with `armed` still true, and `wait_for` disarms the wait, takes the top level back off `blocked`, and returns
+`live` starts at 1, for the top level, when `program()` makes the `World`, and a server adds 1 for each of its threads. When the top level is in a counted wait, it is counted in `blocked` too, so `blocked >= live` means the top level and every task spawned and not finished are all waiting on channels only the program could send to. No send can ever happen. The loop above then ends with `armed` still true, and `wait_for` disarms the wait, takes the top level back off `blocked`, and returns
 
 ```text
 deadlock: every task is waiting on a channel that will never get a value
@@ -237,9 +237,32 @@ They were once one `World` for the process, and that was issue #31. The test bin
 
 ### A server's workers
 
-`Http.serve` starts threads of its own for its handlers, `khipu-http`, and they are not workers of the pool: a handler that waits on a channel holds its thread, down the same path as the top level. Each one has a `Seat`, reserved on the thread that called `Http.serve` before the new thread starts. It adds 1 to that program's `live`, `take` puts the program into the new thread's `RUNNING`, and dropping it takes the 1 off again. The thread that called `Http.serve` can send nothing while it serves, so `while_others_run` counts it in `blocked` for that time.
+`Http.serve` starts threads of its own for its handlers, `khipu-http`, and they are not workers of the pool: a handler that waits on a channel holds its thread, down the same path as the top level. Each one has a `Seat`, reserved on the thread that called `Http.serve` before the new thread starts. It adds 1 to that program's `live`, `take` puts the program into the new thread's `RUNNING`, and dropping it takes the 1 off again. The thread that called `Http.serve` can send nothing itself, but as long as it may start another handler that could, it is not blocked either. Once there are `max_handlers`, it holds an `Idle`, which counts it in `blocked` until some of them end.
 
-A worker that is idle or busy with a request is therefore live and not blocked, and `blocked >= live` needs every worker and every task to be waiting. Before this, each of these threads had made a `World` of its own with `live` at 1, and a handler that waited at all, for a value another handler was about to send back, was told it had deadlocked.
+A handler's thread that is idle or busy with a request is therefore live and not blocked, and `blocked >= live` needs the most handlers there may be, all of them waiting, and every task too. Before this, each of these threads had made a `World` of its own with `live` at 1, and a handler that waited at all, for a value another handler was about to send back, was told it had deadlocked.
+
+### More threads for the handlers
+
+A handler keeps its thread until it has answered, whether it calculates or waits in a system call, so a server that has only its first threads, two for each core, stops answering when that many requests are slow. `Crew` in `src/http/server.rs` starts more. It belongs to the event loop, which runs on the thread that called `Http.serve` and has two reasons to be the one: it puts the requests into the queue, and it holds the values that a new thread needs a copy of.
+
+While requests wait in the queue, the loop wakes at least every 5 milliseconds (`PATIENCE`) and asks `missing` how many threads are lacking. That is how many requests wait beyond the threads that are idle or still starting, but only if the oldest has waited for 5 milliseconds, and one of these holds:
+
+- Nobody took a request from the queue in the last 5 milliseconds. Every handler is in the middle of something long.
+- The queue moves, but over the last 50 milliseconds the process used less than 80% of the cores. The handlers wait more than they calculate, and more of them get more done.
+
+A queue that moves while the cores are full is ordinary load. More threads would answer nothing sooner there and would each cost a copy of the program's values. There the number at most doubles each time. A stuck queue gets a thread for every request that waits, all at once: doubling took four turns from 20 threads to 220, and the small requests that came in the meantime waited up to 50 ms.
+
+A thread costs little by itself, about 0.16 MB in a small server, but it holds a copy of the program's values. `settle` asks the packed graph for its `size`, an estimate, and lets the later threads have 256 MB of copies together (`MAX_COPIES`), the packed graph itself being one of them, unless the program says how many handlers it wants. This is settled before the first later thread starts, so a program whose one copy is over the limit is never packed a second time. The first threads have their copies whatever the size. `size` counts what every kind of node holds, with one exception: the code of a function counts as nothing, so a text written out in the source is not seen by it.
+
+The packed graph is kept as long as threads are being started and is dropped after a quiet time, so an idle server does not hold a copy more than it needs.
+
+Threads leave by the least number that was idle at once. `Queue::least` is that number since the last look, and every 10 seconds (`QUIET`) `shrink` lets as many go, down to the first ones. Letting a thread go when it was itself idle for a while would not work: the queue wakes its threads in turn, so with a few requests a second none of them is ever idle for long.
+
+A thread that leaves frees its copy of the program's values. Functions and globals point at each other, so dropping them is not enough and it runs the collector (`Ready::end`). Then it ends, and its stack and functions go with it. A thread that has compiled something does not end but parks (`Queue::parked`), and `start` hands its next `Turn` to a parked thread before it makes a new one: compiled code is never freed, so it has to be bounded by the most threads there ever were, not by how often they came and went. The counters for the metrics that a thread leaves behind are taken over by the next new one. A parked thread has given back its seat, so it counts for no deadlock, and it gets a new task number with each turn, so a recording starts a new thread there with a new copy, as it was.
+
+When twice as many requests wait as there are threads, the loop waits for a thread to take one before it reads more, but for 5 milliseconds at most, so websockets and new connections are looked after even when every handler is stuck. Without this wait a busy server with 256 connections read them in smaller pieces and used 11% more processor time for each request.
+
+A request that waited for `wait_timeout` is taken out of the queue by `turn_away` and answered 503 from the loop.
 
 ## When a task fails
 
@@ -308,7 +331,7 @@ The 50 milliseconds are a grace for tasks that have not reached their `receive` 
 
 Tasks share nothing and meet only at channels, so what a program does follows from two things: what each call to the outside returned, and the order in which tasks spawned, sent and received. `khipu --record` writes both to one file, a line of JSON for each, in `src/record.rs`. Every built-in is called through `Native::call`, which looks at one flag and, when it is set, sorts the built-in by name: one that reaches outside has its result written, one that only shows something has its place in the order written, and one that computes is left alone. `every_native_function_is_recorded_or_known_to_need_no_recording` fails when a new built-in is in none of these groups.
 
-`khipu replay` reads the file into a list and goes through it with one cursor. A task that comes to a recorded call waits until the line under the cursor is its own, then takes the result from the line, or does what it was going to do if it is a `send`, a `receive` or a `print`, and moves the cursor on. A task on a worker waits by parking, as for a channel, and the one that moves the cursor wakes it; the top level and the server's workers sleep on a condvar. The channels are real, and their queues fill in the recorded order. One that ends outside, a websocket or a subscription, has no other side in a replay, so what was received from it is in the line.
+`khipu replay` reads the file into a list and goes through it with one cursor. A task that comes to a recorded call waits until the line under the cursor is its own, then takes the result from the line, or does what it was going to do if it is a `send`, a `receive` or a `print`, and moves the cursor on. A task on a worker waits by parking, as for a channel, and the one that moves the cursor wakes it; the top level and the server's workers sleep on a condvar. A server writes the numbers of its handler threads when it starts them, the first ones in the line `serve` and later ones in lines called `handlers`, and the replay starts the same threads at the same places. The channels are real, and their queues fill in the recorded order. One that ends outside, a websocket or a subscription, has no other side in a replay, so what was received from it is in the line.
 
 Task numbers are recorded at `spawn` and used again, since they are what the lines are known by. The deadlock check does not run in a replay: whether the top level found one is in the file.
 

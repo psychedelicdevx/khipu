@@ -166,6 +166,64 @@ pub struct Graph {
     roots: Vec<Slot>,
 }
 
+impl Slot {
+    fn size(&self) -> usize {
+        match self {
+            Slot::Str(text) => 48 + text.len(),
+            Slot::Bytes(bytes) => 48 + bytes.len(),
+            Slot::Number(_)
+            | Slot::Bool(_)
+            | Slot::None
+            | Slot::Native(_)
+            | Slot::Channel(_)
+            | Slot::Node(_) => 16,
+        }
+    }
+}
+
+impl Node {
+    fn size(&self) -> usize {
+        let slots = |slots: &[Slot]| slots.iter().map(Slot::size).sum::<usize>();
+        let names = |names: &[String]| names.iter().map(|name| 48 + name.len()).sum::<usize>();
+        96 + match self {
+            Node::Pending => 0,
+            Node::List(items)
+            | Node::Record(_, items)
+            | Node::Instance(_, items)
+            | Node::Enum(_, _, items) => slots(items),
+            Node::Range(start, end) => {
+                usize::try_from(end.saturating_sub(*start))
+                    .unwrap_or(0)
+                    .min(usize::MAX / 1024)
+                    * 8
+            }
+            Node::Text(text) => text.len(),
+            Node::Bytes(bytes) => bytes.len(),
+            Node::Shape(shape) => names(shape),
+            Node::Cell(slot) => slot.size(),
+            Node::Globals(_, values) => values.iter().map(|(_, slot)| slot.size()).sum(),
+            Node::Function(_, captured, _) => 16 * captured.len(),
+            Node::StructDef(name, fields, types, methods) => {
+                let methods = methods.iter().map(|(name, slot)| name.len() + slot.size());
+                name.len() + names(fields) + names(types) + methods.sum::<usize>()
+            }
+            Node::EnumDef(def) => {
+                let variants = def.variants.iter().map(|(name, _)| 48 + name.len());
+                def.name.len() + variants.sum::<usize>()
+            }
+        }
+    }
+}
+
+impl Graph {
+    #[must_use]
+    pub fn size(&self) -> usize {
+        let nodes = self.nodes.iter().map(Node::size);
+        let roots = self.roots.iter().map(Slot::size);
+        nodes.chain(roots).fold(0, usize::saturating_add)
+    }
+}
+
 #[derive(Clone)]
 pub struct PortableEnum {
     name: String,
@@ -854,22 +912,34 @@ impl Drop for Seat {
     }
 }
 
-pub fn while_others_run<T>(wait: impl FnOnce() -> T) -> T {
+pub fn serving<T>(serve: impl FnOnce() -> T) -> T {
+    let Some((_, task)) = running() else {
+        return serve();
+    };
     let program = program();
-    let task = running().map(|(_, task)| task);
-    {
-        let mut world = lock(&program.world);
-        world.blocked += 1;
-        world.serving.extend(task);
-    }
+    lock(&program.world).serving.insert(task);
     program.wake.notify_all();
-    let result = wait();
-    let mut world = lock(&program.world);
-    world.blocked -= 1;
-    if let Some(task) = task {
-        world.serving.remove(&task);
-    }
+    let result = serve();
+    lock(&program.world).serving.remove(&task);
     result
+}
+
+pub struct Idle(Program);
+
+impl Idle {
+    #[must_use]
+    pub fn begin() -> Idle {
+        let program = program();
+        lock(&program.world).blocked += 1;
+        program.wake.notify_all();
+        Idle(program)
+    }
+}
+
+impl Drop for Idle {
+    fn drop(&mut self) {
+        lock(&self.0.world).blocked -= 1;
+    }
 }
 
 pub fn keep_failures(first: u64) {

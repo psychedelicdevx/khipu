@@ -1,0 +1,46 @@
+let slow_port = Process.env("SLOW") ?? "0"
+let turns = (Process.env("TURNS") ?? "100000000").to_number() ?? 0
+let database = Redis.connect("redis://127.0.0.1:${slow_port}")
+let questions = channel()
+
+fn wait_for_the_slow_one() {
+    while true {
+        let first = receive(questions)
+        Http.get("http://127.0.0.1:${slow_port}/")
+        send(first, 1)
+    }
+}
+
+for _ in range(8) {
+    spawn(wait_for_the_slow_one)
+}
+
+fn calculate() -> number {
+    let total = 0
+    let i = 0
+    while i < turns {
+        total = (total + i * 7) % 1000003
+        i = i + 1
+    }
+    return total
+}
+
+fn answer(request: Request) -> Response {
+    if request.path == "/calculate" {
+        return Response.text("${calculate()}")
+    }
+    if request.path == "/database" {
+        return Response.text("${database.command("PING", [])}")
+    }
+    if request.path == "/get" {
+        return Http.get("http://127.0.0.1:${slow_port}/")
+    }
+    if request.path == "/channel" {
+        let reply = channel()
+        send(questions, reply)
+        return Response.text("${receive(reply)}")
+    }
+    return Response.text("1")
+}
+
+Http.serve((Process.env("PORT") ?? "8080").to_number() ?? 8080, answer)

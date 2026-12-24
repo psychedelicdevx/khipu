@@ -87,6 +87,10 @@ pub fn read(path: &str) -> io::Result<Rc<Vec<u8>>> {
     })
 }
 
+pub fn forget_all() {
+    KEPT.with_borrow_mut(|kept| *kept = Kept::default());
+}
+
 impl Kept {
     fn read(&mut self, path: &str) -> io::Result<Rc<Vec<u8>>> {
         let (now, read) = (SystemTime::now(), Instant::now());

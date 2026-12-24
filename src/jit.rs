@@ -1760,6 +1760,25 @@ mod tests {
         assert_eq!(compiled(1_700), Err("frame-too-large".to_string()));
     }
 
+    #[test]
+    fn threads_that_are_no_workers_share_the_code_of_the_same_kernel() {
+        let code = |program: &'static str| {
+            std::thread::spawn(move || {
+                let sources = sources(program);
+                let find = |name: &str| sources.iter().find(|s| s.name == name).cloned();
+                let builtins = crate::kernel::Builtins::ALL;
+                let kernels = group("shared", &find, &[], builtins, &|_| None).unwrap();
+                crate::native::targets(&kernels).unwrap()[0] as usize
+            })
+            .join()
+            .unwrap()
+        };
+        let one = "fn shared(n: number) -> number {\n    return n * 7 + 1\n}";
+        let other = "fn shared(n: number) -> number {\n    return n * 7 + 2\n}";
+        assert_eq!(code(one), code(one));
+        assert_ne!(code(one), code(other));
+    }
+
     fn native(program: &str, root: &str, args: &[f64]) -> (f64, Context) {
         let block = Parser::new(lex(program).unwrap()).parse_program().unwrap();
         let structs = crate::kernel::struct_layouts(&block);

@@ -1281,7 +1281,7 @@ mod tests {
     #[test]
     fn a_peer_that_answers_the_ping_stays_open() {
         let hub = Hub::new(Limits::default()).unwrap();
-        let jobs = super::super::server::Jobs::new(1);
+        let jobs = super::super::server::Jobs::default();
         let (mut open, mut client) = socket(&[], MAX_BODY);
         open.reader.timeout = Duration::from_millis(100);
         let fd = open.socket.fd;

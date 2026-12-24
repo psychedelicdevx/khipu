@@ -1,7 +1,6 @@
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::compiler::Proto;
 use crate::kernel::{
@@ -87,9 +86,8 @@ const MAX_COMPILES: u32 = 2_000;
 
 thread_local! {
     static GENERATION: Cell<u32> = const { Cell::new(0) };
+    static INSTALLS: Cell<u32> = const { Cell::new(0) };
 }
-
-static COMPILES: AtomicU32 = AtomicU32::new(0);
 
 #[cfg(test)]
 static COMPILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -112,6 +110,11 @@ pub fn compiled(owner: &str) -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .any(|name| name == owner || name.starts_with(&format!("{owner}\u{0}")))
+}
+
+#[must_use]
+pub fn installed() -> bool {
+    INSTALLS.get() > 0
 }
 
 pub fn invalidate() {
@@ -289,7 +292,7 @@ fn install(
     generation: u32,
     bindings: Vec<Binding>,
 ) -> Option<Vec<Native>> {
-    if COMPILES.load(Ordering::Relaxed) >= MAX_COMPILES {
+    if INSTALLS.get() >= MAX_COMPILES {
         return None;
     }
     let targets = targets(kernels)?;
@@ -329,7 +332,7 @@ fn install(
         }
         natives.push(native);
     }
-    COMPILES.fetch_add(1, Ordering::Relaxed);
+    INSTALLS.set(INSTALLS.get() + 1);
     #[cfg(test)]
     COMPILED
         .lock()
@@ -1141,15 +1144,42 @@ fn returned(
 
 #[cfg(not(target_arch = "wasm32"))]
 mod backend {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::{Fault, Native};
     use crate::jit::{self, Context};
     use crate::kernel::Kernel;
     use crate::value::Value;
 
+    static COMPILES: AtomicU32 = AtomicU32::new(0);
+    static SHARED: Mutex<BTreeMap<String, Vec<super::Target>>> = Mutex::new(BTreeMap::new());
+
+    fn compiled(kernels: &[Kernel]) -> Option<Vec<super::Target>> {
+        if COMPILES.load(Ordering::Relaxed) >= super::MAX_COMPILES {
+            return None;
+        }
+        let compiled = jit::compile(kernels).ok()?;
+        COMPILES.fetch_add(1, Ordering::Relaxed);
+        Some(compiled.into_iter().map(|c| c.entry).collect())
+    }
+
     #[must_use]
     pub fn targets(kernels: &[Kernel]) -> Option<Vec<super::Target>> {
-        let compiled = jit::compile(kernels).ok()?;
-        Some(compiled.into_iter().map(|c| c.entry).collect())
+        if crate::task::wish().is_some() {
+            return compiled(kernels);
+        }
+        let mut shared = SHARED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = format!("{kernels:?}");
+        if let Some(targets) = shared.get(&key) {
+            return Some(targets.clone());
+        }
+        let targets = compiled(kernels)?;
+        shared.insert(key, targets.clone());
+        Some(targets)
     }
 
     #[inline]

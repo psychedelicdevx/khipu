@@ -79,7 +79,8 @@ print(db.query("select name from items where name = $1", ["' or 1=1 --"]))
 | a function or a channel as a value | `parameter $1 is a function, which cannot be sent to the database` |
 | a Postgres column of a type that is not read | `column 'area' has type OID 600, which khipu does not read; cast it to text in the query, as in area::text` |
 | two statements at once in SQLite | `sqlite error: Multiple statements provided` |
-| all 20 connections in use | `the pool for localhost:5432/shop already has 20 connections open and all are in use` |
+| all 20 connections in use, from a task or inside a transaction | `the pool for localhost:5432/shop already has 20 connections open and all are in use` |
+| the same from anywhere else, after waiting 30 seconds for one | the same, and `, and none came free in 30 seconds` |
 | another program writing to an SQLite file for over 5 seconds | `sqlite error: database is locked` |
 
 `execute` and `one` stop with the same errors.
