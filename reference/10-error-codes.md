@@ -1194,7 +1194,7 @@ error[K406]: wrong pattern at character 1, '[a-z': this '[' is never closed, wri
  --> main.kp:1
   |
 1 | print(Regex.compile("[a-z").matches("abc"))
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                      ^^^^
 ```
 
 Right:

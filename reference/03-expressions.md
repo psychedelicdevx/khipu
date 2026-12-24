@@ -297,6 +297,10 @@ let tools = { add_one: fn(x: number) -> number {
 print(tools.add_one(1), "abc".upper(), [3, 1, 2].sorted(), (2).pow(10))
 ```
 
+```output
+2 ABC [1, 2, 3] 1024
+```
+
 `value?.name(args)` is `none` when `value` is `none`, without working out the arguments, and the call otherwise. When the type of `value` is `T?`, the result may be `none` too.
 
 ```js
@@ -309,10 +313,6 @@ print(first_word("one two")?.upper())
 
 ```output
 ONE
-```
-
-```output
-2 ABC [1, 2, 3] 1024
 ```
 
 ```js
