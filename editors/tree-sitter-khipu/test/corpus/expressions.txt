@@ -160,3 +160,75 @@ print(0xff_FF, 0b10, 0o17, 1.)
         (number)
         (number)
         (number)))))
+
+==================
+Text over several lines and raw text
+==================
+
+let a = """
+  one "two" ""three""
+  /* text */ ${b + "c"} \u{1f600}
+  """
+let c = r"\d ${" + r"""a "b" \"""
+print("""x""", "", "// /* text")
+
+---
+
+(source_file
+  (let_statement
+    (identifier)
+    (string
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (interpolation
+        (binary_expression
+          (identifier)
+          (string
+            (string_content))))
+      (string_content)
+      (escape_sequence)
+      (string_content)))
+  (let_statement
+    (identifier)
+    (binary_expression
+      (string)
+      (string)))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (string
+          (string_content))
+        (string)
+        (string
+          (string_content))))))
+
+==================
+Block comments
+==================
+
+/* one /* two */ // **/ let a = 1 /* " */ + /***/ 2
+/* a
+b */
+
+---
+
+(source_file
+  (block_comment)
+  (let_statement
+    (identifier)
+    (binary_expression
+      (number)
+      (block_comment)
+      (block_comment)
+      (number)))
+  (block_comment))

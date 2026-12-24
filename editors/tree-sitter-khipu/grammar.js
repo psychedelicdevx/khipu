@@ -16,7 +16,9 @@ const commaSep1 = (rule) => seq(rule, repeat(seq(',', rule)), optional(','));
 module.exports = grammar({
   name: 'khipu',
 
-  extras: ($) => [/\s/, $.comment],
+  extras: ($) => [/\s/, $.comment, $.block_comment],
+
+  externals: ($) => [$.block_comment, $._inside_text],
 
   word: ($) => $.identifier,
 
@@ -334,12 +336,36 @@ module.exports = grammar({
     optional_type: ($) => seq($._type, '?'),
 
     string: ($) =>
-      seq('"', repeat(choice($.string_content, $.escape_sequence, $.interpolation)), '"'),
+      choice(
+        seq(
+          '"',
+          repeat(
+            choice($.string_content, $.escape_sequence, $.interpolation, $._inside_text),
+          ),
+          '"',
+        ),
+        seq(
+          '"""',
+          repeat(
+            choice(
+              alias($._long_content, $.string_content),
+              $.escape_sequence,
+              $.interpolation,
+              $._inside_text,
+            ),
+          ),
+          token.immediate('"""'),
+        ),
+        token(choice(/r"[^"\n]*"/, /r"""([^"]|"[^"]|""[^"])*"""/)),
+      ),
 
     string_content: (_) =>
       choice(token.immediate(prec(1, /[^"\\$\n]+/)), token.immediate('$')),
 
-    escape_sequence: (_) => token.immediate(/\\[nt"\\$]/),
+    _long_content: (_) =>
+      choice(token.immediate(prec(1, /[^"\\$]+/)), token.immediate(/\$|"/)),
+
+    escape_sequence: (_) => token.immediate(/\\([nrt0"\\$]|u\{[0-9a-fA-F]+\})/),
 
     interpolation: ($) => seq(token.immediate('${'), $._expression, '}'),
 

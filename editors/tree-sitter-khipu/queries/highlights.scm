@@ -1,4 +1,5 @@
 (comment) @comment
+(block_comment) @comment
 
 (number) @number
 (negative_number) @number
