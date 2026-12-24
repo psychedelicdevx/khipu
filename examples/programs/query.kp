@@ -205,3 +205,61 @@ test "conditions and sums" {
     assert_eq(ask(".goods[].price | sum"), [12])
     assert_eq(ask("keys"), [["name", "open", "goods"]])
 }
+
+fn pretty(value: any, indent: string) -> string {
+    let short = Json.stringify(value)
+    if short.len() + indent.len() <= 72 {
+        return short
+    }
+    let inner = indent + "  "
+    return match kind_of(value) {
+        List => "[\n" + value.map(fn(item: any) -> string { return inner + pretty(item, inner) }).join(",\n") + "\n${indent}]"
+        Record => "{\n" + keys(value).map(fn(name: string) -> string {
+            return "${inner}${Json.stringify(name)}: ${pretty(value[name], inner)}"
+        }).join(",\n") + "\n${indent}}"
+        _ => short
+    }
+}
+
+test "a long value goes over several lines and stays the same value" {
+    let long = { numbers: range(40), short: [1, 2] }
+    assert_eq(pretty([1, 2], ""), "[1,2]")
+    assert_eq(pretty(long, "").lines().len(), 45)
+    assert_eq(Json.parse(pretty(long, "")), long)
+}
+
+fn faults(steps: list<Step>) -> list<string> {
+    let known = ["count", "sum", "min", "max", "first", "keys"]
+    let found: list<string> = []
+    for step in steps {
+        match step {
+            Wrong(reason) => found.push(reason)
+            Call(name) => {
+                if !known.contains(name) {
+                    found.push("'${name}' is not one of ${known.join(", ")}")
+                }
+            }
+            _ => {}
+        }
+    }
+    return found
+}
+
+test "a query with a mistake" {
+    assert_eq(faults(read_query(".a[x] | total")), ["[x] is not a place in a list", "'total' is not one of count, sum, min, max, first, keys"])
+}
+
+let args = Process.args()
+let steps = read_query(args.first() ?? ".goods[] | where .price > 1 | .name")
+let value: any = shop
+if args.len() > 1 {
+    value = Json.parse(File.read(args[1]))
+}
+let wrong = faults(steps)
+if !wrong.is_empty() {
+    print(wrong.join("\n"))
+    Process.exit(1)
+}
+for found in walk([value], steps) {
+    print(pretty(found, ""))
+}
