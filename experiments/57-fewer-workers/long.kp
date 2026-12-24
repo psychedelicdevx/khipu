@@ -1,0 +1,77 @@
+let done = channel()
+let small = channel()
+
+fn spin(turns: number) -> number {
+    let x = 1
+    let i = 0
+    while i < turns {
+        x = (x * 48271 + i) % 2147483647
+        i = i + 1
+    }
+    return x
+}
+
+fn long() {
+    spin(8000000)
+    send(done, 1)
+}
+
+fn tiny() {
+    send(small, 1)
+}
+
+fn wait(count: number) {
+    for _ in range(count) {
+        receive(done)
+    }
+}
+
+fn together(count: number) {
+    for _ in range(count) {
+        spawn(long)
+    }
+    wait(count)
+}
+
+fn apart(count: number) {
+    for _ in range(count) {
+        spawn(long)
+        spin(20000)
+    }
+    wait(count)
+}
+
+fn shorts(count: number) {
+    for _ in range(count) {
+        spawn(tiny)
+    }
+    for _ in range(count) {
+        receive(small)
+    }
+}
+
+for count in [1, 2, 4, 10] {
+    print("begin")
+    together(count)
+    print("alone ${count}")
+    print("begin")
+    apart(count)
+    print("alone-apart ${count}")
+    shorts(3000)
+    print("begin")
+    together(count)
+    print("after ${count}")
+    shorts(3000)
+    print("begin")
+    apart(count)
+    print("after-apart ${count}")
+    for _ in range(3000) {
+        spawn(tiny)
+    }
+    print("begin")
+    together(count)
+    print("behind ${count}")
+    for _ in range(3000) {
+        receive(small)
+    }
+}

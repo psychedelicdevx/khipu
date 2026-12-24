@@ -1,0 +1,40 @@
+let small = channel()
+let ended = channel()
+fn tiny(n: number) {
+    send(small, n)
+}
+fn work(turns: number) {
+    let i = 0
+    while i < turns {
+        i = i + 1
+        let text = [i, "${i}"]
+        if len(text) > 5 {
+            print(text)
+        }
+    }
+    send(ended, i)
+}
+fn hold(kind: string, at: string) {
+    if kind == "pipe" { File.read("pipe") }
+    if kind == "input" { input("") }
+    if kind == "http" { Http.get("http://127.0.0.1:${at}/") }
+    if kind == "redis" { Redis.connect("redis://127.0.0.1:${at}").get("a") }
+    if kind == "postgres" { Postgres.connect("postgres://someone@127.0.0.1:${at}/none").query("select 1", []) }
+    if kind == "sqlite" { Sqlite.connect("busy.db").execute("insert into t values (1)", []) }
+}
+let began = Process.now()
+for _ in range(10) {
+    spawn(work, 2000000)
+}
+spawn(hold, Process.args()[0], Process.args()[1])
+for n in range(300) {
+    spawn(tiny, n)
+}
+for _ in range(300) {
+    receive(small)
+}
+print("small ${Process.now() - began}")
+for _ in range(10) {
+    receive(ended)
+    print("loop ${Process.now() - began}")
+}

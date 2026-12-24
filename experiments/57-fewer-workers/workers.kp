@@ -1,0 +1,46 @@
+let jobs = channel()
+let done = channel()
+
+fn spin(turns: number) -> number {
+    let x = 1
+    let i = 0
+    while i < turns {
+        x = (x * 48271 + i) % 2147483647
+        i = i + 1
+    }
+    return x
+}
+
+fn tiny() {
+    send(done, 1)
+}
+
+fn worker() {
+    let turns = receive(jobs)
+    while turns != none {
+        spin(turns)
+        send(done, 1)
+        turns = receive(jobs)
+    }
+}
+
+for _ in range(3000) {
+    spawn(tiny)
+}
+for _ in range(3000) {
+    receive(done)
+}
+for _ in range(10) {
+    spawn(worker)
+}
+print("begin")
+for _ in range(100) {
+    send(jobs, 1000000)
+}
+for _ in range(100) {
+    receive(done)
+}
+print("workers")
+for _ in range(10) {
+    send(jobs, none)
+}
