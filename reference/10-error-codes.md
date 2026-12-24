@@ -670,7 +670,7 @@ error[K214]: connect has no parameter 'prot'
  --> main.kp:4
   |
 4 | connect("db", prot: 1)
-  | ^^^^^^^^^^^^^^^^^^^^^^
+  |               ^^^^
 ```
 
 Right:
