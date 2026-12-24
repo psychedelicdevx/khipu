@@ -1,0 +1,24 @@
+let results = channel()
+
+fn crunch(first: number) {
+    let seed = first
+    while seed < first + 1000 {
+        let total = 0
+        let i = 0
+        while i < 1000 {
+            total = (total + i * seed) % 1000003
+            i = i + 1
+        }
+        send(results, total)
+        seed = seed + 1
+    }
+}
+
+for part in range(100) {
+    spawn(crunch, part * 1000 + 1)
+}
+let sum = 0
+for _ in range(100000) {
+    sum = sum + receive(results)
+}
+print(sum)
