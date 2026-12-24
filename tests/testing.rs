@@ -200,14 +200,19 @@ fn the_tests_end_when_khipu_is_stopped() {
     while !alive.exists() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    let part = format!("--part {} ", child.id());
+    let running = || {
+        let listed = Command::new("ps").args(["-Awwo", "command"]).output();
+        String::from_utf8_lossy(&listed.unwrap().stdout).contains(&part)
+    };
+    assert!(running(), "the tests should run in a process of their own");
     child.kill().unwrap();
     child.wait().unwrap();
-    let stopped = (0..200).any(|_| {
-        let before = std::fs::read(&alive).unwrap();
+    let ended = (0..200).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));
-        std::fs::read(&alive).unwrap() == before
+        !running()
     });
-    assert!(stopped, "the tests went on after khipu was gone");
+    assert!(ended, "the tests went on after khipu was gone");
 }
 
 #[test]
@@ -262,6 +267,15 @@ fn before_and_after_run_around_every_test() {
         folder.khipu(&["a.kp"]),
         (0, "[1, 2] 2\n".to_string(), String::new())
     );
+    folder.write(
+        "a.kp",
+        "struct Span {\n    before: number\n    after: number\n}\nfn after(before: number) -> number {\n    return before + 1\n}\nfn wait() {\n    let after = Time.after(0.01)\n    select {\n        receive(after) => print(\"over\")\n    }\n}\nlet before = true\nif before {\n    print(after(1))\n}\nlet span = Span { before: 1, after: 2 }\nspan.after = 3\nprint(span.before, span.after, { before: before, after: 4 }.after)\nwait()\nbefore = false\nbefore {\n    before = true\n}\ntest \"one\" {\n    assert(before)\n    let after = [1]\n    assert_eq(after[0], 1)\n}\n",
+    );
+    assert_eq!(
+        folder.khipu(&["a.kp"]),
+        (0, "2\n1 3 4\nover\n".to_string(), String::new())
+    );
+    assert_eq!(folder.khipu(&["test", "a.kp"]).0, 0);
 }
 
 #[test]
@@ -322,6 +336,36 @@ fn a_snapshot_is_written_when_asked_and_held_to_after() {
         let (_, _, err) = folder.khipu(&["test", "--update"]);
         assert!(err.starts_with(message), "{err}");
     }
+    let outside = folder.0.join("outside");
+    for name in [
+        "../../../outside",
+        "..",
+        ".",
+        "",
+        "a/b",
+        "a\\b",
+        "C:x",
+        " x",
+        outside.to_str().unwrap(),
+    ] {
+        folder.write(
+            "pages/a.kp",
+            &format!("test \"t\" {{\n    assert_snapshot({name:?}, 1)\n}}\n"),
+        );
+        let (code, _, err) = folder.khipu(&["test", "--update"]);
+        assert_eq!(code, 1, "{name}");
+        assert!(
+            err.starts_with("error[K402]: 'name' should be up to 100 letters"),
+            "{name}: {err}"
+        );
+    }
+    assert!(!folder.0.join("outside.txt").exists());
+    assert_eq!(
+        std::fs::read_dir(folder.0.join("pages/snapshots/a"))
+            .unwrap()
+            .count(),
+        4
+    );
     folder.write("pages/a.kp", "assert_snapshot(\"x\", 1)\n");
     let (_, _, err) = folder.khipu(&["pages/a.kp"]);
     assert!(
