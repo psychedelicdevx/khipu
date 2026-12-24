@@ -24,7 +24,7 @@ print("after")
 "#;
 
 struct Program {
-    child: Child,
+    child: Option<Child>,
     port: u16,
     dir: PathBuf,
 }
@@ -48,7 +48,11 @@ impl Program {
             .spawn()
             .unwrap();
         common::wait_until_listening(&mut child, port);
-        Program { child, port, dir }
+        Program {
+            child: Some(child),
+            port,
+            dir,
+        }
     }
 
     fn connect(&self) -> BufReader<TcpStream> {
@@ -59,12 +63,22 @@ impl Program {
         BufReader::new(stream)
     }
 
-    fn stop(self) -> Output {
+    fn stop(mut self) -> Output {
+        let child = self.child.take().unwrap();
         Command::new("kill")
-            .args(["-TERM", &self.child.id().to_string()])
+            .args(["-TERM", &child.id().to_string()])
             .status()
             .unwrap();
-        self.child.wait_with_output().unwrap()
+        child.wait_with_output().unwrap()
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
