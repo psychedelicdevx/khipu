@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::fmt::Write as _;
 use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -116,35 +115,49 @@ pub fn civil(secs: u64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-fn now() -> String {
-    stamp(crate::record::clock(|| {
+fn now() -> u64 {
+    crate::record::clock(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| {
                 u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
             })
-    }))
+    })
 }
 
-pub fn line(
+fn quote(out: &mut Vec<u8>, text: &str) {
+    let _ = serde_json::to_writer(out, text);
+}
+
+fn line(
+    out: &mut Vec<u8>,
     time: &str,
     level: usize,
     message: &str,
     request: Option<&str>,
-    fields: &[(String, Json)],
-) -> String {
-    let mut out = format!(
-        "{{\"time\":\"{time}\",\"level\":\"{}\",\"message\":{}",
-        LEVELS[level],
-        Json::from(message)
-    );
+    fields: &[u8],
+) {
+    out.extend_from_slice(b"{\"time\":\"");
+    out.extend_from_slice(time.as_bytes());
+    out.extend_from_slice(b"\",\"level\":\"");
+    out.extend_from_slice(LEVELS[level].as_bytes());
+    out.extend_from_slice(b"\",\"message\":");
+    quote(out, message);
     if let Some(id) = request {
-        let _ = write!(out, ",\"request\":{}", Json::from(id));
+        out.extend_from_slice(b",\"request\":");
+        quote(out, id);
     }
+    out.extend_from_slice(fields);
+    out.extend_from_slice(b"}\n");
+}
+
+fn written(fields: &[(String, Json)]) -> Vec<u8> {
+    let mut out = Vec::new();
     for (name, value) in fields {
-        let _ = write!(out, ",{}:{value}", Json::from(name.as_str()));
+        out.push(b',');
+        quote(&mut out, name);
+        let _ = write!(out, ":{value}");
     }
-    out.push_str("}\n");
     out
 }
 
@@ -157,12 +170,37 @@ pub fn enabled(level: usize) -> bool {
 }
 
 pub fn write(level: usize, message: &str, fields: &[(String, Json)]) {
-    if !enabled(level) {
-        return;
+    if enabled(level) {
+        send(level, message, &written(fields));
     }
+}
+
+pub fn asked(method: &str, path: &str) -> Vec<u8> {
+    let mut fields = Vec::with_capacity(method.len() + path.len() + 64);
+    fields.extend_from_slice(b",\"method\":");
+    quote(&mut fields, method);
+    fields.extend_from_slice(b",\"path\":");
+    quote(&mut fields, path);
+    fields
+}
+
+fn answered(fields: &mut Vec<u8>, status: u16, ms: f64) {
+    let _ = write!(fields, ",\"status\":{status},\"ms\":{}", Json::from(ms));
+}
+
+pub fn served(mut fields: Vec<u8>, status: u16, ms: f64) {
+    if enabled(INFO) {
+        answered(&mut fields, status, ms);
+        send(INFO, "served a request", &fields);
+    }
+}
+
+fn send(level: usize, message: &str, fields: &[u8]) {
     let request = current();
-    let text = line(&now(), level, message, request.as_deref(), fields);
-    let _ = std::io::stderr().lock().write_all(text.as_bytes());
+    let time = stamp(now());
+    let mut out = Vec::with_capacity(fields.len() + 128);
+    line(&mut out, &time, level, message, request.as_deref(), fields);
+    let _ = std::io::stderr().lock().write_all(&out);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
