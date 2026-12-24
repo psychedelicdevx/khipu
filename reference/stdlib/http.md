@@ -116,6 +116,8 @@ fn Http.serve_with(port: number, handler: fn(Request) -> Response, options: reco
 
 Listen on a port and call the handler for every request. They never return: put them last, and stop the program with Ctrl-C, which lets requests being answered finish. Handlers run at the same time on several threads, each with its own copy of the program's variables, so a variable changed in one request is not seen reliably in the next; keep such state in a [database](database.md), in [Redis](redis.md) or in a task reached over a channel.
 
+A server starts with two threads for each core, at least 4 and at most 64. When a request has waited 5 milliseconds and every thread has a handler that calculates or waits, more threads start, up to `max_handlers`, so a slow handler does not hold up the others. Threads that had nothing to do for 10 seconds end again. Past `max_handlers` a request waits for a handler to finish, and after `wait_timeout` seconds it is answered 503 with `retry-after: 1` without a handler being called, and the [log](log.md) says how many were. Each thread keeps its own copy of the program's variables. Without `max_handlers` there are at most 256 handlers, and fewer when the copies for the later ones would take more than about 256 MB together.
+
 ```js
 fn handle(request: Request) -> Response {
     return Response.text("you asked for ${request.path}")
@@ -132,9 +134,11 @@ Http.serve_with(8080, handle, { max_body: 1000000, trusted_proxies: ["127.0.0.1"
 | `max_headers` | the most headers | 100 |
 | `max_requests` | the most requests on one connection before it is closed | no limit |
 | `max_connections` | the most connections open at once; more wait to be accepted | 10000 |
+| `max_handlers` | the most handlers that run at the same time, at least 1 | 256, or fewer as said above |
 | `read_timeout` | seconds a client may take between two pieces of a request | 10 |
 | `idle_timeout` | seconds a connection may stay open waiting for its next request | 5 |
 | `request_timeout` | seconds a client may take to send a whole request | 30 |
+| `wait_timeout` | seconds a request may wait for a handler before it is answered 503 | 30 |
 | `trusted_proxies` | addresses of proxies whose `x-forwarded-for` header is believed for `request.ip` | none |
 
 A number that is negative, or not whole where a count is wanted, is ignored and the usual value kept, and so is an option with a name that is not in the table.

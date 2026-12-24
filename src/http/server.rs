@@ -4,6 +4,7 @@ use std::net::{IpAddr, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,9 @@ pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const MAX_CONNECTIONS: usize = 10_000;
+const MAX_HANDLERS: usize = 256;
+const MAX_COPIES: usize = 256 * 1024 * 1024;
+const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
@@ -29,9 +33,11 @@ pub(super) struct Limits {
     pub(super) max_headers: usize,
     pub(super) max_requests: usize,
     pub(super) max_connections: usize,
+    pub(super) max_handlers: Option<usize>,
     pub(super) read_timeout: Duration,
     pub(super) idle_timeout: Duration,
     pub(super) request_timeout: Duration,
+    pub(super) wait_timeout: Duration,
 }
 
 impl Default for Limits {
@@ -43,9 +49,11 @@ impl Default for Limits {
             max_headers: MAX_HEADERS,
             max_requests: usize::MAX,
             max_connections: MAX_CONNECTIONS,
+            max_handlers: None,
             read_timeout: READ_TIMEOUT,
             idle_timeout: IDLE_TIMEOUT,
             request_timeout: REQUEST_TIMEOUT,
+            wait_timeout: WAIT_TIMEOUT,
         }
     }
 }
@@ -127,9 +135,11 @@ fn limits_from(value: Option<&Value>) -> Limits {
         max_headers: num(record, "max_headers", base.max_headers),
         max_requests: num(record, "max_requests", base.max_requests),
         max_connections: num(record, "max_connections", base.max_connections),
+        max_handlers: Some(num(record, "max_handlers", 0)).filter(|most| *most > 0),
         read_timeout,
         idle_timeout: secs(record, "idle_timeout", base.idle_timeout.min(read_timeout)),
         request_timeout: secs(record, "request_timeout", base.request_timeout),
+        wait_timeout: secs(record, "wait_timeout", base.wait_timeout),
     }
 }
 
@@ -192,6 +202,7 @@ pub fn listen(args: &[Value]) -> Result<Value, String> {
 
 const BAD_REQUEST: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nretry-after: 1\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 
 pub(super) fn lock<T: ?Sized>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -278,9 +289,9 @@ pub(super) struct Conn {
 }
 
 impl Conn {
-    fn reject(self) {
+    fn reject(self, answer: &[u8]) {
         let mut stream = lock(&self.stream);
-        let _ = stream.write_all(BAD_REQUEST);
+        let _ = stream.write_all(answer);
         let _ = stream.flush();
         stream.close();
     }
@@ -475,6 +486,7 @@ fn scraped(conn: &Conn, keep_alive: bool) -> u16 {
 const NEXT_REQUEST: Duration = Duration::from_millis(1);
 
 pub(super) struct Job {
+    since: Instant,
     conn: Conn,
     incoming: Raw,
     keep_alive: bool,
@@ -483,52 +495,279 @@ pub(super) struct Job {
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<Job>,
+    taken: u64,
+    coming: usize,
+    idle: usize,
+    least: usize,
+    leaving: usize,
+    parked: Vec<Sender<Turn>>,
     closed: bool,
 }
 
+struct Turn {
+    task: u64,
+    seat: Seat,
+    packed: Arc<crate::task::Graph>,
+}
+
+#[derive(Default)]
 pub(super) struct Jobs {
     queue: Mutex<Queue>,
-    most: usize,
     ready: Condvar,
     room: Condvar,
 }
 
 impl Jobs {
-    pub(super) fn new(most: usize) -> Jobs {
-        Jobs {
-            queue: Mutex::default(),
-            most,
-            ready: Condvar::new(),
-            room: Condvar::new(),
-        }
-    }
-
     fn put(&self, job: Job) {
-        let mut queue = self
-            .room
-            .wait_while(lock(&self.queue), |queue| queue.waiting.len() >= self.most)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        queue.waiting.push_back(job);
-        drop(queue);
+        lock(&self.queue).waiting.push_back(job);
         self.ready.notify_one();
     }
 
-    fn take(&self) -> Option<Job> {
-        let mut queue = self
-            .ready
-            .wait_while(lock(&self.queue), |queue| {
-                queue.waiting.is_empty() && !queue.closed
-            })
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let job = queue.waiting.pop_front();
-        drop(queue);
-        self.room.notify_one();
-        job
+    fn arrived(&self) {
+        lock(&self.queue).coming -= 1;
     }
 
-    fn close(&self) {
-        lock(&self.queue).closed = true;
-        self.ready.notify_all();
+    fn take(&self) -> Option<Job> {
+        let mut queue = lock(&self.queue);
+        loop {
+            queue.least = queue.least.min(queue.idle);
+            if let Some(job) = queue.waiting.pop_front() {
+                queue.taken += 1;
+                drop(queue);
+                self.room.notify_one();
+                return Some(job);
+            }
+            if queue.closed {
+                return None;
+            }
+            if queue.leaving > 0 {
+                queue.leaving -= 1;
+                return None;
+            }
+            queue.idle += 1;
+            queue = self
+                .ready
+                .wait(queue)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            queue.idle -= 1;
+        }
+    }
+}
+
+struct Crew<'a> {
+    handler: &'a Value,
+    hub: &'a Arc<Hub>,
+    jobs: Arc<Jobs>,
+    packed: Option<Arc<crate::task::Graph>>,
+    first: usize,
+    size: usize,
+    most: usize,
+    full: Option<crate::task::Idle>,
+    taken: (u64, Instant),
+    used: Option<(Instant, Duration)>,
+    copies: usize,
+    quiet: Duration,
+    counted: Instant,
+}
+
+impl<'a> Crew<'a> {
+    fn new(handler: &'a Value, hub: &'a Arc<Hub>) -> Crew<'a> {
+        Crew {
+            handler,
+            hub,
+            jobs: Arc::default(),
+            packed: None,
+            first: 0,
+            size: 0,
+            most: 0,
+            full: None,
+            taken: (0, Instant::now()),
+            used: None,
+            copies: MAX_COPIES,
+            quiet: QUIET,
+            counted: Instant::now(),
+        }
+    }
+
+    fn start(&mut self, tasks: &[u64]) -> std::io::Result<()> {
+        let packed = self
+            .packed
+            .get_or_insert_with(|| Arc::new(Ready::pack(self.handler)));
+        for &task in tasks {
+            let turn = Turn {
+                task,
+                seat: Seat::reserve(),
+                packed: Arc::clone(packed),
+            };
+            let parked = {
+                let mut queue = lock(&self.jobs.queue);
+                queue.coming += 1;
+                queue.parked.pop()
+            };
+            if let Some(parked) = parked {
+                parked.send(turn).expect("a parked thread waits");
+            } else {
+                let (jobs, hub) = (Arc::clone(&self.jobs), Arc::clone(self.hub));
+                std::thread::Builder::new()
+                    .name("khipu-http".to_string())
+                    .stack_size(crate::STACK_SIZE)
+                    .spawn(move || http_worker(turn, &jobs, &hub))
+                    .inspect_err(|_| self.jobs.arrived())?;
+            }
+            self.size += 1;
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self) {
+        self.first = self.size;
+        let copy = self.packed.take().map_or(0, |packed| packed.size());
+        self.most = self.hub.limits.max_handlers.unwrap_or_else(|| {
+            let more = (self.copies / copy.max(1)).saturating_sub(1);
+            MAX_HANDLERS.max(self.size).min(self.size + more)
+        });
+        self.full = (self.size >= self.most).then(crate::task::Idle::begin);
+    }
+
+    fn missing(&mut self) -> usize {
+        let now = Instant::now();
+        let queue = lock(&self.jobs.queue);
+        if queue.taken != self.taken.0 {
+            self.taken = (queue.taken, now);
+        }
+        let late = queue
+            .waiting
+            .front()
+            .is_some_and(|job| now >= job.since + PATIENCE);
+        let short = queue
+            .waiting
+            .len()
+            .saturating_sub(queue.idle + queue.coming);
+        drop(queue);
+        if !late || short == 0 {
+            self.used = None;
+            return 0;
+        }
+        if now >= self.taken.1 + PATIENCE {
+            return short;
+        }
+        let Some((since, before)) = self.used else {
+            self.used = Some((now, crate::poll::processor_time()));
+            return 0;
+        };
+        let passed = now - since;
+        if passed < TICK {
+            return 0;
+        }
+        let used = crate::poll::processor_time();
+        self.used = Some((now, used));
+        let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        if (used.saturating_sub(before)).as_secs_f64() < 0.8 * cores as f64 * passed.as_secs_f64() {
+            short.min(self.size)
+        } else {
+            0
+        }
+    }
+
+    fn wait_for_room(&mut self) {
+        let queue = lock(&self.jobs.queue);
+        if queue.taken != self.taken.0 {
+            self.taken = (queue.taken, Instant::now());
+        }
+        let full = |queue: &mut Queue| queue.waiting.len() >= 2 * self.size;
+        drop(self.jobs.room.wait_timeout_while(queue, PATIENCE, full));
+    }
+
+    fn grow(&mut self) {
+        if self.size >= self.most {
+            return;
+        }
+        let more = self.missing().min(self.most - self.size);
+        if more == 0 {
+            return;
+        }
+        let tasks: Vec<u64> = (0..more).map(|_| crate::task::next_id()).collect();
+        let _ = crate::record::ordered("handlers", |_| {
+            (
+                Ok(Value::None),
+                serde_json::json!({ "workers": tasks, "more": true }),
+            )
+        });
+        if let Err(error) = self.start(&tasks) {
+            self.most = self.size;
+            crate::log::write(
+                crate::log::ERROR,
+                &format!("could not start more than {} handlers: {error}", self.size),
+                &[],
+            );
+        }
+        if self.size >= self.most {
+            self.full = Some(crate::task::Idle::begin());
+        }
+    }
+
+    fn shrink(&mut self) {
+        if self.counted.elapsed() < self.quiet {
+            return;
+        }
+        self.counted = Instant::now();
+        let mut queue = lock(&self.jobs.queue);
+        let leaving = queue.least.min(self.size - self.first);
+        queue.leaving += leaving;
+        queue.least = queue.idle - leaving.min(queue.idle);
+        drop(queue);
+        if leaving > 0 {
+            self.size -= leaving;
+            self.full = None;
+            self.jobs.ready.notify_all();
+        } else {
+            self.packed = None;
+        }
+    }
+
+    fn turn_away(&self) {
+        let mut late = Vec::new();
+        let now = Instant::now();
+        let mut queue = lock(&self.jobs.queue);
+        while let Some(job) = queue.waiting.front()
+            && now > job.since + self.hub.limits.wait_timeout
+        {
+            late.extend(queue.waiting.pop_front());
+        }
+        drop(queue);
+        if late.is_empty() {
+            return;
+        }
+        self.hub.queued.fetch_sub(late.len(), Ordering::SeqCst);
+        crate::log::write(
+            crate::log::ERROR,
+            &format!(
+                "requests answered 503 because no handler was free within {} s: {}",
+                self.hub.limits.wait_timeout.as_secs_f64(),
+                late.len()
+            ),
+            &[],
+        );
+        let count = late.len();
+        for job in late {
+            if crate::metrics::recording() {
+                crate::metrics::started();
+                let method = job.incoming.text(&job.incoming.head.method);
+                crate::metrics::finished(method, 503, (now - job.since).as_secs_f64());
+            }
+            job.conn.reject(BUSY);
+        }
+        ACTIVE.fetch_sub(count, Ordering::SeqCst);
+    }
+
+    fn finish(self, max: Duration) {
+        {
+            let mut queue = lock(&self.jobs.queue);
+            queue.closed = true;
+            queue.parked.clear();
+        }
+        self.jobs.ready.notify_all();
+        drain(max);
     }
 }
 
@@ -547,6 +786,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         mut conn,
         mut incoming,
         mut keep_alive,
+        ..
     } = job;
     let limits = hub.limits;
     lock(&conn.stream).wait(Some(limits.request_timeout));
@@ -622,7 +862,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
                 keep_alive = alive;
             }
             Parsed::Bad => {
-                conn.reject();
+                conn.reject(BAD_REQUEST);
                 break;
             }
             Parsed::Incomplete => {
@@ -671,19 +911,42 @@ impl Ready {
             request_def,
         }
     }
+
+    fn end(self) {
+        drop(self);
+        crate::gc::collect();
+    }
 }
 
-fn http_worker(
-    task: u64,
-    seat: &Seat,
-    packed: Arc<crate::task::Graph>,
-    jobs: Arc<Jobs>,
-    hub: Arc<Hub>,
-) {
+fn http_worker(mut turn: Turn, jobs: &Jobs, hub: &Arc<Hub>) {
+    loop {
+        take_part(turn, jobs, hub);
+        if !crate::native::installed() {
+            return;
+        }
+        crate::kept::forget_all();
+        let (parked, next) = channel();
+        {
+            let mut queue = lock(&jobs.queue);
+            if queue.closed {
+                return;
+            }
+            queue.parked.push(parked);
+        }
+        turn = match next.recv() {
+            Ok(turn) => turn,
+            Err(_) => return,
+        };
+    }
+}
+
+fn take_part(turn: Turn, jobs: &Jobs, hub: &Arc<Hub>) {
+    let Turn { task, seat, packed } = turn;
     seat.take();
     crate::record::serve_as(task);
     let mut ready = Ready::new(&packed);
     drop(packed);
+    jobs.arrived();
     while let Some(job) = jobs.take() {
         hub.queued.fetch_sub(1, Ordering::SeqCst);
         handle(
@@ -691,9 +954,10 @@ fn http_worker(
             &mut ready.vm,
             &ready.handler,
             ready.request_def.as_ref(),
-            &hub,
+            hub,
         );
     }
+    ready.end();
 }
 
 pub(super) enum Entry {
@@ -739,6 +1003,8 @@ pub(super) struct Hub {
 
 const LISTENER: u64 = 0;
 const TICK: Duration = Duration::from_millis(50);
+const PATIENCE: Duration = Duration::from_millis(5);
+const QUIET: Duration = Duration::from_secs(10);
 
 impl Hub {
     pub(super) fn new(limits: Limits) -> Result<Hub, String> {
@@ -789,15 +1055,16 @@ impl Hub {
                         ACTIVE.fetch_add(1, Ordering::SeqCst);
                         self.queued.fetch_add(1, Ordering::SeqCst);
                         jobs.put(Job {
+                            since: now,
                             conn,
                             incoming,
                             keep_alive,
                         });
                     }
-                    Parsed::Bad => conn.reject(),
+                    Parsed::Bad => conn.reject(BAD_REQUEST),
                     Parsed::Incomplete if open => self.park(Entry::Http(conn)),
                     Parsed::Incomplete if conn.buf.is_empty() => {}
-                    Parsed::Incomplete => conn.reject(),
+                    Parsed::Incomplete => conn.reject(BAD_REQUEST),
                 }
             }
             Entry::Socket(mut open) => {
@@ -830,7 +1097,7 @@ impl Hub {
         for entry in expired {
             match entry {
                 Entry::Http(conn) if conn.buf.is_empty() => {}
-                Entry::Http(conn) => conn.reject(),
+                Entry::Http(conn) => conn.reject(BAD_REQUEST),
                 Entry::Socket(open) if open.socket.closed.load(Ordering::SeqCst) => {}
                 Entry::Socket(mut open) if open.held => {
                     open.held = false;
@@ -911,7 +1178,7 @@ impl Hub {
     fn run(
         &self,
         listener: &TcpListener,
-        jobs: &Jobs,
+        crew: &mut Crew,
         tls: Option<&Arc<rustls::ServerConfig>>,
         flag: &AtomicBool,
     ) {
@@ -922,7 +1189,12 @@ impl Hub {
         let mut accepting = true;
         while !flag.load(Ordering::SeqCst) {
             tokens.clear();
-            if self.poller.wait(&mut tokens, TICK).is_err() {
+            let wait = if self.queued.load(Ordering::SeqCst) > 0 {
+                PATIENCE
+            } else {
+                TICK
+            };
+            if self.poller.wait(&mut tokens, wait).is_err() {
                 std::thread::sleep(TICK);
             }
             for &token in &tokens {
@@ -936,11 +1208,17 @@ impl Hub {
                 }
                 let entry = lock(&self.entries).remove(&token);
                 if let Some(entry) = entry {
-                    self.readable(entry, jobs);
+                    self.readable(entry, &crew.jobs);
                 }
+            }
+            if self.queued.load(Ordering::SeqCst) > 0 {
+                crew.wait_for_room();
+                crew.grow();
             }
             if swept.elapsed() >= TICK {
                 self.sweep();
+                crew.shrink();
+                crew.turn_away();
                 swept = Instant::now();
                 if !accepting && !self.full() {
                     accepting = true;
@@ -1143,28 +1421,18 @@ fn start_pool(
     let workers = std::thread::available_parallelism()
         .map_or(4, std::num::NonZero::get)
         .saturating_mul(WORKERS_PER_CORE)
-        .clamp(MIN_WORKERS, MAX_WORKERS);
-    let jobs = Arc::new(Jobs::new(workers.saturating_mul(2)));
+        .clamp(MIN_WORKERS, MAX_WORKERS)
+        .min(limits.max_handlers.unwrap_or(MAX_HANDLERS));
     let tasks: Vec<u64> = (0..workers).map(|_| crate::task::next_id()).collect();
     crate::record::ordered("serve", |_| {
         (Ok(Value::None), serde_json::json!({ "workers": tasks }))
     })?;
-    let packed = Arc::new(Ready::pack(&handler));
-    for task in tasks {
-        let packed = Arc::clone(&packed);
-        let jobs = Arc::clone(&jobs);
-        let hub = Arc::clone(&hub);
-        let seat = Seat::reserve();
-        std::thread::Builder::new()
-            .name("khipu-http".to_string())
-            .stack_size(crate::STACK_SIZE)
-            .spawn(move || http_worker(task, &seat, packed, jobs, hub))
-            .expect("could not start a request worker");
-    }
-    drop(packed);
-    crate::task::while_others_run(|| hub.run(&listener, &jobs, tls.as_ref(), &flag));
-    jobs.close();
-    drain(DRAIN_TIMEOUT);
+    let mut crew = Crew::new(&handler, &hub);
+    crew.start(&tasks)
+        .expect("could not start a request worker");
+    crew.settle();
+    crate::task::serving(|| hub.run(&listener, &mut crew, tls.as_ref(), &flag));
+    crew.finish(DRAIN_TIMEOUT);
     crate::record::did("served");
     Ok(Value::None)
 }
@@ -1172,7 +1440,9 @@ fn start_pool(
 fn replay_pool(handler: &Value, limits: Limits, port: u16, scheme: &str) -> Result<Value, String> {
     let hub = Arc::new(Hub::new(limits)?);
     crate::record::serving(|detail| {
-        println!("listening on {scheme}://localhost:{port}");
+        if detail["more"].is_null() {
+            println!("listening on {scheme}://localhost:{port}");
+        }
         let tasks = detail["workers"].as_array().into_iter().flatten();
         let packed = Arc::new(Ready::pack(handler));
         for task in tasks.filter_map(serde_json::Value::as_u64) {
@@ -1270,6 +1540,7 @@ mod tests {
             panic!("not parsed");
         };
         Job {
+            since: Instant::now(),
             conn: Conn {
                 _ticket: Ticket::new(&Arc::default()),
                 peer: IpAddr::from([127, 0, 0, 1]),
@@ -1288,7 +1559,7 @@ mod tests {
     #[test]
     fn a_request_counts_as_running_as_soon_as_it_waits_for_a_worker() {
         let hub = Hub::new(Limits::default()).unwrap();
-        let jobs = Jobs::new(1);
+        let jobs = Jobs::default();
         let mut waiting = job(0).conn;
         waiting.buf = b"GET / HTTP/1.1\r\n\r\n".to_vec();
         hub.readable(Entry::Http(waiting), &jobs);
@@ -1300,28 +1571,158 @@ mod tests {
     }
 
     #[test]
-    fn jobs_are_taken_in_order_held_back_when_full_and_all_done_before_the_end() {
-        let jobs = Arc::new(Jobs::new(2));
-        let putting = Arc::clone(&jobs);
-        let (told, put) = std::sync::mpsc::channel();
-        let putter = std::thread::spawn(move || {
-            for served in 0..5 {
-                putting.put(job(served));
-                told.send(served).unwrap();
-            }
-            putting.close();
-        });
-        let wait = Duration::from_secs(5);
-        assert_eq!(put.recv_timeout(wait), Ok(0));
-        assert_eq!(put.recv_timeout(wait), Ok(1));
-        assert!(put.recv_timeout(Duration::from_millis(50)).is_err());
-        let mut taken = vec![jobs.take().unwrap().conn.served];
-        assert_eq!(put.recv_timeout(wait), Ok(2));
-        while let Some(job) = jobs.take() {
-            taken.push(job.conn.served);
-        }
+    fn jobs_are_taken_in_order_and_all_done_before_the_end() {
+        let jobs = Jobs::default();
+        (0..5).for_each(|served| jobs.put(job(served)));
+        lock(&jobs.queue).closed = true;
+        let taken: Vec<usize> = std::iter::from_fn(|| jobs.take())
+            .map(|job| job.conn.served)
+            .collect();
         assert_eq!(taken, [0, 1, 2, 3, 4]);
         assert!(jobs.take().is_none());
-        putter.join().unwrap();
+    }
+
+    #[test]
+    fn handlers_that_had_nothing_to_do_leave_until_the_first_ones_are_left() {
+        let hub = Arc::new(Hub::new(Limits::default()).unwrap());
+        let mut crew = Crew::new(&Value::None, &hub);
+        crew.quiet = Duration::from_millis(20);
+        crew.start(&[1, 2, 3]).unwrap();
+        crew.settle();
+        crew.start(&[4, 5, 6, 7, 8]).unwrap();
+        assert_eq!(crew.size, 8);
+        let settled = |crew: &mut Crew, count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                crew.shrink();
+                let queue = lock(&crew.jobs.queue);
+                if crew.size == count && queue.idle == count && queue.leaving == 0 {
+                    return;
+                }
+                drop(queue);
+                assert!(Instant::now() < deadline, "{} are left", crew.size);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        settled(&mut crew, 3);
+        std::thread::sleep(Duration::from_millis(100));
+        settled(&mut crew, 3);
+        assert!(crew.packed.is_none());
+        assert_eq!(lock(&crew.jobs.queue).parked.len(), 0);
+        crew.finish(Duration::ZERO);
+    }
+
+    #[test]
+    fn a_handler_that_compiled_a_loop_parks_and_is_the_next_to_start() {
+        let handler = crate::testing::run(
+            "fn handle(r: any) -> any {\n    let total = 0\n    let i = 0\n    while i < 100000 {\n        total = total + i\n        i = i + 1\n    }\n    return total\n}\nhandle",
+        );
+        let handler = handler.unwrap().unwrap();
+        let hub = Arc::new(Hub::new(Limits::default()).unwrap());
+        let mut crew = Crew::new(&handler, &hub);
+        let wait = |crew: &Crew, done: &dyn Fn(&Queue) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !done(&lock(&crew.jobs.queue)) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        crew.start(&[1]).unwrap();
+        ACTIVE.fetch_add(1, Ordering::SeqCst);
+        hub.queued.fetch_add(1, Ordering::SeqCst);
+        crew.jobs.put(job(0));
+        wait(&crew, &|queue| queue.taken == 1 && queue.idle == 1);
+        lock(&crew.jobs.queue).leaving = 1;
+        crew.jobs.ready.notify_all();
+        wait(&crew, &|queue| queue.parked.len() == 1);
+        crew.start(&[2]).unwrap();
+        assert_eq!(lock(&crew.jobs.queue).parked.len(), 0);
+        wait(&crew, &|queue| queue.idle == 1);
+        crew.finish(Duration::ZERO);
+    }
+
+    #[test]
+    fn large_values_allow_fewer_handlers_wherever_they_are_held() {
+        let most = |handler: &Value, max_handlers| {
+            let limits = Limits {
+                max_handlers,
+                ..Limits::default()
+            };
+            let hub = Arc::new(Hub::new(limits).unwrap());
+            let mut crew = Crew::new(handler, &hub);
+            crew.copies = 1024 * 1024;
+            crew.start(&[1]).unwrap();
+            crew.settle();
+            let most = crew.most;
+            crew.finish(Duration::ZERO);
+            most
+        };
+        let run = |program: &str| crate::testing::run(program).unwrap().unwrap();
+        let text = "let kind = \"x\"\nlet large = kind.repeat(2000000)\n";
+        let nothing = run("fn handle(r: any) -> any {\n    return r\n}\nhandle");
+        assert_eq!(most(&nothing, None), MAX_HANDLERS);
+        let root = Value::str(&"x".repeat(2_000_000));
+        let global = run(&format!(
+            "{text}fn handle(r: any) -> any {{\n    return large\n}}\nhandle"
+        ));
+        let captured = run(
+            "fn make(kind: string) -> any {\n    let large = kind.repeat(2000000)\n    return fn(r: any) -> any {\n        large = large\n        return large\n    }\n}\nmake(\"x\")",
+        );
+        let some = Value::str(&"x".repeat(100_000));
+        for large in [&root, &global, &captured] {
+            assert_eq!(most(large, None), 1);
+            assert_eq!(most(large, Some(100)), 100);
+        }
+        assert_eq!(most(&some, None), 10);
+    }
+
+    #[test]
+    fn a_handler_that_ends_leaves_nothing_of_its_copy() {
+        let handler = crate::testing::run(
+            "let large = [[1], [2], [3]]\nfn other() -> any {\n    return handle\n}\nfn handle(r: any) -> any {\n    return [other, large]\n}\nhandle",
+        );
+        let packed = Ready::pack(&handler.unwrap().unwrap());
+        std::thread::spawn(move || {
+            let ready = Ready::new(&packed);
+            assert!(crate::gc::tracked() > 5);
+            ready.end();
+            assert_eq!(crate::gc::tracked(), 1, "only the built-ins of the thread");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_stuck_queue_gets_a_handler_for_every_request_that_waits() {
+        let hub = Arc::new(Hub::new(Limits::default()).unwrap());
+        let mut crew = Crew::new(&Value::None, &hub);
+        (0..7).for_each(|_| crew.jobs.put(job(0)));
+        crew.wait_for_room();
+        std::thread::sleep(2 * PATIENCE);
+        assert_eq!(crew.missing(), 7);
+    }
+
+    #[test]
+    fn a_queue_that_moves_gets_more_handlers_only_while_the_cores_have_time() {
+        let hub = Arc::new(Hub::new(Limits::default()).unwrap());
+        let mut crew = Crew::new(&Value::None, &hub);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        crew.size = 1;
+        assert_eq!(crew.missing(), 0);
+        let mut turns = 0;
+        loop {
+            crew.jobs.put(job(0));
+            crew.jobs.put(job(0));
+            std::thread::sleep(Duration::from_millis(1));
+            crew.jobs.take().unwrap();
+            turns += 1;
+            let missing = crew.missing();
+            assert!(missing <= 1, "{missing}");
+            if missing > 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        assert!(turns > 5, "asked for more after {turns} turns");
     }
 }

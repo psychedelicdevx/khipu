@@ -14,7 +14,7 @@ use crate::value::{Fields, Native, Value};
 
 const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
-const FORMAT: u64 = 1;
+const FORMAT: u64 = 2;
 
 pub const TAKEN: [&str; 40] = [
     "accept#",
@@ -161,7 +161,7 @@ pub fn load(place: &str) -> Result<(String, String), String> {
     ) else {
         return Err(broken());
     };
-    if format != FORMAT {
+    if format > FORMAT {
         return Err(format!(
             "{place} was made by khipu {}, which records in another way than this one",
             head["khipu"].as_str().unwrap_or("of another version")
@@ -242,17 +242,21 @@ fn put_for(tape: &mut Option<File>, task: u64, name: &str, detail: Json) {
 }
 
 fn turn(name: &str) -> Result<Json, String> {
-    turn_for(me(), task::running().map(|(worker, _)| worker), name)
+    turn_of(&[name])
 }
 
-fn turn_for(task: u64, worker: Option<usize>, name: &str) -> Result<Json, String> {
+fn turn_of(names: &[&str]) -> Result<Json, String> {
+    turn_for(me(), task::running().map(|(worker, _)| worker), names)
+}
+
+fn turn_for(task: u64, worker: Option<usize>, names: &[&str]) -> Result<Json, String> {
     let mut reel = lock(&REEL);
     loop {
         let Some(tape) = reel.as_mut() else {
             return Err("internal error: there is no recording to replay".to_string());
         };
         match tape.events.get_mut(tape.next) {
-            None if name == "request" => {}
+            None if names == ["request"] => {}
             None => {
                 let _ = std::io::stdout().flush();
                 crate::log::catch_up();
@@ -260,10 +264,10 @@ fn turn_for(task: u64, worker: Option<usize>, name: &str) -> Result<Json, String
                 std::process::exit(0);
             }
             Some(event) if event.task == task => {
-                if event.name != name {
+                if !names.contains(&event.name.as_str()) {
                     return Err(format!(
-                        "internal error: the replay came to {name} where the recording has {}",
-                        event.name
+                        "internal error: the replay came to {} where the recording has {}",
+                        names[0], event.name
                     ));
                 }
                 CLOCK.set(event.clock);
@@ -396,7 +400,7 @@ pub fn ending(left: Unfinished) -> Unfinished {
 
 pub fn failing(task: u64, worker: usize) -> Result<(), String> {
     if replaying() {
-        turn_for(task, Some(worker), "fail")?;
+        turn_for(task, Some(worker), &["fail"])?;
     }
     if let Some(mut tape) = hold() {
         put_for(&mut tape, task, "fail", Json::Null);
@@ -440,7 +444,7 @@ pub fn receive(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
     value.map(|value| (index, value))
 }
 
-pub fn serving(begin: impl FnOnce(&Json)) -> Result<Value, String> {
+pub fn serving(mut begin: impl FnMut(&Json)) -> Result<Value, String> {
     let task = me();
     let started = |change: fn(&mut HashSet<u64>, u64) -> bool| {
         lock(&REEL)
@@ -457,7 +461,14 @@ pub fn serving(begin: impl FnOnce(&Json)) -> Result<Value, String> {
         started(HashSet::insert);
         advance();
     }
-    turn("served")?;
+    loop {
+        let more = turn_of(&["served", "handlers"])?;
+        if more.is_null() {
+            break;
+        }
+        begin(&more);
+        advance();
+    }
     started(|tasks, task| tasks.remove(&task));
     advance();
     Ok(Value::None)

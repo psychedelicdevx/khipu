@@ -205,7 +205,7 @@ error[K601]: deadlock: every task is waiting on a channel that will never get a 
 
 pointing at the line where the top level waits. Only the top level reports a deadlock. Tasks waiting forever while the top level is still running are not an error; they are stopped with the program when it ends, with the warning described in [When the program ends](#when-the-program-ends). Waiting on a websocket's channel is not counted as a deadlock, because the other side may still send.
 
-In a server the request handlers take the place of the top level. A handler that waits for a value is told of a deadlock only when every other worker of the server and every task is waiting too, since any of them, or the next request, could send it. The error then belongs to that request, which is answered with status 500.
+In a server the request handlers take the place of the top level. A handler that waits for a value is told of a deadlock only when the server runs as many handlers as it may, `max_handlers`, and all of them and every task are waiting, since any of them, or the next request, could send it. The error then belongs to that request, which is answered with status 500.
 
 ```js
 let a = channel()

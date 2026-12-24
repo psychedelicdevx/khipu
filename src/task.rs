@@ -912,22 +912,34 @@ impl Drop for Seat {
     }
 }
 
-pub fn while_others_run<T>(wait: impl FnOnce() -> T) -> T {
+pub fn serving<T>(serve: impl FnOnce() -> T) -> T {
+    let Some((_, task)) = running() else {
+        return serve();
+    };
     let program = program();
-    let task = running().map(|(_, task)| task);
-    {
-        let mut world = lock(&program.world);
-        world.blocked += 1;
-        world.serving.extend(task);
-    }
+    lock(&program.world).serving.insert(task);
     program.wake.notify_all();
-    let result = wait();
-    let mut world = lock(&program.world);
-    world.blocked -= 1;
-    if let Some(task) = task {
-        world.serving.remove(&task);
-    }
+    let result = serve();
+    lock(&program.world).serving.remove(&task);
     result
+}
+
+pub struct Idle(Program);
+
+impl Idle {
+    #[must_use]
+    pub fn begin() -> Idle {
+        let program = program();
+        lock(&program.world).blocked += 1;
+        program.wake.notify_all();
+        Idle(program)
+    }
+}
+
+impl Drop for Idle {
+    fn drop(&mut self) {
+        lock(&self.0.world).blocked -= 1;
+    }
 }
 
 pub fn keep_failures(first: u64) {
