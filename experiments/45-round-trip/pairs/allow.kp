@@ -1,0 +1,92 @@
+enum Grant {
+    Net(string?)
+    Serve(number?)
+    File(string?)
+    Env(string?)
+}
+
+fn is_text(value: string?) -> bool {
+    return value != "" && !(value ?? "").contains(",")
+}
+
+fn is_grant(grant: Grant) -> bool {
+    return match grant {
+        Grant.Net(host) => is_text(host)
+        Grant.Serve(port) => (port ?? 0) >= 0 && (port ?? 0) <= 65535 && (port ?? 0) == (port ?? 0).floor()
+        Grant.File(path) => is_text(path)
+        Grant.Env(name) => is_text(name)
+    }
+}
+
+fn named(kind: string, value: string?) -> string {
+    if value == none {
+        return kind
+    }
+    return kind + "=" + (value ?? "")
+}
+
+fn write_allow(grants: list<Grant>) -> string
+    requires grants.all(is_grant)
+{
+    if grants.is_empty() {
+        return "none"
+    }
+    return grants.map(fn(grant: Grant) -> string {
+        return match grant {
+            Grant.Net(host) => named("net", host)
+            Grant.Serve(port) => match port {
+                none => "serve"
+                port => "serve=${port}"
+            }
+            Grant.File(path) => named("file", path)
+            Grant.Env(name) => named("env", name)
+        }
+    }).join(",")
+}
+
+fn read_grant(item: string) -> Grant? {
+    let at = item.index_of("=")
+    let kind = item.slice(0, at ?? item.len())
+    let value: string? = none
+    if at != none {
+        value = item.slice((at ?? 0) + 1, item.len())
+        if value == "" {
+            return none
+        }
+    }
+    if kind == "net" {
+        return Grant.Net(value)
+    }
+    if kind == "file" {
+        return Grant.File(value)
+    }
+    if kind == "env" {
+        return Grant.Env(value)
+    }
+    if kind != "serve" {
+        return none
+    }
+    if value == none {
+        return Grant.Serve(none)
+    }
+    let port = (value ?? "").to_number() ?? -1
+    if port < 0 || port > 65535 || port != port.floor() {
+        return none
+    }
+    return Grant.Serve(port)
+}
+
+fn read_allow(text: string) -> list<Grant>? {
+    let grants: list<Grant> = []
+    if text == "none" {
+        return grants
+    }
+    for item in text.split(",") {
+        let grant = read_grant(item)
+        if grant == none {
+            return none
+        }
+        push(grants, grant ?? Grant.Net(none))
+    }
+    return grants
+}

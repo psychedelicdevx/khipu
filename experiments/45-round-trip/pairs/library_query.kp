@@ -1,0 +1,104 @@
+struct Pair {
+    name: string
+    value: string
+}
+
+let digits = "0123456789abcdef"
+let unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+
+fn hex_byte(byte: number) -> string {
+    return digits[(byte / 16).floor()] + digits[byte % 16]
+}
+
+fn percent(text: string) -> string {
+    let out = ""
+    for c in text {
+        if unreserved.contains(c) {
+            out = out + c
+        } else {
+            let data = c.to_bytes()
+            for i in range(data.len()) {
+                out = out + "%" + hex_byte(data[i]).upper()
+            }
+        }
+    }
+    return out
+}
+
+fn distinct(pairs: list<Pair>) -> bool {
+    let names = pairs.map(fn(p: Pair) -> string { return p.name })
+    return range(names.len()).all(fn(i: number) -> bool { return names.index_of(names[i]) == i })
+}
+
+fn write_query(pairs: list<Pair>) -> string
+    requires distinct(pairs)
+{
+    return pairs.map(fn(p: Pair) -> string { return percent(p.name) + "=" + percent(p.value) }).join("&")
+}
+
+fn hex_digit(b: number) -> number? {
+    if b >= 48 && b <= 57 {
+        return b - 48
+    }
+    if b >= 97 && b <= 102 {
+        return b - 97 + 10
+    }
+    if b >= 65 && b <= 70 {
+        return b - 65 + 10
+    }
+    return none
+}
+
+fn hex_at(data: bytes, at: number) -> number? {
+    if at < data.len() {
+        return hex_digit(data[at])
+    }
+    return none
+}
+
+fn percent_decode(text: string) -> string {
+    let data = text.to_bytes()
+    let out: list<number> = []
+    let at = 0
+    while at < data.len() {
+        if data[at] == 43 {
+            push(out, 32)
+            at = at + 1
+        } else if data[at] == 37 {
+            let high = hex_at(data, at + 1)
+            let low = hex_at(data, at + 2)
+            if high != none && low != none {
+                push(out, (high ?? 0) * 16 + (low ?? 0))
+                at = at + 3
+            } else {
+                push(out, data[at])
+                at = at + 1
+            }
+        } else {
+            push(out, data[at])
+            at = at + 1
+        }
+    }
+    return bytes(out).to_string() ?? "�"
+}
+
+fn query_parse(query: string) -> list<Pair>? {
+    let pairs: list<Pair> = []
+    if query == "" {
+        return pairs
+    }
+    for part in query.split("&") {
+        if part != "" {
+            let sign = part.index_of("=") ?? part.len()
+            let name = percent_decode(part.slice(0, sign))
+            let value = percent_decode(part.slice(sign + 1, part.len()))
+            let known = pairs.map(fn(p: Pair) -> string { return p.name }).index_of(name)
+            if known == none {
+                push(pairs, Pair { name: name, value: value })
+            } else {
+                pairs[known ?? 0] = Pair { name: name, value: value }
+            }
+        }
+    }
+    return pairs
+}
