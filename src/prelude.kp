@@ -943,6 +943,38 @@ struct Csv {
     {
         return csv_parse#(text, separator, true)
     }
+
+    fn each(path: string, separator: string, handle: fn(list<string>)) uses File
+        example Csv.each != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, false, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
+
+    fn each_record(path: string, separator: string, handle: fn(record)) uses File
+        example Csv.each_record != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, true, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
 }
 
 struct Html {

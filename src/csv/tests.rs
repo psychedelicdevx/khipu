@@ -92,3 +92,76 @@ fn errors_name_the_line_and_the_field() {
         );
     }
 }
+
+#[test]
+fn a_file_is_read_in_pieces_and_gives_what_the_text_gives() {
+    let mut text = String::from("\u{feff}id,note\r\n");
+    for n in 0..20_000 {
+        writeln!(text, "{n},\"é {n}\nline \"\"two\"\"\"\r").unwrap();
+    }
+    let path = file("pieces", &text);
+    let path = path.display();
+    assert!(boolean(&format!(
+        "let rows = []
+let records = []
+Csv.each(\"{path}\", \",\", fn(row: list<string>) {{ push(rows, row) }})
+Csv.each_record(\"{path}\", \",\", fn(row: record) {{ push(records, row) }})
+let text = File.read(\"{path}\")
+rows == Csv.parse(text, \",\") && records == Csv.parse_records(text, \",\") && records.len() == 20000"
+    )));
+    std::fs::remove_file(path.to_string()).unwrap();
+}
+
+#[test]
+fn a_row_longer_than_a_piece_is_read_whole() {
+    let path = file("long", &format!("a,\"{}\"\nb,c", "x\n".repeat(100_000)));
+    let path = path.display();
+    assert!(boolean(&format!(
+        "let sizes = []
+Csv.each(\"{path}\", \",\", fn(row: list<string>) {{ push(sizes, row[1].len()) }})
+sizes == [200000, 1]"
+    )));
+    std::fs::remove_file(path.to_string()).unwrap();
+}
+
+#[test]
+fn a_broken_file_is_named_with_its_line() {
+    let lines = "1,2\n".repeat(50_000);
+    for (name, text, what) in [
+        (
+            "short",
+            format!("a,b\n{lines}3\n"),
+            "invalid CSV: 1 field where the header has 2 at line 50002, field 2",
+        ),
+        (
+            "open",
+            format!("a,b\n{lines}3,\"4\n"),
+            "invalid CSV: a quote that is never closed at line 50002, field 2",
+        ),
+        (
+            "endless",
+            format!("a,b\n\"{}", "x".repeat(17 << 20)),
+            "the row at line 2 is longer than 16 MB",
+        ),
+    ] {
+        let path = file(name, &text);
+        let path = path.display();
+        let message = error(&format!(
+            "Csv.each_record(\"{path}\", \",\", fn(row: record) {{}})"
+        ))
+        .message;
+        assert_eq!(message, format!("cannot read {path}: {what}"));
+        std::fs::remove_file(path.to_string()).unwrap();
+    }
+    let path = file("latin", "");
+    std::fs::write(&path, b"a\nb\xe9\n").unwrap();
+    let path = path.display();
+    assert_eq!(
+        error(&format!(
+            "Csv.each(\"{path}\", \",\", fn(row: list<string>) {{}})"
+        ))
+        .message,
+        format!("cannot read {path}: line 2 is not UTF-8 text")
+    );
+    std::fs::remove_file(path.to_string()).unwrap();
+}
