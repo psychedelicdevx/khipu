@@ -1,0 +1,23 @@
+let lease = 60
+let max_tries = 3
+
+fn open_queue(path: string) -> Database uses Database {
+    let db = Sqlite.connect(path)
+    db.execute("create table if not exists jobs (id integer primary key, kind text not null, input text not null, state text not null default 'waiting', tries integer not null default 0, due integer not null default 0, answer text)", [])
+    db.execute("create index if not exists jobs_due on jobs (state, due)", [])
+    return db
+}
+
+fn add(db: Database, kind: string, input: any) -> number uses Database {
+    return db.one("insert into jobs (kind, input) values ($1, $2) returning id", [kind, Json.stringify(input)]).id
+}
+
+fn count(db: Database, state: string) -> number uses Database {
+    return db.one("select count(*) as jobs from jobs where state = $1", [state]).jobs
+}
+
+test "jobs wait in the queue" {
+    let db = open_queue(":memory:")
+    assert_eq([add(db, "mail", { to: "ada" }), add(db, "mail", { to: "bo" })], [1, 2])
+    assert_eq(count(db, "waiting"), 2)
+}
