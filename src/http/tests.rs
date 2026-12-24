@@ -1819,6 +1819,85 @@ fn a_folder_is_served_in_one_call_with_large_files_in_pieces() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+const AROUND: &str = "fn note(request: Request, params: list<list<string>>) -> Response {
+    return Response.text(\"${request.param_number(\"id\") + (request.query_number(\"more\") ?? 0)}\")
+}
+fn wrong(request: Request, params: list<list<string>>) -> Response {
+    return Response.text(request.param(\"name\"))
+}
+fn moved(request: Request, params: list<list<string>>) -> Response {
+    return Response.redirect(\"/notes/7\")
+}
+fn empty(request: Request, params: list<list<string>>) -> Response {
+    return Response.no_content()
+}
+let routes = [
+    Route { method: \"GET\", pattern: \"/notes/:id\", handler: note },
+    Route { method: \"GET\", pattern: \"/wrong\", handler: wrong },
+    Route { method: \"GET\", pattern: \"/moved\", handler: moved },
+    Route { method: \"GET\", pattern: \"/empty\", handler: empty },
+]
+fn missing(request: Request) -> Response {
+    return Response.error(404, \"not found\")
+}
+";
+
+fn around_server() -> u16 {
+    let port = free_port();
+    let source =
+        format!("{AROUND}let handler = Http.router(routes, missing)\nHttp.serve({port}, handler)");
+    std::thread::spawn(move || {
+        let _ = run(&source);
+    });
+    ready(port);
+    port
+}
+
+fn asked(port: u16, request: &str) -> (String, String) {
+    let (head, body) = http_exchange(port, request.as_bytes());
+    (head, String::from_utf8(body).unwrap())
+}
+
+#[test]
+fn a_parameter_that_is_wrong_is_the_mistake_of_the_client_and_is_named() {
+    let port = around_server();
+    for (request, status, body) in [
+        ("GET /notes/7", 200, "7"),
+        ("GET /notes/7?more=2.5", 200, "9.5"),
+        (
+            "GET /notes/x",
+            400,
+            "the parameter 'id' should be a number, got 'x'",
+        ),
+        (
+            "GET /notes/inf",
+            400,
+            "the parameter 'id' should be a number, got 'inf'",
+        ),
+        (
+            "GET /notes/7?more=",
+            400,
+            "the parameter 'more' should be a number, got ''",
+        ),
+        ("GET /wrong", 500, "internal server error"),
+        ("GET /moved", 303, ""),
+        ("GET /empty", 204, ""),
+    ] {
+        let (head, got) = asked(
+            port,
+            &format!("{request} HTTP/1.1\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(
+            head.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{request}: {head}"
+        );
+        assert_eq!(got, body, "{request}");
+        assert_eq!(head.contains("content-length"), status != 204, "{head}");
+    }
+    let (head, _) = asked(port, "GET /moved HTTP/1.1\r\nConnection: close\r\n\r\n");
+    assert!(head.contains("location: /notes/7\r\n"), "{head}");
+}
+
 #[test]
 fn a_task_that_sends_to_a_socket_whose_client_left_does_not_stop_the_server() {
     let port = free_port();

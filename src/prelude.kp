@@ -1176,6 +1176,18 @@ struct Response {
         return Response { status: 101, body: { khipu_websocket: handler, khipu_options: options }, headers: {} }
     }
 
+    fn redirect(location: string) -> Response
+        example Response.redirect("/home").headers.location == "/home"
+    {
+        return Response { status: 303, body: "", headers: { location: location } }
+    }
+
+    fn no_content() -> Response
+        example Response.no_content().status == 204
+    {
+        return Response { status: 204, body: "", headers: {} }
+    }
+
     fn unauthorized() -> Response
         example Response.unauthorized().headers["www-authenticate"] == "Bearer"
     {
@@ -1249,11 +1261,51 @@ struct Request {
     bytes: bytes,
     id: string?,
     ip: string?,
+    params: list<list<string>>?,
 
     fn json(self) -> any
         example (Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "{\"a\": 1}", bytes: bytes([]) }).json().a == 1
     {
-        return json_parse#(self.body)
+        return request_json#(self.body)
+    }
+
+    fn param(self, name: string) -> string
+        example (Request { method: "GET", path: "/7", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]), params: [["id", "7"]] }).param("id") == "7"
+    {
+        for param in self.params ?? [] {
+            if param[0] == name {
+                return param[1]
+            }
+        }
+        parameter_missing#(name)
+        return ""
+    }
+
+    fn param_number(self, name: string) -> number
+        example (Request { method: "GET", path: "/7", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]), params: [["id", "7"]] }).param_number("id") == 7
+    {
+        return parameter_number#(name, self.param(name))
+    }
+
+    fn query_param(self, name: string) -> string?
+        example (Request { method: "GET", path: "/", query: "q=tea", query_params: { q: "tea" }, headers: {}, body: "", bytes: bytes([]) }).query_param("q") == "tea"
+        example (Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).query_param("q") == none
+    {
+        if keys(self.query_params).contains(name) {
+            return self.query_params[name]
+        }
+        return none
+    }
+
+    fn query_number(self, name: string) -> number?
+        example (Request { method: "GET", path: "/", query: "page=2", query_params: { page: "2" }, headers: {}, body: "", bytes: bytes([]) }).query_number("page") == 2
+        example (Request { method: "GET", path: "/", query: "page=2", query_params: { page: "2" }, headers: {}, body: "", bytes: bytes([]) }).query_number("size") == none
+    {
+        let text = self.query_param(name)
+        if text == none {
+            return none
+        }
+        return parameter_number#(name, text)
     }
 
     fn form(self) -> Form
@@ -1393,6 +1445,7 @@ struct Http {
                 let params = match_path(route.pattern, request.path)
                 if params != none {
                     metrics_route#(route.pattern)
+                    request.params = params
                     return route.handler(request, params ?? [])
                 }
             }

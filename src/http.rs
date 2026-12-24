@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 20] = [
+pub static NATIVES: [Native; 23] = [
     Native {
         name: "serve#",
         function: serve,
@@ -74,6 +74,18 @@ pub static NATIVES: [Native; 20] = [
     Native {
         name: "upload_save#",
         function: upload_save,
+    },
+    Native {
+        name: "parameter_number#",
+        function: parameter_number,
+    },
+    Native {
+        name: "parameter_missing#",
+        function: parameter_missing,
+    },
+    Native {
+        name: "request_json#",
+        function: request_json,
     },
     Native {
         name: "match_path#",
@@ -236,6 +248,12 @@ use unavailable as events;
 #[cfg(target_arch = "wasm32")]
 use unavailable as files;
 #[cfg(target_arch = "wasm32")]
+use unavailable as parameter_number;
+#[cfg(target_arch = "wasm32")]
+use unavailable as parameter_missing;
+#[cfg(target_arch = "wasm32")]
+use unavailable as request_json;
+#[cfg(target_arch = "wasm32")]
 use unavailable as listen;
 #[cfg(target_arch = "wasm32")]
 use unavailable as accept;
@@ -262,6 +280,8 @@ use unavailable as upload_bytes;
 use unavailable as upload_save;
 
 #[cfg(not(target_arch = "wasm32"))]
+use around::{parameter_missing, parameter_number, request_json};
+#[cfg(not(target_arch = "wasm32"))]
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
@@ -277,6 +297,9 @@ mod testing;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod around;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod body;

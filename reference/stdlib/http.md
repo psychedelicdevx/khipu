@@ -342,6 +342,7 @@ struct Request {
     bytes: bytes,
     id: string?,
     ip: string?,
+    params: list<list<string>>?,
 }
 ```
 
@@ -356,30 +357,11 @@ struct Request {
 | `bytes` | the body as it came |
 | `id` | the id that [`Log`](log.md) writes on each line of this request |
 | `ip` | the client's address, without the port |
+| `params` | the parts of the path that the route names; read them with `param` |
 
-Reading a parameter or a header the client did not send is an error, as for any field a record does not have, and `??` does not prevent it. Ask `keys` first:
+Reading a field of `query_params` or `headers` that the client did not send is an error, as for any field a record does not have. [`query_param`](#requestparam-requestparam_number-requestquery_param-requestquery_number) gives `none` instead, and for a header ask `keys(request.headers)` first.
 
-```js
-fn page(request: Request) -> string {
-    let params = request.query_params
-    if keys(params).contains("page") {
-        return params.page
-    }
-    return "1"
-}
-
-fn asking(params: record) -> Request {
-    return Request { method: "GET", path: "/notes", query: "", query_params: params, headers: {}, body: "", bytes: bytes([]) }
-}
-
-print(page(asking({ page: "3" })), page(asking({})))
-```
-
-```output
-3 1
-```
-
-A program can make a `Request` itself, as the examples on these pages do to try a handler without a server; `id` and `ip` may be left out.
+A program can make a `Request` itself, as the examples on these pages do to try a handler without a server; `id`, `ip` and `params` may be left out.
 
 ## Request.json
 
@@ -387,7 +369,7 @@ A program can make a `Request` itself, as the examples on these pages do to try 
 fn Request.json(self) -> any
 ```
 
-The body as [`Json.parse`](json.md#parse) reads it, with the same errors, so a client that sends something else than JSON gets a 500.
+The body as [`Json.parse`](json.md#parse) reads it, with the same errors. In a handler that goes no further, a client that sends something else than JSON gets a 400 with that message.
 
 ```js
 fn total(request: Request) -> Response {
@@ -401,6 +383,48 @@ print(total(Request { method: "POST", path: "/", query: "", query_params: {}, he
 ```output
 5
 ```
+
+## Request.param, Request.param_number, Request.query_param, Request.query_number
+
+```text
+fn Request.param(self, name: string) -> string
+fn Request.param_number(self, name: string) -> number
+fn Request.query_param(self, name: string) -> string?
+fn Request.query_number(self, name: string) -> number?
+```
+
+The parts of the path that the [route](#route)'s pattern names, and the parameters of the query, each as text or as a number. A parameter of the query that was not sent is `none`.
+
+```js
+fn page(request: Request, params: list<list<string>>) -> Response {
+    let size = request.query_number("size") ?? 20
+    return Response.text("page ${request.param_number("number")} of ${request.param("book")}, ${size} lines")
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "GET", pattern: "/books/:book/:number", handler: page },
+], missing))
+```
+
+```js
+print(Http.get("http://localhost:8080/books/emma/3").body)
+let wrong = Http.get("http://localhost:8080/books/emma/3?size=big")
+print(wrong.status, wrong.body)
+```
+
+```output
+page 3 of emma, 20 lines
+400 the parameter 'size' should be a number, got 'big'
+```
+
+| Case | Error | Status |
+|---|---|---|
+| a value that is not a number | `the parameter 'size' should be a number, got 'big'` | 400 |
+| a name the pattern does not have | `the route has no parameter 'id'` | 500 |
 
 ## Request.form, Request.form_with
 
@@ -574,6 +598,26 @@ Bearer
 ```
 
 `from_json` stops with the errors of [`Json.stringify`](json.md#stringify). `error` takes any number, and one outside 100 to 599 is found when the response is sent. Text from a client that goes into `html` should go through [`Html.escape`](#htmlescape) first.
+
+## Response.redirect, Response.no_content
+
+```text
+fn Response.redirect(location: string) -> Response
+fn Response.no_content() -> Response
+```
+
+`redirect` sends the browser to another address with a 303, which a browser always follows with a GET, also after a form was sent. For an address that has moved for good, set `status` to 308. `no_content` is a 204 without a body, for something done with nothing to show.
+
+```js
+let reply = Response.redirect("/notes/7")
+print(reply.status, reply.headers.location, Response.no_content().status)
+```
+
+```output
+303 /notes/7 204
+```
+
+Never redirect to an address that comes from the request without checking it: a link to your site would then lead anywhere.
 
 ## Response.file
 
