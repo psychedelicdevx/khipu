@@ -148,6 +148,55 @@ fn a_loop_without_an_end_leaves_the_other_tasks_their_turns() {
 }
 
 #[test]
+fn woven_loops_without_an_end_give_way_to_a_new_task_and_to_a_waiting_one() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-woven-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let program = format!(
+        "let out = channel()
+let questions = channel()
+fn forever(seed: number) {{
+    let total = seed
+    let i = 0
+    while i < 1 / 0 {{
+        total = (total + i * 7) % 1000003
+        i = i + 1
+    }}
+    send(out, \"never\")
+}}
+fn answer() {{
+    while true {{
+        send(receive(questions), \"a waiting task\")
+    }}
+}}
+for _ in range({workers} * 4) {{
+    spawn(answer)
+}}
+for seed in range({workers} * 3) {{
+    spawn(forever, seed)
+}}
+let count = 0
+for i in range(60000000) {{
+    count = count + i % 7
+}}
+spawn(fn() {{ send(out, \"a new task\") }})
+print(receive(out))
+let reply = channel()
+send(questions, reply)
+print(receive(reply))
+"
+    );
+    std::fs::write(dir.join("woven.kp"), program).unwrap();
+    let (code, out, err) = khipu(&["woven.kp"], &dir);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "a new task\na waiting task\n"),
+        "{err}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_program_that_ends_with_tasks_waiting_on_a_channel_names_them() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-waiting-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
