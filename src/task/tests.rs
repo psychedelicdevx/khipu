@@ -365,7 +365,7 @@ fn a_kernel_in_a_copied_function_finds_the_struct_it_returns() {
     let Some(Value::List(made)) = crate::testing::run(program).unwrap() else {
         panic!("expected a list");
     };
-    let values = super::unpack(super::pack(&made.borrow().to_vec()));
+    let values = super::unpack(&super::pack(&made.borrow().to_vec()));
     let mut vm = crate::vm::Vm::task(std::path::Path::new("."));
     vm.preemptive = false;
     let caller = "fn call(pass: any, hits: any) -> any {\n    let last = none\n    for n in range(500) {\n        last = pass(hits, n)\n    }\n    return [last.x, last.y, hits[0]]\n}\ncall";
@@ -389,7 +389,7 @@ fn code_that_goes_from_task_to_task_is_not_copied_again() {
     };
     let first = super::pack(&[function]);
     let sent = code(&first);
-    let again = std::thread::spawn(move || code(&super::pack(&super::unpack(first))));
+    let again = std::thread::spawn(move || code(&super::pack(&super::unpack(&first))));
     assert_eq!(again.join().unwrap(), sent);
 }
 
@@ -495,4 +495,97 @@ while left > 0 {{
 \"${{early}} ${{answered}} ${{right}}\""
     );
     assert_eq!(string(&program), "true true true");
+}
+
+#[test]
+fn a_large_copy_shares_the_text_and_the_field_names_that_were_shared() {
+    let program = "let word = \"wo\" + \"rd\"\nlet made = range(100).map(fn(n) { return { n: n, word: word } })\npush(made, { n: 100, word: \"wo\" + \"rd\" })\nmade";
+    let made = crate::testing::run(program).unwrap().unwrap();
+    let expected = made.to_string();
+    let graph = super::pack(&[made]);
+    let shown = |graph: &super::Graph| {
+        let copies = super::unpack(graph);
+        let [Value::List(rows)] = &copies[..] else {
+            panic!("expected a list");
+        };
+        let row = |at: usize| {
+            let Some(Value::Record(row)) = rows.borrow().get(at) else {
+                panic!("expected a record");
+            };
+            let row = row.borrow();
+            let Some(Value::Str(word)) = row.get("word") else {
+                panic!("expected a word");
+            };
+            (std::rc::Rc::clone(&row.shape), word)
+        };
+        let (late, later, last) = (row(80), row(90), row(100));
+        assert!(std::rc::Rc::ptr_eq(&row(0).0, &late.0));
+        assert!(std::rc::Rc::ptr_eq(&late.0, &last.0));
+        assert!(std::rc::Rc::ptr_eq(&late.1, &later.1));
+        assert!(!std::rc::Rc::ptr_eq(&late.1, &last.1));
+        copies[0].to_string()
+    };
+    std::thread::scope(|scope| {
+        let copies = [(); 4].map(|()| scope.spawn(|| shown(&graph)));
+        for copy in copies {
+            assert_eq!(copy.join().unwrap(), expected);
+        }
+    });
+}
+
+#[test]
+fn a_flat_list_of_one_text_is_packed_once_however_long_the_text() {
+    let large = "x".repeat(1_000_000);
+    for (text, most_apart) in [(large.as_str(), 0), ("short", 1024 / 53)] {
+        let bytes = std::rc::Rc::new(text.as_bytes().to_vec());
+        for shared in [Value::str(text), Value::Bytes(bytes)] {
+            let graph = super::pack(&[Value::list(vec![shared; 10_000])]);
+            let [super::Node::List(items), kept] = &graph.nodes[..] else {
+                panic!("expected a list and what it shares");
+            };
+            assert!(matches!(kept, super::Node::Text(_) | super::Node::Bytes(_)));
+            let apart = items
+                .iter()
+                .filter(|item| !matches!(item, super::Slot::Node(1)))
+                .count();
+            assert_eq!(apart, most_apart);
+            let copies = super::unpack(&graph);
+            let Value::List(items) = &copies[0] else {
+                panic!("expected a list");
+            };
+            let same = match (items.borrow().get(5_000), items.borrow().get(9_999)) {
+                (Some(Value::Str(one)), Some(Value::Str(other))) => {
+                    std::rc::Rc::ptr_eq(&one, &other)
+                }
+                (Some(Value::Bytes(one)), Some(Value::Bytes(other))) => {
+                    std::rc::Rc::ptr_eq(&one, &other)
+                }
+                _ => false,
+            };
+            assert!(same);
+        }
+    }
+}
+
+#[test]
+fn a_change_to_one_copy_is_not_seen_in_another() {
+    let program = "let word = \"wo\" + \"rd\"\nlet row = { word: word, tags: [word] }\n[row, row]";
+    let graph = super::pack(&[crate::testing::run(program).unwrap().unwrap()]);
+    let change = crate::testing::run(
+        "fn change(rows: any) {\n    rows[0].word = rows[0].word + \"s\"\n    push(rows[1].tags, 1)\n}\nchange",
+    )
+    .unwrap()
+    .unwrap();
+    let first = super::unpack(&graph);
+    crate::vm::Vm::task(std::path::Path::new("."))
+        .call(change, first.clone())
+        .unwrap();
+    assert_eq!(
+        first[0].to_string(),
+        "[{word: \"words\", tags: [\"word\", 1]}, {word: \"words\", tags: [\"word\", 1]}]"
+    );
+    assert_eq!(
+        super::unpack(&graph)[0].to_string(),
+        "[{word: \"word\", tags: [\"word\"]}, {word: \"word\", tags: [\"word\"]}]"
+    );
 }

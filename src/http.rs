@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use serde_json::Value as Json;
 
-use crate::value::{Fields, Native, Value, charge, expect_str, expect_text as text};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::value::expect_text as text;
+use crate::value::{Fields, Native, Value, charge, expect_str};
 
 pub static NATIVES: [Native; 14] = [
     Native {
@@ -55,11 +57,11 @@ pub static NATIVES: [Native; 14] = [
     },
     Native {
         name: "json_parse#",
-        function: json_parse,
+        function: json::parse,
     },
     Native {
         name: "json_stringify#",
-        function: json_stringify,
+        function: json::stringify,
     },
 ];
 
@@ -186,13 +188,6 @@ fn match_path(args: &[Value]) -> Result<Value, String> {
     }
 }
 
-fn json_parse(args: &[Value]) -> Result<Value, String> {
-    let source = text(&args[0], "Json.parse")?;
-    serde_json::from_str(source)
-        .map(from_json)
-        .map_err(|error| format!("invalid JSON: {error}"))
-}
-
 fn websocket_protocol(args: &[Value]) -> Result<Value, String> {
     match &args[0] {
         Value::Channel(channel) => {
@@ -203,10 +198,6 @@ fn websocket_protocol(args: &[Value]) -> Result<Value, String> {
             other.type_name()
         )),
     }
-}
-
-fn json_stringify(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::text(to_json(&args[0])?.to_string()))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -240,6 +231,8 @@ pub use server::{
     accept, begin_shutdown, drain, emit_chunk, fetch, is_shutdown, listen, respond, serve,
     serve_tls, websocket_connect, websocket_protocols, websocket_request,
 };
+
+pub(crate) mod json;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod testing;

@@ -1,0 +1,35 @@
+fn triple(n: number) -> number { return n * 3 }
+fn is_zero(n: number) -> bool { return n == 0 }
+fn second_word(text: string) -> string { return text.split(" ")[1] }
+fn squares(items: list<number>) -> list<number> { return items.map(fn(n: number) -> number { return n * n }) }
+fn blank_lines(lines: list<string>) -> number { return lines.filter(fn(line: string) -> bool { return line.is_empty() }).len() }
+fn between(n: number, low: number, high: number) -> bool { return low <= n && n <= high }
+fn evens(items: list<number>) -> list<number> { return items.filter(fn(n: number) -> bool { return n % 2 == 0 }) }
+fn sign_text(n: number) -> string {
+    if n < 0 {
+        return ""
+    }
+    return n.to_string()
+}
+fn initials(words: list<string>) -> string { return words.map(fn(word: string) -> string { return word[0] }).join("") }
+fn longer(a: string, b: string) -> string {
+    if a.len() < b.len() {
+        return b
+    }
+    return a
+}
+fn nearest(n: number, step: number) -> number { return (n / step).floor() * step }
+fn after_first<T>(items: list<T>, item: T) -> number? {
+    for i in range(items.len()) {
+        if items[i] == item {
+            return i + 1
+        }
+    }
+    return none
+}
+fn unreachable(text: string, n: number) -> string {
+    if n < 0 {
+        return "yak?"
+    }
+    return "zebra-17"
+}

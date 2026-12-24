@@ -11,7 +11,7 @@ use crate::compiler::{Capture, Code, PatternTest, Proto, StructInfo};
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::value::{
-    Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record,
+    Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record, Shape,
     StructDef, Value,
 };
 
@@ -29,7 +29,7 @@ impl Channel {
     #[must_use]
     pub fn next(&self) -> Value {
         let queued = lock(&self.state).queue.pop_front();
-        queued.map_or(Value::None, |graph| unpack(graph).remove(0))
+        queued.map_or(Value::None, |graph| unpack(&graph).remove(0))
     }
 }
 
@@ -66,11 +66,12 @@ pub fn deliver(channel: &Channel, message: Slot) {
 }
 
 pub fn deliver_record(channel: &Channel, fields: Vec<(String, Slot)>) {
+    let (names, values) = fields.into_iter().unzip();
     let _ = push(
         channel,
         Graph {
-            nodes: vec![Node::Record(fields)],
-            roots: vec![Slot::Node(0)],
+            nodes: vec![Node::Shape(names), Node::Record(0, values)],
+            roots: vec![Slot::Node(1)],
         },
     );
 }
@@ -148,7 +149,10 @@ enum Node {
     Pending,
     List(Vec<Slot>),
     Range(i64, i64),
-    Record(Vec<(String, Slot)>),
+    Text(String),
+    Bytes(Vec<u8>),
+    Shape(Vec<String>),
+    Record(usize, Vec<Slot>),
     Cell(Slot),
     Globals(Arc<Vec<String>>, Vec<(u32, Slot)>),
     Function(Arc<PortableProto>, Vec<usize>, usize),
@@ -427,9 +431,16 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
     proto
 }
 
+const RECENT_SHAPES: usize = 8;
+const COPIED_APART: usize = 1024;
+const BLOCK: usize = 48;
+
 #[derive(Default)]
 struct Packer {
     seen: HashMap<usize, usize>,
+    apart: usize,
+    recent: [Option<(Shape, usize)>; RECENT_SHAPES],
+    shapes: usize,
     nodes: Vec<Node>,
     functions: Vec<(GlobalStore, usize, Arc<PortableProto>)>,
     reached: HashSet<(usize, u32)>,
@@ -475,6 +486,34 @@ impl Packer {
         }
     }
 
+    fn apart(&mut self, holders: usize, len: usize) -> bool {
+        if holders == 1 {
+            return true;
+        }
+        let after = self.apart + BLOCK + len;
+        let fits = after <= COPIED_APART;
+        if fits {
+            self.apart = after;
+        }
+        fits
+    }
+
+    fn shape(&mut self, shape: &Shape) -> usize {
+        let known = self
+            .recent
+            .iter()
+            .flatten()
+            .find(|(known, _)| Rc::ptr_eq(known, shape) || known == shape);
+        if let Some((_, index)) = known {
+            return *index;
+        }
+        let index = self.nodes.len();
+        self.nodes.push(Node::Shape(strings(shape)));
+        self.recent[self.shapes % RECENT_SHAPES] = Some((Rc::clone(shape), index));
+        self.shapes += 1;
+        index
+    }
+
     fn cell(&mut self, cell: &Cell) -> usize {
         self.node(address(cell), |packer| {
             Node::Cell(packer.slot(&cell.borrow()))
@@ -486,24 +525,29 @@ impl Packer {
             Value::Number(n) => return Slot::Number(*n),
             Value::Bool(b) => return Slot::Bool(*b),
             Value::None => return Slot::None,
-            Value::Str(text) => return Slot::Str(text.to_string()),
-            Value::Bytes(bytes) => return Slot::Bytes(bytes.to_vec()),
+            Value::Str(text) if self.apart(Rc::strong_count(text), text.len()) => {
+                return Slot::Str(text.to_string());
+            }
+            Value::Str(text) => self.node(address(text), |_| Node::Text(text.to_string())),
+            Value::Bytes(bytes) if self.apart(Rc::strong_count(bytes), bytes.len()) => {
+                return Slot::Bytes(bytes.to_vec());
+            }
+            Value::Bytes(bytes) => self.node(address(bytes), |_| Node::Bytes(bytes.to_vec())),
             Value::Native(native) => return Slot::Native(native),
             Value::Channel(channel) => return Slot::Channel(Arc::clone(channel)),
             Value::Cell(cell) => self.cell(cell),
             Value::List(items) => self.node(address(items), |packer| match &*items.borrow() {
                 List::Range(start, end) => Node::Range(*start, *end),
+                List::Values(items) => Node::List(items.iter().map(|v| packer.slot(v)).collect()),
                 items => Node::List(items.iter().map(|v| packer.slot(&v)).collect()),
             }),
-            Value::Record(fields) => self.node(address(fields), |packer| {
-                Node::Record(
-                    fields
-                        .borrow()
-                        .iter()
-                        .map(|(name, value)| (name.to_string(), packer.slot(value)))
-                        .collect(),
-                )
-            }),
+            Value::Record(record) => {
+                let shape = self.shape(&record.borrow().shape);
+                self.node(address(record), |packer| {
+                    let values = &record.borrow().values;
+                    Node::Record(shape, values.iter().map(|v| packer.slot(v)).collect())
+                })
+            }
             Value::Function(closure) => self.node(address(closure), |packer| {
                 let captures = closure.captures.iter().map(|c| packer.cell(c)).collect();
                 let globals = packer.node(address(&closure.globals), |_| {
@@ -551,26 +595,35 @@ impl Packer {
 #[derive(Clone)]
 enum Made {
     Value(Value),
+    Shape(Shape),
     Globals(GlobalStore),
 }
 
-struct Unpacker {
-    nodes: Vec<Node>,
+struct Unpacker<'a> {
+    nodes: &'a [Node],
     made: Vec<Option<Made>>,
 }
 
 #[must_use]
-pub fn unpack(graph: Graph) -> Vec<Value> {
-    let Graph { nodes, roots } = graph;
-    let made = nodes
-        .iter()
-        .map(|node| match node {
+pub fn unpack(graph: &Graph) -> Vec<Value> {
+    let mut made: Vec<Option<Made>> = Vec::with_capacity(graph.nodes.len());
+    for node in &graph.nodes {
+        let empty = match node {
             Node::List(_) => Some(Made::Value(Value::list(Vec::new()))),
             Node::Range(start, end) => {
                 let numbers = (*start..*end).map(|n| n as f64).collect();
                 Some(Made::Value(Value::from_list(List::Numbers(numbers))))
             }
-            Node::Record(_) => Some(Made::Value(Value::record(Vec::new()))),
+            Node::Text(text) => Some(Made::Value(Value::str(text))),
+            Node::Bytes(bytes) => Some(Made::Value(Value::Bytes(Rc::new(bytes.clone())))),
+            Node::Shape(shape) => Some(Made::Shape(names(shape))),
+            Node::Record(shape, _) => match &made[*shape] {
+                Some(Made::Shape(shape)) => Some(Made::Value(Value::shaped(Record {
+                    shape: Rc::clone(shape),
+                    values: Vec::new(),
+                }))),
+                _ => None,
+            },
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
             Node::Globals(names, _) => Some(Made::Globals(
                 Globals {
@@ -580,19 +633,27 @@ pub fn unpack(graph: Graph) -> Vec<Value> {
                 .store(),
             )),
             _ => None,
-        })
-        .collect();
-    let mut unpacker = Unpacker { nodes, made };
-    for index in 0..unpacker.nodes.len() {
+        };
+        made.push(empty);
+    }
+    let mut unpacker = Unpacker {
+        nodes: &graph.nodes,
+        made,
+    };
+    for index in 0..graph.nodes.len() {
         unpacker.build(index);
     }
-    for index in 0..unpacker.nodes.len() {
+    for index in 0..graph.nodes.len() {
         unpacker.fill(index);
     }
-    roots.iter().map(|slot| unpacker.value(slot)).collect()
+    graph
+        .roots
+        .iter()
+        .map(|slot| unpacker.value(slot))
+        .collect()
 }
 
-impl Unpacker {
+impl Unpacker<'_> {
     fn value(&mut self, slot: &Slot) -> Value {
         match slot {
             Slot::Number(n) => Value::Number(*n),
@@ -612,6 +673,10 @@ impl Unpacker {
         }
     }
 
+    fn values(&mut self, slots: &[Slot]) -> Vec<Value> {
+        slots.iter().map(|slot| self.value(slot)).collect()
+    }
+
     fn cell(&self, index: usize) -> Cell {
         match &self.made[index] {
             Some(Made::Value(Value::Cell(cell))) => Rc::clone(cell),
@@ -623,20 +688,19 @@ impl Unpacker {
         if self.made[index].is_some() {
             return;
         }
-        let built = match std::mem::replace(&mut self.nodes[index], Node::Pending) {
+        let nodes = self.nodes;
+        let built = match &nodes[index] {
             Node::Function(proto, captures, globals) => {
                 let captures = captures.iter().map(|c| self.cell(*c)).collect();
-                let globals = match &self.made[globals] {
+                let globals = match &self.made[*globals] {
                     Some(Made::Globals(store)) => Rc::clone(store),
                     _ => Globals::default().store(),
                 };
-                let value = Value::closure(Closure {
-                    proto: unpack_proto(&proto),
+                Value::closure(Closure {
+                    proto: unpack_proto(proto),
                     captures,
                     globals,
-                });
-                self.nodes[index] = Node::Function(proto, Vec::new(), 0);
-                value
+                })
             }
             Node::StructDef(name, fields, optional, methods) => {
                 let methods = methods
@@ -644,56 +708,46 @@ impl Unpacker {
                     .map(|(name, method)| (Rc::from(name.as_str()), self.value(method)))
                     .collect();
                 Value::struct_def(StructDef {
-                    name: Rc::from(name),
-                    fields: names(&fields),
-                    optional: names(&optional),
+                    name: Rc::from(name.as_str()),
+                    fields: names(fields),
+                    optional: names(optional),
                     methods,
                 })
             }
-            Node::Instance(def, fields) => {
-                let Value::StructDef(def_value) = self.value(&Slot::Node(def)) else {
+            Node::Instance(def, _) => {
+                let Value::StructDef(def) = self.value(&Slot::Node(*def)) else {
                     return;
                 };
-                self.nodes[index] = Node::Instance(def, fields);
-                Value::instance(Instance::new(def_value, Vec::new()))
+                Value::instance(Instance::new(def, Vec::new()))
             }
-            Node::EnumDef(def) => Value::EnumDef(Rc::new(unpack_enum(&def))),
+            Node::EnumDef(def) => Value::EnumDef(Rc::new(unpack_enum(def))),
             Node::Enum(def, variant, values) => {
-                let Value::EnumDef(def) = self.value(&Slot::Node(def)) else {
+                let Value::EnumDef(def) = self.value(&Slot::Node(*def)) else {
                     return;
                 };
-                let values = values.iter().map(|v| self.value(v)).collect();
+                let values = self.values(values);
                 Value::enumeration(EnumValue {
                     def,
-                    variant,
+                    variant: *variant,
                     values,
                 })
             }
-            other => {
-                self.nodes[index] = other;
-                return;
-            }
+            _ => return,
         };
         self.made[index] = Some(Made::Value(built));
     }
 
     fn fill(&mut self, index: usize) {
-        let node = std::mem::replace(&mut self.nodes[index], Node::Pending);
-        match (&node, self.made[index].clone()) {
+        let nodes = self.nodes;
+        match (&nodes[index], self.made[index].clone()) {
             (Node::List(items), Some(Made::Value(Value::List(list)))) => {
-                let items = items.iter().map(|v| self.value(v)).collect();
-                *list.borrow_mut() = List::from_values(items);
+                *list.borrow_mut() = List::from_values(self.values(items));
             }
-            (Node::Record(fields), Some(Made::Value(Value::Record(record)))) => {
-                let fields = fields
-                    .iter()
-                    .map(|(name, v)| (Rc::from(name.as_str()), self.value(v)))
-                    .collect();
-                *record.borrow_mut() = Record::from_fields(fields);
+            (Node::Record(_, values), Some(Made::Value(Value::Record(record)))) => {
+                record.borrow_mut().values = self.values(values);
             }
             (Node::Cell(slot), Some(Made::Value(Value::Cell(cell)))) => {
-                let value = self.value(slot);
-                *cell.borrow_mut() = value;
+                *cell.borrow_mut() = self.value(slot);
             }
             (Node::Globals(_, values), Some(Made::Globals(store))) => {
                 for (slot, value) in values {
@@ -702,12 +756,10 @@ impl Unpacker {
                 }
             }
             (Node::Instance(_, fields), Some(Made::Value(Value::Instance(instance)))) => {
-                let fields = fields.iter().map(|v| self.value(v)).collect();
-                *instance.fields_mut() = fields;
+                *instance.fields_mut() = self.values(fields);
             }
             _ => {}
         }
-        self.nodes[index] = node;
     }
 }
 
@@ -861,7 +913,7 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         return crate::record::receive(channels);
     }
     let received = |tape, index, graph: Result<Graph, String>| {
-        let value = graph.map(|graph| unpack(graph).remove(0));
+        let value = graph.map(|graph| unpack(&graph).remove(0));
         crate::record::received(tape, channels, index, value)
     };
     let counted = channels.iter().all(|channel| channel.port.is_none());
@@ -1346,7 +1398,7 @@ thread_local! {
 #[cfg(not(target_arch = "wasm32"))]
 fn start(job: Job) -> Option<Box<Task>> {
     let code = job.code();
-    let mut values = unpack(job.values);
+    let mut values = unpack(&job.values);
     let function = values.remove(0);
     let mut vm = crate::vm::Vm::task(&job.dir);
     if let Err(error) = vm.prepare(function, values) {
