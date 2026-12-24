@@ -113,7 +113,7 @@ fn what_is_expected_decides_where_the_values_leave_it_open() {
         "let bare: Pair = Pair { a: 1, b: 2 }\nlet p: Pair<string, string> = bare",
     ] {
         let program = Parser::parse(&format!("{PAIR}{OPTION}{source}")).unwrap();
-        assert_eq!(Checker::new().check(&program).err(), None, "{source}");
+        assert!(Checker::new().check(&program).is_ok(), "{source}");
     }
     assert_eq!(
         type_of(
