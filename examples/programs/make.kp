@@ -188,12 +188,12 @@ if !args.is_empty() {
     plan = File.read(args[0])
 }
 let tasks = read_tasks(plan)
-let order = order_of(tasks)
-if order.fault != none {
-    print(order.fault)
+let found = order_of(tasks)
+if found.fault != none {
+    print(found.fault)
     Process.exit(1)
 }
-let slots = earliest(tasks, order.names)
+let slots = earliest(tasks, found.names)
 print(bars(slots, longest_chain(tasks, slots)))
 print("one after the other it takes ${tasks.map(fn(task: Task) -> number { return task.seconds }).sum()}, side by side ${slots.map(fn(slot: Slot) -> number { return slot.end }).max()}")
 print("two workers finished them in this order: ${run(tasks, 2).join(", ")}")
