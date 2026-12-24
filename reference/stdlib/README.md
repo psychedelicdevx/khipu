@@ -16,6 +16,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Json](json.md) | `Json` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
 | [Net](net.md) | `Net`, `Connection`, `Listener`, `Udp` |
+| [Mail](mail.md) | `Mail`, `Smtp` |
 | [Databases](database.md) | `Database`, `Postgres`, `Sqlite` |
 | [Redis](redis.md) | `Redis` |
 | [Log](log.md) | `Log` |
