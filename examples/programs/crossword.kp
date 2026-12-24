@@ -176,10 +176,10 @@ if !args.is_empty() {
 if args.len() > 1 {
     words = File.lines(args[1])
 }
-let filled = solve(grid, words)
-if filled == none {
+let answer = solve(grid, words)
+if answer == none {
     print("these words do not fill this grid")
 }
-for row in filled ?? [] {
+for row in answer ?? [] {
     print(row.replace("#", "█").chars().join(" "))
 }
