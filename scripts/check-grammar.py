@@ -102,7 +102,7 @@ def tokens(text):
         elif text[at] == "\n":
             found.append(("newline", "\n"))
             at += 1
-        elif text.startswith("//", at):
+        elif text.startswith("//", at) or at == 0 and text.startswith("#!"):
             at = text.find("\n", at) if "\n" in text[at:] else len(text)
         elif text[at] == '"':
             codes, end = string(text, at)

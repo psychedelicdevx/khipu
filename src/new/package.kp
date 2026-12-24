@@ -1,0 +1,14 @@
+fn initials(name: string) -> string
+    ensures result.len() <= name.len()
+    example initials("Ada Lovelace") == "AL"
+{
+    let letters = ""
+    for word in name.split(" ") {
+        letters = letters + word.slice(0, 1)
+    }
+    return letters
+}
+
+test "a space too many changes nothing" {
+    assert_eq(initials("Ada  Lovelace "), "AL")
+}
