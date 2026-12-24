@@ -13,7 +13,6 @@
       <item>return</item>
       <item>match</item>
       <item>import</item>
-      <item>from</item>
     </list>
     <list name="declarations">
       <item>let</item>
@@ -44,6 +43,8 @@
         <RegExpr String="\btest\b(?=\s*&quot;)" attribute="Control" context="#stay" firstNonSpace="true"/>
         <RegExpr String="\bfails\b(?=\s*&quot;)" attribute="Control" context="#stay"/>
         <RegExpr String="\b(requires|ensures|costs|example)\b(?!\s*[=.(\[])" attribute="Control" context="#stay" firstNonSpace="true"/>
+        <RegExpr String="\bfrom\b(?=\s*&quot;)" attribute="Control" context="#stay"/>
+        <RegExpr String="\b(map|set)\b(?=\s*&lt;)" attribute="Type" context="#stay"/>
         <RegExpr String="\bselect\b(?=\s*\{)" attribute="Control" context="#stay"/>
         <RegExpr String="\buses\b(?=\s+(none|[A-Z]))" attribute="Control" context="#stay"/>
         <keyword String="control" attribute="Control" context="#stay"/>

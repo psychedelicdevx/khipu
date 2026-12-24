@@ -223,7 +223,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.khipu",
-          "match": "\\b(number|bool|string|any|list|record|channel)\\b"
+          "match": "\\b(number|bool|string|any|list|map|set|record|channel)\\b"
         },
         {
           "name": "keyword.operator.arrow.khipu",
