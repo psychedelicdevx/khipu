@@ -12,3 +12,4 @@ Without arguments each one shows what it does on something small of its own and 
 | Program | What it does | Look at it for | Start it with |
 |---|---|---|---|
 | [sudoku.kp](sudoku.kp) | Solves Sudoku puzzles | recursion that takes a step back, an `ensures` that checks the whole answer | `sudoku.kp 4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......` |
+| [life.kp](life.kp) | Conway's Life in the terminal | a struct with methods, drawing over the same screen | `life.kp gun 500`, `life.kp acorn 1000` |
