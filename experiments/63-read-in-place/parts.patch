@@ -1,0 +1,130 @@
+diff --git a/src/compiler.rs b/src/compiler.rs
+index 0b5b69b..fb7eb7e 100644
+--- a/src/compiler.rs
++++ b/src/compiler.rs
+@@ -145,6 +145,10 @@ pub enum Code {
+     Loop(u32, u32),
+ }
+ 
++fn on(part: char) -> bool {
++    std::env::var("PARTS").map_or(true, |parts| parts.contains(part))
++}
++
+ pub enum Beside {
+     Local(u32),
+     Constant(u32),
+@@ -297,17 +301,19 @@ fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
+         (Code::GetField(name), Code::GetGlobal(slot)) => one(Code::GetGlobalField(slot, name)),
+         (Code::Index, Code::GetLocal(index)) => match before()? {
+             Code::GetLocal(list) if free(2) => two(Code::IndexLocals(list, index)),
+-            _ => one(Code::IndexLocal(index)),
++            _ if on('x') => one(Code::IndexLocal(index)),
++            _ => None,
+         },
+         (Code::Index, Code::Constant(index)) => match before()? {
+-            Code::GetLocal(list) => two(Code::IndexLocalConst(list, index)),
++            Code::GetLocal(list) if on('x') => two(Code::IndexLocalConst(list, index)),
+             _ => None,
+         },
+         (binary, Code::GetLocal(b)) => {
+             let op = binary_op(binary)?;
+             match before() {
+                 Some(Code::GetLocal(a)) if free(2) => two(Code::BinaryLocals(a, b, op)),
+-                _ => one(Code::BinaryLocal(b, op)),
++                _ if on('b') => one(Code::BinaryLocal(b, op)),
++                _ => None,
+             }
+         }
+         _ => None,
+@@ -709,8 +715,8 @@ impl Compiler<'_> {
+         let code = &mut self.current().proto.code;
+         if at > 0 && code[at].judges().is_some() {
+             code[at - 1] = match code[at - 1] {
+-                Code::GetLocalField(slot, name) => Code::PeekLocalField(slot, name),
+-                Code::IndexLocalConst(list, index) => Code::PeekLocalItem(list, index),
++                Code::GetLocalField(slot, name) if on('f') => Code::PeekLocalField(slot, name),
++                Code::IndexLocalConst(list, index) if on('i') => Code::PeekLocalItem(list, index),
+                 other => other,
+             };
+         }
+@@ -1603,7 +1609,7 @@ impl Compiler<'_> {
+                 });
+             }
+             Expr::Binary(left, op @ (Op::Equal | Op::NotEqual), right)
+-                if matches!(**right, Expr::None) =>
++                if on('n') && matches!(**right, Expr::None) =>
+             {
+                 self.expression(left)?;
+                 let none = self.constant(Value::None);
+diff --git a/src/vm.rs b/src/vm.rs
+index cce9fe3..65b2e81 100644
+--- a/src/vm.rs
++++ b/src/vm.rs
+@@ -74,6 +74,18 @@ fn append(text: &mut String, value: &Value) {
+     charge(text.len() - before);
+ }
+ 
++const PAIRS: usize = match option_env!("PAIRS") {
++    Some(text) => (text.as_bytes()[0] - b'0') as usize,
++    None => 0,
++};
++
++#[inline(always)]
++fn again(value: &Value) {
++    for _ in 0..PAIRS {
++        drop(std::hint::black_box(std::hint::black_box(value).clone()));
++    }
++}
++
+ impl Vm {
+     pub fn new(files: Files, modules: Modules, loading: Loading) -> Self {
+         let library = Library::new();
+@@ -601,6 +613,8 @@ impl Vm {
+             Beside::Local(slot) => &self.stack[base + slot as usize],
+             Beside::Constant(index) => &proto.constants[index as usize],
+         };
++        if let Beside::Local(_) = proto.code[ip].judges()?.1 { again(b); }
++        again(a);
+         let holds = match (op, a, b) {
+             (_, Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
+             (Op::Equal | Op::NotEqual, Value::Str(_), Value::Str(_))
+@@ -1711,6 +1725,7 @@ impl Vm {
+                     }
+                     Code::JumpUnlessLocal(b, op, target) => {
+                         let a = self.stack.pop().expect("operand");
++again(&self.stack[base + b as usize]);
+                         let holds = match (&a, &self.stack[base + b as usize]) {
+                             (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
+                             (a, b) => match holds(op, a, b) {
+@@ -1829,6 +1844,7 @@ impl Vm {
+                     Code::JumpUnlessLocalConst(slot, c, op, target) => {
+                         let local = &self.stack[base + slot as usize];
+                         let constant = &proto.constants[c as usize];
++if matches!(constant, Value::None) { again(local); }
+                         let holds = match (local, constant) {
+                             (Value::Number(x), Value::Number(y)) => compare(op, *x, *y),
+                             _ => match holds(op, local, constant) {
+@@ -1947,6 +1963,7 @@ impl Vm {
+                     }
+                     Code::PeekLocalItem(list, index) => {
+                         let target = &self.stack[base + list as usize];
++again(target);
+                         let index = &proto.constants[index as usize];
+                         if let Value::List(items) = target
+                             && let List::Values(items) = &*items.borrow()
+@@ -1963,6 +1980,7 @@ impl Vm {
+                     }
+                     Code::IndexLocalConst(list, index) => {
+                         let target = &self.stack[base + list as usize];
++again(target);
+                         let index = &proto.constants[index as usize];
+                         match index_into(target, index, &proto.caches[ip - 1]) {
+                             Ok(value) => self.stack.push(value),
+@@ -1972,6 +1990,7 @@ impl Vm {
+                     Code::IndexLocal(index) => {
+                         let target = self.stack.pop().expect("target");
+                         let index = &self.stack[base + index as usize];
++again(index);
+                         match index_into(&target, index, &proto.caches[ip - 1]) {
+                             Ok(value) => self.stack.push(value),
+                             Err(message) => fail!(message),

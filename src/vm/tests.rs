@@ -505,3 +505,199 @@ fn more_methods_than_are_remembered_are_all_found() {
     );
     assert_eq!(string(&source.replace('\'', "\"")), wanted);
 }
+
+#[test]
+fn an_item_or_a_field_that_is_only_compared_gives_the_same_answer() {
+    let source = "struct Thing { name: any, more: any }
+enum Mood { Good, Bad(any) }
+fn item(x: any, y: any) -> string {
+    let found = \"\"
+    if x[0] == y { found = found + \"=\" }
+    if x[0] != y { found = found + \"!\" }
+    if x[0] == \"a\" { found = found + \"a\" }
+    if x[0] == none { found = found + \"n\" }
+    if x[0] != none { found = found + \"s\" }
+    return found
+}
+fn field(x: any, y: any) -> string {
+    let found = \"\"
+    if x.name == y { found = found + \"=\" }
+    if x.name != y { found = found + \"!\" }
+    if x.name == \"a\" { found = found + \"a\" }
+    if x.name == none { found = found + \"n\" }
+    if x.name != none { found = found + \"s\" }
+    return found
+}
+fn all(x: any, y: any) -> string {
+    return [item([x, 1], y), field({ name: x }, y), field({ more: 1, name: x }, y), field(Thing { name: x, more: 1 }, y)].join(\" \")
+}
+";
+    let ask = |x: &str, y: &str| string(&format!("{source}all({x}, {y})"));
+    assert_eq!(ask("\"a\"", "\"a\""), "=as =as =as =as");
+    assert_eq!(ask("\"é\"", "\"a\""), "!s !s !s !s");
+    assert_eq!(ask("none", "none"), "=n =n =n =n");
+    assert_eq!(ask("none", "1"), "!n !n !n !n");
+    let alone = |x: &str, y: &str| {
+        let source = source
+            .replace("    if x[0] == \"a\" { found = found + \"a\" }\n", "")
+            .replace("    if x.name == \"a\" { found = found + \"a\" }\n", "");
+        string(&format!("{source}all({x}, {y})"))
+    };
+    assert_eq!(alone("2", "2"), "=s =s =s =s");
+    assert_eq!(alone("0 / 0", "0 / 0"), "!s !s !s !s");
+    assert_eq!(alone("true", "true"), "=s =s =s =s");
+    assert_eq!(alone("[1, 0 / 0]", "[1, 0 / 0]"), "!s !s !s !s");
+    assert_eq!(alone("[1, [\"a\"]]", "[1, [\"a\"]]"), "=s =s =s =s");
+    assert_eq!(alone("{ a: 1, b: 2 }", "{ b: 2, a: 1 }"), "=s =s =s =s");
+    assert_eq!(alone("Mood.Bad([1])", "Mood.Bad([1])"), "=s =s =s =s");
+    assert_eq!(alone("Mood.Good", "Mood.Bad(1)"), "!s !s !s !s");
+}
+
+#[test]
+fn a_comparison_in_place_reads_its_left_side_before_the_right_one_changes_it() {
+    let source = "fn put(xs: any, x: any) -> any {
+    xs[0] = x
+    return x
+}
+fn rename(r: any, x: any) -> any {
+    r.name = x
+    return x
+}
+fn ask(xs: any, r: any) -> list<any> {
+    let found: list<any> = []
+    if xs[0] == put(xs, \"new\") { found.push(1) }
+    if xs[0] == put(xs, \"new\") { found.push(2) }
+    if r.name == rename(r, \"new\") { found.push(3) }
+    if r.name == rename(r, \"new\") { found.push(4) }
+    if put(xs, \"end\") == xs[0] { found.push(5) }
+    if rename(r, \"end\") == r.name { found.push(6) }
+    let x: any = \"end\"
+    if (match put(xs, 7) { it => { x = it } }) == none && xs[0] == x { found.push(7) }
+    return found
+}
+";
+    assert_eq!(
+        string(&format!(
+            "{source}\"${{ask([\"old\", 1], {{ name: \"old\" }})}}\""
+        )),
+        "[2, 4, 5, 6, 7]"
+    );
+}
+
+#[test]
+fn a_comparison_in_place_fails_as_one_on_the_stack_does() {
+    let failed = |body: &str, x: &str| {
+        let error = error(&format!(
+            "struct Thing {{\n    name: any,\n    fn size(self) -> number {{ return 1 }}\n}}\nfn ask(x: any, y: any) -> any {{\n    let own = 5\n    {body}\n    return own\n}}\nask({x}, \"b\")"
+        ));
+        let calls = error.calls.as_ref().expect("the call is shown");
+        assert_eq!(calls.locals, [("own".to_string(), "5".to_string())]);
+        assert_eq!(calls.shown[0].function, "ask");
+        (error.line, error.message)
+    };
+    for (body, x, line, message) in [
+        (
+            "if x[2] == y { own = 1 }",
+            "[1, \"a\"]",
+            7,
+            "index 2 is out of range, the length is 2",
+        ),
+        (
+            "if x[0] == y { own = 1 }",
+            "[]",
+            7,
+            "index 0 is out of range, the length is 0",
+        ),
+        (
+            "if x[0.5] == y { own = 1 }",
+            "[\"a\"]",
+            7,
+            "index must be a whole number, got 0.5",
+        ),
+        (
+            "if x[0] == y { own = 1 }",
+            "none",
+            7,
+            "cannot index into none",
+        ),
+        (
+            "if x[0] == y { own = 1 }",
+            "{ name: 1 }",
+            7,
+            "record fields are named with strings, got number",
+        ),
+        (
+            "if x[0] == y { own = 1 }",
+            "[1, \"a\"]",
+            7,
+            "cannot use '==' on number and string",
+        ),
+        (
+            "if x[0] < y { own = 1 }",
+            "[\"a\", 1]",
+            7,
+            "cannot use '<' on string and string",
+        ),
+        (
+            "if x.name == y { own = 1 }",
+            "none",
+            7,
+            "cannot read field 'name' of none, use '?.name' if it might be none",
+        ),
+        (
+            "if x.name == y { own = 1 }",
+            "{ more: 1 }",
+            7,
+            "record has no field 'name'",
+        ),
+        (
+            "if x.name != y { own = 1 }",
+            "{ name: 1 }",
+            7,
+            "cannot use '!=' on number and string",
+        ),
+        (
+            "if x.size == y { own = 1 }",
+            "Thing { name: 1 }",
+            7,
+            "'size' is a method of Thing, call it like value.size(...)",
+        ),
+        (
+            "if x.more == y { own = 1 }",
+            "Thing { name: 1 }",
+            7,
+            "Thing has no field 'more'",
+        ),
+        (
+            "if x.name == 1 { own = 1 }",
+            "{ name: \"a\" }",
+            7,
+            "cannot use '==' on string and number",
+        ),
+    ] {
+        assert_eq!(
+            failed(body, x),
+            (line, message.to_string()),
+            "{body} with {x}"
+        );
+    }
+    let source = "fn same(x: any) -> any { return x }\nfn ask(x: any, y: any) -> any {\n    if same(\n        x[3]) == y { return 1 }\n    return 0\n}\n";
+    assert_eq!(error(&format!("{source}ask([1], 1)")).line, 4);
+}
+
+#[test]
+fn a_comparison_in_place_costs_what_it_did() {
+    let work = |thing: &str, times: usize| {
+        let mut interpreter = crate::interpreter::Interpreter::new();
+        crate::testing::run_in(
+            &mut interpreter,
+            "fn count(x: any, r: any, y: any, n: number) -> number {\n    let sum = 0\n    for _ in range(n) {\n        if x[0] == y { sum = sum + 1 }\n        if r.name == y { sum = sum + 1 }\n        if r.name == none { sum = sum + 1 }\n    }\n    return sum\n}",
+        )
+        .unwrap();
+        let call = format!("count([{thing}], {{ more: 1, name: {thing} }}, \"abcdefgh\", {times})");
+        let call = crate::parser::Parser::parse(&call).unwrap();
+        interpreter.work_of(&call, 100).unwrap()
+    };
+    assert_eq!(work("\"abcdefgh\"", 110) - work("\"abcdefgh\"", 10), 1_700);
+    assert_eq!(work("\"abc\"", 110) - work("\"abc\"", 10), 100);
+}
