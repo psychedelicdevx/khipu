@@ -220,6 +220,7 @@ pub fn hold() -> Option<MutexGuard<'static, Option<File>>> {
 fn write(tape: &mut Option<File>, line: &Json) {
     let Some(file) = tape else { return };
     if let Err(error) = file.write_all(format!("{line}\n").as_bytes()) {
+        crate::log::catch_up();
         eprintln!("error: cannot go on recording: {error}");
         std::process::exit(1);
     }

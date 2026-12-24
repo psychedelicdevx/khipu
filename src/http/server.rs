@@ -1104,6 +1104,7 @@ fn wait_until(max: Duration, left: impl Fn() -> usize) {
     while ACTIVE.load(std::sync::atomic::Ordering::SeqCst) > left() && start.elapsed() < max {
         std::thread::sleep(Duration::from_millis(10));
     }
+    crate::log::settle(max.saturating_sub(start.elapsed()));
 }
 
 fn start_pool(

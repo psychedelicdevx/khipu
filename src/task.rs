@@ -1329,6 +1329,7 @@ fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task
     match (result, done) {
         (Err(error), None) => report(error),
         (Err(error), Some(done)) => {
+            crate::log::catch_up();
             eprintln!("{}", render(&error));
             done(false);
         }
@@ -1539,6 +1540,7 @@ fn run_worker(index: usize) {
 #[cfg(not(target_arch = "wasm32"))]
 fn report(mut error: Error) {
     error.message = format!("in a spawned task: {}", error.message);
+    crate::log::catch_up();
     eprintln!("{}", render(&error));
     std::process::exit(1);
 }

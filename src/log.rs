@@ -1,7 +1,8 @@
 use std::cell::RefCell;
-use std::io::Write as _;
-use std::sync::Arc;
+use std::io::{IsTerminal as _, Write as _};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 
@@ -32,9 +33,26 @@ const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 const RESERVED: [&str; 4] = ["time", "level", "message", "request"];
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_ID: usize = 64;
+const MOST: usize = 4096;
+const HOLD: Duration = Duration::from_millis(1);
 
 static LOWEST: AtomicUsize = AtomicUsize::new(INFO);
 static REQUESTS: AtomicBool = AtomicBool::new(false);
+static LEFT: Mutex<Left> = Mutex::new(Left {
+    lines: Vec::new(),
+    written: 0,
+});
+static HELD: AtomicBool = AtomicBool::new(false);
+static WAKE: Condvar = Condvar::new();
+
+struct Left {
+    lines: Vec<u8>,
+    written: u64,
+}
+
+fn left() -> std::sync::MutexGuard<'static, Left> {
+    LEFT.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 thread_local! {
     static REQUEST: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
@@ -171,7 +189,7 @@ pub fn enabled(level: usize) -> bool {
 
 pub fn write(level: usize, message: &str, fields: &[(String, Json)]) {
     if enabled(level) {
-        send(level, message, &written(fields));
+        send(level, message, &written(fields), false);
     }
 }
 
@@ -191,16 +209,74 @@ fn answered(fields: &mut Vec<u8>, status: u16, ms: f64) {
 pub fn served(mut fields: Vec<u8>, status: u16, ms: f64) {
     if enabled(INFO) {
         answered(&mut fields, status, ms);
-        send(INFO, "served a request", &fields);
+        send(INFO, "served a request", &fields, true);
     }
 }
 
-fn send(level: usize, message: &str, fields: &[u8]) {
+fn send(level: usize, message: &str, fields: &[u8], hold: bool) {
     let request = current();
-    let time = stamp(now());
-    let mut out = Vec::with_capacity(fields.len() + 128);
-    line(&mut out, &time, level, message, request.as_deref(), fields);
-    let _ = std::io::stderr().lock().write_all(&out);
+    let mut left = left();
+    let millis = now();
+    let time = stamp(millis);
+    let request = request.as_deref();
+    line(&mut left.lines, &time, level, message, request, fields);
+    if hold && left.lines.len() < MOST {
+        if HELD.load(Ordering::SeqCst) {
+            return;
+        }
+        if millis.abs_diff(left.written) <= 1 && holds() {
+            HELD.store(true, Ordering::SeqCst);
+            WAKE.notify_one();
+            return;
+        }
+    }
+    left.written = millis;
+    drop(left);
+    flush();
+}
+
+fn flush() -> bool {
+    let mut stderr = std::io::stderr().lock();
+    let lines = std::mem::take(&mut left().lines);
+    let _ = stderr.write_all(&lines);
+    !lines.is_empty()
+}
+
+pub fn catch_up() {
+    if HELD.load(Ordering::SeqCst) {
+        flush();
+    }
+}
+
+pub fn settle(most: Duration) {
+    let start = Instant::now();
+    while HELD.load(Ordering::SeqCst) && start.elapsed() < most {
+        std::thread::sleep(HOLD);
+    }
+}
+
+fn holds() -> bool {
+    static HOLDS: OnceLock<bool> = OnceLock::new();
+    *HOLDS.get_or_init(|| {
+        let told = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic| {
+            catch_up();
+            told(panic);
+        }));
+        let thread = std::thread::Builder::new().name("khipu-log".to_string());
+        !std::io::stderr().is_terminal() && thread.spawn(hold).is_ok()
+    })
+}
+
+fn hold() {
+    loop {
+        let idle = |_: &mut Left| !HELD.load(Ordering::SeqCst);
+        drop(WAKE.wait_while(left(), idle));
+        std::thread::sleep(HOLD);
+        let wrote = flush();
+        let left = left();
+        HELD.store(wrote || !left.lines.is_empty(), Ordering::SeqCst);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
