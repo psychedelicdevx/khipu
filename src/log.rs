@@ -202,7 +202,7 @@ fn log(args: &[Value]) -> Result<Value, String> {
     let level = level_named(&args[0], "Log")?;
     let message = text(&args[1], "Log")?;
     let fields = fields(&args[2])?;
-    write(level, &message, &fields);
+    write(level, message, &fields);
     Ok(Value::None)
 }
 
