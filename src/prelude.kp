@@ -702,6 +702,21 @@ struct Base64 {
     }
 }
 
+struct Hex {
+    fn encode(data: any) -> string
+        example Hex.encode("hi") == "6869"
+    {
+        return hex#(data)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Hex.decode("6869") == bytes([104, 105])
+        example Hex.decode("686") == none
+    {
+        return hex_decode#(text)
+    }
+}
+
 struct Html {
     fn escape(text: string) -> string
         example Html.escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"

@@ -45,3 +45,23 @@ ways == [\"+//+AQ==\", \"-__-AQ\", \"+//+AQ\", \"-__-AQ==\"] && Base64.decode(wa
         "Base64.encode needs a string or bytes, got number"
     );
 }
+
+#[test]
+fn only_text_that_an_encoder_writes_is_decoded() {
+    for wrong in [
+        "Zm9v!", "Zg=", "Zg===", "Zh==", "Z", "Zm9v=", "Zm 9v", "Zm9v\\n", "=", "-_8=",
+    ] {
+        assert!(
+            boolean(&format!("Base64.decode(\"{wrong}\") == none")),
+            "{wrong}"
+        );
+    }
+    assert!(boolean("Base64.decode_url(\"+/8\") == none"));
+    assert!(boolean("Base64.decode(\"\") == bytes([])"));
+    for wrong in ["0", "0g", "+1", "é"] {
+        assert!(boolean(&format!("Hex.decode(\"{wrong}\") == none")));
+    }
+    assert!(boolean(
+        "Hex.decode(\"00fF\") == bytes([0, 255]) && Hex.encode(bytes([0, 255])) == \"00ff\""
+    ));
+}
