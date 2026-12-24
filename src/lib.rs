@@ -43,6 +43,8 @@ pub mod kernel;
 pub mod lexer;
 pub mod library;
 pub mod limit;
+#[cfg(unix)]
+pub mod line;
 pub mod log;
 pub mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
