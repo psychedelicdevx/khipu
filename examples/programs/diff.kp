@@ -1,0 +1,29 @@
+enum Edit {
+    Same(string)
+    Added(string)
+    Removed(string)
+}
+
+fn shared_lengths(old: list<string>, new: list<string>) -> list<list<number>>
+    ensures result.len() == old.len() + 1
+{
+    let width = new.len() + 1
+    let table = range(old.len() + 1).map(fn(_: number) -> list<number> {
+        return range(width).map(fn(_: number) -> number { return 0 })
+    })
+    for i in range(old.len()).reversed() {
+        for j in range(new.len()).reversed() {
+            if old[i] == new[j] {
+                table[i][j] = table[i + 1][j + 1] + 1
+            } else {
+                table[i][j] = table[i + 1][j].max(table[i][j + 1])
+            }
+        }
+    }
+    return table
+}
+
+test "the length of what is shared" {
+    assert_eq(shared_lengths("abcbdab".chars(), "bdcaba".chars())[0][0], 4)
+    assert_eq(shared_lengths([], ["a"])[0][0], 0)
+}
