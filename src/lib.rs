@@ -69,6 +69,7 @@ pub mod postgres;
 #[cfg(unix)]
 pub mod prompt;
 pub mod property;
+mod ranges;
 pub mod record;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redis;

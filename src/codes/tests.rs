@@ -126,6 +126,7 @@ fn every_message_in_the_source_has_a_code() {
             }
             let kind = match name {
                 "lexer.rs" | "parser.rs" => SYNTAX,
+                _ if path.starts_with("src/parser") => SYNTAX,
                 "checker.rs" => TYPE,
                 _ => RUNTIME,
             };

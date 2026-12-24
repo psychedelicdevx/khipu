@@ -18,6 +18,17 @@ print(primes)
 
 Reading past the end is an error, not `undefined`: `index 10 is out of range, the length is 4`. Negative indexes are errors too.
 
+A range inside the brackets takes a part, as a new list. It works on strings too, and a negative position counts from the end:
+
+```js
+let primes = [2, 3, 5, 7]
+print(primes[1..3], primes[2..], primes[-1..], "khipu"[..3])
+```
+
+```text
+[3, 5] [5, 7] [7] khi
+```
+
 `push` adds to the end. Lists are changed in place, and a variable assigned from another variable is the same list:
 
 ```js
@@ -75,12 +86,14 @@ The fields of a record are fixed when it is created. Reading a field that is not
 
 ```js
 let point = { x: 3, y: 4 }
-for field in keys(point) {
-    print(field, "->", point[field])
+print(keys(point))
+for field, value in point {
+    print(field, "->", value)
 }
 ```
 
 ```text
+["x", "y"]
 x -> 3
 y -> 4
 ```
