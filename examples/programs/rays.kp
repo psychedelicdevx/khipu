@@ -36,3 +36,81 @@ test "a ray comes back from a floor" {
     assert_eq(vec(1, -1, 0).reflected(vec(0, 1, 0)), vec(1, 1, 0))
     assert_eq(vec(3, 0, 4).unit(), vec(0.6000000000000001, 0, 0.8))
 }
+
+struct Ball {
+    centre: Vec
+    radius: number
+    colour: Vec
+    shine: number
+}
+
+struct Ray {
+    origin: Vec
+    direction: Vec
+
+    fn at(self, distance: number) -> Vec {
+        return self.origin.plus(self.direction.times(distance))
+    }
+}
+
+struct Hit {
+    distance: number
+    point: Vec
+    normal: Vec
+    colour: Vec
+    shine: number
+}
+
+fn distance_to(ball: Ball, ray: Ray) -> number? {
+    let to_origin = ray.origin.minus(ball.centre)
+    let half = to_origin.dot(ray.direction)
+    let inside = half * half - to_origin.dot(to_origin) + ball.radius * ball.radius
+    if inside < 0 {
+        return none
+    }
+    let root = inside.sqrt()
+    for distance in [-half - root, -half + root] {
+        if distance > 0.001 {
+            return distance
+        }
+    }
+    return none
+}
+
+fn floor_hit(ray: Ray) -> Hit? {
+    if ray.direction.y >= -0.001 {
+        return none
+    }
+    let distance = -ray.origin.y / ray.direction.y
+    if distance <= 0.001 {
+        return none
+    }
+    let point = ray.at(distance)
+    let shade = 0.35
+    if (point.x.floor() + point.z.floor()) % 2 == 0 {
+        shade = 0.9
+    }
+    return Hit { distance: distance, point: point, normal: vec(0, 1, 0), colour: vec(shade, shade, shade), shine: 0.15 }
+}
+
+fn nearest(balls: list<Ball>, ray: Ray) -> Hit? {
+    let hit = floor_hit(ray)
+    let best = hit?.distance ?? 1 / 0
+    for ball in balls {
+        let distance = distance_to(ball, ray) ?? 1 / 0
+        if distance < best {
+            best = distance
+            let point = ray.at(distance)
+            let normal = point.minus(ball.centre).times(1 / ball.radius)
+            hit = Hit { distance: distance, point: point, normal: normal, colour: ball.colour, shine: ball.shine }
+        }
+    }
+    return hit
+}
+
+test "a ray meets the front of a ball" {
+    let ball = Ball { centre: vec(0, 0, 10), radius: 2, colour: vec(1, 0, 0), shine: 0 }
+    assert_eq(distance_to(ball, Ray { origin: vec(0, 0, 0), direction: vec(0, 0, 1) }), 8)
+    assert_eq(distance_to(ball, Ray { origin: vec(0, 3, 0), direction: vec(0, 0, 1) }), none)
+    assert_eq(nearest([ball], Ray { origin: vec(0, 0, 0), direction: vec(0, 0, 1) })?.normal, vec(0, 0, -1))
+}
