@@ -249,8 +249,8 @@ A program that writes Khipu, an editor, a commit hook or a script, works from wh
 
 What a program in another language takes for granted and Khipu still lacks.
 
-- [ ] Numbers and text as people write them: `1_000_000`, `0xff`, `0b1010`, `1e-9`, `\u{1f600}`, `\r`, text over several lines, and `+=`, `-=`, `*=`, `/=`, `%=`
-- [ ] Bit operations on whole numbers
+- [x] Numbers and text as people write them: `1_000_000`, `0xff`, `0b1010`, `1e-9`, `\u{1f600}`, `\r`, text over several lines, and `+=`, `-=`, `*=`, `/=`, `%=`
+- [x] Bit operations on whole numbers
 - [ ] Patterns that look inside: nested variants, structs, records and lists, several patterns in one arm, a condition on an arm, ranges, and `let` that takes a value apart
 - [ ] Errors a program can catch and go on from, with their code, message and line, also around tasks and requests, and code that runs on the way out
 - [ ] Parameters with a default, arguments by name, `|>`, and names for types
