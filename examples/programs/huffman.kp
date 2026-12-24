@@ -73,3 +73,104 @@ test "codes grow with rarity, and none begins another" {
     let codes = codes_of(grow([9, 5, 2, 1])).slice(0, 4)
     assert_eq(codes, ["1", "01", "001", "000"])
 }
+
+struct Writer {
+    bytes: list<number>
+    byte: number
+    bits: number
+
+    fn write(self, code: string) {
+        for bit in code {
+            self.byte = self.byte * 2
+            if bit == "1" {
+                self.byte = self.byte + 1
+            }
+            self.bits = self.bits + 1
+            if self.bits == 8 {
+                self.bytes.push(self.byte)
+                self.byte = 0
+                self.bits = 0
+            }
+        }
+    }
+
+    fn write_number(self, value: number, size: number) {
+        for place in range(size).reversed() {
+            self.bytes.push((value / (256).pow(place)).floor() % 256)
+        }
+    }
+}
+
+fn read_number(data: bytes, at: number, size: number) -> number {
+    return range(size).reduce(0, fn(total: number, i: number) -> number { return total * 256 + data[at + i] })
+}
+
+fn pack(data: bytes) -> bytes
+    ensures unpack(result) == data
+{
+    let counts = counts_of(data)
+    let writer = Writer { bytes: [], byte: 0, bits: 0 }
+    writer.write_number(data.len(), 4)
+    writer.write_number(counts.count(fn(count: number) -> bool { return count > 0 }), 2)
+    for byte in range(256) {
+        if counts[byte] > 0 {
+            writer.write_number(byte, 1)
+            writer.write_number(counts[byte], 4)
+        }
+    }
+    let codes = codes_of(grow(counts))
+    for i in range(data.len()) {
+        writer.write(codes[data[i]])
+    }
+    while writer.bits > 0 {
+        writer.write("0")
+    }
+    return bytes(writer.bytes)
+}
+
+fn unpack(packed: bytes) -> bytes {
+    let length = read_number(packed, 0, 4)
+    let counts = range(256).map(fn(_: number) -> number { return 0 })
+    let at = 6
+    for _ in range(read_number(packed, 4, 2)) {
+        counts[packed[at]] = read_number(packed, at + 1, 4)
+        at = at + 5
+    }
+    let top = grow(counts)
+    let tree = top
+    let data: list<number> = []
+    let bit = 128
+    while data.len() < length {
+        tree = match tree {
+            Node(left, right) => match (packed[at] / bit).floor() % 2 {
+                0 => left
+                _ => right
+            }
+            _ => tree
+        }
+        match tree {
+            Leaf(byte) => {
+                data.push(byte)
+                tree = top
+            }
+            _ => {}
+        }
+        bit = bit / 2
+        if bit < 1 {
+            bit = 128
+            at = at + 1
+        }
+    }
+    return bytes(data)
+}
+
+test "what is packed comes back" {
+    for text in ["", "a", "aaaa", "abracadabra", "héllo ☃"] {
+        assert_eq(unpack(pack(text.to_bytes())).to_string(), text)
+    }
+}
+
+test "text gets smaller" {
+    let text = "the quick brown fox jumps over the lazy dog ".repeat(50).to_bytes()
+    assert(pack(text).len() < text.len() * 0.7)
+}
