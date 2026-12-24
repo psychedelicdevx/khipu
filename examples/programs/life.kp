@@ -123,6 +123,7 @@ if keys(patterns).contains(name) {
     board.place(patterns[name], 2, 2)
     for _ in 0..generations {
         print(draw(board))
+        Time.sleep(0.04)
         board = step(board)
     }
 } else {
