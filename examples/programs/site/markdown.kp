@@ -159,3 +159,48 @@ test "a page is cut into blocks" {
         Block.Line,
     ])
 }
+
+fn block_html(block: Block) -> string {
+    return match block {
+        Heading(level, text) => "<h${level}>${inline(text)}</h${level}>"
+        Paragraph(text) => "<p>${inline(text)}</p>"
+        Items(numbered, items) => {
+            let name = match numbered {
+                true => "ol"
+                false => "ul"
+            }
+            let rows = items.map(fn(item: string) -> string { return "<li>${inline(item)}</li>" })
+            return "<${name}>\n${rows.join("\n")}\n</${name}>"
+        }
+        Quote(lines) => "<blockquote>${to_html(lines.join("\n"))}</blockquote>"
+        Code(language, lines) => "<pre><code class=\"${Html.escape(language)}\">${Html.escape(lines.join("\n"))}</code></pre>"
+        Line => "<hr>"
+    }
+}
+
+fn to_html(text: string) -> string {
+    return blocks(text).map(block_html).join("\n")
+}
+
+fn title_of(text: string) -> string {
+    for block in blocks(text) {
+        match block {
+            Heading(_, title) => {
+                return title
+            }
+            _ => {}
+        }
+    }
+    return "Untitled"
+}
+
+test "a page as HTML" {
+    assert_eq(to_html("# Tea\n\n1. *boil*\n2. pour"), "<h1>Tea</h1>\n<ol>\n<li><em>boil</em></li>\n<li>pour</li>\n</ol>")
+    assert_eq(to_html("> a\n> b"), "<blockquote><p>a b</p></blockquote>")
+    assert_eq(title_of("text\n## Second"), "Second")
+}
+
+test "nothing a page says gets out of its place" {
+    assert_eq(to_html("<script>alert(1)</script>"), "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>")
+    assert_eq(to_html("```\"><script>\nx\n```"), "<pre><code class=\"&quot;&gt;&lt;script&gt;\">x</code></pre>")
+}
