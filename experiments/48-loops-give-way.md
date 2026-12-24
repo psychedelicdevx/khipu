@@ -155,6 +155,17 @@ The tasks of a batch run one function, so a worker that only takes another funct
 
 `many`, `uneven` and `dice` gained from the rule that lost, because more of their loops were woven. That is a gain experiment 31 could still have, by choosing partners more boldly, and not a matter of giving way.
 
+### A test that timed itself
+
+The first test of all this started one long calculation for each worker, then a new task, then asked a waiting one, and wanted both answers before the first calculation ended. On a busy machine it failed in up to half of its runs. Every press, wake and turn was written down in 165 such runs: 140 beside 16 busy processes, 40 of them in a release build, and 25 inside the whole test suite. 62 of them failed, and 59 of these left their trace.
+
+- **No task was late.** The new one waited 1.8 ms as the median and 21 ms at most, the waiting one 0.4 and 22 ms, on a machine with more work than cores. The shortest calculation takes 44 to 70 ms.
+- **The program's own thread was late.** In 56 of the 59 it asked its question when a calculation had already ended or was within 0.3 ms of its end, up to 281 ms after the new task was there, because it had no core. In the other 3 it lost its core before it had even spawned the new task. None failed for another reason.
+- Two of the questions came less than a millisecond after another press, so theirs was dropped. The clock made up for it, and they waited 2.0 and 2.8 ms.
+- The limit named below, a second calculation that can only pause and meets a paused one, was not met once, since there is one calculation for each worker.
+
+The test now runs calculations without an end, a process of its own for each kind of loop. An answer that arrives at all is the proof, and no clock decides. It passed 200 times beside whatever else ran and 200 times beside 16 busy processes. With the presses taken out it fails and says which task got no turn. Before that, ten such calculations ran beside 6,900 pairs of a new and a waiting task, in a release build: every one was answered.
+
 ## Speed
 
 Inside a task, where the loops now have the checks. Medians of 11 interleaved runs, in ms, with the range:
