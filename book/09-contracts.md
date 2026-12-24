@@ -362,6 +362,22 @@ test "adds fractions" {
 
 `assert_eq(actual, expected)` fails with `expected 2, got 1` on the line of the assertion, and `assert(condition, message)` fails with your message. A normal run of the file checks every `test` block but runs none, so tests can live right beside the code they check. `khipu test file.kp` runs them, counts passes and failures, and exits with an error if any failed, so it works as a step in a commit hook or a build.
 
+A test can also check that something is refused. Write `fails` after its name, with a piece of the error message that must come:
+
+```js
+fn withdraw(balance: number, amount: number) -> number
+    requires amount <= balance
+{
+    return balance - amount
+}
+
+test "nobody takes more than there is" fails "requires amount <= balance" {
+    withdraw(50, 80)
+}
+```
+
+The test passes because the call stops with that error. It fails if the call goes through, or if some other error comes first, and then that error is shown. The first error ends the test, so each refused call gets a test of its own.
+
 ## Exercises
 
 1. Write `sqrt_of(x: number) -> number` that `requires x >= 0` and `ensures result * result` is close to `x` (compare with a small tolerance, written as `Math.abs(result * result - x) < 0.001`), and prints `sqrt_of(16)`.

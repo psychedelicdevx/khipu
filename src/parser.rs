@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::compiler::Check;
@@ -6,6 +7,27 @@ use crate::error::Error;
 use crate::lexer::{StringPart, Token, scan};
 
 pub type Block = Vec<(usize, Stmt)>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Name {
+    pub text: Box<str>,
+    pub home: Option<Arc<PathBuf>>,
+}
+
+impl From<&str> for Name {
+    fn from(text: &str) -> Self {
+        Name {
+            text: text.into(),
+            home: None,
+        }
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.text)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
@@ -21,11 +43,34 @@ pub enum Type {
     Optional(Box<Type>),
     Named(String),
     Param(String),
-    Struct(String),
-    StructDef(String),
-    Enum(String),
-    EnumDef(String),
+    Struct(Name),
+    StructDef(Name),
+    Enum(Name),
+    EnumDef(Name),
     Channel,
+}
+
+impl Type {
+    #[must_use]
+    pub fn renamed(&self, name: &impl Fn(&Name) -> Option<Name>) -> Type {
+        let named = |found: &Name, make: fn(Name) -> Type| name(found).map_or(Type::Any, make);
+        match self {
+            Type::Struct(found) => named(found, Type::Struct),
+            Type::StructDef(found) => named(found, Type::StructDef),
+            Type::Enum(found) => named(found, Type::Enum),
+            Type::EnumDef(found) => named(found, Type::EnumDef),
+            Type::List(inner) => Type::List(Box::new(inner.renamed(name))),
+            Type::Optional(inner) => match inner.renamed(name) {
+                Type::Any => Type::Any,
+                inner => Type::Optional(Box::new(inner)),
+            },
+            Type::Function(params, returns) => Type::Function(
+                params.iter().map(|param| param.renamed(name)).collect(),
+                Box::new(returns.renamed(name)),
+            ),
+            other => other.clone(),
+        }
+    }
 }
 
 impl std::fmt::Display for Type {
@@ -46,12 +91,10 @@ impl std::fmt::Display for Type {
                 write!(f, "fn({}) -> {returns}", params.join(", "))
             }
             Type::Optional(inner) => write!(f, "{inner}?"),
-            Type::Named(name)
-            | Type::Param(name)
-            | Type::Struct(name)
-            | Type::StructDef(name)
-            | Type::Enum(name)
-            | Type::EnumDef(name) => write!(f, "{name}"),
+            Type::Named(name) | Type::Param(name) => write!(f, "{name}"),
+            Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
+                write!(f, "{name}")
+            }
         }
     }
 }
@@ -116,7 +159,7 @@ pub enum Stmt {
     Import(String, Import),
     Struct(Arc<StructDecl>),
     Enum(Arc<EnumDecl>),
-    Test(String, Block),
+    Test(String, Option<String>, Block),
     Expr(Expr),
 }
 
@@ -440,8 +483,10 @@ impl Parser {
                         self.error("tests can only be written at the top level".to_string())
                     );
                 }
+                let fails = self.fails()?;
                 Ok(Stmt::Test(
                     title,
+                    fails,
                     self.inside(Scope::Function, Self::block)?,
                 ))
             }
@@ -582,6 +627,26 @@ impl Parser {
                         "only a name, a list item or a field can be assigned to".to_string(),
                     )),
                 }
+            }
+        }
+    }
+
+    fn fails(&mut self) -> Result<Option<String>, Error> {
+        if !matches!(self.peek(), Some(Token::Ident(word)) if word == "fails") {
+            return Ok(None);
+        }
+        self.pos += 1;
+        match self.advance() {
+            Some(Token::Str(text)) if !text.trim().is_empty() => Ok(Some(text)),
+            Some(Token::Str(_)) => {
+                Err(self.error("expected part of an error after 'fails', got \"\"".to_string()))
+            }
+            Some(other) => Err(self.error(format!(
+                "expected part of an error after 'fails', got {other}"
+            ))),
+            None => {
+                Err(self
+                    .error("expected part of an error after 'fails', got end of input".to_string()))
             }
         }
     }
@@ -1145,7 +1210,11 @@ impl Parser {
                     };
                     self.examples.push((
                         line,
-                        Stmt::Test(format!("{label}: {text}"), vec![(line, Stmt::Expr(check))]),
+                        Stmt::Test(
+                            format!("{label}: {text}"),
+                            None,
+                            vec![(line, Stmt::Expr(check))],
+                        ),
                     ));
                 }
             }
@@ -1421,6 +1490,13 @@ impl Parser {
                 "channel" => Type::Channel,
                 _ => {
                     self.mention(Role::Use);
+                    if let (Some(Token::Dot), Some(Token::Ident(inner))) =
+                        (self.peek(), self.peek_next())
+                    {
+                        return Err(self.error(format!(
+                            "'{name}.{inner}' cannot be a type, import the name itself: import {{ {inner} }} from \"...\""
+                        )));
+                    }
                     Type::Named(name)
                 }
             },

@@ -1,11 +1,11 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::checker::Files;
 use crate::compiler::{Capture, Code, PatternTest, Proto};
 use crate::error::Error;
 use crate::interpreter::Interpreter;
@@ -42,7 +42,7 @@ pub struct Vm {
     pub globals: GlobalStore,
     stack: Vec<Value>,
     frames: Vec<Frame>,
-    dir: PathBuf,
+    files: Files,
     modules: Modules,
     loading: Loading,
     budget: u32,
@@ -75,13 +75,13 @@ fn append(text: &mut String, value: &Value) {
 }
 
 impl Vm {
-    pub fn new(dir: &Path, modules: Modules, loading: Loading) -> Self {
+    pub fn new(files: Files, modules: Modules, loading: Loading) -> Self {
         let library = Library::new();
         Vm {
             globals: Rc::clone(&library.globals),
             stack: Vec::with_capacity(1024),
             frames: Vec::with_capacity(64),
-            dir: dir.to_path_buf(),
+            files,
             modules,
             loading,
             budget: SLICE,
@@ -100,7 +100,7 @@ impl Vm {
             globals: Rc::clone(&library.globals),
             stack: Vec::with_capacity(16),
             frames: Vec::with_capacity(4),
-            dir: PathBuf::new(),
+            files: Files::default(),
             modules: Modules::default(),
             loading: Loading::default(),
             budget: SLICE,
@@ -117,7 +117,7 @@ impl Vm {
     pub fn task(dir: &Path) -> Self {
         Vm {
             globals: Globals::default().store(),
-            dir: dir.to_path_buf(),
+            files: Files::in_dir(dir),
             preemptive: true,
             ..Vm::over(TASK_LIBRARY.with(Rc::clone))
         }
@@ -1929,31 +1929,8 @@ impl Vm {
     }
 
     fn load_module(&mut self, path: &str) -> Result<Rc<RefCell<Record>>, Error> {
-        let locate = || {
-            if path.ends_with(".kp") {
-                self.dir
-                    .join(path)
-                    .canonicalize()
-                    .map_err(|_| format!("cannot find {path}"))
-            } else {
-                crate::package::locate(&self.dir, path)
-            }
-        };
-        let read = |file: &Path| {
-            fs::read_to_string(file).map_err(|error| format!("cannot read {path}: {error}"))
-        };
         let failed = |message| Error::new(0, message);
-        let (file, recorded) = if crate::record::on() {
-            crate::record::module(&self.dir, path, || {
-                let file = locate()?;
-                let source = read(&file)?;
-                Ok((file, source))
-            })
-            .map(|(file, source)| (file, Some(source)))
-        } else {
-            locate().map(|file| (file, None))
-        }
-        .map_err(failed)?;
+        let (file, recorded) = self.files.find(path).map_err(failed)?;
 
         if let Some(module) = self.modules.borrow().get(&file) {
             return Ok(Rc::clone(module));
@@ -1964,7 +1941,7 @@ impl Vm {
 
         let source = match recorded {
             Some(source) => source,
-            None => read(&file).map_err(failed)?,
+            None => self.files.read(&file, path).map_err(failed)?,
         };
         self.loading.borrow_mut().push(file.clone());
         let result = self.run_module(&file, &source);
@@ -1983,9 +1960,11 @@ impl Vm {
 
     fn run_module(&self, file: &Path, source: &str) -> Result<Fields, Error> {
         let program = Parser::parse(source)?;
-        let dir = file.parent().unwrap_or(Path::new("."));
-        let mut module =
-            Interpreter::with_modules(dir, Rc::clone(&self.modules), Rc::clone(&self.loading));
+        let mut module = Interpreter::with_modules(
+            self.files.beside(file),
+            Rc::clone(&self.modules),
+            Rc::clone(&self.loading),
+        );
         module.run(&program)?;
         Ok(module.exports(&program))
     }

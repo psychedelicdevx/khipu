@@ -25,7 +25,7 @@ pub fn plain(message: &str) -> String {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Error {
     pub line: usize,
     pub message: String,
@@ -43,7 +43,7 @@ pub enum Stage {
     Hole,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Calls {
     pub locals: Vec<(String, String)>,
     pub shown: Vec<Call>,
@@ -103,10 +103,11 @@ impl Error {
 
     #[must_use]
     pub fn needs(&self) -> Option<String> {
-        if self.message == crate::parser::HOLE {
+        if self.message.ends_with(crate::parser::HOLE) {
             return Some(format!("the '?' on line {}", self.line));
         }
         self.message
+            .trim_start_matches("in a spawned task: ")
             .strip_suffix(crate::parser::UNWRITTEN)
             .filter(|name| !name.contains(' '))
             .map(str::to_string)

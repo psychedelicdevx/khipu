@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value as Json, json};
 
-use crate::checker::Checker;
+use crate::checker::{Checker, Files};
 use crate::error::{Error, underline};
 use crate::format::format;
-use crate::names::{File, Id, Meaning, Project};
+use crate::names::{File, Id, Meaning, Project, shown};
 use crate::parser::{Parser, Role, Type};
 
 const KEYWORDS: [&str; 20] = [
@@ -23,14 +23,23 @@ struct Document {
 }
 
 impl Document {
-    fn new(text: String) -> Self {
+    fn new(text: String, files: Files) -> Self {
         let mut checker = Checker::with_library();
+        checker.files = files;
         let mut errors: Vec<Error> = Parser::parse(&text)
             .and_then(|program| checker.check(&program))
             .err()
             .into_iter()
             .collect();
         errors.append(&mut checker.more);
+        for error in &mut errors {
+            if let (Some(file), Some(line)) = (&error.file, checker.import_of(error)) {
+                error.message = format!("{}:{}: {}", shown(file), error.line, error.message);
+                error.line = line;
+                error.file = None;
+                error.column = None;
+            }
+        }
         Document {
             text,
             errors,
@@ -39,8 +48,8 @@ impl Document {
         }
     }
 
-    fn update(&mut self, text: String) {
-        let next = Document::new(text);
+    fn update(&mut self, text: String, files: Files) {
+        let next = Document::new(text, files);
         let good = match (next.errors.is_empty(), self.good.take()) {
             (true, _) => None,
             (false, good) => good.or_else(|| {
@@ -322,16 +331,25 @@ fn range(file: &File, start: usize, end: usize) -> Json {
     json!({ "start": place(start), "end": place(end) })
 }
 
+fn drafts(documents: &HashMap<String, Document>) -> HashMap<PathBuf, String> {
+    documents
+        .iter()
+        .filter_map(|(uri, document)| Some((path_of(uri)?, document.text.clone())))
+        .collect()
+}
+
+fn beside(documents: &HashMap<String, Document>, uri: &str) -> Files {
+    path_of(uri).map_or_else(Files::default, |path| {
+        Files::default().with(&path, drafts(documents))
+    })
+}
+
 fn named_at(
     documents: &HashMap<String, Document>,
     uri: &str,
     at: (usize, usize),
 ) -> Option<(Project, Id)> {
-    let drafts = documents
-        .iter()
-        .filter_map(|(uri, document)| Some((path_of(uri)?, document.text.clone())))
-        .collect();
-    let mut project = Project::with(drafts);
+    let mut project = Project::with(drafts(documents));
     let file = project.open(&path_of(uri)?).ok()?;
     let place = &project.files[file];
     let at = offset(place, at.0, at.1);
@@ -415,7 +433,8 @@ pub fn serve() {
             "exit" => return,
             "textDocument/didOpen" => {
                 let text = params["textDocument"]["text"].as_str().unwrap_or("");
-                documents.insert(uri.clone(), Document::new(text.to_string()));
+                let files = beside(&documents, &uri);
+                documents.insert(uri.clone(), Document::new(text.to_string(), files));
                 publish = true;
                 None
             }
@@ -424,8 +443,9 @@ pub fn serve() {
                 let text = changes
                     .and_then(|all| all.last())
                     .and_then(|c| c["text"].as_str());
+                let files = beside(&documents, &uri);
                 if let (Some(text), Some(document)) = (text, documents.get_mut(&uri)) {
-                    document.update(text.to_string());
+                    document.update(text.to_string(), files);
                     publish = true;
                 }
                 None
@@ -513,6 +533,7 @@ mod tests {
     fn every_error_and_hole_is_a_diagnostic() {
         let document = Document::new(
             "let a: number = \"x\"\nlet b: number = ?\nlet c = missing\n".to_string(),
+            Files::default(),
         );
         let found = document.diagnostics();
         let brief: Vec<_> = found
@@ -547,7 +568,10 @@ mod tests {
 
     #[test]
     fn reports_the_problem_with_its_range() {
-        let document = Document::new("let a = 1\nlet b: string = a\n".to_string());
+        let document = Document::new(
+            "let a = 1\nlet b: string = a\n".to_string(),
+            Files::default(),
+        );
         let diagnostic = &document.diagnostics()[0];
         assert_eq!(diagnostic["message"], "'b' should be string, got number");
         assert_eq!(
@@ -558,17 +582,20 @@ mod tests {
             diagnostic["range"]["end"],
             json!({ "line": 1, "character": 5 })
         );
-        let parsed = Document::new("let x = 1 let y = 2\n".to_string());
+        let parsed = Document::new("let x = 1 let y = 2\n".to_string(), Files::default());
         assert_eq!(
             parsed.diagnostics()[0]["range"]["start"],
             json!({ "line": 0, "character": 10 })
         );
-        assert_eq!(Document::new(SOURCE.to_string()).diagnostics(), json!([]));
+        assert_eq!(
+            Document::new(SOURCE.to_string(), Files::default()).diagnostics(),
+            json!([])
+        );
     }
 
     #[test]
     fn hovers_names_members_and_types() {
-        let document = Document::new(SOURCE.to_string());
+        let document = Document::new(SOURCE.to_string(), Files::default());
         assert_eq!(
             document.hover(10, 5).unwrap(),
             "```khipu\ntotal: number\n```"
@@ -586,8 +613,8 @@ mod tests {
 
     #[test]
     fn completes_members_even_while_the_line_is_broken() {
-        let mut document = Document::new(SOURCE.to_string());
-        document.update(format!("{SOURCE}p.\n"));
+        let mut document = Document::new(SOURCE.to_string(), Files::default());
+        document.update(format!("{SOURCE}p.\n"), Files::default());
         assert!(!document.errors.is_empty());
         let labels: Vec<String> = document
             .completions(11, 2)
@@ -604,9 +631,9 @@ mod tests {
     #[test]
     fn knows_the_standard_library() {
         let clean = "let name = \"khipu\"\nlet loud = name.upper()\n";
-        let mut document = Document::new(clean.to_string());
+        let mut document = Document::new(clean.to_string(), Files::default());
         assert_eq!(document.hover(1, 5).unwrap(), "```khipu\nloud: string\n```");
-        document.update(format!("{clean}name.\n"));
+        document.update(format!("{clean}name.\n"), Files::default());
         let labels: Vec<String> = document
             .completions(2, 5)
             .iter()
@@ -624,10 +651,12 @@ mod tests {
 
     #[test]
     fn formats_the_whole_document() {
-        let edits = Document::new("let  a=1\n".to_string()).formatted().unwrap();
+        let edits = Document::new("let  a=1\n".to_string(), Files::default())
+            .formatted()
+            .unwrap();
         assert_eq!(edits[0]["newText"], "let a = 1\n");
         assert!(
-            Document::new("let s = \"open\n".to_string())
+            Document::new("let s = \"open\n".to_string(), Files::default())
                 .formatted()
                 .is_none()
         );
@@ -648,7 +677,10 @@ mod tests {
         let uri = uri_of(&dir.join("size.kp"), &HashMap::new());
         assert!(uri.contains("khipu%20lsp-"), "{uri}");
         let text = "fn size(n: number) -> number {\n    return n\n}\nprint(\"🧵 ${size(2)}\")\n";
-        let documents = HashMap::from([(uri.clone(), Document::new(text.to_string()))]);
+        let documents = HashMap::from([(
+            uri.clone(),
+            Document::new(text.to_string(), Files::default()),
+        )]);
 
         let found = definition(&documents, &uri, (3, 14)).unwrap();
         assert_eq!(found["uri"], json!(uri));
@@ -668,6 +700,49 @@ mod tests {
         let other = uri_of(&dir.join("use.kp"), &documents);
         assert_eq!(edit["changes"][&other].as_array().unwrap().len(), 2);
         assert!(rename(&documents, &uri, (0, 5), "fn").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn knows_the_types_of_an_imported_file_as_it_is_in_the_editor() {
+        let dir = std::env::temp_dir().join(format!("khipu-lsp-types-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        std::fs::write(dir.join("shapes.kp"), "struct Square { width: string }\n").unwrap();
+        let mut documents = HashMap::new();
+        let shapes = uri_of(&dir.join("shapes.kp"), &documents);
+        let main = uri_of(&dir.join("main.kp"), &documents);
+        let text = "import { Square } from \"shapes.kp\"\nfn f(s: Square) -> number {\n    return s.side\n}\n";
+        let open = |documents: &HashMap<String, Document>, uri: &str, text: &str| {
+            Document::new(text.to_string(), beside(documents, uri))
+        };
+        let saved = open(&documents, &main, text);
+        assert_eq!(
+            saved.diagnostics()[0]["message"],
+            "Square has no field 'side'"
+        );
+        let draft = open(&documents, &shapes, "struct Square { side: number }\n");
+        documents.insert(shapes.clone(), draft);
+        let current = open(&documents, &main, text);
+        assert_eq!(current.diagnostics(), json!([]));
+        assert_eq!(current.hover(1, 5).unwrap(), "```khipu\ns: Square\n```",);
+        assert_eq!(current.members_of("s", 2).len(), 1);
+        documents.insert(main.clone(), current);
+        let found = definition(&documents, &main, (2, 14)).unwrap();
+        assert_eq!(found["uri"], json!(shapes));
+        let draft = open(
+            &documents,
+            &shapes,
+            "let a = 1\nstruct Square { side: Nope }\n",
+        );
+        documents.insert(shapes, draft);
+        let broken = open(&documents, &main, text).diagnostics();
+        assert_eq!(broken[0]["range"]["start"]["line"], 0);
+        let message = broken[0]["message"].as_str().unwrap();
+        assert!(
+            message.ends_with("shapes.kp:2: unknown type 'Nope'"),
+            "{message}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

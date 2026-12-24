@@ -164,3 +164,36 @@ fn a_part_is_refused_when_its_meaning_would_change() {
         assert!(error.contains(why), "{source}\n{error}");
     }
 }
+
+#[test]
+fn a_field_of_an_imported_struct_is_renamed_where_it_is_read() {
+    let mut project = project(&[
+        ("shapes.kp", "struct Square {\n    side: number,\n}\n"),
+        (
+            "main.kp",
+            "import { Square } from \"shapes.kp\"\n\nfn width(s: Square) -> number {\n    return s.side\n}\n",
+        ),
+        (
+            "deep.kp",
+            "import { Box } from \"box.kp\"\n\nfn width(b: Box) -> number {\n    return b.inner.side\n}\n",
+        ),
+        (
+            "box.kp",
+            "import { Square } from \"shapes.kp\"\n\nstruct Box {\n    inner: Square,\n}\n",
+        ),
+    ]);
+    project.whole = true;
+    let id = Id {
+        file: 0,
+        symbol: 0,
+        member: Some("side".to_string()),
+    };
+    let plan = rename(&mut project, &id, "edge").unwrap();
+    assert!(plan.unsure.is_empty());
+    let after: Vec<bool> = plan
+        .changes
+        .iter()
+        .map(|change| change.after.contains("edge") && !change.after.contains("side"))
+        .collect();
+    assert_eq!(after, [true, true, true]);
+}

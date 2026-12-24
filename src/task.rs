@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 use crate::compiler::{Capture, Code, Forward, PatternTest, Proto, StructInfo};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::value::{
@@ -775,9 +774,15 @@ struct World {
     blocked: usize,
     names: HashMap<u64, Arc<str>>,
     waiting: HashMap<u64, bool>,
+    serving: HashSet<u64>,
+    failures: Option<(u64, Vec<Error>)>,
 }
 
 impl World {
+    fn failed(&self) -> bool {
+        matches!(&self.failures, Some((_, errors)) if !errors.is_empty())
+    }
+
     fn begin(&mut self, counted: bool) -> Arc<Wait> {
         self.blocked += usize::from(counted);
         Arc::new(Wait {
@@ -818,6 +823,8 @@ fn program() -> Program {
                     blocked: 0,
                     names: HashMap::new(),
                     waiting: HashMap::new(),
+                    serving: HashSet::new(),
+                    failures: None,
                 }),
                 wake: Condvar::new(),
             })
@@ -849,10 +856,32 @@ impl Drop for Seat {
 
 pub fn while_others_run<T>(wait: impl FnOnce() -> T) -> T {
     let program = program();
-    lock(&program.world).blocked += 1;
+    let task = running().map(|(_, task)| task);
+    {
+        let mut world = lock(&program.world);
+        world.blocked += 1;
+        world.serving.extend(task);
+    }
+    program.wake.notify_all();
     let result = wait();
-    lock(&program.world).blocked -= 1;
+    let mut world = lock(&program.world);
+    world.blocked -= 1;
+    if let Some(task) = task {
+        world.serving.remove(&task);
+    }
     result
+}
+
+pub fn keep_failures(first: u64) {
+    lock(&program().world).failures = Some((first, Vec::new()));
+}
+
+#[must_use]
+pub fn failures() -> Vec<Error> {
+    match &mut lock(&program().world).failures {
+        Some((_, errors)) => std::mem::take(errors),
+        None => Vec::new(),
+    }
 }
 
 #[must_use]
@@ -947,7 +976,10 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
             return received(tape, index, value);
         }
         drop(tape);
-        while wait.armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
+        while wait.armed.load(Ordering::Acquire)
+            && (!counted || world.blocked < world.live)
+            && !world.failed()
+        {
             world = program
                 .wake
                 .wait(world)
@@ -1424,7 +1456,7 @@ fn start(job: Job) -> Option<Box<Task>> {
 #[cfg(not(target_arch = "wasm32"))]
 fn finish(result: Result<(), Error>, done: Option<Done>, program: &Program, task: u64) {
     match (result, done) {
-        (Err(error), None) => report(error),
+        (Err(error), None) => report(error, program, task),
         (Err(error), Some(done)) => {
             eprintln!("{}", render(&error));
             done(false);
@@ -1449,14 +1481,17 @@ pub struct Unfinished {
 
 #[must_use]
 pub fn unfinished(within: std::time::Duration) -> Unfinished {
+    unfinished_since(0, within, true)
+}
+
+#[must_use]
+pub fn unfinished_since(first: u64, within: std::time::Duration, servers: bool) -> Unfinished {
     let program = program();
     let deadline = std::time::Instant::now() + within;
     let mut world = lock(&program.world);
-    while world
-        .names
-        .keys()
-        .any(|task| !world.waiting.contains_key(task))
-    {
+    while world.names.keys().any(|task| {
+        *task >= first && !world.waiting.contains_key(task) && !world.serving.contains(task)
+    }) {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             break;
@@ -1467,7 +1502,11 @@ pub fn unfinished(within: std::time::Duration) -> Unfinished {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0;
     }
-    let mut tasks: Vec<_> = world.names.iter().collect();
+    let mut tasks: Vec<_> = world
+        .names
+        .iter()
+        .filter(|(task, _)| **task >= first && (servers || !world.serving.contains(task)))
+        .collect();
     tasks.sort_unstable();
     let mut left = Unfinished::default();
     for (task, name) in tasks {
@@ -1803,8 +1842,15 @@ pub fn pause() {
 pub fn pause() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-fn report(mut error: Error) {
+fn report(mut error: Error, program: &Program, task: u64) {
     error.message = format!("in a spawned task: {}", error.message);
+    if let Some((first, errors)) = &mut lock(&program.world).failures {
+        if task >= *first {
+            errors.push(error);
+            program.wake.notify_all();
+        }
+        return;
+    }
     eprintln!("{}", render(&error));
     std::process::exit(1);
 }

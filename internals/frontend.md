@@ -363,7 +363,7 @@ Taking it, and not only reading it, is what keeps the answer honest: the first e
 
 The checker rejects what it can see is wrong and lets through what it cannot see. These all pass the checker today:
 
-- Whatever has the type `Any`: the fields of a record, a parameter without an annotation, what `receive` gives, everything imported. `field`, `call_value`, `binary` and `condition` all let it pass, and the operation fails when it runs.
+- Whatever has the type `Any`: the fields of a record, a parameter without an annotation, what `receive` gives, everything imported except structs and enums. `field`, `call_value`, `binary` and `condition` all let it pass, and the operation fails when it runs.
 - The operations on a type parameter, since the body is checked once and not for each binding.
 - Most functions written in Rust. `Checker::new` gives every native the type `Any`, and types only the few it lists by hand, such as `len` and `send`. `range("a")` and `assert()` pass the checker. The functions of the library are typed by their declarations in `src/prelude.kp`.
 - A global read in a function before its line has run.
@@ -373,24 +373,30 @@ The checker rejects what it can see is wrong and lets through what it cannot see
 
 ## Modules
 
-An import is not followed before the program runs. The parser makes a `Stmt::Import` with the path as text, the checker declares a module name as `Record` and each name in braces as `Any` without opening the file, and the compiler emits `Code::Import`. The file is read when that instruction runs. `load_module` in `src/vm.rs` finds it, looks in `modules` for a finished one under its full path and in `loading` for an unfinished one, which is an import loop, and otherwise calls `run_module`:
+An import runs when the program reaches it. The parser makes a `Stmt::Import` with the path as text, the checker declares a module name as `Record` and each name in braces as its type or as `Any`, and the compiler emits `Code::Import`. The file is read when that instruction runs. `load_module` in `src/vm.rs` finds it, looks in `modules` for a finished one under its full path and in `loading` for an unfinished one, which is an import loop, and otherwise calls `run_module`:
 
 ```excerpt src/vm.rs
         let program = Parser::parse(source)?;
-        let dir = file.parent().unwrap_or(Path::new("."));
-        let mut module =
-            Interpreter::with_modules(dir, Rc::clone(&self.modules), Rc::clone(&self.loading));
+        let mut module = Interpreter::with_modules(
+            self.files.beside(file),
+            Rc::clone(&self.modules),
+            Rc::clone(&self.loading),
+        );
         module.run(&program)?;
         Ok(module.exports(&program))
 ```
 
-That is the whole pipeline again with a new `Interpreter`: its own checker, its own globals and its own copy of what it uses of the library. Only the two tables are shared. So a mistake in a module is found after the importing file has been checked and has begun to run, and only its first error is shown.
+That is the whole pipeline again with a new `Interpreter`: its own checker, its own globals and its own copy of what it uses of the library. Only the two tables are shared, and the outlines described below. So a mistake in a module is found after the importing file has been checked and has begun to run, and only its first error is shown.
 
-`khipu check` on the importing file reports nothing about the module, since it runs nothing and so never opens it; the module has to be named on the command line too.
+The checker looks into an imported file for its types alone. `Files` in `src/checker/files.rs` finds the file, as `load_module` does through the same functions, and makes an `Outline` of its top-level `struct`, `enum` and `import { ... }` statements with a checker of its own, which goes through `types` and no further: no statement is checked, so a mistake in a body does not reach the importer. An outline is kept for as long as the program runs, and one that is still being made is an import loop.
+
+A `Name` says which type is meant: its text, and in `home` the file that declares it, or nothing for the file being checked and for the library. `renamed` moves a type across: what a file declares gets that file as its home on the way out, and loses it again on the way into the same file. So two structs with one name in two files are different types that print alike, and `apart` adds the files to a message where that would confuse. A name `types` cannot give a type to is `Any`, as every imported name once was, and the reason is kept in `missing` until something uses it as a type. That way a program that ran before still runs.
+
+`khipu check` on the importing file therefore reports only what its own types need from the module; for the rest the module has to be named on the command line too.
 
 The error keeps two things on its way out. `load_module` sets `file` if it is not set, so the innermost module wins when imports are nested, and the VM passes an error that has a `file` through as it is, without the importer's line. And `found_by` keeps a stage that is already there, so a module's syntax error stays `syntax`. An error about the import itself, such as a file that is not there, has no `file` and gets the line of the `import`.
 
-`src/names.rs` is the exception to all of this. It does open the imported files, each parsed and checked on its own, but only to say which declaration a name belongs to. The types still do not cross: a member of a value whose struct was imported is `Unknown` there.
+`src/names.rs` goes further. It does open the imported files, each parsed and checked on its own, to say which declaration a name belongs to. For a member of a value whose struct was imported, the `home` of its type says which file to open.
 
 ## From an error to a message
 

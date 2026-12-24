@@ -22,6 +22,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ("K502", RUNTIME, &["~ ensures *, but it returned *"]),
     ("K505", RUNTIME, &["~ costs *, but *"]),
     ("K506", RUNTIME, &["~ had not ended after *"]),
+    ("K507", RUNTIME, &["the test should fail with *"]),
     ("K504", ANY, &["reached a '?', *", "~ has no body yet"]),
     (
         "K101",
@@ -82,7 +83,15 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &["'*' uses *, so the signature of * should say 'uses *'"],
     ),
     ("K213", SYNTAX, &["unknown effect '*', *"]),
-    ("K203", ANY, &["unknown type '*'"]),
+    (
+        "K203",
+        ANY,
+        &[
+            "unknown type '*'",
+            "unknown type '*', since *",
+            "'*' cannot be a type, *",
+        ],
+    ),
     ("K204", ANY, &["* has both a field and a method called '*'"]),
     (
         "K205",

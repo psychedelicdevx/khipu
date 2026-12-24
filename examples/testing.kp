@@ -14,3 +14,8 @@ test "adds numbers" {
 test "greets by name" {
     assert_eq(greet("khipu"), "hello khipu")
 }
+
+test "refuses to add text" fails "cannot use '+' on number and string" {
+    let word: any = "three"
+    add(2, word)
+}

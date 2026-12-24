@@ -303,7 +303,7 @@ print(limit)
 
 ### K203: a type that does not exist
 
-A type is `number`, `string`, `bool`, `none`, `any`, `bytes`, `record`, `channel`, `list<...>`, a function type, or the name of a struct or enum in this file.
+A type is `number`, `string`, `bool`, `none`, `any`, `bytes`, `record`, `channel`, `list<...>`, a function type, or the name of a struct or enum in this file or [imported in braces](07-modules-and-packages.md#types-from-another-file) from another.
 
 ```js
 fn half(n: int) -> int {
@@ -1376,6 +1376,42 @@ test "words" {
 }
 ```
 
+### K507: a test that should have failed
+
+The test says with `fails` that its body stops with an error, and the body ended without one. Either the function under test accepts what it should refuse, or the test never reaches the call.
+
+```js
+fn withdraw(balance: number, amount: number) -> number {
+    return balance - amount
+}
+
+test "nobody takes more than there is" fails "requires amount <= balance" {
+    withdraw(50, 80)
+}
+```
+
+```error
+error[K507]: the test should fail with "requires amount <= balance", but it ended without an error
+ --> main.kp:5
+  |
+5 | test "nobody takes more than there is" fails "requires amount <= balance" {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+fn withdraw(balance: number, amount: number) -> number
+    requires amount <= balance
+{
+    return balance - amount
+}
+
+test "nobody takes more than there is" fails "requires amount <= balance" {
+    withdraw(50, 80)
+}
+```
+
 ## Tasks
 
 ### K601: a deadlock
@@ -1482,7 +1518,7 @@ import shared from "shared.kp"
 
 ### K703: a name the imported file does not have
 
-Only names defined at the top level of the other file can be imported. The first block here is the file `area.kp`:
+Only names defined at the top level of the other file can be imported. A name used as a type is looked for before the program starts, any other when the `import` runs. The first block here is the file `area.kp`:
 
 ```js area.kp
 let width = 3

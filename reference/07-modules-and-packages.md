@@ -73,7 +73,7 @@ print(bump(), counter.count)
 
 The first `import` of a file runs it from the top, in its own global scope, with its own type checker, and prints whatever it prints. Every later `import` of the same file anywhere in the program, found by its full path on disk, gets the same record without running it again. A module sees only its own names and the built-ins, not the importer's.
 
-The checker of the importing file knows nothing about another module's types: a module imported whole is a `record`, so its fields are `any`, and each name imported in braces is `any`. A wrong use of an imported function is therefore found only when it runs.
+The checker of the importing file knows the [types](#types-from-another-file) it imports in braces and nothing else of another module: a module imported whole is a `record`, so its fields are `any`, and any other name imported in braces is `any`. A wrong use of an imported function is therefore found only when it runs.
 
 | Case | Error |
 |---|---|
@@ -107,6 +107,8 @@ error[K701]: cannot find missing.kp
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+These errors are found when the `import` runs. When the file uses the name as a type, the first five are found before the program starts.
+
 An error raised inside an imported function while the importer is running names the importing file, with the line number inside the module. When that line does not exist in the importing file, only the `-->` line is printed:
 
 ```js
@@ -118,6 +120,87 @@ print(geometry.area("x"))
 error[K305]: cannot use '*' on number and string
   --> main.kp:4
   = in area(r = "x"), called on line 2
+```
+
+## Types from another file
+
+A struct or an enum imported in braces means what it means in its own file: it can be an annotation, the type of a field, a literal, and the name in a `match` pattern, and the checker knows its fields, methods and variants.
+
+```js shapes.kp
+struct Square {
+    side: number
+
+    fn area(self) -> number {
+        return self.side * self.side
+    }
+}
+
+enum Size {
+    Small
+    Large(number)
+}
+```
+
+```js
+import { Square, Size } from "shapes.kp"
+
+fn size(s: Square) -> Size {
+    if s.area() < 10 {
+        return Size.Small
+    }
+    return Size.Large(s.area())
+}
+
+let squares: list<Square> = [Square { side: 2 }, Square { side: 5 }]
+for s in squares {
+    print(match size(s) {
+        Size.Small => "small",
+        Size.Large(area) => "large, ${area}",
+    })
+}
+```
+
+```output
+small
+large, 25
+```
+
+```js
+import { Square } from "shapes.kp"
+
+fn wide(s: Square) -> number {
+    return s.width
+}
+```
+
+```error
+error[K205]: Square has no field 'width'
+ --> main.kp:4
+  |
+4 |     return s.width
+  |              ^^^^^
+```
+
+For this the checker reads the imported file, and the files that one imports from in braces, before the program starts. It reads their top-level `struct`, `enum` and `import` statements and runs nothing. A method without a written return type gives `any` in the importing file. A name that is not a type there, such as a function, is `unknown type '<name>'` in an annotation.
+
+A type belongs to the file that declares it. It is one type however many files it is imported through, and two files that each declare a `Square` have two. Where they are mixed, the error says which is which: `'Holder.inner' should be Square, got Square (one is from a.kp, the other from b.kp)`. A name the same block gives twice, such as `Square` imported from both files, is `any` after each `import`, and cannot be an annotation: `unknown type 'Square', since this file gives the name twice`. Import one of them through a file of its own that uses it.
+
+An annotation is one name, so a type cannot be written through a module imported whole. Import it in braces, next to the module or instead of it:
+
+```js
+import shapes from "shapes.kp"
+
+fn area(s: shapes.Square) -> number {
+    return s.area()
+}
+```
+
+```error
+error[K203]: 'shapes.Square' cannot be a type, import the name itself: import { Square } from "..."
+ --> main.kp:3
+  |
+3 | fn area(s: shapes.Square) -> number {
+  |            ^^^^^^^^^^^^^
 ```
 
 ## Packages

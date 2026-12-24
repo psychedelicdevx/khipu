@@ -5,6 +5,7 @@ use std::process;
 use std::sync::Arc;
 use std::thread;
 
+use khipu::checker::Files;
 use khipu::error::{self, Error};
 use khipu::interpreter::{Interpreter, Value};
 use khipu::parser::{Expr, Parser, Stmt};
@@ -235,16 +236,19 @@ fn run_file(path: &str, program_args: &[String], record: Option<&str>) {
 
 fn run_program(path: &str, source: &str) {
     khipu::task::set_program(path, source);
-    let dir = Path::new(path).parent().unwrap_or(Path::new("."));
+    let files = Files::of(Path::new(path));
     if let Err(error) =
-        parse(source).and_then(|program| Interpreter::in_dir(dir).run_main(&program))
+        parse(source).and_then(|program| Interpreter::beside(files).run_main(&program))
     {
         khipu::record::ending(khipu::task::Unfinished::default());
         eprintln!("{}", error.report(path, source));
         process::exit(1);
     }
     let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
-    let left = khipu::record::ending(left);
+    warn_of(khipu::record::ending(left), "the program");
+}
+
+fn warn_of(left: khipu::task::Unfinished, what: &str) {
     for (names, doing) in [
         (left.waiting, "waiting on a channel"),
         (left.running, "running"),
@@ -257,7 +261,7 @@ fn run_program(path: &str, source: &str) {
             count => format!("{count} tasks were"),
         };
         let message = format!(
-            "the program ended while {tasks} still {doing}: {}",
+            "{what} ended while {tasks} still {doing}: {}",
             names.join(", ")
         );
         if error::json() {
@@ -411,8 +415,7 @@ fn check_files(paths: &[String]) {
     let mut failed = false;
     for path in paths {
         let source = read(path);
-        let dir = Path::new(path).parent().unwrap_or(Path::new("."));
-        let mut interpreter = Interpreter::in_dir(dir);
+        let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
         let checked =
             Parser::parse(&source).and_then(|program| interpreter.check_and_compile(&program));
         if let Err(error) = checked {
@@ -431,17 +434,29 @@ fn check_files(paths: &[String]) {
     }
 }
 
-fn test_failed(path: &str, title: Option<&str>, error: &Error, source: &str) {
+fn test_failed(
+    path: &str,
+    title: Option<&str>,
+    error: &Error,
+    expected: Option<&str>,
+    source: &str,
+) {
     if error::json() {
-        println!(
-            "{}",
-            json!({ "file": path, "test": title, "passed": false, "error": error.to_json(path, source) })
-        );
+        let mut line = json!({ "file": path, "test": title, "passed": false, "error": error.to_json(path, source) });
+        if let Some(text) = expected {
+            line["expected"] = json!(text);
+        }
+        println!("{line}");
         return;
     }
     if let Some(title) = title {
         println!("  ✗ {title}");
-        eprintln!("{}\n", error.render(path, source));
+        eprintln!("{}", error.render(path, source));
+        if let Some(text) = expected {
+            let pad = " ".repeat(error.line.to_string().len());
+            eprintln!("{pad} = the test should fail with {text:?}");
+        }
+        eprintln!();
     } else {
         eprintln!("{}", error.render(path, source));
     }
@@ -527,6 +542,27 @@ fn cost_measured(path: &str, cost: &Cost, source: &str) {
     }
 }
 
+const AFTER_A_TEST: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn stopped_it(error: &Error) -> bool {
+    error.stage.is_none() && error.needs().is_none()
+}
+
+fn verdict(errors: Vec<Error>, fails: Option<&str>, line: usize) -> Option<Error> {
+    let Some(text) = fails else {
+        return errors.into_iter().next();
+    };
+    if errors.is_empty() {
+        return Some(Error::new(
+            line,
+            format!("the test should fail with {text:?}, but it ended without an error"),
+        ));
+    }
+    errors
+        .into_iter()
+        .find(|error| !stopped_it(error) || !error.message.contains(text))
+}
+
 fn test_files(paths: &[String]) {
     if paths.is_empty() {
         eprintln!("{}", error::plain("usage: khipu test <file.kp>..."));
@@ -544,7 +580,7 @@ fn test_files(paths: &[String]) {
         let program = match parsed {
             Ok(program) => program,
             Err(error) => {
-                test_failed(path, None, &error, &source);
+                test_failed(path, None, &error, None, &source);
                 failed += 1;
                 continue;
             }
@@ -554,13 +590,14 @@ fn test_files(paths: &[String]) {
         let (tests, setup): (Vec<_>, Vec<_>) = program
             .into_iter()
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
-        let dir = Path::new(path).parent().unwrap_or(Path::new("."));
-        let mut interpreter = Interpreter::in_dir(dir);
+        let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
+        khipu::task::keep_failures(khipu::task::next_id());
         khipu::http::skip_serving(true);
         let ran = interpreter.run(&setup);
         khipu::http::skip_serving(false);
         if let Err(error) = ran {
-            test_failed(path, None, &error, &source);
+            let error = khipu::task::failures().into_iter().next().unwrap_or(error);
+            test_failed(path, None, &error, None, &source);
             failed += 1;
             continue;
         }
@@ -579,7 +616,7 @@ fn test_files(paths: &[String]) {
             }
         }
         for (line, stmt) in tests {
-            let Stmt::Test(title, body) = stmt else {
+            let Stmt::Test(title, fails, body) = stmt else {
                 unreachable!()
             };
             let call = Expr::Call(
@@ -595,16 +632,27 @@ fn test_files(paths: &[String]) {
                 }),
                 Vec::new(),
             );
-            match interpreter.run(&vec![(line, Stmt::Expr(call))]) {
-                Ok(_) if json => {
+            let first = khipu::task::next_id();
+            let ran = interpreter.run(&vec![(line, Stmt::Expr(call))]);
+            let ended = ran.is_ok();
+            let left = khipu::task::unfinished_since(first, AFTER_A_TEST, false);
+            let mut errors = khipu::task::failures();
+            if let Err(error) = ran
+                && (errors.is_empty() || !error.message.starts_with("deadlock:"))
+            {
+                errors.insert(0, error);
+            }
+            let any = !errors.is_empty();
+            match verdict(errors, fails.as_deref(), line) {
+                None if json => {
                     passed += 1;
                     println!("{}", json!({ "file": path, "test": title, "passed": true }));
                 }
-                Ok(_) => {
+                None => {
                     passed += 1;
                     println!("  ✓ {title}");
                 }
-                Err(error) => {
+                Some(error) => {
                     if let Some(needed) = error.needs() {
                         if json {
                             println!(
@@ -617,8 +665,12 @@ fn test_files(paths: &[String]) {
                         continue;
                     }
                     failed += 1;
-                    test_failed(path, Some(&title), &error, &source);
+                    let expected = fails.as_deref().filter(|_| any && stopped_it(&error));
+                    test_failed(path, Some(&title), &error, expected, &source);
                 }
+            }
+            if ended {
+                warn_of(left, &format!("the test '{title}'"));
             }
         }
         let contracts = if source == khipu::stdlib::PRELUDE {
@@ -641,6 +693,10 @@ fn test_files(paths: &[String]) {
                 Measured::Skipped(_) => {}
             }
             cost_measured(path, &cost, &source);
+        }
+        for error in khipu::task::failures() {
+            failed += 1;
+            test_failed(path, None, &error, None, &source);
         }
     }
     if json {
@@ -679,6 +735,7 @@ fn repl() {
             continue;
         }
 
+        interpreter.checker.files.forget();
         match parse(&source).and_then(|program| interpreter.run(&program)) {
             Ok(Some(Value::None) | None) => {}
             Ok(Some(value)) => println!("= {value}"),

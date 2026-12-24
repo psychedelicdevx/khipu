@@ -101,7 +101,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/format.rs` | `khipu fmt`: one canonical layout, comments kept |
 | `src/lsp.rs` | `khipu lsp`: the language server behind editor support |
 | `src/parser.rs` | Turns tokens into a syntax tree |
-| `src/checker.rs` | The static type checker, run before anything executes |
+| `src/checker.rs`, `src/checker/files.rs` | The static type checker, run before anything executes, and the types it reads from imported files |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |

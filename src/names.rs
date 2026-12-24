@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::checker::Files;
 use crate::error::Error;
 use crate::interpreter::Interpreter;
-use crate::parser::{Mention, Parser, Role, Scope, Statement, Type};
+use crate::parser::{Mention, Name, Parser, Role, Scope, Statement, Type};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
@@ -20,6 +21,7 @@ enum Target {
     Unknown,
     Symbol(usize),
     Member(usize),
+    Away(Name),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -55,10 +57,11 @@ pub struct Project {
     pub files: Vec<File>,
     pub drafts: HashMap<PathBuf, String>,
     pub whole: bool,
+    read: Files,
 }
 
 impl File {
-    fn read(path: PathBuf, source: String) -> Self {
+    fn read(path: PathBuf, source: String, files: Files) -> Self {
         let mut file = File {
             text: source.chars().collect(),
             path,
@@ -79,8 +82,7 @@ impl File {
                 return file;
             }
         };
-        let dir = file.path.parent().unwrap_or(Path::new("."));
-        let mut interpreter = Interpreter::in_dir(dir);
+        let mut interpreter = Interpreter::beside(files);
         file.problem = interpreter.check_and_compile(&program).err();
         file.owners = std::mem::take(&mut interpreter.checker.owners);
         file.types = std::mem::take(&mut interpreter.checker.names);
@@ -195,11 +197,14 @@ impl File {
         match owner {
             Some(
                 Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name),
+            ) if name.home.is_some() => Target::Away(name.clone()),
+            Some(
+                Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name),
             ) => self
                 .symbols
                 .iter()
                 .position(|symbol| {
-                    symbol.name == *name && matches!(symbol.role, Role::Struct | Role::Enum)
+                    *symbol.name == *name.text && matches!(symbol.role, Role::Struct | Role::Enum)
                 })
                 .map_or(Target::Nothing, Target::Member),
             Some(Type::Optional(inner)) => self.member_of(Some(inner)),
@@ -281,7 +286,7 @@ impl Project {
         Project {
             files: Vec::new(),
             drafts,
-            whole: false,
+            ..Project::default()
         }
     }
 
@@ -306,7 +311,8 @@ impl Project {
             return Ok(found);
         }
         let source = self.source(&path)?;
-        self.files.push(File::read(path, source));
+        let files = self.read.with(&path, self.drafts.clone());
+        self.files.push(File::read(path, source, files));
         Ok(self.files.len() - 1)
     }
 
@@ -335,6 +341,11 @@ impl Project {
             let plain = plain(&joined);
             self.drafts.contains_key(&plain).then_some(plain)
         })
+    }
+
+    fn declared_in(&mut self, name: &Name) -> Option<(usize, usize)> {
+        let file = self.open(name.home.as_deref()?).ok()?;
+        Some((file, self.files[file].top(&name.text)?))
     }
 
     fn imported(&mut self, from: usize, path: &str) -> Option<usize> {
@@ -391,11 +402,15 @@ impl Project {
                 member,
             })
         };
-        let owner = match self.files[file].targets[mention] {
+        let owner = match self.files[file].targets[mention].clone() {
             Target::Nothing => return Meaning::Nothing,
             Target::Unknown => return Meaning::Unknown,
             Target::Symbol(symbol) => return known(self.follow(file, symbol), None),
             Target::Member(owner) => self.follow(file, owner),
+            Target::Away(name) => match self.declared_in(&name) {
+                Some(owner) => owner,
+                None => return Meaning::Unknown,
+            },
         };
         let name = self.files[file].mentions[mention].name.clone();
         match self.files[owner.0].symbols[owner.1].role.clone() {
