@@ -125,7 +125,7 @@ struct Bank {
     }
 
     fn total(self) -> number {
-        return self.accounts.map(fn(account: Account) -> number { return account.cents }).sum()
+        return self.accounts.sum_by(fn(account: Account) -> number { return account.cents })
     }
 
     fn run(self, order: Order) -> string {
