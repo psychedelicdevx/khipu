@@ -1,0 +1,31 @@
+let size = 9
+
+fn read_grid(text: string) -> list<number>
+    requires text.len() == 81
+    ensures result.all(fn(cell: number) -> bool { return cell >= 0 && cell <= 9 })
+{
+    return text.chars().map(fn(mark: string) -> number { return mark.to_number() ?? 0 })
+}
+
+fn show(grid: list<number>) -> string {
+    let lines: list<string> = []
+    for row in range(size) {
+        let cells = grid.slice(row * size, row * size + size)
+        lines.push(cells.map(fn(cell: number) -> string {
+            return match cell {
+                0 => "."
+                _ => "${cell}"
+            }
+        }).join(" "))
+    }
+    return lines.join("\n")
+}
+
+let easy = "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79"
+
+test "a puzzle is read row by row" {
+    let grid = read_grid(easy)
+    assert_eq(grid.slice(0, 9), [5, 3, 0, 0, 7, 0, 0, 0, 0])
+    assert_eq(grid.count(fn(cell: number) -> bool { return cell > 0 }), 30)
+    assert(show(grid).starts_with("5 3 . . 7"))
+}
