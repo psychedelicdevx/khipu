@@ -38,6 +38,32 @@ true
 true
 ```
 
+## Regex
+
+`contains`, `split` and `replace` look for a fixed text. When you only know what the text looks like, describe it with a pattern. `Regex.compile` reads the pattern once and gives a value to search with:
+
+```js
+let order = Regex.compile("(\\w+) x(\\d+)")
+let line = "tea x2, bread x10"
+
+print(order.matches(line))
+for found in order.find_all(line) {
+    print(found.groups[1], found.groups[2], "at", found.start)
+}
+print(order.replace(line, "$2 $1"))
+```
+
+```output
+true
+tea 2 at 0
+bread 10 at 8
+2 tea, 10 bread
+```
+
+`\w+` is one or more letters or digits, `\d+` one or more digits, and the parentheses remember what they matched. In a string every `\` is written twice. `find` gives the first `Match` or `none`, `split` cuts the text at each match, and `replace_with` calls a function to decide what goes in. A mistake in a pattern is found by `khipu check`, before the program runs.
+
+The time a search takes grows only with the length of the text, whatever the pattern, so a form or a search field on a server cannot be used to make it hang. [The reference](../reference/stdlib/regex.md) has the whole syntax.
+
 ## File
 
 Files are read and written as text. Paths are relative to where you run the program:
