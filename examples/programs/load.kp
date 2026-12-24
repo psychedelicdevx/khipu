@@ -54,3 +54,55 @@ test "each bar holds twice the time of the one before" {
     assert_eq(spread([0.0005, 0.003, 0.0035, 0.001]), [Bar { until: 0.001, count: 2 }, Bar { until: 0.002, count: 0 }, Bar { until: 0.004, count: 2 }])
     assert_eq(chart([Bar { until: 0.002, count: 2 }]), "up to 2 ms        ${"#".repeat(40)} 2")
 }
+
+struct Tally {
+    times: list<number>
+    failed: number
+}
+
+fn client(ask: fn() -> bool, seconds: number, tallies: channel) {
+    let tally = Tally { times: [], failed: 0 }
+    let end = Time.clock() + seconds
+    while Time.clock() < end {
+        let start = Time.clock()
+        if !ask() {
+            tally.failed = tally.failed + 1
+        }
+        tally.times.push(Time.clock() - start)
+    }
+    send(tallies, tally)
+}
+
+fn load(ask: fn() -> bool, clients: number, seconds: number) -> Tally
+    requires clients >= 1 && seconds > 0
+{
+    let tallies = channel()
+    for _ in 0..clients {
+        spawn(client, ask, seconds, tallies)
+    }
+    let all = Tally { times: [], failed: 0 }
+    for _ in 0..clients {
+        let tally: Tally = receive(tallies)
+        all.times = all.times.concat(tally.times)
+        all.failed = all.failed + tally.failed
+    }
+    return all
+}
+
+test "clients do not wait for each other" {
+    let tally = load(fn() -> bool {
+        Time.sleep(0.02)
+        return true
+    }, 200, 0.05)
+    assert(tally.times.len() >= 200)
+    assert_eq(tally.failed, 0)
+    assert((tally.times.min() ?? 0) >= 0.02)
+}
+
+test "answers that are not good are counted" {
+    let tally = load(fn() -> bool {
+        Time.sleep(0.01)
+        return false
+    }, 2, 0.02)
+    assert_eq(tally.failed, tally.times.len())
+}
