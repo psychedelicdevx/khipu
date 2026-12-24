@@ -46,6 +46,9 @@
         {
           "name": "comment.line.double-slash.khipu",
           "match": "//.*$"
+        },
+        {
+          "include": "#block-comments"
         }
       ]
     },
@@ -146,32 +149,33 @@
       ]
     },
     "strings": {
-      "name": "string.quoted.double.khipu",
-      "begin": "\"",
-      "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.khipu",
-          "match": "\\\\[nt\"\\\\$]"
+          "name": "string.quoted.other.raw.khipu",
+          "begin": "\\br\"\"\"",
+          "end": "\"\"\""
         },
         {
-          "name": "meta.embedded.interpolation.khipu",
-          "begin": "\\$\\{",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.interpolation.begin.khipu"
-            }
-          },
-          "end": "\\}",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.interpolation.end.khipu"
-            }
-          },
-          "contentName": "source.khipu",
+          "name": "string.quoted.other.raw.khipu",
+          "match": "\\br\"[^\"]*\""
+        },
+        {
+          "name": "string.quoted.triple.khipu",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
           "patterns": [
             {
-              "include": "$self"
+              "include": "#text"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.khipu",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "include": "#text"
             }
           ]
         }
@@ -236,6 +240,45 @@
         {
           "name": "entity.name.type.khipu",
           "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "block-comments": {
+      "name": "comment.block.khipu",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        {
+          "include": "#block-comments"
+        }
+      ]
+    },
+    "text": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.khipu",
+          "match": "\\\\([nrt0\"\\\\$]|u\\{[0-9a-fA-F]+\\})"
+        },
+        {
+          "name": "meta.embedded.interpolation.khipu",
+          "begin": "\\$\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.khipu"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.khipu"
+            }
+          },
+          "contentName": "source.khipu",
+          "patterns": [
+            {
+              "include": "$self"
+            }
+          ]
         }
       ]
     }

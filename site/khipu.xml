@@ -39,7 +39,11 @@
     <contexts>
       <context name="Code" attribute="Normal" lineEndContext="#stay">
         <Detect2Chars char="/" char1="/" attribute="Comment" context="Comment"/>
+        <Detect2Chars char="/" char1="*" attribute="Comment" context="BlockComment"/>
+        <StringDetect String="&quot;&quot;&quot;" attribute="String" context="LongString"/>
         <DetectChar char="&quot;" attribute="String" context="String"/>
+        <RegExpr String="\br&quot;&quot;&quot;" attribute="String" context="LongRawString"/>
+        <RegExpr String="\br&quot;[^&quot;]*&quot;" attribute="String" context="#stay"/>
         <RegExpr String="\b(print|len|push|range|keys|assert|assert_eq|spawn|channel|send|receive|close|bytes|input)\b(?=\s*\()" attribute="Builtin" context="#stay"/>
         <RegExpr String="\btest\b(?=\s*&quot;)" attribute="Control" context="#stay" firstNonSpace="true"/>
         <RegExpr String="\bfails\b(?=\s*&quot;)" attribute="Control" context="#stay"/>
@@ -54,13 +58,27 @@
         <RegExpr String="\b[A-Z][A-Za-z0-9_]*" attribute="Type" context="#stay"/>
         <RegExpr String="\b[A-Za-z_][A-Za-z0-9_]*" attribute="Normal" context="#stay"/>
         <RegExpr String="\b(0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][-+]?[0-9][0-9_]*)?)" attribute="Number" context="#stay"/>
-        <AnyChar String="=!&lt;&gt;&amp;|?+-*/%" attribute="Operator" context="#stay"/>
+        <AnyChar String="=!&lt;&gt;&amp;|^~?+-*/%" attribute="Operator" context="#stay"/>
       </context>
       <context name="Comment" attribute="Comment" lineEndContext="#pop"/>
-      <context name="String" attribute="String" lineEndContext="#pop">
-        <RegExpr String="\\[nt&quot;\\$]" attribute="Escape" context="#stay"/>
+      <context name="BlockComment" attribute="Comment" lineEndContext="#stay">
+        <Detect2Chars char="/" char1="*" attribute="Comment" context="BlockComment"/>
+        <Detect2Chars char="*" char1="/" attribute="Comment" context="#pop"/>
+      </context>
+      <context name="Text" attribute="String" lineEndContext="#pop">
+        <RegExpr String="\\([nrt0&quot;\\$]|u\{[0-9a-fA-F]+\})" attribute="Escape" context="#stay"/>
         <Detect2Chars char="$" char1="{" attribute="Escape" context="Interpolation"/>
+      </context>
+      <context name="String" attribute="String" lineEndContext="#pop">
+        <IncludeRules context="Text"/>
         <DetectChar char="&quot;" attribute="String" context="#pop"/>
+      </context>
+      <context name="LongString" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Text"/>
+        <StringDetect String="&quot;&quot;&quot;" attribute="String" context="#pop"/>
+      </context>
+      <context name="LongRawString" attribute="String" lineEndContext="#stay">
+        <StringDetect String="&quot;&quot;&quot;" attribute="String" context="#pop"/>
       </context>
       <context name="Interpolation" attribute="Normal" lineEndContext="#pop">
         <DetectChar char="}" attribute="Escape" context="#pop"/>
