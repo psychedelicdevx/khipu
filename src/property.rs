@@ -1019,7 +1019,7 @@ fn visit_stmt<'a>(stmt: &'a Stmt, see: &mut dyn FnMut(Node<'a>) -> bool) {
     }
 }
 
-fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
+pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
     if !see(Node::Expr(expr)) {
         return;
     }

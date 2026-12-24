@@ -249,7 +249,7 @@ fn a_built_in_charges_for_its_arguments_and_its_result() {
             super::replace,
             vec![text("aé"), text(""), text("b")],
             "\"aé\"",
-            7,
+            4,
         ),
         (super::slice, vec![hello(), n(1.0), n(3.0)], "\"él\"", 3),
         (super::slice, vec![hello(), n(-2.0), n(99.0)], "\"lo\"", 2),
@@ -286,5 +286,125 @@ fn text_is_indexed_by_character() {
     assert_eq!(
         string("let xs: list<any> = [1]\nxs.push(xs)\nxs.join(\"-\")"),
         "1-[1, ...]"
+    );
+}
+
+fn escaped_by_replace(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn escaped(text: &Value) -> Value {
+    super::escape_html(std::slice::from_ref(text)).unwrap()
+}
+
+#[test]
+fn html_is_escaped_at_every_position_between_characters_of_every_length() {
+    let letters = ["&", "<", ">", "\"", "'", "a", ";", "é", "€", "🧶"];
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..4 {
+        let until = texts.len();
+        for at in from..until {
+            for letter in letters {
+                texts.push(format!("{}{letter}", texts[at]));
+            }
+        }
+        from = until;
+    }
+    assert_eq!(texts.len(), 11111);
+    for text in texts {
+        assert_eq!(
+            escaped(&Value::str(&text)).to_string(),
+            escaped_by_replace(&text)
+        );
+    }
+    for (letter, entity) in [
+        ("&", "&amp;"),
+        ("<", "&lt;"),
+        (">", "&gt;"),
+        ("\"", "&quot;"),
+        ("'", "&#39;"),
+    ] {
+        for filler in ["a", "é", "€", "🧶"] {
+            for at in 0..70 {
+                let (before, after) = (filler.repeat(at), filler.repeat(69 - at));
+                let given = escaped(&Value::str(&format!("{before}{letter}{after}")));
+                assert_eq!(given.to_string(), format!("{before}{entity}{after}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn html_is_escaped_as_five_replaces_would_in_random_texts() {
+    let mut state: u64 = 58;
+    let mut next = |below: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % below
+    };
+    for _ in 0..100_000 {
+        let special = next(12);
+        let text: String = (0..next(40))
+            .map(|_| match next(12) {
+                kind if kind < special => ['&', '<', '>', '"', '\''][next(5) as usize],
+                11 => char::from_u32(next(0x11_0000) as u32).unwrap_or('\u{fffd}'),
+                _ => char::from(next(128) as u8),
+            })
+            .collect();
+        let given = Value::str(&text);
+        let escaped = escaped(&given);
+        assert_eq!(escaped.to_string(), escaped_by_replace(&text));
+        if !text.contains(['&', '<', '>', '"', '\'']) {
+            let (Value::Str(given), Value::Str(escaped)) = (&given, &escaped) else {
+                panic!("not text");
+            };
+            assert!(std::rc::Rc::ptr_eq(given, escaped));
+        }
+    }
+}
+
+#[test]
+fn escaping_something_else_than_text_is_an_error() {
+    let error = error("let x: any = 5\nHtml.escape(x)");
+    assert_eq!(
+        (error.message.as_str(), error.line),
+        ("escape needs a string, got number", 2)
+    );
+}
+
+#[test]
+fn text_that_does_not_change_is_not_copied() {
+    let same = |function: crate::value::NativeFn, args: &[Value]| {
+        let (Value::Str(given), Value::Str(back)) = (&args[0], function(args).unwrap()) else {
+            panic!("not text");
+        };
+        std::rc::Rc::ptr_eq(given, &back)
+    };
+    let text = Value::str("é b");
+    assert!(same(super::trim, std::slice::from_ref(&text)));
+    assert!(same(
+        super::replace,
+        &[text.clone(), Value::str("c"), Value::str("")]
+    ));
+    assert!(same(
+        super::replace,
+        &[text.clone(), Value::str(""), Value::str("c")]
+    ));
+    assert!(!same(
+        super::replace,
+        &[text, Value::str("b"), Value::str("b")]
+    ));
+    assert!(!same(super::trim, &[Value::str("é ")]));
+    assert_eq!(
+        string(
+            "let a = \"b\"\nlet b = a.trim()\na = a + \"c\"\nb = b.replace(\"x\", \"y\") + \"d\"\na + b"
+        ),
+        "bcbd"
     );
 }

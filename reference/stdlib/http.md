@@ -503,7 +503,7 @@ true false 3
 fn Html.escape(text: string) -> string
 ```
 
-The text with `&`, `<`, `>`, `"` and `'` written as HTML entities, so that a browser shows it and does not run it. It is safe between tags and inside a quoted attribute, but not inside a `<script>` or as an attribute without quotes.
+The text with `&`, `<`, `>`, `"` and `'` written as HTML entities, so that a browser shows it and does not run it. It is safe between tags and inside a quoted attribute, but not inside a `<script>` or as an attribute without quotes. A text with none of the five is given back as it is, without a copy.
 
 ```js
 print(Html.escape("<b>Tom & \"Jerry\"</b>"))

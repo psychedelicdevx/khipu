@@ -268,6 +268,7 @@ The stable path. Khipu already checks types; the bet is that the interpreter sho
 - [x] LLVM backend for `khipu build --release`: inlining, loop-invariant motion and SIMD that Cranelift does not do; Cranelift stays for the JIT and the web
   - Experiment 21 (experiments/21-llvm-ceiling.md, 2026-12-23): no. The same kernels through clang with every check kept gain a median 1.29× at -O2 and 1.27× at -O3, under the threshold of 1.3×, and SIMD gives nothing. Three changes to the Cranelift lowering bring the gap to 1.12×. Next would be inlining small functions: `closures` (6.4×) and `calls` (2.0×) are where clang still leads most.
 - [ ] Interpreter polish last: register VM, unchecked indexing, direct tag dispatch (capped at about 1.5× and only worth it once the items above make the interpreter the cold path)
+  - Experiment 58 (experiments/58-text-built-once.md, 2026-12-24): Html.escape goes over the text once and a chain of + that is certain to be text is built once, which makes page 2.8 times faster; slugs and handler gain 1.07 to 1.14 times, so a second program at 1.1 times is not shown. x = x + a + b appends in place: 320,000 turns take 10 ms where they took 4.5 s. Still copied every turn: a variable captured by an inner function, and a chain in which an operand assigns to the variable.
 
 ### Experimental phase 2: Hypotheses
 
