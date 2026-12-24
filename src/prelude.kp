@@ -318,6 +318,30 @@ fn list#drop<T>(self: list<T>, count: number) -> list<T>
     return slice#(self, whole#("drop", count, 0), len(self))
 }
 
+fn list#chunks<T>(self: list<T>, size: number) -> list<list<T>>
+    example [1, 2, 3].chunks(2) == [[1, 2], [3]]
+{
+    whole#("chunks", size, 1)
+    let out: list<list<T>> = []
+    let at = 0
+    while at < len(self) {
+        push(out, slice#(self, at, at + size))
+        at = at + size
+    }
+    return out
+}
+
+fn list#windows<T>(self: list<T>, size: number) -> list<list<T>>
+    example [1, 2, 3].windows(2) == [[1, 2], [2, 3]]
+{
+    whole#("windows", size, 1)
+    let out: list<list<T>> = []
+    for at in range(0, len(self) - size + 1) {
+        push(out, slice#(self, at, at + size))
+    }
+    return out
+}
+
 fn list#concat<T>(self: list<T>, other: list<T>) -> list<T>
     costs len(self) + len(other)
     example [1].concat([2]).len() == 2

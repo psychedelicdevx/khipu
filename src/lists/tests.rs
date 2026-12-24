@@ -19,3 +19,20 @@ fn take_and_drop_stop_at_the_end() {
         "drop needs a whole number, got 0.5"
     );
 }
+
+#[test]
+fn chunks_and_windows_at_the_edges() {
+    assert_eq!(shown("[1, 2, 3, 4].chunks(2)"), "[[1, 2], [3, 4]]");
+    assert_eq!(shown("[1, 2].chunks(5)"), "[[1, 2]]");
+    assert_eq!(shown("[].chunks(5)"), "[]");
+    assert_eq!(shown("[1, 2].windows(2)"), "[[1, 2]]");
+    assert_eq!(shown("[1, 2].windows(5)"), "[]");
+    assert_eq!(
+        error("[1].chunks(0)").message,
+        "chunks needs a whole number of 1 or more, got 0"
+    );
+    assert_eq!(
+        error("[1].windows(0)").message,
+        "windows needs a whole number of 1 or more, got 0"
+    );
+}

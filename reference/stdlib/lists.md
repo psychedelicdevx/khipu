@@ -145,6 +145,31 @@ print([1, 2, 3].take(2), [1, 2, 3].drop(2), [1, 2, 3].take(9), [1, 2, 3].drop(9)
 | a count below 0 | `take needs a whole number of 0 or more, got -1` |
 | a count that is not whole | `take needs a whole number, got 0.5` |
 
+## chunks, windows
+
+```text
+fn list.chunks<T>(self: list<T>, size: number) -> list<list<T>>
+fn list.windows<T>(self: list<T>, size: number) -> list<list<T>>
+```
+
+`chunks` cuts the list into pieces of `size` items, the last of which may be shorter. `windows` gives every run of `size` neighbours, each beginning one item after the one before; a list shorter than that has none.
+
+```js
+print([1, 2, 3, 4, 5].chunks(2))
+let heights = [3, 5, 4, 9]
+print(heights.windows(2).map(fn(pair: list<number>) -> number { return pair[1] - pair[0] }))
+```
+
+```output
+[[1, 2], [3, 4], [5]]
+[2, -1, 5]
+```
+
+| Case | Error |
+|---|---|
+| a size below 1 | `chunks needs a whole number of 1 or more, got 0` |
+| a size that is not whole | `windows needs a whole number, got 1.5` |
+
 ## concat, reversed
 
 ```text
