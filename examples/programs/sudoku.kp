@@ -51,3 +51,16 @@ test "a cell sees its row, its column and its box" {
     assert_eq(peers[0].slice(0, 9), [1, 2, 3, 4, 5, 6, 7, 8, 9])
     assert(peers[40].contains(30) && peers[40].contains(50) && !peers[40].contains(0))
 }
+
+fn choices(grid: list<number>, cell: number) -> list<number> {
+    let taken = range(10).map(fn(_: number) -> bool { return false })
+    for peer in peers[cell] {
+        taken[grid[peer]] = true
+    }
+    return range(1, 10).filter(fn(digit: number) -> bool { return !taken[digit] })
+}
+
+test "a cell can hold what its peers do not" {
+    assert_eq(choices(read_grid(easy), 2), [1, 2, 4])
+    assert_eq(choices(read_grid(easy), 40), [5])
+}
