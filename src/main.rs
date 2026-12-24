@@ -239,7 +239,10 @@ fn run_program(path: &str, source: &str) {
         process::exit(1);
     }
     let left = khipu::task::unfinished(std::time::Duration::from_millis(50));
-    let left = khipu::record::ending(left);
+    warn_of(khipu::record::ending(left), "the program");
+}
+
+fn warn_of(left: khipu::task::Unfinished, what: &str) {
     for (names, doing) in [
         (left.waiting, "waiting on a channel"),
         (left.running, "running"),
@@ -252,7 +255,7 @@ fn run_program(path: &str, source: &str) {
             count => format!("{count} tasks were"),
         };
         let message = format!(
-            "the program ended while {tasks} still {doing}: {}",
+            "{what} ended while {tasks} still {doing}: {}",
             names.join(", ")
         );
         if error::json() {
@@ -533,6 +536,27 @@ fn cost_measured(path: &str, cost: &Cost, source: &str) {
     }
 }
 
+const AFTER_A_TEST: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn stopped_it(error: &Error) -> bool {
+    error.stage.is_none() && error.needs().is_none()
+}
+
+fn verdict(errors: Vec<Error>, fails: Option<&str>, line: usize) -> Option<Error> {
+    let Some(text) = fails else {
+        return errors.into_iter().next();
+    };
+    if errors.is_empty() {
+        return Some(Error::new(
+            line,
+            format!("the test should fail with {text:?}, but it ended without an error"),
+        ));
+    }
+    errors
+        .into_iter()
+        .find(|error| !stopped_it(error) || !error.message.contains(text))
+}
+
 fn test_files(paths: &[String]) {
     if paths.is_empty() {
         eprintln!("{}", error::plain("usage: khipu test <file.kp>..."));
@@ -561,10 +585,12 @@ fn test_files(paths: &[String]) {
             .into_iter()
             .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
         let mut interpreter = Interpreter::beside(Files::of(Path::new(path)));
+        khipu::task::keep_failures(khipu::task::next_id());
         khipu::http::skip_serving(true);
         let ran = interpreter.run(&setup);
         khipu::http::skip_serving(false);
         if let Err(error) = ran {
+            let error = khipu::task::failures().into_iter().next().unwrap_or(error);
             test_failed(path, None, &error, None, &source);
             failed += 1;
             continue;
@@ -600,30 +626,27 @@ fn test_files(paths: &[String]) {
                 }),
                 Vec::new(),
             );
+            let first = khipu::task::next_id();
             let ran = interpreter.run(&vec![(line, Stmt::Expr(call))]);
-            let failed_running =
-                matches!(&ran, Err(error) if error.stage.is_none() && error.needs().is_none());
-            let expected = fails.as_deref().filter(|_| failed_running);
-            let ran = match (ran, &fails) {
-                (Err(error), Some(text)) if failed_running && error.message.contains(text) => {
-                    Ok(None)
-                }
-                (Ok(_), Some(text)) => Err(Error::new(
-                    line,
-                    format!("the test should fail with {text:?}, but it ended without an error"),
-                )),
-                (ran, _) => ran,
-            };
-            match ran {
-                Ok(_) if json => {
+            let ended = ran.is_ok();
+            let left = khipu::task::unfinished_since(first, AFTER_A_TEST, false);
+            let mut errors = khipu::task::failures();
+            if let Err(error) = ran
+                && (errors.is_empty() || !error.message.starts_with("deadlock:"))
+            {
+                errors.insert(0, error);
+            }
+            let any = !errors.is_empty();
+            match verdict(errors, fails.as_deref(), line) {
+                None if json => {
                     passed += 1;
                     println!("{}", json!({ "file": path, "test": title, "passed": true }));
                 }
-                Ok(_) => {
+                None => {
                     passed += 1;
                     println!("  ✓ {title}");
                 }
-                Err(error) => {
+                Some(error) => {
                     if let Some(needed) = error.needs() {
                         if json {
                             println!(
@@ -636,8 +659,12 @@ fn test_files(paths: &[String]) {
                         continue;
                     }
                     failed += 1;
+                    let expected = fails.as_deref().filter(|_| any && stopped_it(&error));
                     test_failed(path, Some(&title), &error, expected, &source);
                 }
+            }
+            if ended {
+                warn_of(left, &format!("the test '{title}'"));
             }
         }
         let contracts = if source == khipu::stdlib::PRELUDE {
@@ -660,6 +687,10 @@ fn test_files(paths: &[String]) {
                 Measured::Skipped(_) => {}
             }
             cost_measured(path, &cost, &source);
+        }
+        for error in khipu::task::failures() {
+            failed += 1;
+            test_failed(path, None, &error, None, &source);
         }
     }
     if json {

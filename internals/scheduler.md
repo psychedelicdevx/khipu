@@ -34,10 +34,12 @@ struct World {
     blocked: usize,
     names: HashMap<u64, Arc<str>>,
     waiting: HashMap<u64, bool>,
+    serving: HashSet<u64>,
+    failures: Option<(u64, Vec<Error>)>,
 }
 ```
 
-`live` counts the top level and every task spawned and not finished, started or not. `blocked` counts those of them waiting on channels that only the program can send to. `names` maps each task started by `spawn` to the name of its function, and `waiting` holds the tasks that are blocked right now, each with whether its wait is counted; both serve the warning at the end of the program.
+`live` counts the top level and every task spawned and not finished, started or not. `blocked` counts those of them waiting on channels that only the program can send to. `names` maps each task started by `spawn` to the name of its function, and `waiting` holds the tasks that are blocked right now, each with whether its wait is counted; both serve the warning at the end of the program. `serving` holds the tasks inside `Http.serve`, and `failures` is used by [`khipu test`](#tasks-of-a-test) alone.
 
 ## Spawning a task
 
@@ -185,7 +187,10 @@ A channel with a `port` is fed from outside the program: a websocket by the serv
 The top level is not a task: `CURRENT` is empty on its thread, and it has no worker to park on. `wait_for` sends it down a second path, which registers a `Waiter` with no worker and then sleeps on the program's `wake` condvar under the `World` lock:
 
 ```excerpt src/task.rs
-        while wait.armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
+        while wait.armed.load(Ordering::Acquire)
+            && (!counted || world.blocked < world.live)
+            && !world.failed()
+        {
 ```
 
 It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
@@ -261,6 +266,12 @@ error[K305]: in a spawned task: cannot use '+' on number and string, use "${...}
 ```
 
 A task from `spawn_with` carries a `done` callback. The websocket server starts each connection's handler this way. Its error is printed without the prefix, `done(false)` is called, which closes that socket with code 1011, and the program goes on. A handler that returns calls `done(true)`, which closes the socket with 1000.
+
+### Tasks of a test
+
+`khipu test` runs every test of a file in one program, so an error in a task must not end the process there. For each file `test_files` in `src/main.rs` calls `keep_failures` with the next task number. From then on `report` puts the error of a task into `failures` and notifies `wake`, and a top level that waits on a channel stops waiting, since the value may never come. An error of a task with a smaller number, one that an earlier file left running, is dropped.
+
+After a test's body, `unfinished_since` waits for the tasks numbered from the start of that test, as `unfinished` does below and for up to a second, and leaves out those in `serving`, which never end. Then `failures` hands over what was kept. A deadlock reported by the body is dropped when a task failed, because it is what the failure caused.
 
 ## When the program ends
 

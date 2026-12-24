@@ -251,6 +251,8 @@ error[K305]: in a spawned task: cannot use '+' on number and string, use "${...}
 
 When the error has no line, as for a wrong number of arguments to a spawned function whose type the checker cannot see, such as an `any` value or a record field, it is shown as line 0, without the source line.
 
+Under `khipu test` the error fails the test that spawned the task, and the other tests [still run](05-functions-and-contracts.md#tests-that-spawn-tasks).
+
 ## When the program ends
 
 The program ends when its top level finishes or stops with an error. Tasks still running or waiting at that moment are stopped: their remaining output never appears, and an error they would have hit is not reported. To wait for a task, receive from a channel it sends to when it is done. An error that stops the top level does the same: tasks are stopped, not waited for.

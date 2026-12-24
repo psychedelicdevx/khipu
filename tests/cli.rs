@@ -596,6 +596,65 @@ fn a_test_can_say_which_error_it_must_stop_with() {
 }
 
 #[test]
+fn test_waits_for_the_tasks_a_test_spawned() {
+    let dir = std::env::temp_dir().join(format!("khipu-cli-waits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a.kp"),
+        concat!(
+            "fn late(turns: number, i: number) {\n    let n = 0\n    while n < turns {\n        n = n + 1\n    }\n    print([1][i])\n}\n",
+            "fn stuck(c: channel) {\n    receive(c)\n}\n",
+            "fn busy() {\n    while true {\n    }\n}\n",
+            "test \"after its end\" {\n    spawn(late, 30000000, 5)\n}\n",
+            "test \"while it waits\" {\n    spawn(busy)\n    spawn(late, 5000000, 6)\n    receive(channel())\n}\n",
+            "test \"as it should\" fails \"index 7 is out of range\" {\n    spawn(late, 5000000, 7)\n}\n",
+            "test \"waiting\" {\n    spawn(stuck, channel())\n}\n",
+            "test \"running\" {\n    spawn(busy)\n}\n",
+            "test \"no tasks\" {\n}\n",
+        ),
+    )
+    .unwrap();
+    let (code, out, err) = khipu(&["test", "a.kp"], &dir);
+    assert_eq!(code, 1);
+    assert_eq!(
+        out,
+        "a.kp\n  ✗ after its end\n  ✗ while it waits\n  ✓ as it should\n  ✓ waiting\n  ✓ running\n  ✓ no tasks\n\n4 passed, 2 failed\n"
+    );
+    let first =
+        "error[K401]: in a spawned task: index 5 is out of range, the length is 1\n --> a.kp:6\n";
+    assert!(err.starts_with(first), "{err}");
+    assert!(
+        err.contains("\nerror[K401]: in a spawned task: index 6 is out of range"),
+        "{err}"
+    );
+    assert!(
+        err.ends_with(concat!(
+            "warning: the test 'waiting' ended while 1 task was still waiting on a channel: stuck\n",
+            "warning: the test 'running' ended while 1 task was still running: busy\n",
+        )),
+        "{err}"
+    );
+    assert!(
+        !err.contains("deadlock") && !err.contains("index 7"),
+        "{err}"
+    );
+
+    std::fs::write(
+        dir.join("b.kp"),
+        concat!(
+            "fn hello(request) {\n    return Response.text(\"hi\")\n}\n",
+            "fn serve() {\n    Http.serve(18767, hello)\n}\n",
+            "test \"serves\" {\n    spawn(serve)\n    let n = 0\n    while n < 300000000 {\n        n = n + 1\n    }\n",
+            "    assert_eq(Http.get(\"http://localhost:18767/\").body, \"hi\")\n}\n",
+        ),
+    )
+    .unwrap();
+    let (code, _, err) = khipu(&["test", "b.kp"], &dir);
+    assert_eq!((code, err.as_str()), (0, ""));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn test_calls_functions_with_contracts_with_random_inputs() {
     let dir = std::env::temp_dir().join(format!("khipu-cli-random-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

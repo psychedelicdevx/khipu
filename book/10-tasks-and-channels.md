@@ -221,6 +221,8 @@ Here the main program is waiting in `receive` when the task fails, and it is sto
 
 There is no way to catch it in the main program, and the other tasks are stopped too. Errors the checker can see, such as a wrong type in a task's function, stop the program before any task starts.
 
+In a `test` block (chapter 9) the error fails that test and the next ones still run. `khipu test` waits up to a second after the last line of a test for the tasks it spawned, so an error in a task that nobody receives from is found too, and it names the tasks that are not done by then.
+
 ## Loops in tasks run natively
 
 A loop inside a spawned task is compiled to machine code like any other loop (chapter 14), so a task that crunches numbers runs as fast as the same loop in the main program. A long loop does not hold up the others: when another task of the same worker can go on, or a new task with another function is waiting, the loop stops for a moment after a few milliseconds and lets it run. A loop that receives, sends or sleeps stays on the bytecode and takes turns as before. A task's functions are not compiled as whole functions, so a task deep in recursion still gives the others a turn.

@@ -103,10 +103,11 @@ impl Error {
 
     #[must_use]
     pub fn needs(&self) -> Option<String> {
-        if self.message == crate::parser::HOLE {
+        if self.message.ends_with(crate::parser::HOLE) {
             return Some(format!("the '?' on line {}", self.line));
         }
         self.message
+            .trim_start_matches("in a spawned task: ")
             .strip_suffix(crate::parser::UNWRITTEN)
             .filter(|name| !name.contains(' '))
             .map(str::to_string)
