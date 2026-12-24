@@ -350,6 +350,63 @@ the body may have at most 5 bytes, got 11
 | a `max_body` that is negative or not whole | `'max_body' of a route should be a whole number from 0 up, got -1` |
 | a `timeout` that is not above 0, or more than a day | `'timeout' of a route should be a number of seconds above 0 and up to 86400, got 0` |
 
+## cors, secure
+
+```text
+fn Http.cors(handler: fn(Request) -> Response, options: record) -> fn(Request) -> Response
+fn Http.secure(handler: fn(Request) -> Response, headers: record) -> fn(Request) -> Response
+```
+
+Each takes a handler and gives a handler that adds headers to every answer, errors as well. They go around a router, one around the other, and a function of your own that takes a handler and gives one fits between them.
+
+```js
+fn hello(request: Request) -> Response {
+    return Response.text("hello")
+}
+
+let api = Http.cors(hello, { origins: ["https://app.example.com"] })
+Http.serve(8080, Http.secure(api, { "x-frame-options": "SAMEORIGIN" }))
+```
+
+```js
+let reply = Http.request("GET", "http://localhost:8080/", "", { origin: "https://app.example.com" })
+print(reply.headers["access-control-allow-origin"], reply.headers["x-frame-options"])
+```
+
+```output
+https://app.example.com SAMEORIGIN
+```
+
+`cors` lets pages from other origins read the answers, and answers the question a browser asks first (an `OPTIONS` request with `access-control-request-method`) with a 204, without calling the handler. A page from an origin that is not listed gets no such header, and its browser keeps the answer from it. This guards the visitors of other pages, not the server: programs that are no browsers can ask what they like.
+
+| Option | Means | Without it |
+|---|---|---|
+| `origins` | the origins that may read, a list, or `"*"` for all | an error, it has to be said |
+| `methods` | the methods they may use | GET, HEAD, POST, PUT, PATCH, DELETE |
+| `headers` | the headers they may send | the ones the browser asks for |
+| `exposes` | the headers of the answer they may see besides the usual few | none |
+| `credentials` | whether cookies are sent along; not with `"*"` | `false` |
+| `max_age` | seconds a browser may remember the permission | 600 |
+
+`secure` adds these headers. What `headers` says takes the place of one, `none` leaves one out, and a header the handler set itself stays.
+
+| Header | Value | Prevents |
+|---|---|---|
+| `x-content-type-options` | `nosniff` | that a browser takes a file for something else than its type |
+| `x-frame-options` | `DENY` | that another page shows yours in a frame |
+| `referrer-policy` | `strict-origin-when-cross-origin` | that other sites learn the path a visitor came from |
+| `cross-origin-opener-policy` | `same-origin` | that a page that opened yours reaches into it |
+| `strict-transport-security` | `max-age=31536000` | that a browser that came over https comes back without it |
+
+A `content-security-policy` depends on the page, so it is not among them; add yours to `headers`.
+
+| Case | Error |
+|---|---|
+| no `origins` | `Http.cors needs the option origins, a list of origins or "*"` |
+| `"*"` with `credentials: true` | `Http.cors needs a list of origins to allow credentials, "*" is not enough` |
+| something that is not an origin | `'origins' should hold origins such as https://example.com, got 'example.com'` |
+| an option that is not in the table | `Http.cors has no option 'age', the options are origins, methods, headers, exposes, credentials, max_age` |
+
 ## match_path
 
 ```text

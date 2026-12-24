@@ -1,7 +1,8 @@
 use super::*;
 use crate::error::Error;
 
-const FRAGMENTS: [&str; 14] = [
+const FRAGMENTS: [&str; 15] = [
+    "GET, HEAD, POST, PUT, PATCH, DELETE",
     "it does not exist",
     ", but it returned ",
     "internal server error",

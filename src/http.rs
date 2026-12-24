@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 24] = [
+pub static NATIVES: [Native; 29] = [
     Native {
         name: "serve#",
         function: serve,
@@ -74,6 +74,26 @@ pub static NATIVES: [Native; 24] = [
     Native {
         name: "upload_save#",
         function: upload_save,
+    },
+    Native {
+        name: "around#",
+        function: keep,
+    },
+    Native {
+        name: "headers_with#",
+        function: headers_with,
+    },
+    Native {
+        name: "secure#",
+        function: secure,
+    },
+    Native {
+        name: "cors_check#",
+        function: cors_check,
+    },
+    Native {
+        name: "cors#",
+        function: cors,
     },
     Native {
         name: "route_limits#",
@@ -252,6 +272,16 @@ use unavailable as events;
 #[cfg(target_arch = "wasm32")]
 use unavailable as files;
 #[cfg(target_arch = "wasm32")]
+use unavailable as keep;
+#[cfg(target_arch = "wasm32")]
+use unavailable as headers_with;
+#[cfg(target_arch = "wasm32")]
+use unavailable as secure;
+#[cfg(target_arch = "wasm32")]
+use unavailable as cors_check;
+#[cfg(target_arch = "wasm32")]
+use unavailable as cors;
+#[cfg(target_arch = "wasm32")]
 use unavailable as route_limits;
 #[cfg(target_arch = "wasm32")]
 use unavailable as parameter_number;
@@ -286,7 +316,10 @@ use unavailable as upload_bytes;
 use unavailable as upload_save;
 
 #[cfg(not(target_arch = "wasm32"))]
-use around::{parameter_missing, parameter_number, request_json, route_limits};
+use around::{
+    cors, cors_check, headers_with, keep, parameter_missing, parameter_number, request_json,
+    route_limits, secure,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]

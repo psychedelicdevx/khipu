@@ -1436,6 +1436,32 @@ struct Http {
         }
     }
 
+    fn cors(handler: fn(Request) -> Response, options: record) -> fn(Request) -> Response
+        example Http.cors(fn(request: Request) -> Response { return Response.text("hi") }, { origins: "*" })(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).headers["access-control-allow-origin"] == "*"
+    {
+        cors_check#(options)
+        return fn(request: Request) -> Response {
+            let answer = cors#(options, request.method, request.headers)
+            if answer[0] {
+                return Response { status: 204, body: "", headers: answer[1] }
+            }
+            around#(answer[1])
+            let response = handler(request)
+            return Response { status: response.status, body: response.body, headers: headers_with#(response.headers, answer[1]), bytes: response.bytes }
+        }
+    }
+
+    fn secure(handler: fn(Request) -> Response, headers: record) -> fn(Request) -> Response
+        example Http.secure(fn(request: Request) -> Response { return Response.text("hi") }, {})(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).headers["x-frame-options"] == "DENY"
+    {
+        let all = secure#(headers)
+        return fn(request: Request) -> Response {
+            around#(all)
+            let response = handler(request)
+            return Response { status: response.status, body: response.body, headers: headers_with#(response.headers, all), bytes: response.bytes }
+        }
+    }
+
     fn router(routes: list<Route>, not_found: any) -> fn(Request) -> Response
         example Http.router != none
     {

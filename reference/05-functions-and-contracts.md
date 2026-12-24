@@ -290,7 +290,7 @@ main.kp
 | `uses` | What it covers |
 |---|---|
 | `File` | every function of `File`, and `Response.file` |
-| `Http` | every function of `Http` except `Http.router` and `Http.files`, which covers `File` |
+| `Http` | every function of `Http` except `Http.router`, `Http.cors`, `Http.secure` and `Http.files`, which covers `File` |
 | `Process` | every function of `Process`, and `input` |
 | `Database` | `Postgres`, `Sqlite` and the methods of `Database` |
 | `Redis` | `Redis.connect` and the methods of `Redis` |

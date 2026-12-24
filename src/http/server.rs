@@ -430,7 +430,7 @@ impl Asked<'_> {
     }
 
     fn plain(&self, status: u16, body: &str) -> u16 {
-        let _ = self.write(status, body.as_bytes(), &Value::record(Vec::new()));
+        let _ = self.write(status, body.as_bytes(), &super::around::around());
         status
     }
 
@@ -441,6 +441,7 @@ impl Asked<'_> {
 }
 
 fn answer(vm: &mut Vm, handler: &Value, request: Value, asked: Asked, hub: &Hub) -> u16 {
+    super::around::begin();
     let returned = vm.call(handler.clone(), vec![request]);
     until(None);
     let returned = match returned {

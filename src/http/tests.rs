@@ -1861,8 +1861,9 @@ fn missing(request: Request) -> Response {
 
 fn around_server() -> u16 {
     let port = free_port();
-    let source =
-        format!("{AROUND}let handler = Http.router(routes, missing)\nHttp.serve({port}, handler)");
+    let source = format!(
+        "{AROUND}let handler = Http.router(routes, missing)\nHttp.serve({port}, Http.secure(Http.cors(handler, {{ origins: [\"https://a.example\"], credentials: true, exposes: [\"x-total\"] }}), {{ \"x-frame-options\": \"SAMEORIGIN\", \"referrer-policy\": none }}))"
+    );
     std::thread::spawn(move || {
         let _ = run(&source);
     });
@@ -1909,6 +1910,7 @@ fn a_parameter_that_is_wrong_is_the_mistake_of_the_client_and_is_named() {
             "{request}: {head}"
         );
         assert_eq!(got, body, "{request}");
+        assert!(head.contains("x-frame-options: SAMEORIGIN\r\n"), "{head}");
         assert_eq!(head.contains("content-length"), status != 204, "{head}");
     }
     let (head, _) = asked(port, "GET /moved HTTP/1.1\r\nConnection: close\r\n\r\n");
@@ -1948,6 +1950,92 @@ fn a_route_has_limits_of_its_own_for_size_and_time() {
         asked(port, "GET /notes/1 HTTP/1.1\r\nConnection: close\r\n\r\n").1,
         "1"
     );
+}
+
+#[test]
+fn a_page_from_an_allowed_origin_may_read_answers_and_errors_and_no_other() {
+    let port = around_server();
+    let from = |method: &str, path: &str, origin: &str, more: &str| {
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nOrigin: {origin}\r\n{more}Connection: close\r\n\r\n"
+        );
+        asked(port, &request).0
+    };
+    for path in ["/notes/7", "/notes/x", "/wrong", "/none"] {
+        let head = from("GET", path, "https://a.example", "");
+        for line in [
+            "access-control-allow-origin: https://a.example\r\n",
+            "access-control-allow-credentials: true\r\n",
+            "access-control-expose-headers: x-total\r\n",
+            "vary: origin\r\n",
+            "x-content-type-options: nosniff\r\n",
+        ] {
+            assert!(head.contains(line), "{path}: {head}");
+        }
+        assert!(!head.contains("referrer-policy"), "{head}");
+    }
+    let head = from("GET", "/notes/7", "https://b.example", "");
+    assert!(
+        head.contains("vary: origin\r\n") && !head.contains("access-control"),
+        "{head}"
+    );
+    let ask = "Access-Control-Request-Method: PUT\r\nAccess-Control-Request-Headers: x-key\r\n";
+    let head = from("OPTIONS", "/notes/7", "https://a.example", ask);
+    assert!(head.starts_with("HTTP/1.1 204 No Content\r\n"), "{head}");
+    assert!(
+        head.contains("access-control-allow-headers: x-key\r\n"),
+        "{head}"
+    );
+    assert!(
+        head.contains("access-control-allow-methods: GET, HEAD, POST, PUT, PATCH, DELETE\r\n"),
+        "{head}"
+    );
+    assert!(head.contains("access-control-max-age: 600\r\n"), "{head}");
+    let head = from("OPTIONS", "/notes/7", "https://b.example", ask);
+    assert!(
+        head.starts_with("HTTP/1.1 204 ") && !head.contains("access-control"),
+        "{head}"
+    );
+}
+
+#[test]
+fn options_for_other_origins_are_checked_before_the_server_starts() {
+    let handler = "fn(request: Request) -> Response { return Response.text(\"hi\") }";
+    for (options, message) in [
+        (
+            "{}",
+            "Http.cors needs the option origins, a list of origins or \"*\"",
+        ),
+        (
+            "{ origins: \"*\", credentials: true }",
+            "Http.cors needs a list of origins to allow credentials, \"*\" is not enough",
+        ),
+        (
+            "{ origins: [\"example.com\"] }",
+            "'origins' should hold origins such as https://example.com, got 'example.com'",
+        ),
+        (
+            "{ origins: [\"https://example.com/\"] }",
+            "'origins' should hold origins such as https://example.com, got 'https://example.com/'",
+        ),
+        (
+            "{ origins: \"*\", age: 1 }",
+            "Http.cors has no option 'age', the options are origins, methods, headers, exposes, credentials, max_age",
+        ),
+        (
+            "{ origins: \"*\", max_age: -1 }",
+            "'max_age' should be a number of seconds from 0 up, got -1",
+        ),
+        (
+            "{ origins: \"*\", methods: \"GET\" }",
+            "'methods' should be a list of strings, got string",
+        ),
+    ] {
+        assert_eq!(
+            error(&format!("Http.cors({handler}, {options})")).message,
+            message
+        );
+    }
 }
 
 #[test]
