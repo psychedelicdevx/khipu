@@ -174,6 +174,7 @@ fn a_loop_over_a_list_of_lists_is_refused_rather_than_emitted() {
             ("total".to_string(), Place::Local(1)),
         ],
         tier: std::cell::Cell::new(khipu::native::Tier::default()),
+        woven: std::cell::Cell::default(),
     };
     let kinds = [Kind::List(Elem::List), Kind::Num];
     let kernels = group_loop(
@@ -207,6 +208,7 @@ fn a_loop_over_a_list_of_structs_is_refused_rather_than_emitted() {
             ("total".to_string(), Place::Local(1)),
         ],
         tier: std::cell::Cell::new(khipu::native::Tier::default()),
+        woven: std::cell::Cell::default(),
     };
     let layouts = [("P".to_string(), vec![("x".to_string(), Kind::Num)])];
     let kinds = [Kind::List(Elem::Struct(0)), Kind::Num];
@@ -261,6 +263,7 @@ fn a_loop_that_calls_a_closure_is_refused_rather_than_emitted() {
             ("tick".to_string(), Place::Local(1)),
         ],
         tier: std::cell::Cell::new(khipu::native::Tier::default()),
+        woven: std::cell::Cell::default(),
     };
     let kernels = group_loop(
         &source,
