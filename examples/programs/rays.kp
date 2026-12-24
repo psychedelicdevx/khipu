@@ -114,3 +114,36 @@ test "a ray meets the front of a ball" {
     assert_eq(distance_to(ball, Ray { origin: vec(0, 3, 0), direction: vec(0, 0, 1) }), none)
     assert_eq(nearest([ball], Ray { origin: vec(0, 0, 0), direction: vec(0, 0, 1) })?.normal, vec(0, 0, -1))
 }
+
+let light = vec(-0.5, 0.8, -0.4).unit()
+
+fn sky(direction: Vec) -> Vec {
+    let height = direction.y.max(0)
+    return vec(0.75 - 0.5 * height, 0.85 - 0.3 * height, 1)
+}
+
+fn colour_of(balls: list<Ball>, ray: Ray, bounces: number) -> Vec {
+    let hit = nearest(balls, ray)
+    if hit == none {
+        return sky(ray.direction)
+    }
+    let normal = hit?.normal ?? light
+    let point = hit?.point ?? light
+    let brightness = 0.2
+    if nearest(balls, Ray { origin: point, direction: light }) == none {
+        brightness = brightness + 0.8 * normal.dot(light).max(0)
+    }
+    let shine = hit?.shine ?? 0
+    let own = (hit?.colour ?? light).times(brightness * (1 - shine))
+    if shine == 0 || bounces == 0 {
+        return own
+    }
+    let mirrored = Ray { origin: point, direction: ray.direction.reflected(normal) }
+    return own.plus(colour_of(balls, mirrored, bounces - 1).times(shine))
+}
+
+test "a ball throws a shadow on the floor" {
+    let ball = Ball { centre: vec(0, 2, 0), radius: 1, colour: vec(1, 0, 0), shine: 0 }
+    let down = Ray { origin: vec(1.25, 1, 1), direction: vec(0, -1, 0) }
+    assert(colour_of([ball], down, 0).x < colour_of([], down, 0).x)
+}
