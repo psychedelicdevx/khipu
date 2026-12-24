@@ -1654,6 +1654,21 @@ impl Drop for Recorded {
 }
 
 #[test]
+fn a_replay_waits_for_no_clock_and_tells_the_same_time() {
+    let tape = Recorded::new("time");
+    let started = std::time::Instant::now();
+    let (code, out, err) = tape.twice(
+        "let beat = Time.every(0.05)\nlet done = channel()\nfn nap(n: number) {\n    Time.sleep(n / 10)\n    send(done, n)\n}\nspawn(nap, 2)\nspawn(nap, 1)\nprint(receive(done), receive(done), receive(beat))\nselect {\n    receive(done) => print(\"got one\")\n    receive(Time.after(2)) => print(\"gave up\")\n}\nclose(beat)\nprint(Time.now(), Time.clock(), Time.measure(fn() { Time.sleep(0.01) }))",
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("1 2 1\ngave up\nTime {"), "{out}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(6),
+        "a replay slept"
+    );
+}
+
+#[test]
 fn a_replay_gives_the_program_what_it_was_given() {
     let tape = Recorded::new("replay");
     tape.write("lib.kp", "fn double(n: number) -> number { return n * 2 }");

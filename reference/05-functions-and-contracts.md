@@ -294,6 +294,7 @@ main.kp
 | `Process` | every function of `Process`, and `input` |
 | `Database` | `Postgres`, `Sqlite` and the methods of `Database` |
 | `Redis` | `Redis.connect` and the methods of `Redis` |
+| `Time` | the functions of `Time` that read the clock or wait: `now`, `clock`, `measure`, `sleep`, `after`, `every` |
 
 ```js
 fn load(path: string) -> list<string> uses File {
