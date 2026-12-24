@@ -36,6 +36,14 @@ pub trait Endpoint: Send + Sync {
     fn send(&self, value: &Value) -> Result<(), String>;
     fn close(&self, code: u16, reason: &str);
     fn protocol(&self) -> Option<String>;
+    fn held(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        None
+    }
+}
+
+#[must_use]
+pub fn held(channel: &Channel) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+    channel.port.as_ref()?.held()
 }
 
 pub fn protocol(channel: &Channel) -> Option<String> {
@@ -77,6 +85,11 @@ pub fn deliver_record(channel: &Channel, fields: Vec<(String, Slot)>) {
 
 pub fn pending(channel: &Channel) -> usize {
     lock(&channel.state).queue.len()
+}
+
+#[must_use]
+pub fn open(channel: &Channel) -> bool {
+    !lock(&channel.state).closed
 }
 
 pub fn seal(channel: &Channel) {
@@ -965,6 +978,11 @@ pub fn next_id() -> u64 {
 
 pub fn set_program(path: &str, source: &str) {
     let _ = PROGRAM.set((path.to_string(), source.to_string()));
+}
+
+#[must_use]
+pub fn program_path() -> &'static str {
+    PROGRAM.get().map_or("", |(path, _)| path)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

@@ -30,6 +30,8 @@ pub mod db;
 pub mod edit;
 mod encoding;
 pub mod error;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod feed;
 pub mod format;
 pub mod gc;
 pub mod http;
