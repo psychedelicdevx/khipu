@@ -1,9 +1,25 @@
-use crate::value::{Native, Value, expect_number as number, expect_text as text};
+use std::cell::Cell;
 
-pub static NATIVES: &[Native] = &[Native {
-    name: "whole#",
-    function: whole,
-}];
+use crate::stdlib::order;
+use crate::value::{Native, Value, charge, expect_number as number, expect_text as text};
+
+pub static NATIVES: &[Native] = &[
+    Native {
+        name: "whole#",
+        function: whole,
+    },
+    Native {
+        name: "order#",
+        function: order_native,
+    },
+];
+
+fn order_native(args: &[Value]) -> Result<Value, String> {
+    let work = Cell::new(0);
+    let found = order(&args[0], &args[1], &work)?;
+    charge(work.get());
+    Ok(Value::Number(f64::from(found as i8)))
+}
 
 fn whole(args: &[Value]) -> Result<Value, String> {
     let what = text(&args[0], "whole")?;

@@ -66,6 +66,7 @@ const FREE: &[&str] = &[
     "auth_bearer#",
     "limit_address#",
     "whole#",
+    "order#",
 ];
 
 #[test]

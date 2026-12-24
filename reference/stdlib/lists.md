@@ -292,6 +292,29 @@ print(empty.sum(), empty.min())
 | a list of another type | `list.sum needs a list<number>, got list<string>` |
 | an item that turns out not to be a number | `sum needs a number, got string` |
 
+## min_by, max_by, sum_by
+
+```text
+fn list.min_by<T>(self: list<T>, key: fn(T) -> any) -> T?
+fn list.max_by<T>(self: list<T>, key: fn(T) -> any) -> T?
+fn list.sum_by<T>(self: list<T>, amount: fn(T) -> number) -> number
+```
+
+The item with the smallest or the largest key, and the total of what the function gives for each item. Keys are compared as in [`sort_by`](#sorted-sort_by-sorted_desc-sort_by_desc). Of several items with the same key the first is given, and `none` for an empty list.
+
+```js
+let words = ["fig", "apple", "pear", "grape"]
+fn size(word: string) -> number {
+    return word.len()
+}
+
+print(words.min_by(size), words.max_by(size), words.sum_by(size))
+```
+
+```output
+fig apple 17
+```
+
 ## product, average, median
 
 ```text

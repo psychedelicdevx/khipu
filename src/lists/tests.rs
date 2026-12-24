@@ -111,3 +111,16 @@ fn lists_are_sorted_by_their_first_difference() {
         "can only sort numbers or strings, got bool and bool"
     );
 }
+
+#[test]
+fn min_by_and_max_by_take_any_key_that_sorts() {
+    assert_eq!(
+        shown("[[2, \"b\"], [2, \"a\"]].min_by(fn(v: list<any>) -> any { return v })"),
+        "[2, \"a\"]"
+    );
+    assert_eq!(shown("[].max_by(fn(v) { return v })"), "none");
+    assert_eq!(
+        error("[1, 2].min_by(fn(v) { return none })").message,
+        "can only sort numbers or strings, got none and none"
+    );
+}
