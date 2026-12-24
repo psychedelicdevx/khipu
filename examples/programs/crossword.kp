@@ -39,7 +39,7 @@ test "words go across and down, between the black cells" {
 }
 
 let words = [
-    "able about above acre actor adapt adult agent agree alarm alert alien alive alone alto angel angle anti apple",
+    "able about above acre actor adapt adult agree alarm alert alien alive alone alto angel angle anti apple",
     "apron area arena arid arise aroma art ash aside asset ate atom aunt avoid awake bar bare basic basin bat beach",
     "bean bear beat bed bee begin begun below bench berry bet bird birth bit black blade blame blank blend block",
     "bloom board boat bore born brain brave bread break brick bride brief bring broad brown brush build cabin cable",
