@@ -1,7 +1,7 @@
 use super::{OWN, SHOWN, TAKEN, decode, encode};
 use crate::value::Value;
 
-const FREE: [&str; 63] = [
+const FREE: [&str; 68] = [
     "len",
     "push",
     "range",
@@ -45,6 +45,11 @@ const FREE: [&str; 63] = [
     "bytes_from#",
     "contract#",
     "show#",
+    "range#",
+    "turns#",
+    "after#",
+    "each#",
+    "key#",
     "websocket_request#",
     "websocket_protocols#",
     "match_path#",
@@ -72,6 +77,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
     let natives: Vec<&str> = crate::value::NATIVES
         .iter()
         .chain(crate::stdlib::NATIVES.iter())
+        .chain(crate::ranges::NATIVES.iter())
         .chain(crate::http::NATIVES.iter())
         .chain(crate::db::NATIVES.iter())
         .chain(crate::log::NATIVES.iter())
