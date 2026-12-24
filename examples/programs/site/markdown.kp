@@ -1,0 +1,65 @@
+fn between(text: string, at: number, mark: string) -> number? {
+    let end = text.slice(at, text.len()).index_of(mark)
+    if end == none {
+        return none
+    }
+    return at + (end ?? 0)
+}
+
+fn safe_address(address: string) -> string
+    example safe_address("notes.html") == "notes.html"
+    example safe_address("javascript:alert(1)") == "#"
+{
+    let scheme = address.index_of(":")
+    if scheme == none || ["http", "https", "mailto"].contains(address.slice(0, scheme ?? 0)) {
+        return Html.escape(address)
+    }
+    return "#"
+}
+
+fn inline(text: string) -> string
+    example inline("a *b* **c** `<d>`") == "a <em>b</em> <strong>c</strong> <code>&lt;d&gt;</code>"
+    example inline("[tea](tea.html) & 2 * 3") == "<a href=\"tea.html\">tea</a> &amp; 2 * 3"
+{
+    let html = ""
+    let at = 0
+    while at < text.len() {
+        let rest = text.slice(at, (at + 2).min(text.len()))
+        let mark = match rest {
+            "**" => "**"
+            _ => rest[0]
+        }
+        let start = at + mark.len()
+        if mark == "[" {
+            let middle = between(text, start, "](") ?? -1
+            let end = between(text, middle + 2, ")") ?? -1
+            if middle > 0 && end > middle {
+                let address = safe_address(text.slice(middle + 2, end))
+                html = html + "<a href=\"${address}\">${inline(text.slice(start, middle))}</a>"
+                at = end + 1
+                continue
+            }
+        }
+        if ["**", "*", "`"].contains(mark) && start < text.len() && text[start] != " " {
+            let end = between(text, start, mark) ?? -1
+            if end > start && text[end - 1] != " " {
+                let inside = text.slice(start, end)
+                html = html + match mark {
+                    "**" => "<strong>${inline(inside)}</strong>"
+                    "*" => "<em>${inline(inside)}</em>"
+                    _ => "<code>${Html.escape(inside)}</code>"
+                }
+                at = end + mark.len()
+                continue
+            }
+        }
+        html = html + Html.escape(rest[0])
+        at = at + 1
+    }
+    return html
+}
+
+test "marks without an end are only letters" {
+    assert_eq(inline("*a **b [c](d"), "*a **b [c](d")
+    assert_eq(inline(""), "")
+}
