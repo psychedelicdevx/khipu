@@ -1,9 +1,11 @@
 """generated.py <programs> <first seed> <main> <new> [folder for the programs that differ]
 
 Writes random programs full of small functions that call each other: with errors inside them, contracts, parameters
-they write to, functions that are given new values, recursion up to the limit, and tasks. Output, error text and exit
-code of both builds have to be the same."""
+they write to, functions that are given new values, recursion up to the limit, and tasks. Every second program has only
+numbers and lists of numbers in long loops, so that it becomes native code. Output, error text and exit code of both
+builds have to be the same."""
 
+import itertools
 import random
 import subprocess
 import sys
@@ -193,7 +195,7 @@ class Program:
                 parts.append(f"print({name}({self.pick(5, 9000, 9994, 9995, 9996, 9997, 9998, 9999, 12000)}, items[0]))")
             elif kind < 0.85:
                 done = self.fresh("done")
-                parts.append(f"let {done} = channel()\nspawn(fn() {{\n    for i in range(3) {{\n        send({done}, {r.choice(self.mids)}(items[0], i, 2))\n    }}\n}})\nprint(receive({done}), receive({done}))")
+                parts.append(f"let {done} = channel()\nspawn(fn() {{\n    for i in range(3) {{\n        send({done}, {r.choice(self.mids)}(items[0], i, 2))\n    }}\n}})\nprint(receive({done}), receive({done}), receive({done}))")
             else:
                 parts.append(self.given(0))
         parts.append("print(level, items)")
@@ -205,6 +207,78 @@ class Program:
         params = ", ".join(f"{param}: any" for param in ["a", "b", "c"][:count])
         fresh = f"fn({params}) -> any {{ return {self.constant()} }}"
         return f"{name} = {self.pick(*others, fresh)}"
+
+
+class Numbers:
+    def __init__(self, seed):
+        self.r = random.Random(seed)
+        self.calls = []
+        parts = ["let level = 1", "let other = 0.5", "let kept = [3, 1, 4, 1, 5, 9, 2, 6]"]
+        parts += [self.function(at) for at in range(self.r.randint(2, 6))]
+        parts += [self.loop(at) for at in range(self.r.randint(1, 3))]
+        self.text = "\n\n".join([*parts, "print(level, other, kept)"]) + "\n"
+
+    def value(self, names, depth=0):
+        r = self.r
+        if depth > 2 or r.random() < 0.3:
+            return r.choice([*names, *names, "level", "other", "2", "0.25", "7"])
+        kind = r.random()
+        if kind < 0.3 and self.calls:
+            name, count = r.choice(self.calls)
+            return f"{name}({', '.join(self.value(names, depth + 1) for _ in range(count))})"
+        if kind < 0.38:
+            return f"kept[{r.choice(names)} % 8]" if r.random() < 0.8 else f"kept[{r.choice(names)}]"
+        return f"({self.value(names, depth + 1)} {r.choice('++-*%')} {self.value(names, depth + 1)})"
+
+    def body(self, names, pad):
+        r, out, own = self.r, [], list(names)
+        for _ in range(r.choice([0, 0, 1, 1, 2, 3])):
+            kind = r.random()
+            if kind < 0.3:
+                out.append(f"{pad}let v{len(own)} = {self.value(own)}")
+                own.append(f"v{len(own)}")
+            elif kind < 0.5:
+                out.append(f"{pad}{r.choice(['level', 'other'])} = {self.value(own)} % {r.choice([97, 1009, 3.5])}")
+            elif kind < 0.6:
+                out.append(f"{pad}{r.choice(own)} = {self.value(own)}")
+            elif kind < 0.7:
+                out.append(f"{pad}kept[{r.choice([0, 3, 7, 7, 9])}] = {self.value(own)} % 11")
+            else:
+                leave = f"return {self.value(own)}"
+                out += [f"{pad}if {r.choice(own)} {r.choice(['<', '>', '==', '!='])} {self.value(own)} {{", f"{pad}    {leave}", f"{pad}}}"]
+        return [*out, f"{pad}return {self.value(own)}"]
+
+    def function(self, at):
+        r, name, count = self.r, f"f{at}", self.r.randint(1, 3)
+        names = ["a", "b", "c"][:count]
+        head = f"fn {name}({', '.join(name + ': number' for name in names)}) -> number"
+        if r.random() < 0.2:
+            head += f"\n    requires a != {r.choice([3, 700, 2999, 100000])}\n"
+        lines = self.body(names, "    ")
+        if r.random() < 0.15:
+            less = ", ".join(["a - 1", *names[1:]])
+            lines = [f"    if a > {r.choice([0, 0, 0, -8000, -20000])} {{", f"        return {name}({less}) {r.choice(['', '+ 1'])}", "    }", *lines]
+        self.calls.append((name, count))
+        return head + " {\n" + "\n".join(lines) + "\n}"
+
+    def loop(self, at):
+        r = self.r
+        turns = r.choice([5, 1500, 3000, 3000])
+        lines = [f"        sum = (sum + {self.value(['i', 'i', 'sum'])}) % 100003" for _ in range(r.randint(1, 2))]
+        if r.random() < 0.25:
+            lines.append(f"        level = {self.value(['i', 'sum'])} % 13")
+        same = [pair for pair in itertools.permutations(self.calls, 2) if pair[0][1] == pair[1][1]]
+        given = ""
+        if same and r.random() < 0.3:
+            (one, _), (two, _) = r.choice(same)
+            given = f"\n{one} = {two}"
+        whole = f"    let sum = 0\n    for i in range({turns}) {{\n" + "\n".join(lines) + "\n    }"
+        if r.random() < 0.5:
+            return f"fn run{at}() -> number {{\n{whole}\n    return sum\n}}\n\nprint(run{at}()){given}\nprint(run{at}())"
+        done = f"done{at}"
+        if r.random() < 0.3:
+            return f"let {done} = channel()\nspawn(fn() {{\n{whole}\n    send({done}, sum)\n}})\nprint(receive({done})){given}"
+        return f"if true {{\n{whole}\n    print(sum)\n}}{given}"
 
 
 def run(build, path):
@@ -222,7 +296,7 @@ def main():
 
     def one(seed):
         path = folder / f"{seed}.kp"
-        path.write_text(Program(seed).text)
+        path.write_text((Numbers if seed % 2 else Program)(seed).text)
         return seed, path, run(old, path), run(new, path)
 
     with ThreadPoolExecutor(3) as pool:

@@ -72,4 +72,5 @@ def main():
             print(f"  {label:18} {middle:7.1f} ({min(row):.1f} to {max(row):.1f}) {first / middle:.2f}", flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
