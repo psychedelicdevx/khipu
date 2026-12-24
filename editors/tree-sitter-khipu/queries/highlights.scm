@@ -1,4 +1,5 @@
 (comment) @comment
+(block_comment) @comment
 
 (number) @number
 (negative_number) @number
@@ -78,7 +79,7 @@
 (select_statement keyword: (identifier) @keyword.conditional)
 
 [
-  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>" ".." "..="
+  "=" "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<=" ">>=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&" "|" "^" "~" "<<" ">>" "&&" "||" "!" "??" "->" "=>" ".." "..="
 ] @operator
 
 ["." "?." "," ":" "?"] @punctuation.delimiter

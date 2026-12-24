@@ -24,7 +24,7 @@ This chapter describes how Khipu turns the text of a file into a syntax tree the
 
 These structures carry the state.
 
-- `Tokens` is a `Vec<(Token, usize)>`, each token with the line it starts on. Beside it, `scan` returns one `Span` per token, its start and end in the file.
+- `Tokens` is a `Vec<(Token, usize)>`, each token with the line it starts on. Beside it, `scan` returns one `Span` per token, its start and end in the file, and `scan_all` the spans of the comments too, which no token shows.
 - `Block` is a `Vec<(usize, Stmt)>`. A statement has a line. An expression has none, with the exceptions listed in [Lines in the tree](#lines-in-the-tree).
 - `Type` is one enum for what is written after a `:` and what the checker works out.
 - `Checker` holds the scopes, the declared structs and enums, the functions it is inside of, and what it found: `more`, the errors; `holes`; `names`, every name with its type; and `owners`, the type in front of each `.name`.
@@ -38,7 +38,7 @@ The library is read with `lex_prelude`, the one difference being that a name may
 
 ## The lexer
 
-`scan_tokens` walks the text as a `Vec<char>` with one loop: comments first, then two-character signs, then single ones, then strings, numbers and words. Two-character signs are tried first so that `==` is not two `=`. A line feed is a token, `Newline`, since it ends a statement; spaces, tabs and carriage returns are skipped.
+`scan_tokens` walks the text as a `Vec<char>` with one loop: comments first, then two-character signs, then single ones, then strings, numbers and words. Two-character signs are tried first so that `==` is not two `=`. `<<` and `>>` are such signs, so `parse_type` splits a `>>` where it needs only one `>`, as at the end of `list<list<number>>`. A number takes every letter, digit, dot and underscore that follows, and `read_number` then says what is wrong with the whole of it. A line feed is a token, `Newline`, since it ends a statement; spaces, tabs and carriage returns are skipped.
 
 ### Positions
 
@@ -55,11 +55,11 @@ If the turn that just ended pushed a token, there is one span too few, and the t
 
 `Parser::prepare` turns each span into a column and a width with the list of line starts, and keeps them in `Parser::columns`. They are used for errors and for holes. The spans themselves are kept only by `Parser::indexed`, described in [The index](#the-index). A parser made with `Parser::new` from tokens alone, as for the library, has neither, and its errors have a line and no column.
 
-`src/format.rs` calls `scan` too, on one line of the file at a time, and takes what follows the last span on the line for the comment. That works because no token crosses a line feed.
+`src/format.rs` calls `scan_all` and writes the tokens up to each `Newline` as one line, with the comments put back between them by their positions. Text and comments that hold line feeds stay whole: the lines of a text move to one level deeper than the line it starts on, together with its closing quotes, so that the text stays the same, and those of a comment move as far as its start did.
 
 ### Strings and interpolation
 
-`lex_string` reads a string and gives a `Str`, or a `Template` when it met a `${`. A template is a list of `StringPart`s, `Text` with its escapes already replaced and `Code` with the characters between `${` and `}` untouched. To find the matching `}` the lexer counts braces, and when it meets a `"` it calls itself to skip the string inside, whose own token it throws away. So the lexer knows where an embedded expression ends, and nothing else about it.
+`lex_string` reads a string in any of its forms and gives a `Str`, or a `Template` when it met a `${`. For text over several lines it notes where each line starts in the file and in the parts; when the closing quotes are found and with them the margin, `remove_margin` checks every line and takes the margin off. A template is a list of `StringPart`s, `Text` with its escapes already replaced and `Code` with the characters between `${` and `}` untouched, how far from the start of the string they begin and on which of its lines. To find the matching `}` the lexer counts braces, and when it meets a `"` it calls itself to skip the string inside, whose own token it throws away. So the lexer knows where an embedded expression ends, and nothing else about it.
 
 The parser does the rest. `Parser::template` hands each `Code` to `embedded`, which scans it again and gives the tokens to a parser of their own:
 
@@ -79,7 +79,7 @@ Several things follow from this being a second parser.
 - It starts at the nesting level and the block depth of the outer parser, so the limit of 200 counts through `${...}`. Its loop and function depth and `no_struct` start afresh. `lex_string` has the same limit for strings inside strings, since it calls itself before the parser sees anything.
 - The expression, its height, the index's mentions and the `examples` are taken from it.
 
-When positions are wanted, `template` also walks the original text beside the parts, stepping two characters over each `\`, to learn where each `${` began. The text part cannot be used for that, because its escapes have been replaced and its length has changed. `embedded` adds that base to the spans of the inner tokens, and that is how a name inside a string can be renamed.
+`embedded` adds the place where the code begins to the spans of the inner tokens, and that is how a name inside a string can be renamed. An expression on a later line than its string is wrapped in `Expr::Line`, so that an error in it names that line.
 
 ## The parser
 
@@ -90,7 +90,7 @@ The parser is written by hand, one function for each rule, with `pos` as the ind
 Each level of precedence is a function that reads the next tighter level, then loops while it sees one of its own signs:
 
 ```text
-expression -> coalesce -> or -> and -> equality -> comparison -> term -> factor -> unary -> call -> primary
+expression -> coalesce -> or -> and -> equality -> comparison -> bits -> term -> factor -> unary -> call -> primary
 ```
 
 ```excerpt src/parser.rs
@@ -105,7 +105,7 @@ expression -> coalesce -> or -> and -> equality -> comparison -> term -> factor 
     }
 ```
 
-The loop makes every binary operator group to the left: what has been read becomes the left side of the next one. `operand` reads the right side and counts the operator towards the height described under [Nesting](#nesting). `unary` collects the signs first and wraps them around the operand from the last to the first, so it groups to the right. A new operator goes into the function of its level, and a new level is one more function in the chain. The table the user sees is in [Grammar and precedence](../reference/03-expressions.md#grammar-and-precedence).
+The loop makes every binary operator group to the left: what has been read becomes the left side of the next one. `operand` reads the right side and counts the operator towards the height described under [Nesting](#nesting). `unary` collects the signs first and wraps them around the operand from the last to the first, so it groups to the right. `bits` reads the four levels of `|`, `^`, `&` and the shifts in one function, which is told the loosest one it may take, so that an expression without them costs one call and not four. A new operator goes into the function of its level, and a new level is one more function in the chain. The table the user sees is in [Grammar and precedence](../reference/03-expressions.md#grammar-and-precedence).
 
 None of these functions skips a `Newline`, and that is the whole of the rule that an expression ends with its line. The places where a line may be broken are the ones that call `skip_newlines`: `items`, `record`, `struct_literal`, the lists of a declaration, and the clauses of a function.
 
@@ -131,6 +131,8 @@ A pass that looks at the shape of an expression has to see through `Expr::Line`.
 Several forms have no node of their own. The parser turns them into the ones that exist, so the later stages need no case for them.
 
 - `select { ... }` becomes a block, written as `if true { ... }`, that calls `select#` with a list of the channels, keeps the answer under a name containing `#`, and picks the arm with a chain of `if`s on its first item.
+- `x += e` becomes `x = x + e`, and so do the other updates. Where working out the target twice could be seen, as in `xs[next()] += 1`, `updated` first puts its parts into names that contain `#`, inside `if true { ... }`. `s += a + "x"` becomes `s + a + "x"`, grouped to the left, so that the compiler finds the way that appends to `s` in place.
+- `~x` becomes a binary `BitNot` of `x` and `-1`, so that the later stages see one kind of bit operation.
 - `requires c` becomes `if c { } else { contract#(message) }` at the start of the body. The message is a template with the text of the clause and each parameter's value.
 - `ensures c` replaces each `return e` with a block, again `if true { ... }`, that binds `result`, tests every clause and returns `result`. `with_ensures` and `expr_with_ensures` find the `return`s, including those in the arms of a `match` that is part of an expression. They do not go into a nested function, whose `return` is its own.
 - `example e` becomes a `Stmt::Test` placed after the statement it belongs to, with `assert_eq` when the clause is a comparison with `==` and `assert` otherwise. The parser collects them in `examples` until it is back outside every function.
@@ -426,7 +428,7 @@ The audit gives the reason for the table under "Error codes": several hundred pl
 
 ## Reviewing a change to the front end
 
-- **A token does not cross a line.** `src/format.rs` scans each line alone. A token that spans lines, a string for instance, needs the formatter changed first.
+- **Only strings cross a line.** Every other token starts and ends on one line, and its line number is the one it starts on. `columns` cuts the mark under an error off at the end of the first line.
 - **One turn of the lexer's loop pushes at most one token.** A second one in the same turn would shift every span after it, and with them the columns, the holes and the edits.
 - **Positions are characters.** Counting bytes anywhere is right until the first letter outside ASCII.
 - **A parser message that means a token contains its `Display` text.** Without it the error has no column. A message from the checker is underlined at its first quoted word, so that word should be the one at fault.

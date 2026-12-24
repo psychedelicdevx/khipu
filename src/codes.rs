@@ -28,9 +28,13 @@ const CODES: &[(&str, &str, &[&str])] = &[
         "K101",
         SYNTAX,
         &[
-            "* is not a valid number",
+            "* is not a valid number*",
             "unexpected character *",
             "unknown escape *",
+            "'\\u{*}' is not a character",
+            "* text over several lines *",
+            "text over several lines *",
+            "this line should start with *",
         ],
     ),
     (
@@ -440,6 +444,8 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "* needs *",
+            "'*' shifts by *",
+            "* does not fit, *",
             "'*' should *",
             "* should be *",
             "can only sort *",

@@ -16,6 +16,27 @@ print(0.1 + 0.2)
 
 Division always gives a fractional result when it needs to, and `%` is the remainder. Multiplication and division bind tighter than addition, and parentheses group, as you would expect.
 
+Long numbers can be split with underscores, very large and very small ones can be written with a power of ten, and whole numbers also in hexadecimal and binary:
+
+```js
+print(1_000_000, 2.5e6, 1e-3, 0xff, 0b1010)
+```
+
+```text
+1000000 2500000 0.001 255 10
+```
+
+The bits of whole numbers have operators too: `&`, `|`, `^`, `~`, `<<` and `>>`. They are handy for flags and colours, and a number that has a fraction or is too large for them is an error:
+
+```js
+let colour = 0xff8800
+print((colour >> 8) & 0xff, colour & 0xff == 0)
+```
+
+```text
+136 true
+```
+
 ## Strings
 
 Strings use double quotes, and `+` joins them:
@@ -38,6 +59,23 @@ print("${items} items cost ${items * price}")
 ```text
 3 items cost 13.5
 ```
+
+Longer text goes between three quotes. It starts on the next line, and the indentation of the closing quotes is taken off every line:
+
+```js
+let name = "Ada"
+print("""
+    Dear ${name},
+      see you soon.
+    """)
+```
+
+```text
+Dear Ada,
+  see you soon.
+```
+
+With an `r` in front of the quotes, text is taken exactly as written, which is handy for backslashes: `r"C:\temp"` is the same as `"C:\\temp"`.
 
 `+` does not convert anything. `"a" + 1` is an error that tells you to use `${...}` instead, which is exactly what you should do.
 
@@ -109,6 +147,21 @@ error[K201]: 'x' is not defined, use 'let x = ...' first
 ```
 
 (That is the error for `x = 5` without a `let`.) A variable keeps the type it started with: after `let count = 0`, writing `count = "zero"` is the error `'count' should be number, got string`.
+
+`count += 1` is short for `count = count + 1`, and `-=`, `*=`, `/=` and `%=` work the same way. `+=` also adds to a string:
+
+```js
+let price = 20
+price *= 3
+price -= 5
+let line = "total"
+line += ": ${price}"
+print(line)
+```
+
+```text
+total: 55
+```
 
 ## Block scope
 

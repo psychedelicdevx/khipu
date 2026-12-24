@@ -10,10 +10,14 @@ coalesce   = or { "??" or } ;
 or         = and { "||" and } ;
 and        = equality { "&&" equality } ;
 equality   = comparison { ( "==" | "!=" ) comparison } ;
-comparison = term { ( "<" | "<=" | ">" | ">=" ) term } ;
+comparison = bitor { ( "<" | "<=" | ">" | ">=" ) bitor } ;
+bitor      = bitxor { "|" bitxor } ;
+bitxor     = bitand { "^" bitand } ;
+bitand     = shift { "&" shift } ;
+shift      = term { ( "<<" | ">>" ) term } ;
 term       = factor { ( "+" | "-" ) factor } ;
 factor     = unary { ( "*" | "/" | "%" ) unary } ;
-unary      = ( "-" | "!" ) unary | postfix ;
+unary      = ( "-" | "!" | "~" ) unary | postfix ;
 postfix    = primary { "(" [ arguments ] ")" | "[" ( expression | slice ) "]" | "." name | "?." name } ;
 primary    = number | string | "true" | "false" | "none" | name
            | "[" [ items ] "]" | "{" [ fields ] "}" | Name "{" [ fields ] "}"
@@ -30,10 +34,14 @@ From loosest to tightest:
 | 4 | `&&` | left |
 | 5 | `==` `!=` | left |
 | 6 | `<` `<=` `>` `>=` | left |
-| 7 | `+` `-` | left |
-| 8 | `*` `/` `%` | left |
-| 9 | unary `-` `!` | right |
-| 10 | call `()`, index `[]`, field `.`, optional field `?.` | left |
+| 7 | `\|` | left |
+| 8 | `^` | left |
+| 9 | `&` | left |
+| 10 | `<<` `>>` | left |
+| 11 | `+` `-` | left |
+| 12 | `*` `/` `%` | left |
+| 13 | unary `-` `!` `~` | right |
+| 14 | call `()`, index `[]`, field `.`, optional field `?.` | left |
 
 Every binary operator groups to the left, so `10 - 4 - 3` is `3`. A range is the loosest, so `0..n + 1` ends at `n + 1`. `??` comes next, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
 
@@ -174,6 +182,72 @@ print(7 / 2, 7 % 2, "con" + "cat", 1 / 0)
 
 ```output
 3.5 1 concat inf
+```
+
+## Bit operations
+
+These take whole numbers and work on their binary digits:
+
+| Operator | Result |
+|---|---|
+| `a & b` | the bits that are set in both |
+| `a \| b` | the bits that are set in at least one |
+| `a ^ b` | the bits that are set in exactly one |
+| `~a` | every bit turned round, which is `-a - 1` |
+| `a << n` | the bits moved `n` places up, which is `a` times 2 to the power `n` |
+| `a >> n` | the bits moved `n` places down, which is `a` divided by 2 to the power `n` and rounded down |
+
+They bind tighter than comparison, unlike in C and JavaScript, so `flags & 4 == 4` asks what it seems to ask.
+
+```js
+let flags = 0b0101
+flags |= 0b1000
+print(flags, flags & 4 == 4, flags ^ 0b0001, ~flags, 1 << 10, -7 >> 1)
+print((0xff8800 >> 8) & 0xff)
+```
+
+```output
+13 true 12 -14 1024 -4
+136
+```
+
+A number is a 64-bit float, and the whole numbers it holds without gaps have 53 bits and a sign. Bit operations use all of them: both sides and the result go from `-9007199254740992`, which is -2^53, to `9007199254740991`, and a negative number behaves as if it had set bits without end above it. Nothing is cut to 32 bits, because that would change a large number without a word. A program that wants 32 bits says so with `& 0xffffffff`, which also makes a negative number positive:
+
+```js
+fn next(seed: number) -> number {
+    let x = seed
+    x ^= (x << 13) & 0xffffffff
+    x ^= x >> 17
+    x ^= (x << 5) & 0xffffffff
+    return x
+}
+print(next(1), next(next(1)), ~0 & 0xffffffff)
+```
+
+```output
+270369 67634689 4294967295
+```
+
+What does not fit is an error, never a wrong number:
+
+| Code | Error |
+|---|---|
+| `1.5 & 1` | `'&' needs whole numbers, got 1.5` |
+| `(2).pow(60) \| 1` | `'\|' needs numbers from -9007199254740992 to 9007199254740991, got 1152921504606846976` |
+| `1 << 54` | `'<<' shifts by 0 to 53 places, got 54` |
+| `3 << 52` | `3 << 52 does not fit, '<<' gives numbers from -9007199254740992 to 9007199254740991` |
+| `true & false` | `cannot use '&' on bool and bool` |
+
+```js
+print(3 << 52)
+```
+
+```error
+error[K402]: 3 << 52 does not fit, '<<' gives numbers from -9007199254740992 to 9007199254740991
+ --> main.kp:1
+  |
+1 | print(3 << 52)
+  |       ^^^^^^^
 ```
 
 ## Comparison and equality

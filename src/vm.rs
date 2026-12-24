@@ -1118,6 +1118,14 @@ impl Vm {
                     Code::Mul => numbers!(Op::Mul, |x, y| Value::Number(x * y)),
                     Code::Div => numbers!(Op::Div, |x, y| Value::Number(x / y)),
                     Code::Rem => numbers!(Op::Rem, |x: f64, y| Value::Number(x % y)),
+                    Code::Bits(op) => {
+                        let b = self.stack.pop().expect("operand");
+                        let a = self.stack.pop().expect("operand");
+                        match binary(op, a, b) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
+                        }
+                    }
                     Code::Less => numbers!(Op::Less, |x, y| Value::Bool(x < y)),
                     Code::LessEqual => numbers!(Op::LessEqual, |x, y| Value::Bool(x <= y)),
                     Code::Greater => numbers!(Op::Greater, |x, y| Value::Bool(x > y)),

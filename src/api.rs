@@ -1,3 +1,5 @@
+use crate::lexer::{Span, scan_all};
+
 pub const BUILTINS: &[(&str, &str)] = &[
     ("print", "fn print(values: any...)"),
     (
@@ -30,8 +32,22 @@ pub struct Item {
     pub text: String,
 }
 
+fn without_long_parts(source: &str) -> String {
+    let mut chars: Vec<char> = source.chars().collect();
+    if let Ok((_, spans, comments)) = scan_all(source) {
+        let mut long: Vec<Span> = spans.into_iter().chain(comments).collect();
+        long.retain(|&(start, end)| end - start > 1 && chars[start..end].contains(&'\n'));
+        long.sort_unstable();
+        for (start, end) in long.into_iter().rev() {
+            chars.drain(start..end);
+        }
+    }
+    chars.into_iter().collect()
+}
+
 #[must_use]
 pub fn outline(source: &str) -> Vec<Item> {
+    let source = without_long_parts(source);
     let lines: Vec<&str> = source.lines().collect();
     let mut items = Vec::new();
     let mut at = 0;
@@ -177,6 +193,13 @@ mod tests {
                 ("Shade", "enum Shade { Light, Dark }"),
             ]
         );
+    }
+
+    #[test]
+    fn code_inside_text_and_comments_is_not_declared() {
+        let source = "/*\nfn no() {\n}\n*/\nlet s = \"\"\"\nfn no() {\n}\n\"\"\"\nfn yes() {\n}\n";
+        let shown: Vec<String> = outline(source).into_iter().map(|item| item.text).collect();
+        assert_eq!(shown, ["fn yes()"]);
     }
 
     #[test]

@@ -138,3 +138,128 @@ print(?, b ?? ?)
         (binary_expression
           (identifier)
           (hole))))))
+
+==================
+Numbers in every form
+==================
+
+n += 1_000.5e-3
+print(0xff_FF, 0b10, 0o17, 1.)
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (number))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (number)
+        (number)
+        (number)
+        (number)))))
+
+==================
+Text over several lines and raw text
+==================
+
+let a = """
+  one "two" ""three""
+  /* text */ ${b + "c"} \u{1f600}
+  """
+let c = r"\d ${" + r"""a "b" \"""
+print("""x""", "", "// /* text")
+
+---
+
+(source_file
+  (let_statement
+    (identifier)
+    (string
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (interpolation
+        (binary_expression
+          (identifier)
+          (string
+            (string_content))))
+      (string_content)
+      (escape_sequence)
+      (string_content)))
+  (let_statement
+    (identifier)
+    (binary_expression
+      (string)
+      (string)))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (string
+          (string_content))
+        (string)
+        (string
+          (string_content))))))
+
+==================
+Block comments
+==================
+
+/* one /* two */ // **/ let a = 1 /* " */ + /***/ 2
+/* a
+b */
+
+---
+
+(source_file
+  (block_comment)
+  (let_statement
+    (identifier)
+    (binary_expression
+      (number)
+      (block_comment)
+      (block_comment)
+      (number)))
+  (block_comment))
+
+==================
+Bit operations and types that close together
+==================
+
+x <<= a | b & ~c >> 1 == 2
+let t: list<list<number>> = 1
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (unary_expression
+              (identifier))
+            (number))))
+      (number)))
+  (let_statement
+    (identifier)
+    (generic_type
+      (type_identifier)
+      (generic_type
+        (type_identifier)
+        (type_identifier)))
+    (number)))

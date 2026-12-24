@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::error::json as as_json;
-use crate::lexer::{Token, scan};
+use crate::lexer::{Token, scan, scan_all};
 use crate::names::{File, Id, Meaning, Project, declares, plain, root, shown};
 use crate::parser::{Role, Scope, Statement, Type};
 
@@ -446,13 +446,12 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
 }
 
 fn with_comments(file: &File, at: usize) -> usize {
+    let comments = scan_all(&file.source).map_or_else(|_| Vec::new(), |scanned| scanned.2);
     let mut start = file.start_of(at);
-    while start > 0 {
-        let above = file.start_of(start - 1);
-        if !file.text[above..].starts_with(&['/', '/']) {
-            break;
+    for &(from, to) in comments.iter().rev() {
+        if to + 1 == start && file.start_of(from) == from {
+            start = from;
         }
-        start = above;
     }
     start
 }
@@ -515,7 +514,7 @@ fn import_edits(project: &Project, at: usize, mut plan: Imports) -> Result<Vec<E
             continue;
         }
         let text: String = file.text[statement.start..statement.end].iter().collect();
-        if text.contains("//") {
+        if text.contains("//") || text.contains("/*") {
             return Err(format!(
                 "the import at {} has a comment inside it, move that first",
                 file.place(statement.start)
@@ -552,9 +551,9 @@ fn import_edits(project: &Project, at: usize, mut plan: Imports) -> Result<Vec<E
             file.statements
                 .iter()
                 .filter(|one| one.block == 0)
-                .map(|one| with_comments(file, one.start))
+                .map(|one| one.start)
                 .min()
-                .unwrap_or(0)
+                .map_or(0, |start| with_comments(file, start))
         });
         if place > 0 && file.text[place - 1] != '\n' {
             text.insert(0, '\n');
@@ -773,7 +772,7 @@ pub fn relocate(project: &mut Project, names: &[String], to: &str) -> Result<Pla
         let Some(symbol) = source.symbol(index).filter(|&at| source.symbols[at].top) else {
             continue;
         };
-        if mention.role == Role::Assign {
+        if matches!(mention.role, Role::Assign | Role::Update) {
             assigned.insert(symbol);
         }
         let here = inside(mention.at);
@@ -1231,8 +1230,8 @@ pub fn extract(
                 .iter()
                 .any(|(role, at, _)| inside(*at) == within && wanted(role))
         };
-        let uses = |role: &Role| matches!(role, Role::Use);
-        let sets = |role: &Role| *role == Role::Assign;
+        let uses = |role: &Role| matches!(role, Role::Use | Role::Update);
+        let sets = |role: &Role| matches!(role, Role::Assign | Role::Update);
         let declared_here = here(&declares, true);
         let used_here = here(&uses, true) || here(&sets, true);
         if !declared_here && !used_here {
@@ -1302,7 +1301,16 @@ pub fn extract(
     };
     let indent = begin.start - file.start_of(begin.start);
     let mut body = String::new();
-    for line in file.text[from..to].iter().collect::<String>().lines() {
+    let moved: String = file.text[from..to].iter().collect();
+    for (line, &start) in moved.lines().zip(&starts[first - 1..]) {
+        if spans
+            .iter()
+            .any(|&(open, close)| open < start && start < close)
+        {
+            body.push_str(line);
+            body.push('\n');
+            continue;
+        }
         let blank = line
             .chars()
             .take(indent)

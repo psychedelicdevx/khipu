@@ -6,7 +6,7 @@ A Khipu program is a UTF-8 text file. The lexer (`src/lexer.rs`) turns it into a
 
 The lexer reads the source one Unicode character at a time. Space, tab (`\t`) and carriage return (`\r`) separate tokens and are otherwise ignored, so files with `\r\n` line endings behave exactly like files with `\n`. A line feed (`\n`) is not whitespace: it is a token of its own, the end of a line, and the parser uses it to end statements (see [Lines](#lines)).
 
-Every other character that does not start a token is an error, reported on its line. This includes other Unicode whitespace such as the no-break space, the semicolon, single quotes and backticks, and the characters `&`, `|`, `#`, `@`, `^`, `~` and `$` outside a string:
+Every other character that does not start a token is an error, reported on its line. This includes other Unicode whitespace such as the no-break space, the semicolon, single quotes and backticks, and the characters `#`, `@` and `$` outside a string:
 
 ```js
 let total = 1; print(total)
@@ -22,16 +22,38 @@ error[K101]: unexpected character ';'
 
 ## Comments
 
-`//` starts a comment that runs to the end of the line. The line feed that ends it is still a token, so a comment never joins two lines. There are no block comments: `/*` is the operators `/` and `*`. Inside a string, `//` is text.
+`//` starts a comment that runs to the end of the line. The line feed that ends it is still a token, so such a comment never joins two lines.
+
+`/*` starts a comment that runs to the matching `*/`. It can stand between any two tokens and hold several lines, and the line feeds inside it are not tokens. Comments of this kind nest: every `/*` inside one needs its own `*/`, so a part of a program that already has such comments can be taken out with one more pair around it. Nothing else inside is looked at, not even `//` or quotes. A file that ends first is the error `comment is never closed`, on the line where the outermost one started.
+
+Inside a string, `//` and `/*` are text.
 
 ```js
 // a whole-line comment
 let greeting = "// not a comment" // a comment after code
+/* taken out for now:
+print(greeting) /* twice */
 print(greeting)
+*/
+print(greeting, 1 /* one */ + 1)
 ```
 
 ```output
-// not a comment
+// not a comment 2
+```
+
+```js
+let a = 1
+/* the rest /* is */ gone
+print(a)
+```
+
+```error
+error[K102]: comment is never closed
+ --> main.kp:2
+  |
+2 | /* the rest /* is */ gone
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 A first line that starts with `#!` is a comment too, so that a file can be started by its own name where the system knows such lines:
@@ -56,10 +78,13 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `->` | the return type of a function |
 | `=>` | an arm of `match` or `select` |
 | `..` | a [range](03-expressions.md#ranges) without its end; `..=`, three characters, is one with it |
+| `<<` `>>` | [move the bits of a whole number](03-expressions.md#bit-operations); the second also closes two types, as in `list<list<number>>` |
+| `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=`, and `<<=` `>>=` of three characters | [change a variable, an item or a field](04-statements.md#updating-in-place) |
 
 | One character | Meaning |
 |---|---|
 | `+` `-` `*` `/` `%` | arithmetic; `-` is also negation |
+| `&` `\|` `^` `~` | [bits](03-expressions.md#bit-operations): and, or, exclusive or, not |
 | `<` `>` | comparison; also the brackets of type parameters, as in `list<number>` and `fn first<T>(...)` |
 | `!` | not |
 | `=` | binding and assignment |
@@ -67,31 +92,45 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `(` `)` `[` `]` `{` `}` | grouping, calls, lists, indexing, blocks, records |
 | `,` `:` `.` | separators, annotations, fields and methods |
 
-A single `&` or `|` is not an operator; it is an unexpected character.
-
 ## Numbers
 
 ```ebnf
-number = digit { digit | "." } ;     (* a "." followed by another one is not part of it *)
-digit  = "0" … "9" ;
+number   = digits [ "." [ digits ] ] [ ( "e" | "E" ) [ "+" | "-" ] digits ]
+         | "0x" hex { [ "_" ] hex } | "0o" octal { [ "_" ] octal } | "0b" bit { [ "_" ] bit } ;
+digits   = digit { [ "_" ] digit } ;
 ```
 
-A number literal starts with an ASCII digit and takes every digit and dot that follows, up to the `..` of a [range](03-expressions.md#ranges). The text is then read as a 64-bit floating point number, and if it is not one (two dots, for example) the program is rejected with `'<text>' is not a valid number`. Every number in Khipu is a 64-bit float; there is no separate integer literal.
+A number is written in decimal, with a fraction and a power of ten if needed, or as a whole number in hexadecimal (`0xff`), octal (`0o17`) or binary (`0b1010`). `1e-9` is 1 divided by 1 000 000 000. An underscore between two digits means nothing and makes long numbers easier to read: `1_000_000`, `0xffff_0000`. The digits `a` to `f` may be small or capital; `x`, `o` and `b` are small.
 
-- Leading zeros are allowed: `007` is `7`.
+Every number in Khipu is a 64-bit float, however it is written; there is no separate integer literal. A whole number above 2^53, which is `9007199254740992`, is rounded to the nearest one a float can hold.
+
+- Leading zeros are allowed and do not mean octal: `007` is `7`.
 - A trailing dot is allowed: `1.` is `1`.
+- A number ends before the `..` of a [range](03-expressions.md#ranges): `0..10` is `0`, `..` and `10`.
 - A leading dot is not part of a number: `.5` is the token `.` followed by `5`, an error wherever it appears.
-- There is no exponent, hexadecimal, binary or underscore form: `1e3` is the number `1` followed by the name `e3`.
 - There are no negative literals: `-5` is negation applied to `5`.
-- Because the dot belongs to the number, a method cannot be called on a bare number literal: `2.pow(3)` reads as the number `2.` followed by the name `pow`. Write `(2).pow(3)`.
+- Because the dot belongs to the number, a method cannot be called on a bare number literal. Write `(2).pow(3)`, not `2.pow(3)`.
 
 ```js
 print(007, 1., 2.50, (2).pow(3), -5)
+print(1_000_000, 0xff, 0o17, 0b1010, 2.5e3, 1e-3)
 ```
 
 ```output
 7 1 2.5 8 -5
+1000000 255 15 10 2500 0.001
 ```
+
+A number starts with an ASCII digit and takes every letter, digit, dot and underscore that follows, so a mistake is reported for the whole of it, with the reason when there is one to give:
+
+| Written | Error |
+|---|---|
+| `1.2.3`, `5px`, `0XFF` | `'5px' is not a valid number` |
+| `1__0`, `1_`, `0x_f` | `'1_' is not a valid number, '_' can only stand between two digits` |
+| `0x`, `1e` | `'0x' is not a valid number, it needs a digit after '0x'`, `'1e' is not a valid number, it needs a digit at the end` |
+| `0b12`, `0o8`, `0xfg` | `'0b12' is not a valid number, '2' is not a binary digit` |
+| `1e999`, and more than 128 bits after `0x`, `0o` or `0b` | `'1e999' is not a valid number, it is too large` |
+| `2.pow(3)` | `'2.pow' is not a valid number, write (2).pow` |
 
 ```js
 print(1.2.3)
@@ -106,15 +145,15 @@ error[K101]: '1.2.3' is not a valid number
 ```
 
 ```js
-print(1e3)
+let flags = 0b12
 ```
 
 ```error
-error[K103]: expected ',' or ')', got 'e3'
+error[K101]: '0b12' is not a valid number, '2' is not a binary digit
  --> main.kp:1
   |
-1 | print(1e3)
-  |        ^^
+1 | let flags = 0b12
+  |             ^^^^
 ```
 
 How numbers print is described in [Types](02-types.md#numbers).
@@ -122,19 +161,24 @@ How numbers print is described in [Types](02-types.md#numbers).
 ## Strings
 
 ```ebnf
-string    = '"' { character | escape | interpolation } '"' ;
-escape    = "\" ( "n" | "t" | '"' | "\" | "$" ) ;
+string    = '"' { character | escape | interpolation } '"'
+          | '''"""''' { character | escape | interpolation } '''"""'''
+          | 'r"' { character } '"' | '''r"""''' { character } '''"""''' ;
+escape    = "\" ( "n" | "r" | "t" | "0" | '"' | "\" | "$" | "u{" hex { hex } "}" ) ;
 interpolation = "${" code "}" ;
 ```
 
-A string is written between double quotes. It must end on the line it starts on: a line feed or the end of the file before the closing quote is the error `string is never closed`, on the line where the string started. There are no single-quoted, backtick or multi-line strings; write `\n` for a line break inside a string.
+A string is written between double quotes. It must end on the line it starts on: a line feed or the end of the file before the closing quote is the error `string is never closed`, on the line where the string started. For more than one line there is [text between three quotes](#text-over-several-lines). There are no single-quoted or backtick strings.
 
-Five escapes exist, and any other character after a backslash is the error `unknown escape '\<character>'`:
+These escapes exist, and any other character after a backslash is the error `unknown escape '\<character>'`:
 
 | Escape | Character |
 |---|---|
 | `\n` | line feed |
+| `\r` | carriage return |
 | `\t` | tab |
+| `\0` | the character with the number 0 |
+| `\u{1f600}` | the character with this Unicode number, in hexadecimal |
 | `\"` | double quote |
 | `\\` | backslash |
 | `\$` | dollar sign, so `\${` is the text `${` |
@@ -147,6 +191,16 @@ print("tab:\tquote:\" backslash:\\ dollar:$5 literal:\${x}")
 
 ```output
 tab:	quote:" backslash:\ dollar:$5 literal:${x}
+```
+
+The number in `\u{...}` must belong to a character: `\u{d800}`, half of a surrogate pair, and everything above `\u{10ffff}` are errors, as in `'\u{d800}' is not a character`. `\u` without braces around hexadecimal digits is `unknown escape '\u', write it like \u{1f600}`.
+
+```js
+print("caf\u{e9}", "\u{1f600}".len(), "a\0b\r\n".len())
+```
+
+```output
+café 1 5
 ```
 
 ```js
@@ -174,6 +228,62 @@ error[K102]: string is never closed
   | ^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+### Text over several lines
+
+Three double quotes start text that may go over several lines. The text itself starts on the next line and ends before the line of the closing quotes, so it has no line feed at its start or its end. The spaces and tabs in front of the closing quotes are taken off the front of every line, which lets the text be indented with the code around it. `khipu fmt` moves all of these lines together, to one level deeper than the line with the opening quotes.
+
+```js
+fn letter(name: string) -> string {
+    return """
+        Dear ${name},
+          this is "indented" by two.
+
+        Bye
+        """
+}
+print(letter("Ada"))
+```
+
+```output
+Dear Ada,
+  this is "indented" by two.
+
+Bye
+```
+
+- Escapes and `${...}` work as in any string. One or two quotes in a row are text; for three, write `\"""`.
+- Every line must start with exactly the spaces and tabs that stand before the closing quotes. An empty line, or one with only spaces and tabs, may have fewer. Any other line is the error `this line should start with the same spaces or tabs as the closing """`.
+- After the opening quotes only spaces and tabs may follow on the line, or the whole string ends there: `"""say "hi" twice"""` is a string on one line. Otherwise it is the error `text over several lines starts on the line after """`.
+- Before the closing quotes only spaces and tabs may stand on the line, or it is the error `the """ that ends text over several lines needs a line of its own`. For text that ends with a line feed, leave an empty line before them.
+- A line that ends with `\r\n` in the file ends with `\n` in the text, so a program means the same however its lines end.
+
+```js
+let text = """
+    one
+  two
+    """
+```
+
+```error
+error[K101]: this line should start with the same spaces or tabs as the closing """
+ --> main.kp:3
+  |
+3 |   two
+  |   ^^^
+```
+
+### Raw text
+
+An `r` right before the opening quote, or before three of them, makes raw text: a backslash and `${` are ordinary characters in it. That keeps patterns and Windows paths readable. A quote cannot be written in `r"..."`; use `r"""..."""` for that.
+
+```js
+print(r"\d+\.\d{2} ${x}", r"""a "b" \c""")
+```
+
+```output
+\d+\.\d{2} ${x} a "b" \c
+```
+
 ### Interpolation
 
 `${` inside a string starts an expression that runs to the matching `}`. The string becomes a template: when it is evaluated, each expression is evaluated in order and its value is turned into text the way `print` shows it, and the pieces are joined. A string with no `${` is a plain string literal.
@@ -194,7 +304,7 @@ The rules for what may go between `${` and `}`:
 - The expression must end on the same line; a line feed or the end of the file first is the error `'${' is never closed`.
 - The text between the braces is lexed and parsed again as exactly one expression. An empty `${}` is the error `unexpected end of input`, and anything left after the expression is `unexpected <token> inside ${...}`.
 - Escapes are not processed in the expression text before it is lexed; a string inside the expression has its own escapes.
-- Every token of the expression, and every error in it, is reported on the line of the string.
+- Every token of the expression, and every error in it, is reported on the line of the `${`.
 
 ```js
 print("${1 2}")
@@ -402,7 +512,7 @@ print(x)
 
 ### Line numbers
 
-Lines are counted from 1, and a line ends at each line feed. Every token carries the line it starts on, and an error is reported on the line of the token the parser had just read when it found the problem, which is the line of the unexpected token or the line where a missing token was expected. Code inside `${...}` takes the line of its string.
+Lines are counted from 1, and a line ends at each line feed. Every token carries the line it starts on, and an error is reported on the line of the token the parser had just read when it found the problem, which is the line of the unexpected token or the line where a missing token was expected. Code inside `${...}` takes the line of the `${`.
 
 The parser counts one level of nesting for each block and for each expression it starts to read: the expression of a statement, every parenthesised expression, every argument, list item, record value and index, and for each type, so `list<list<number>>` is three. An expression inside `${...}` starts at the level of its string. `let x = (((1)))` uses four levels. More than 200 levels at once is the error `the code is nested more than 200 levels deep`, on the line being read.
 

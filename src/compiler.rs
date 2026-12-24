@@ -57,6 +57,7 @@ pub enum Code {
     Mul,
     Div,
     Rem,
+    Bits(Op),
     Less,
     LessEqual,
     Greater,
@@ -840,7 +841,7 @@ impl Compiler<'_> {
         let top_level = self.at_global_level();
         let state = self.current();
         let slot = state.locals.len() as u32;
-        let hidden = name.is_empty() || top_level || slot < state.proto.arity;
+        let hidden = name.is_empty() || name.contains('#') || top_level || slot < state.proto.arity;
         let live = (!hidden).then(|| {
             state.proto.locals.push(LiveLocal {
                 name: name.to_string(),
@@ -1622,6 +1623,12 @@ impl Compiler<'_> {
                     Op::Mul => Code::Mul,
                     Op::Div => Code::Div,
                     Op::Rem => Code::Rem,
+                    Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                    | Op::BitNot
+                    | Op::ShiftLeft
+                    | Op::ShiftRight => Code::Bits(*op),
                     Op::Less => Code::Less,
                     Op::LessEqual => Code::LessEqual,
                     Op::Greater => Code::Greater,

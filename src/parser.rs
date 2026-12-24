@@ -257,13 +257,19 @@ pub enum Expr {
     Line(usize, Box<Expr>),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Op {
     Add,
     Sub,
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
+    ShiftLeft,
+    ShiftRight,
     Equal,
     NotEqual,
     Less,
@@ -296,6 +302,7 @@ pub enum Role {
     Result,
     Use,
     Assign,
+    Update,
     OwnMember(usize),
     Member(Option<usize>),
     Return,
@@ -324,7 +331,6 @@ pub struct Index {
 
 pub struct Parser {
     tokens: Vec<(Token, usize)>,
-    text: Arc<[char]>,
     spans: Vec<(usize, usize)>,
     index: Index,
     columns: Vec<(usize, usize)>,
@@ -355,7 +361,6 @@ impl Parser {
     pub fn new(tokens: Vec<(Token, usize)>) -> Self {
         Parser {
             tokens,
-            text: Arc::new([]),
             spans: Vec::new(),
             index: Index::default(),
             columns: Vec::new(),
@@ -382,7 +387,6 @@ impl Parser {
 
     pub fn indexed(source: &str) -> Result<(Block, Index), Error> {
         let (mut parser, spans) = Self::prepare(source)?;
-        parser.text = source.chars().collect();
         parser.spans = spans;
         let program = parser.parse_program()?;
         Ok((program, parser.index))
@@ -402,7 +406,8 @@ impl Parser {
             .iter()
             .map(|&(start, end)| {
                 let line = starts.partition_point(|&begin| begin <= start) - 1;
-                (start - starts[line], end - start)
+                let last = starts.get(line + 1).map_or(end, |next| next - 1);
+                (start - starts[line], end.min(last).max(start + 1) - start)
             })
             .collect();
         let mut parser = Parser::new(tokens);
@@ -656,28 +661,39 @@ impl Parser {
             }
             _ => {
                 let noted = self.index.mentions.len();
+                let line = self
+                    .tokens
+                    .get(self.pos)
+                    .map_or(self.line, |(_, line)| *line);
                 let target = self.expression()?;
-                if self.peek() != Some(&Token::Equals) {
-                    if self.function_depth > 0 && matches!(target, Expr::Hole(..)) {
+                let op = match self.peek() {
+                    Some(Token::Equals) => None,
+                    Some(Token::Update(op)) => Some(*op),
+                    _ if self.function_depth > 0 && matches!(target, Expr::Hole(..)) => {
                         return Ok(Stmt::Return(Some(target)));
                     }
-                    return Ok(Stmt::Expr(target));
-                }
+                    _ => return Ok(Stmt::Expr(target)),
+                };
                 self.pos += 1;
                 let value = self.expression()?;
-                match target {
-                    Expr::Variable(name) => {
-                        if let Some(mention) = self.index.mentions.get_mut(noted) {
-                            mention.role = Role::Assign;
-                        }
-                        Ok(Stmt::Assign(name, value))
-                    }
-                    Expr::Index(list, index) => Ok(Stmt::SetIndex(*list, *index, value)),
-                    Expr::Field(record, name, at) => Ok(Stmt::SetField(*record, name, value, at)),
-                    _ => Err(self.error(
-                        "only a name, a list item or a field can be assigned to".to_string(),
-                    )),
+                if matches!(target, Expr::Variable(_))
+                    && let Some(mention) = self.index.mentions.get_mut(noted)
+                {
+                    mention.role = match op {
+                        Some(_) => Role::Update,
+                        None => Role::Assign,
+                    };
                 }
+                let stmt = match op {
+                    Some(op) => {
+                        self.taller()?;
+                        updated(target, op, value, line, self.pos)
+                    }
+                    None => assigned(target, value),
+                };
+                stmt.ok_or_else(|| {
+                    self.error("only a name, a list item or a field can be assigned to".to_string())
+                })
             }
         }
     }
@@ -935,7 +951,7 @@ impl Parser {
     }
 
     fn comparison(&mut self) -> Result<Expr, Error> {
-        let mut left = self.term()?;
+        let mut left = self.bits(1)?;
         loop {
             let op = match self.peek() {
                 Some(Token::Less) => Op::Less,
@@ -945,7 +961,28 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
-            let right = self.operand(Self::term)?;
+            let right = self.operand(|parser| parser.bits(1))?;
+            left = Expr::Binary(Box::new(left), op, Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn bits(&mut self, loosest: u8) -> Result<Expr, Error> {
+        let mut left = self.term()?;
+        loop {
+            let (op, level) = match self.peek() {
+                Some(Token::Pipe) => (Op::BitOr, 1),
+                Some(Token::Caret) => (Op::BitXor, 2),
+                Some(Token::Ampersand) => (Op::BitAnd, 3),
+                Some(Token::ShiftLeft) => (Op::ShiftLeft, 4),
+                Some(Token::ShiftRight) => (Op::ShiftRight, 4),
+                _ => break,
+            };
+            if level < loosest {
+                break;
+            }
+            self.pos += 1;
+            let right = self.operand(|parser| parser.bits(level + 1))?;
             left = Expr::Binary(Box::new(left), op, Box::new(right));
         }
         Ok(left)
@@ -988,6 +1025,9 @@ impl Parser {
             signs.push(match self.peek() {
                 Some(Token::Minus) => Expr::Negate,
                 Some(Token::Bang) => Expr::Not,
+                Some(Token::Tilde) => {
+                    |inner| Expr::Binary(inner, Op::BitNot, Box::new(Expr::Number(-1.0)))
+                }
                 _ => break,
             });
             self.advance();
@@ -1035,12 +1075,7 @@ impl Parser {
 
     fn element(&mut self, opened: usize) -> Result<Expr, Error> {
         let line = self.tokens.get(self.pos).map_or(opened, |(_, line)| *line);
-        let expr = self.free_expression()?;
-        Ok(match expr {
-            Expr::Function { .. } | Expr::Match(..) => expr,
-            expr if line != opened => Expr::Line(line, Box::new(expr)),
-            expr => expr,
-        })
+        Ok(on_line(self.free_expression()?, line, opened))
     }
 
     fn opened(&self) -> usize {
@@ -1310,6 +1345,10 @@ impl Parser {
         self.pos += 1;
         loop {
             found.push(self.parse_type()?);
+            if self.peek() == Some(&Token::ShiftRight) {
+                self.tokens[self.pos].0 = Token::Greater;
+                return Ok(found);
+            }
             match self.advance() {
                 Some(Token::Comma) => {}
                 Some(Token::Greater) => return Ok(found),
@@ -1686,27 +1725,21 @@ impl Parser {
     }
 
     fn template(&mut self, parts: Vec<StringPart>) -> Result<Expr, Error> {
+        let start = self.spans.get(self.pos - 1).map_or(0, |span| span.0);
+        let line = self.line;
         let mut pieces = Vec::new();
-        let mut at = self.spans.get(self.pos - 1).map_or(0, |span| span.0 + 1);
-        let text = Arc::clone(&self.text);
         for part in parts {
             match part {
-                StringPart::Text(piece) => {
-                    while text.get(at).is_some_and(|&c| c != '"')
-                        && !text[at..].starts_with(&['$', '{'])
-                    {
-                        at += if text[at] == '\\' { 2 } else { 1 };
-                    }
-                    if !piece.is_empty() {
-                        pieces.push(Expr::Str(piece));
-                    }
-                }
-                StringPart::Code(code) => {
-                    pieces.push(self.embedded(&code, at + 2)?);
-                    at += code.chars().count() + 3;
+                StringPart::Text(text) if text.is_empty() => {}
+                StringPart::Text(text) => pieces.push(Expr::Str(text)),
+                StringPart::Code { text, at, row } => {
+                    self.line = line + row;
+                    let expr = self.embedded(&text, start + at)?;
+                    pieces.push(on_line(expr, self.line, line));
                 }
             }
         }
+        self.line = line;
         Ok(Expr::Template(pieces))
     }
 
@@ -1720,7 +1753,6 @@ impl Parser {
         parser.nesting = self.nesting;
         parser.blocks = self.blocks;
         if !self.spans.is_empty() {
-            parser.text = Arc::clone(&self.text);
             parser.spans = spans
                 .into_iter()
                 .map(|(start, end)| (base + start, base + end))
@@ -1852,6 +1884,81 @@ impl Parser {
         self.line = line;
         self.pos += 1;
         Some(token)
+    }
+}
+
+fn on_line(expr: Expr, line: usize, around: usize) -> Expr {
+    match expr {
+        Expr::Function { .. } | Expr::Match(..) => expr,
+        expr if line != around => Expr::Line(line, Box::new(expr)),
+        expr => expr,
+    }
+}
+
+fn assigned(target: Expr, value: Expr) -> Option<Stmt> {
+    match target {
+        Expr::Variable(name) => Some(Stmt::Assign(name, value)),
+        Expr::Index(list, index) => Some(Stmt::SetIndex(*list, *index, value)),
+        Expr::Field(record, name, at) => Some(Stmt::SetField(*record, name, value, at)),
+        _ => None,
+    }
+}
+
+fn updated(target: Expr, op: Op, value: Expr, line: usize, id: usize) -> Option<Stmt> {
+    let mut held = Vec::new();
+    let mut hold = |part: &mut Expr| {
+        let name = format!("update{}#{id}", held.len());
+        let part = std::mem::replace(part, Expr::Variable(name.clone()));
+        held.push((line, Stmt::Let(name, None, part)));
+    };
+    let mut target = target;
+    match &mut target {
+        Expr::Index(list, index) if !(repeatable(list) && repeatable(index)) => {
+            hold(list);
+            hold(index);
+        }
+        Expr::Field(record, ..) if !repeatable(record) => hold(record),
+        _ => {}
+    }
+    let value = combined(target.clone(), op, value);
+    let stmt = assigned(target, value)?;
+    if held.is_empty() {
+        return Some(stmt);
+    }
+    held.push((line, stmt));
+    Some(Stmt::If(Expr::Bool(true), held, None))
+}
+
+fn repeatable(expr: &Expr) -> bool {
+    match expr {
+        Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None | Expr::Variable(_) => true,
+        Expr::Index(a, b) | Expr::Binary(a, _, b) => repeatable(a) && repeatable(b),
+        Expr::Field(inner, ..) | Expr::Negate(inner) | Expr::Line(_, inner) => repeatable(inner),
+        _ => false,
+    }
+}
+
+fn combined(old: Expr, op: Op, value: Expr) -> Expr {
+    if op == Op::Add && joins_text(&value) {
+        return joined(old, value);
+    }
+    Expr::Binary(Box::new(old), op, Box::new(value))
+}
+
+fn joins_text(value: &Expr) -> bool {
+    match value {
+        Expr::Str(_) | Expr::Template(_) => true,
+        Expr::Binary(left, Op::Add, right) => joins_text(right) || joins_text(left),
+        _ => false,
+    }
+}
+
+fn joined(old: Expr, value: Expr) -> Expr {
+    match value {
+        Expr::Binary(left, Op::Add, right) => {
+            Expr::Binary(Box::new(joined(old, *left)), Op::Add, right)
+        }
+        value => Expr::Binary(Box::new(old), Op::Add, Box::new(value)),
     }
 }
 

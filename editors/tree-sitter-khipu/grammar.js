@@ -5,10 +5,14 @@ const PREC = {
   and: 3,
   equality: 4,
   comparison: 5,
-  term: 6,
-  factor: 7,
-  unary: 8,
-  call: 9,
+  bitor: 6,
+  bitxor: 7,
+  bitand: 8,
+  shift: 9,
+  term: 10,
+  factor: 11,
+  unary: 12,
+  call: 13,
 };
 
 const commaSep = (rule) => optional(seq(rule, repeat(seq(',', rule)), optional(',')));
@@ -17,7 +21,9 @@ const commaSep1 = (rule) => seq(rule, repeat(seq(',', rule)), optional(','));
 module.exports = grammar({
   name: 'khipu',
 
-  extras: ($) => [/\s/, $.comment],
+  extras: ($) => [/\s/, $.comment, $.block_comment],
+
+  externals: ($) => [$.block_comment, $._inside_text],
 
   word: ($) => $.identifier,
 
@@ -183,7 +189,13 @@ module.exports = grammar({
       ),
 
     assignment: ($) =>
-      prec.right(seq(field('left', $._expression), '=', field('right', $._expression))),
+      prec.right(
+        seq(
+          field('left', $._expression),
+          field('operator', choice('=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=')),
+          field('right', $._expression),
+        ),
+      ),
 
     expression_statement: ($) => $._expression,
 
@@ -226,6 +238,11 @@ module.exports = grammar({
           ['<=', PREC.comparison],
           ['>', PREC.comparison],
           ['>=', PREC.comparison],
+          ['|', PREC.bitor],
+          ['^', PREC.bitxor],
+          ['&', PREC.bitand],
+          ['<<', PREC.shift],
+          ['>>', PREC.shift],
           ['+', PREC.term],
           ['-', PREC.term],
           ['*', PREC.factor],
@@ -261,7 +278,7 @@ module.exports = grammar({
       ),
 
     unary_expression: ($) =>
-      prec(PREC.unary, seq(field('operator', choice('-', '!')), field('operand', $._expression))),
+      prec(PREC.unary, seq(field('operator', choice('-', '!', '~')), field('operand', $._expression))),
 
     call_expression: ($) =>
       prec(PREC.call, seq(field('function', $._expression), field('arguments', $.arguments))),
@@ -362,16 +379,47 @@ module.exports = grammar({
     optional_type: ($) => seq($._type, '?'),
 
     string: ($) =>
-      seq('"', repeat(choice($.string_content, $.escape_sequence, $.interpolation)), '"'),
+      choice(
+        seq(
+          '"',
+          repeat(
+            choice($.string_content, $.escape_sequence, $.interpolation, $._inside_text),
+          ),
+          '"',
+        ),
+        seq(
+          '"""',
+          repeat(
+            choice(
+              alias($._long_content, $.string_content),
+              $.escape_sequence,
+              $.interpolation,
+              $._inside_text,
+            ),
+          ),
+          token.immediate('"""'),
+        ),
+        token(choice(/r"[^"\n]*"/, /r"""([^"]|"[^"]|""[^"])*"""/)),
+      ),
 
     string_content: (_) =>
       choice(token.immediate(prec(1, /[^"\\$\n]+/)), token.immediate('$')),
 
-    escape_sequence: (_) => token.immediate(/\\[nt"\\$]/),
+    _long_content: (_) =>
+      choice(token.immediate(prec(1, /[^"\\$]+/)), token.immediate(/\$|"/)),
+
+    escape_sequence: (_) => token.immediate(/\\([nrt0"\\$]|u\{[0-9a-fA-F]+\})/),
 
     interpolation: ($) => seq(token.immediate('${'), $._expression, '}'),
 
-    number: (_) => /\d+(\.\d+)?/,
+    number: (_) =>
+      choice(
+        /0x[0-9a-fA-F]+(_[0-9a-fA-F]+)*/,
+        /0o[0-7]+(_[0-7]+)*/,
+        /0b[01]+(_[01]+)*/,
+        /\d+(_\d+)*(\.\d+(_\d+)*([eE][+-]?\d+(_\d+)*)?|[eE][+-]?\d+(_\d+)*)/,
+        seq(/\d+(_\d+)*/, optional(token.immediate('.'))),
+      ),
 
     true: (_) => 'true',
 

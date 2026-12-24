@@ -29,7 +29,7 @@ statement  = let | assignment | if | while | for | "break" | "continue" | return
            | function | struct | enum | import | test | select | expression ;
 
 let        = "let" name [ ":" type ] "=" expression ;
-assignment = target "=" expression ;
+assignment = target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression ;
 target     = name | postfix "." name | postfix index | "(" target ")" ;
 
 if         = "if" condition block [ "else" ( block | if ) ] ;
@@ -99,10 +99,14 @@ coalesce   = or { "??" or } ;
 or         = and { "||" and } ;
 and        = equality { "&&" equality } ;
 equality   = comparison { ( "==" | "!=" ) comparison } ;
-comparison = sum { ( "<" | "<=" | ">" | ">=" ) sum } ;
+comparison = bitor { ( "<" | "<=" | ">" | ">=" ) bitor } ;
+bitor      = bitxor { "|" bitxor } ;
+bitxor     = bitand { "^" bitand } ;
+bitand     = shift { "&" shift } ;
+shift      = sum { ( "<<" | ">>" ) sum } ;
 sum        = product { ( "+" | "-" ) product } ;
 product    = unary { ( "*" | "/" | "%" ) unary } ;
-unary      = { "-" | "!" } postfix ;
+unary      = { "-" | "!" | "~" } postfix ;
 postfix    = primary { arguments | index | "." name | "?." name } ;
 
 primary    = number | string | "true" | "false" | "none" | "?" | name
@@ -140,12 +144,17 @@ These are made of characters, with nothing between them.
 
 ```text
 name          = ( letter | "_" ) { letter | digit | "_" } ;    not one of the keywords
-number        = digit { digit | "." } ;                        with one "." at most, and none before another "."
-string        = '"' { character | escape | interpolation } '"' ;
-escape        = "\" ( "n" | "t" | '"' | "\" | "$" ) ;
+number        = digits [ "." [ digits ] ] [ ( "e" | "E" ) [ "+" | "-" ] digits ]
+              | "0x" hex { [ "_" ] hex } | "0o" octal { [ "_" ] octal } | "0b" bit { [ "_" ] bit } ;
+digits        = digit { [ "_" ] digit } ;                      no letter, digit, "_" or single "." may follow a number
+string        = '"' { character | escape | interpolation } '"'      on one line
+              | '''"""''' { character | escape | interpolation } '''"""'''
+              | 'r"' { character } '"' | '''r"""''' { character } '''"""''' ;
+escape        = "\" ( "n" | "r" | "t" | "0" | '"' | "\" | "$" | "u{" hex { hex } "}" ) ;
 interpolation = "${" expression "}" ;                          on one line
 newline       = the end of a line ;
-comment       = "//" { character } ;                           up to the end of the line
+comment       = "//" { character }                             up to the end of the line
+              | "/*" { character | comment } "*/"              only comments of this second kind nest
               | "#!" { character } ;                           on the first line only
 ```
 
