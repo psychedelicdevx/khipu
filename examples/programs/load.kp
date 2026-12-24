@@ -106,3 +106,25 @@ test "answers that are not good are counted" {
     }, 2, 0.02)
     assert_eq(tally.failed, tally.times.len())
 }
+
+fn pretended() -> bool {
+    Time.sleep(0.002 + Math.random() * Math.random() * 0.03)
+    return Math.random() < 0.99
+}
+
+let args = Process.args()
+let ask = pretended
+if !args.is_empty() {
+    let url = args[0]
+    ask = fn() -> bool { return Http.get(url).ok() }
+}
+let clients = 50
+if args.len() > 1 {
+    clients = args[1].to_number() ?? clients
+}
+let seconds = 1
+let tally = load(ask, clients, seconds)
+let sorted = tally.times.sorted()
+print("${clients} clients got ${sorted.len()} answers in ${seconds} s, ${tally.failed} of them not good")
+print("half within ${milliseconds(at_share(sorted, 0.5))}, 99 of 100 within ${milliseconds(at_share(sorted, 0.99))}, the slowest ${milliseconds(at_share(sorted, 1))}\n")
+print(chart(spread(sorted)))
