@@ -38,3 +38,25 @@ fn kinds_of_numbers() {
     );
     assert_eq!(shown("(0 / 0).sign()"), "NaN");
 }
+
+#[test]
+fn rounding_to_places_takes_a_half_away_from_zero() {
+    for (call, rounded) in [
+        ("(2.5).round_to(0)", "3"),
+        ("(0.125).round_to(2)", "0.13"),
+        ("(-0.125).round_to(2)", "-0.13"),
+        ("(1.005).round_to(2)", "1"),
+        ("(-0.001).round_to(2)", "0"),
+        ("(149).round_to(-2)", "100"),
+        ("(149).round_to(-999)", "0"),
+        ("(0.1).round_to(999)", "0.1"),
+        ("(1 / 0).round_to(2)", "inf"),
+        ("(0 / 0).round_to(2)", "NaN"),
+    ] {
+        assert_eq!(shown(call), rounded, "{call}");
+    }
+    assert_eq!(
+        error("(1).round_to(0.5)").message,
+        "round_to needs a whole number, got 0.5"
+    );
+}

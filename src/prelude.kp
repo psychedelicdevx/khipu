@@ -399,6 +399,13 @@ fn number#trunc(self: number) -> number
     return math#("trunc", self)
 }
 
+fn number#round_to(self: number, places: number) -> number
+    example (3.14159).round_to(2) == 3.14
+    example (1250).round_to(-2) == 1300
+{
+    return round_to#(self, places)
+}
+
 fn number#abs(self: number) -> number
     example (-2.5).abs() == 2.5
     example (2.5).abs() == 2.5

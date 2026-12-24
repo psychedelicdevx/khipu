@@ -49,7 +49,23 @@ print((2.7).floor(), (-1.5).floor(), (2.1).ceil(), (2.5).round(), Math.round(-2.
 2 -2 3 3 -3 -1
 ```
 
-To round to two decimals, round the number times 100 and divide by 100.
+## round_to
+
+```text
+fn number.round_to(self: number, places: number) -> number
+```
+
+The number rounded to that many decimals, a half away from zero. With a negative count it is rounded to tens, hundreds and so on.
+
+```js
+print((3.14159).round_to(2), (2.5).round_to(0), (1250).round_to(-2), (1.005).round_to(2))
+```
+
+```output
+3.14 3 1300 1
+```
+
+The last one is not a mistake: the number written `1.005` is stored as 1.00499999999999989…, which is below the half. Where that matters, as with money, use [`Decimal`](decimal.md). To show a number with a fixed count of decimals, use [`format`](#format-format_with-percent), since `round_to` leaves no zeros at the end.
 
 ## abs, sign
 
