@@ -1,0 +1,48 @@
+struct Board {
+    width: number
+    height: number
+    cells: list<bool>
+
+    fn empty(width: number, height: number) -> Board
+        requires width >= 1 && width % 1 == 0
+        requires height >= 1 && height % 1 == 0
+        requires width * height <= 100000
+        ensures result.cells.len() == width * height
+    {
+        return Board {
+            width: width,
+            height: height,
+            cells: range(width * height).map(fn(_: number) -> bool { return false }),
+        }
+    }
+
+    fn place(self, pattern: string, left: number, top: number) {
+        let y = top
+        for line in pattern.split("\n") {
+            let x = left
+            for mark in line {
+                self.cells[y * self.width + x] = mark == "#"
+                x = x + 1
+            }
+            y = y + 1
+        }
+    }
+
+    fn show(self) -> string {
+        let marks = self.cells.map(fn(alive: bool) -> string {
+            if alive {
+                return "#"
+            }
+            return "."
+        })
+        return range(self.height).map(fn(y: number) -> string {
+            return marks.slice(y * self.width, (y + 1) * self.width).join("")
+        }).join("\n")
+    }
+}
+
+test "a pattern is placed and shown" {
+    let board = Board.empty(4, 3)
+    board.place("##\n.#", 1, 1)
+    assert_eq(board.show(), "....\n.##.\n..#.")
+}
