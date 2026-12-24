@@ -125,7 +125,11 @@ Milliseconds for the whole process, medians of eleven interleaved runs with the 
 
 **Compiling.** A program that is nearly all compiling, a hundred loops that each call four small functions, takes 38.9 ms on main and 41.2 ms with the native part. Of its instructions those that compile grow from 749 to 812 million, 1.08×. Ten thousand functions that call small ones and never run take 95.3 ms on main and 105.0 ms with the bytecode part, 1.10×, reading and checking the source included; the native part does not change it.
 
-**The same answers.** `generated.py` writes programs of nested small functions with wrong types, contracts, functions given new values, recursion up to the limit and tasks; every second one is only numbers in long loops, to become native code. 2,600 programs with the native part and 2,600 others with both parts gave main's output, error text, lines, lists of calls and exit code. About a quarter ran to the end, and the errors were of eleven kinds. The program of experiment 48 that mixes 600 tasks gave its one right answer 25 times of 25. A `costs` contract that holds and one that does not are reported word for word the same.
+**The same answers.** `generated.py` writes programs of nested small functions with wrong types, contracts, functions given new values, recursion up to the limit and tasks; every second one is only numbers in long loops, to become native code. 5,000 programs with the native part gave main's output, error text, lines, lists of calls and exit code. 2,360 of them ran to the end, and the errors were of twelve kinds.
+
+The first version of the generator was not good enough. It also found no difference in 2,600 programs, for the native part and for both parts, but then two mistakes were put in on purpose, a wrong comparison with the depth and globals that are not stored after a loop, and it found neither: nearly all its number programs used a list in a global or functions too large to inline. The one that wrote the 5,000 finds the first mistake in 11 programs of 1,000 and the second in 3, so a rarer mistake about globals could still pass. The bytecode part was only compared with the first version, whose other half, the programs with values of any kind, is the one that tests it.
+
+The program of experiment 48 that mixes 600 tasks gave its one right answer 25 times of 25. A `costs` contract that holds and one that does not are reported word for word the same.
 
 Two new tests in `src/native/tests.rs` hold the parts of the native half that could go wrong without anyone seeing it. The one for the recursion limit fails when the comparison with the depth is wrong, and the one for globals after a failed loop fails when they are not stored at the exit.
 
@@ -139,7 +143,7 @@ Against the thresholds:
 | median of the six 1.1× | no, 1.00× | no, 1.00× | yes, 1.14× |
 | nothing slower than 1.02× | yes, once measured again | no, `words` and `tree` by 2 to 3% | no |
 | compiling at most 1.2× | yes, 1.08× | yes, 1.10× | yes |
-| the same answers | yes | yes | yes |
+| the same answers | yes, 5,000 | yes, 2,600 with both parts | yes, 2,600 |
 | under 500 lines | 175 | 417 | 592 added, 468 more than before |
 
 **The hypothesis is wrong as it was written.** Putting small functions inline does not make programs of small functions 1.3× faster in general; it does so where the functions are numbers in native code.
