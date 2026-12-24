@@ -356,3 +356,25 @@ two
 
 A negative number fails with `'start' should be 0 or more, got -1`.
 
+## follow
+
+```text
+fn File.follow(path: string, start: number) -> channel uses File
+```
+
+A [channel](channels.md) of the lines of a file from the byte `start` on, and of those that are added later. With 0 it begins with the first line, and with `File.info(path).size` with the next one to be written. Each line comes when its line end has been written.
+
+```js
+File.write("server.log", "started\n")
+let lines = File.follow("server.log", 0)
+spawn(fn() { File.append("server.log", "ready\n") })
+print(receive(lines), receive(lines))
+close(lines)
+```
+
+```output
+started ready
+```
+
+When the file is cut short or replaced by a new one, as logs are, reading goes on at its start. The channel does not end by itself: `close` it. The file is looked at ten times a second. A line longer than 1 MB comes in pieces, letters that are not valid UTF-8 are replaced, and reading waits while 4 MB are not received yet.
+

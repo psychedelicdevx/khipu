@@ -843,6 +843,12 @@ struct File {
     {
         return read_piece#(path, start, length)
     }
+
+    fn follow(path: string, start: number) -> channel uses File
+        example receive(File.follow("src/prelude.kp", 0)) == File.lines("src/prelude.kp")[0]
+    {
+        return follow_file#(path, start)
+    }
 }
 
 struct FileInfo {

@@ -315,3 +315,20 @@ fn a_piece_of_a_file_is_read() {
         "File.read_piece needs a whole number, got 0.5"
     );
 }
+
+#[test]
+fn a_file_that_grows_is_followed_through_being_cut_and_replaced() {
+    let folder = Folder::new("follow");
+    let got = folder.says(
+        "let log = at + \"/log\"\nFile.write(log, \"old\\none\\ntw\")\nlet lines = File.follow(log, 4)\nlet got = [receive(lines)]\nFile.append(log, \"o\\n\")\npush(got, receive(lines))\nFile.write(log, \"3\\n\")\npush(got, receive(lines))\nFile.replace(log, \"four\\nfive\\n\")\npush(got, receive(lines))\npush(got, receive(lines))\nclose(lines)\npush(got, \"${receive(lines)}\")\ngot.join(\" \")",
+    );
+    assert_eq!(got, "one two 3 four five none");
+    assert_eq!(
+        folder.fails("File.follow(at, 0)"),
+        "cannot follow AT: it is not a file"
+    );
+    assert_eq!(
+        folder.fails("send(File.follow(at + \"/log\", 0), 1)"),
+        "a file that is followed cannot be sent values"
+    );
+}
