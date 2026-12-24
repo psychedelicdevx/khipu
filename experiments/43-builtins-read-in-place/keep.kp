@@ -1,0 +1,8 @@
+let kept: list<string> = []
+for i in range(60000) {
+    kept.push("${i}, a row, of cells, with commas, to take, away, ${i}".replace(",", ""))
+    kept.push([i, i + 1, i + 2, i + 3, i + 4].join(" "))
+    kept.push("${i}<b>".replace("<", "&lt;").replace(">", "&gt;"))
+    kept.push("${[i, i * 2, i * 3]}")
+}
+print(kept.len())

@@ -1319,7 +1319,7 @@ impl Vm {
                         let items = match self.stack.pop().expect("iterable") {
                             list @ Value::List(_) => list,
                             Value::Str(text) => Value::list(
-                                text.chars().map(|c| Value::str(&c.to_string())).collect(),
+                                text.chars().map(|c| Value::text(c.to_string())).collect(),
                             ),
                             Value::Record(_) => fail!(
                                 "for needs a list or a string, got record, try 'for key in keys(record)'"
@@ -1724,9 +1724,11 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
         }
         Value::Str(text) => {
             charge(text.len());
-            let chars: Vec<char> = text.chars().collect();
-            let at = position(index, chars.len())?;
-            Ok(Value::str(&chars[at].to_string()))
+            let at = position(index, text.len()).ok();
+            match at.and_then(|at| text.chars().nth(at)) {
+                Some(found) => Ok(Value::text(found.to_string())),
+                None => position(index, text.chars().count()).map(|_| Value::None),
+            }
         }
         Value::Bytes(bytes) => Ok(Value::Number(f64::from(
             bytes[position(index, bytes.len())?],

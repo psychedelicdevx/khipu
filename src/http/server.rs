@@ -1006,8 +1006,8 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
             ));
         }
     };
-    let cert_path = text(&args[1], "Http.serve_tls")?;
-    let key_path = text(&args[2], "Http.serve_tls")?;
+    let cert_path = text(&args[1], "Http.serve_tls")?.to_string();
+    let key_path = text(&args[2], "Http.serve_tls")?.to_string();
     let handler = args
         .get(3)
         .cloned()
