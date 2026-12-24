@@ -422,7 +422,7 @@ for i in range(5) {
     let shown = String::from_utf8_lossy(&output.stdout);
     assert!(
         shown.starts_with("8 b10 5 false [0, 0, 1, 2] aaa 3\nerror[K403]: too much recursion"),
-        "{shown}{}",
+        "after a change to src/, run scripts/build-playground.sh first\n{shown}{}",
         String::from_utf8_lossy(&output.stderr)
     );
 }
