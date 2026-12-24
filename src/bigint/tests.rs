@@ -1,0 +1,98 @@
+use super::Whole;
+use crate::testing::{error, run};
+
+fn shown(source: &str) -> String {
+    run(source).unwrap().unwrap().to_string()
+}
+
+fn whole(text: &str) -> Whole {
+    Whole::parse(text).unwrap()
+}
+
+fn numbers() -> Vec<Whole> {
+    let mut found = vec![whole("0"), whole("1"), whole("-1")];
+    let mut seed = 1u64;
+    for size in [1, 8, 9, 10, 17, 18, 19, 40, 100, 400, 700, 1500] {
+        for kind in 0..4 {
+            let digits: String = (0..size)
+                .map(|_| {
+                    seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+                    match kind {
+                        0 => '9',
+                        1 => char::from(b'0' + u8::from(seed >> 62 == 0)),
+                        _ => char::from(b'0' + (seed >> 60) as u8 % 10),
+                    }
+                })
+                .collect();
+            let sign = if kind == 3 { "-" } else { "" };
+            found.push(whole(&format!("{sign}{digits}")));
+        }
+    }
+    found
+}
+
+#[test]
+fn text_comes_back_as_it_was_without_zeros_in_front() {
+    for (text, back) in [
+        ("0", "0"),
+        ("-0", "0"),
+        ("+007", "7"),
+        ("-1000000000", "-1000000000"),
+        ("000000000000000000012", "12"),
+        (
+            "123456789012345678901234567890",
+            "123456789012345678901234567890",
+        ),
+    ] {
+        assert_eq!(whole(text).to_string(), back);
+    }
+    for text in ["", "-", "+-1", "1.0", "1 2", "0x1", "１"] {
+        assert!(Whole::parse(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn what_is_added_can_be_taken_away() {
+    let numbers = numbers();
+    for a in &numbers {
+        for b in &numbers {
+            let sum = a.plus(b);
+            assert_eq!(sum, b.plus(a));
+            assert_eq!(&sum.plus(&b.negated()), a);
+            assert_eq!(sum.order(a), b.order(&whole("0")));
+        }
+    }
+}
+
+#[test]
+fn a_program_adds_large_numbers() {
+    assert_eq!(
+        shown(
+            "let a = BigInt.of(Number.max_whole())\n[a.add(a).add(a).to_string(), a.subtract(a).to_string(), a.negate().to_string(), a.compare(a.negate())]"
+        ),
+        "[\"27021597764222973\", \"0\", \"-9007199254740991\", 1]"
+    );
+    assert_eq!(
+        shown("BigInt.of((2).pow(100)).to_string()"),
+        "1267650600228229401496703205376"
+    );
+    assert_eq!(shown("BigInt.of(0 * -1).to_string()"), "0");
+    assert_eq!(shown("BigInt.parse(\"12a\")"), "none");
+    assert_eq!(shown("BigInt.parse(\" -12 \") == BigInt.of(-12)"), "true");
+    assert_eq!(
+        error("BigInt.of(1.5)").message,
+        "BigInt.of needs a whole number, got 1.5"
+    );
+    assert_eq!(
+        error("BigInt.of(1 / 0)").message,
+        "BigInt.of needs a whole number, got inf"
+    );
+    assert_eq!(
+        error("let a = 1\nBigInt { digits: \"x\" }.add(BigInt.of(1))").message,
+        "'digits' should be a whole number as text, got \"x\""
+    );
+    assert_eq!(
+        error("BigInt.parse(\"1\".repeat(1000003))").message,
+        "the result should be a number of at most 1000000 digits, got 1000003"
+    );
+}

@@ -92,6 +92,9 @@ const FREE: &[&str] = &[
     "seeded#",
     "merge#",
     "without#",
+    "big#",
+    "big_of#",
+    "big_parse#",
 ];
 
 #[test]
@@ -112,6 +115,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::text::NATIVES)
         .chain(crate::number::NATIVES)
         .chain(crate::records::NATIVES)
+        .chain(crate::bigint::NATIVES)
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

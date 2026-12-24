@@ -9,6 +9,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Lists](lists.md) | the methods of `list` |
 | [Records](records.md) | `keys`, `values`, `entries` and what else works on a record |
 | [Numbers](numbers.md) | the methods of `number` and `bool`, `Math` and `Number` |
+| [BigInt](bigint.md) | `BigInt`, whole numbers of any size |
 | [Random](random.md) | `Random`, random numbers from a seed |
 | [Bytes](bytes.md) | `bytes(values)` and the methods of `bytes` |
 | [Tasks and channels](channels.md) | `spawn`, `channel`, `send`, `receive`, `close` |

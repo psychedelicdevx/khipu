@@ -1567,6 +1567,64 @@ struct Random {
     }
 }
 
+struct BigInt {
+    digits: string,
+
+    fn of(value: number) -> BigInt
+        example BigInt.of(12).digits == "12"
+    {
+        return BigInt { digits: big_of#(value) }
+    }
+
+    fn parse(text: string) -> BigInt?
+        example BigInt.parse("0012") == BigInt.of(12)
+        example BigInt.parse("1.5") == none
+    {
+        let digits = big_parse#(text)
+        if digits == none {
+            return none
+        }
+        return BigInt { digits: digits }
+    }
+
+    fn add(self, other: BigInt) -> BigInt
+        example BigInt.of(2).add(BigInt.of(3)) == BigInt.of(5)
+    {
+        return BigInt { digits: big#("add", self.digits, other.digits) }
+    }
+
+    fn subtract(self, other: BigInt) -> BigInt
+        example BigInt.of(2).subtract(BigInt.of(3)) == BigInt.of(-1)
+    {
+        return BigInt { digits: big#("subtract", self.digits, other.digits) }
+    }
+
+    fn negate(self) -> BigInt
+        example BigInt.of(2).negate() == BigInt.of(-2)
+    {
+        return BigInt { digits: big#("subtract", "0", self.digits) }
+    }
+
+    fn compare(self, other: BigInt) -> number
+        example BigInt.of(2).compare(BigInt.of(3)) == -1
+        example BigInt.of(2).compare(BigInt.of(2)) == 0
+    {
+        return big#("compare", self.digits, other.digits)
+    }
+
+    fn to_string(self) -> string
+        example BigInt.of(2).to_string() == "2"
+    {
+        return self.digits
+    }
+
+    fn to_number(self) -> number
+        example BigInt.of(-2).to_number() == -2
+    {
+        return to_number#(self.digits) ?? self.compare(BigInt.of(0)) / 0
+    }
+}
+
 struct File {
     fn read(path: string) -> string uses File
         example File.read("src/prelude.kp").len() > 0
