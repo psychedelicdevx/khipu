@@ -61,3 +61,90 @@ test "a digit without noise is its shape, somewhere" {
     assert(show(dots).contains(".##."))
     assert_eq(draw(7, Chance { seed: 5 }, 0.1), draw(7, Chance { seed: 5 }, 0.1))
 }
+
+struct Layer {
+    weights: list<list<number>>
+    biases: list<number>
+
+    fn random(inputs: number, outputs: number, chance: Chance) -> Layer {
+        return Layer {
+            weights: range(outputs).map(fn(_: number) -> list<number> {
+                return range(inputs).map(fn(_: number) -> number { return (chance.next() - 0.5) * 2 / inputs.sqrt() })
+            }),
+            biases: range(outputs).map(fn(_: number) -> number { return 0 }),
+        }
+    }
+
+    fn sums(self, inputs: list<number>) -> list<number> {
+        let sums: list<number> = []
+        for row in range(self.weights.len()) {
+            sums.push(self.biases[row] + dot(self.weights[row], inputs))
+        }
+        return sums
+    }
+
+    fn learn(self, inputs: list<number>, errors: list<number>, rate: number) {
+        for row in range(errors.len()) {
+            let change = rate * errors[row]
+            self.biases[row] = self.biases[row] - change
+            add_scaled(self.weights[row], inputs, -change)
+        }
+    }
+}
+
+fn dot(a: list<number>, b: list<number>) -> number
+    requires a.len() == b.len()
+{
+    let total = 0
+    for i in range(a.len()) {
+        total = total + a[i] * b[i]
+    }
+    return total
+}
+
+fn add_scaled(target: list<number>, other: list<number>, factor: number)
+    requires target.len() == other.len()
+{
+    for i in range(target.len()) {
+        target[i] = target[i] + factor * other[i]
+    }
+}
+
+fn chances(sums: list<number>) -> list<number>
+    requires sums.len() > 0 && sums.all(fn(sum: number) -> bool { return sum.abs() < 1000000000 })
+    ensures (result.sum() - 1).abs() < 0.000001
+{
+    let most = sums.max() ?? 0
+    let powers = sums.map(fn(sum: number) -> number { return Math.exp(sum - most) })
+    let total = powers.sum()
+    return powers.map(fn(power: number) -> number { return power / total })
+}
+
+struct Network {
+    first: Layer
+    second: Layer
+
+    fn hidden(self, dots: list<number>) -> list<number> {
+        return self.first.sums(dots).map(fn(sum: number) -> number { return sum.max(0) })
+    }
+
+    fn read(self, dots: list<number>) -> list<number> {
+        return chances(self.second.sums(self.hidden(dots)))
+    }
+
+    fn best(self, dots: list<number>) -> number {
+        let found = self.read(dots)
+        return found.index_of(found.max() ?? 0) ?? 0
+    }
+}
+
+fn new_network(hidden: number, chance: Chance) -> Network {
+    return Network { first: Layer.random(width * height, hidden, chance), second: Layer.random(hidden, 10, chance) }
+}
+
+test "a new network has no idea" {
+    let network = new_network(12, Chance { seed: 3 })
+    let found = network.read(draw(4, Chance { seed: 1 }, 0))
+    assert_eq(found.len(), 10)
+    assert(found.all(fn(chance: number) -> bool { return chance < 0.5 }))
+}
