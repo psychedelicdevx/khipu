@@ -6,6 +6,7 @@ const INDENT: &str = "    ";
 pub fn format(source: &str) -> Result<String, Error> {
     let mut lines: Vec<String> = Vec::new();
     let mut opened_at: Vec<usize> = Vec::new();
+    let mut header: Option<usize> = None;
 
     for (number, raw) in source.lines().enumerate() {
         let chars: Vec<char> = raw.chars().collect();
@@ -22,22 +23,30 @@ pub fn format(source: &str) -> Result<String, Error> {
         }
 
         let closing = tokens.iter().take_while(|token| closes(token)).count();
-        let clause = matches!(tokens.first(), Some(Token::Ident(word)) if is_clause(word))
-            && !matches!(
-                tokens.get(1),
-                None | Some(
-                    Token::Equals
-                        | Token::Dot
-                        | Token::QuestionDot
-                        | Token::LeftParen
-                        | Token::LeftBracket
-                )
-            );
+        let spaced_clause = header.is_some()
+            && matches!(tokens.first(), Some(Token::Ident(word)) if is_clause(word) && word != "costs")
+            && matches!(tokens.get(1), Some(Token::LeftParen | Token::LeftBracket));
+        let clause = spaced_clause
+            || matches!(tokens.first(), Some(Token::Ident(word)) if is_clause(word))
+                && !matches!(
+                    tokens.get(1),
+                    None | Some(
+                        Token::Equals
+                            | Token::Dot
+                            | Token::QuestionDot
+                            | Token::LeftParen
+                            | Token::LeftBracket
+                    )
+                );
         let level = match opened_at.len().checked_sub(closing.max(1)) {
             Some(at) => opened_at[at] + usize::from(closing == 0),
             None => 0,
         } + usize::from(clause);
-        let mut line = INDENT.repeat(level) + &join(&tokens, &spans, &chars);
+        let mut code = join(&tokens, &spans, &chars);
+        if spaced_clause {
+            code.insert(spans[0].1 - spans[0].0, ' ');
+        }
+        let mut line = INDENT.repeat(level) + &code;
         if !comment.is_empty() {
             if !tokens.is_empty() {
                 line.push(' ');
@@ -46,7 +55,16 @@ pub fn format(source: &str) -> Result<String, Error> {
         }
         lines.push(line);
 
-        for token in &tokens {
+        for (index, token) in tokens.iter().enumerate() {
+            if matches!(token, Token::Fn) && matches!(tokens.get(index + 1), Some(Token::Ident(_)))
+            {
+                header = Some(opened_at.len());
+            } else if matches!(token, Token::LeftBrace)
+                && header == Some(opened_at.len())
+                && (!clause || index == 0 || index + 1 == tokens.len())
+            {
+                header = None;
+            }
             if opens(token) {
                 opened_at.push(level);
             } else if closes(token) {
@@ -281,6 +299,13 @@ mod tests {
         assert_eq!(
             format("fn half(n: number) -> number\n uses  File ,Http\nrequires n >= 0\n costs n*log( n )\n  example half(4) == 2\n{\nreturn n / 2\n}\nlet example = 1\ncosts(1)\ncosts = 2\n").unwrap(),
             "fn half(n: number) -> number\n    uses File, Http\n    requires n >= 0\n    costs n * log(n)\n    example half(4) == 2\n{\n    return n / 2\n}\nlet example = 1\ncosts(1)\ncosts = 2\n"
+        );
+    }
+
+    #[test]
+    fn a_clause_that_begins_with_a_bracket_is_not_a_call() {
+        same(
+            "fn half(n: number) -> number\n    requires (n ?? 0) > 0\n    ensures (result) < n\n    example (half(4)) == 2\n{\n    requires(n)\n    return n / 2\n}\nexample(1)\n",
         );
     }
 
