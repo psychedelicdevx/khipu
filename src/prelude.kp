@@ -296,6 +296,18 @@ fn list#index_of<T>(self: list<T>, item: T) -> number?
     return index_of#(self, item)
 }
 
+fn list#last_index_of<T>(self: list<T>, item: T) -> number?
+    costs len(self)
+    example [1, 2, 1].last_index_of(1) == 2
+    example [1].last_index_of(3) == none
+{
+    let found = index_of#(reversed#(self), item)
+    if found == none {
+        return none
+    }
+    return len(self) - 1 - found
+}
+
 fn list#slice<T>(self: list<T>, start: number, end: number) -> list<T>
     costs len(self)
     example [1, 2, 3].slice(1, 3).len() == 2
@@ -531,6 +543,19 @@ fn list#find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
     for item in self {
         if matches(item) {
             return item
+        }
+    }
+    return none
+}
+
+fn list#find_index<T>(self: list<T>, matches: fn(T) -> bool) -> number?
+    costs len(self)
+    example [5, 7].find_index(fn(v) { return v > 5 }) == 1
+    example [5].find_index(fn(v) { return v > 5 }) == none
+{
+    for at in range(len(self)) {
+        if matches(self[at]) {
+            return at
         }
     }
     return none

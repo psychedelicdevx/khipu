@@ -84,14 +84,15 @@ print([3, 4, 5].first(), [3, 4, 5].last(), empty.first() ?? 0)
 3 5 0
 ```
 
-## contains, index_of
+## contains, index_of, last_index_of
 
 ```text
 fn list.contains<T>(self: list<T>, item: T) -> bool
 fn list.index_of<T>(self: list<T>, item: T) -> number?
+fn list.last_index_of<T>(self: list<T>, item: T) -> number?
 ```
 
-Whether an equal item is in the list, and the position of the first one or `none`. Items are compared with `==`, so lists and records match by what they hold.
+Whether an equal item is in the list, and the position of the first one or of the last one, or `none`. Items are compared with `==`, so lists and records match by what they hold.
 
 ```js
 let points = [{ x: 1 }, { x: 2 }]
@@ -100,6 +101,14 @@ print(points.contains({ x: 2 }), points.index_of({ x: 2 }), points.index_of({ x:
 
 ```output
 true 1 none
+```
+
+```js
+print([3, 1, 3].index_of(3), [3, 1, 3].last_index_of(3))
+```
+
+```output
+0 2
 ```
 
 ## slice
@@ -412,13 +421,14 @@ print([2, 3, 4].reduce(1, fn(product: number, n: number) -> number { return prod
 24
 ```
 
-## find
+## find, find_index
 
 ```text
 fn list.find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
+fn list.find_index<T>(self: list<T>, matches: fn(T) -> bool) -> number?
 ```
 
-The first item for which the function gives `true`, or `none`. Later items are not looked at.
+The first item for which the function gives `true`, and its position, or `none`. Later items are not looked at.
 
 ```js
 print([5, 12, 8].find(fn(n: number) -> bool { return n > 7 }), [5].find(fn(n: number) -> bool { return n > 7 }))
@@ -426,6 +436,14 @@ print([5, 12, 8].find(fn(n: number) -> bool { return n > 7 }), [5].find(fn(n: nu
 
 ```output
 12 none
+```
+
+```js
+print(["a", "bb"].find_index(fn(s: string) -> bool { return s.len() == 2 }))
+```
+
+```output
+1
 ```
 
 ## any, all, count

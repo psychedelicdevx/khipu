@@ -58,3 +58,11 @@ fn zip_stops_at_the_shorter_list() {
     let start = "argument 2 of 'list.zip_with' should be fn(string, ";
     assert!(wrong.message.starts_with(start), "{}", wrong.message);
 }
+
+#[test]
+fn last_index_of_compares_as_index_of_does() {
+    let mixed = "let xs: list<any> = [1, \"a\", { x: 1 }, \"a\", none]\n";
+    assert_eq!(shown(&format!("{mixed}xs.last_index_of(\"a\")")), "3");
+    assert_eq!(shown(&format!("{mixed}xs.last_index_of({{ x: 1 }})")), "2");
+    assert_eq!(shown(&format!("{mixed}xs.last_index_of(true)")), "none");
+}
