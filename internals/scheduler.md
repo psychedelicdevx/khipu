@@ -76,9 +76,15 @@ The compiler adds three globals that the bytecode of a function with a loop may 
 
 ### Where a task runs
 
-A worker loops in `run_worker`, and one step of the loop is `turn`. It drains the inbox, moving every woken task that is parked into `ready`. If `ready` is empty and no task waits at a loop to be woven (see [Loops woven together](#loops-woven-together)), it takes the next job from `POOL` and starts it. It also does so when a task has just given up its turn and fewer than `MOST_AT_ONCE`, 4, can run: a task that has given way can run again at once, so without this rule a new task would wait until every long one had ended. Then it resumes the first ready task. When there was nothing to do, the worker puts itself on the idle list and sleeps on its `signal` until a task is woken or it is poked.
+A worker loops in `run_worker`, and one step of the loop is `turn`. It drains the inbox, moving every woken task that is parked into `ready`. If `ready` is empty and no task waits at a loop to be woven (see [Loops woven together](#loops-woven-together)), it takes the next job from `POOL` and starts it. Then it resumes the first ready task. When there was nothing to do, the worker puts itself on the idle list and sleeps on its `signal` until a task is woken or it is poked.
 
-`start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks that it was given a closure and the number of arguments; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker that is busy with 4 or more tasks takes no new one, unless it is a partner for a task at a loop.
+A task that has just given way can run again at once, so with this alone a new task would wait until every long one had ended. After a task gives way, `turn` therefore also asks `Pool::other` for a job, with three limits, since a task never leaves the worker that started it and one that is taken too early waits there while other workers are done:
+
+- The job must run another function than the tasks the worker has. The tasks of a batch run one function and are all long or all short, so a batch is shared out as if this rule did not exist: a worker takes the next one when it has finished one. `other` looks at the first 64 jobs (`LOOKS_AT`).
+- The worker must have fewer than `MOST_AT_ONCE`, 4, tasks that can run.
+- There must be more jobs than workers on their way to fetch one (`coming`), which counts the threads that are still starting.
+
+`start` unpacks the job, makes a fresh `Vm::task` for it, and calls `Vm::prepare`, which checks that it was given a closure and the number of arguments; a wrong count ends the task at once through `finish`. A started task belongs to its worker for its whole life. There is no stealing between workers: a task woken later is resumed by the worker that parked it, and a worker that is busy takes no new one but in the cases just named, or as a partner for a task at a loop.
 
 Before resuming a task the worker sets two thread-locals, `CURRENT` to the worker and task numbers and `RUNNING` to the task's `Program`, and clears both afterwards. Everything a task does that touches the scheduler, `spawn`, `receive`, `select`, reads them, so a task spawned from a task belongs to the same program as its spawner.
 

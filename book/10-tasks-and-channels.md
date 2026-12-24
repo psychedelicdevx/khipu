@@ -223,7 +223,7 @@ There is no way to catch it in the main program, and the other tasks are stopped
 
 ## Loops in tasks run natively
 
-A loop inside a spawned task is compiled to machine code like any other loop (chapter 14), so a task that crunches numbers runs as fast as the same loop in the main program. A long loop does not hold up the others: when another task waits for the same worker, the loop stops for a moment after a few milliseconds and lets it run. A loop that receives, sends or sleeps stays on the bytecode and takes turns as before. A task's functions are not compiled as whole functions, so a task deep in recursion still gives the others a turn.
+A loop inside a spawned task is compiled to machine code like any other loop (chapter 14), so a task that crunches numbers runs as fast as the same loop in the main program. A long loop does not hold up the others: when another task of the same worker can go on, or a new task with another function is waiting, the loop stops for a moment after a few milliseconds and lets it run. A loop that receives, sends or sleeps stays on the bytecode and takes turns as before. A task's functions are not compiled as whole functions, so a task deep in recursion still gives the others a turn.
 
 ## Exercises
 
