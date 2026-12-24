@@ -1,0 +1,90 @@
+import { add_todo, remove_todo, set_done, sign_in, sign_up, todos_of } from "store.kp"
+
+Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
+
+fn text_field(request: Request, name: string, least: number, most: number) -> string? {
+    let headers = request.headers
+    if !keys(headers).contains("content-type") || !headers["content-type"].starts_with("application/json") {
+        return none
+    }
+    if !request.body.trim().starts_with("{") {
+        return none
+    }
+    let form = request.json()
+    if !keys(form).contains(name) || !Json.stringify(form[name]).starts_with("\"") {
+        return none
+    }
+    let text = form[name].trim()
+    if text.len() < least || text.len() > most {
+        return none
+    }
+    return text
+}
+
+fn person_of(request: Request) -> number? {
+    let session = Session.read(request)
+    if keys(session).contains("person") {
+        return session.person
+    }
+    return none
+}
+
+fn refuse(status: number, reason: string) -> Response {
+    let response = Response.from_json({ error: reason })
+    response.status = status
+    return response
+}
+
+fn enter(request: Request, open: fn(string, string) -> number?, failed: Response) -> Response {
+    let busy = Limit.check(request, "enter", 1, 10)
+    if busy != none {
+        return busy ?? failed
+    }
+    let name = text_field(request, "name", 1, 40)
+    let password = text_field(request, "password", 8, 200)
+    if name == none || password == none {
+        return refuse(422, "a name of 1 to 40 letters and a password of 8 to 200 are needed")
+    }
+    let person = open(name ?? "", password ?? "")
+    if person == none {
+        return failed
+    }
+    return Session.write(Response.from_json({ name: name }), { person: person }, { max_age: 30 * 86400 })
+}
+
+fn post_sign_up(request: Request, _: list) -> Response {
+    return enter(request, sign_up, refuse(409, "somebody has this name"))
+}
+
+fn post_sign_in(request: Request, _: list) -> Response {
+    return enter(request, sign_in, refuse(401, "the name or the password is wrong"))
+}
+
+fn post_sign_out(request: Request, _: list) -> Response {
+    return Session.clear(Response.from_json({}), {})
+}
+
+fn ask(handle: fn(Request, list) -> Response, body: any, cookie: string, params: list) -> Response {
+    let text = Json.stringify(body)
+    let headers = { "content-type": "application/json", cookie: cookie }
+    return handle(Request { method: "POST", path: "/", query: "", query_params: {}, headers: headers, body: text, bytes: text.to_bytes(), ip: "192.0.2.${Math.random_int(1, 250)}" }, params)
+}
+
+fn cookie_of(response: Response) -> string {
+    return response.headers["set-cookie"][0].split(";")[0]
+}
+
+test "signing up, in and out" {
+    let ada = { name: "ada", password: "a good password" }
+    assert_eq(ask(post_sign_up, ada, "", []).status, 200)
+    assert_eq(ask(post_sign_up, ada, "", []).status, 409)
+    assert_eq(ask(post_sign_in, { name: "ada", password: "a bad password" }, "", []).status, 401)
+    assert(cookie_of(ask(post_sign_in, ada, "", [])).len() > 40)
+    assert_eq(cookie_of(ask(post_sign_out, {}, "", [])), "session=")
+}
+
+test "a form with something missing" {
+    for form in [{ name: "ada" }, { name: 3, password: "a good password" }, { name: "", password: "a good password" }, []] {
+        assert_eq(ask(post_sign_up, form, "", []).status, 422)
+    }
+}
