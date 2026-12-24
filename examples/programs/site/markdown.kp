@@ -1,5 +1,5 @@
 fn between(text: string, at: number, mark: string) -> number? {
-    let end = text.slice(at, text.len()).index_of(mark)
+    let end = text[at..].index_of(mark)
     if end == none {
         return none
     }
@@ -11,7 +11,7 @@ fn safe_address(address: string) -> string
     example safe_address("javascript:alert(1)") == "#"
 {
     let scheme = address.index_of(":")
-    if scheme == none || ["http", "https", "mailto"].contains(address.slice(0, scheme ?? 0)) {
+    if scheme == none || ["http", "https", "mailto"].contains(address[..scheme ?? 0]) {
         return Html.escape(address)
     }
     return "#"
@@ -24,7 +24,7 @@ fn inline(text: string) -> string
     let html = ""
     let at = 0
     while at < text.len() {
-        let rest = text.slice(at, (at + 2).min(text.len()))
+        let rest = text[at..(at + 2).min(text.len())]
         let mark = match rest {
             "**" => "**"
             _ => rest[0]
@@ -34,8 +34,8 @@ fn inline(text: string) -> string
             let middle = between(text, start, "](") ?? -1
             let end = between(text, middle + 2, ")") ?? -1
             if middle > 0 && end > middle {
-                let address = safe_address(text.slice(middle + 2, end))
-                html = html + "<a href=\"${address}\">${inline(text.slice(start, middle))}</a>"
+                let address = safe_address(text[middle + 2..end])
+                html = html + "<a href=\"${address}\">${inline(text[start..middle])}</a>"
                 at = end + 1
                 continue
             }
@@ -43,7 +43,7 @@ fn inline(text: string) -> string
         if ["**", "*", "`"].contains(mark) && start < text.len() && text[start] != " " {
             let end = between(text, start, mark) ?? -1
             if end > start && text[end - 1] != " " {
-                let inside = text.slice(start, end)
+                let inside = text[start..end]
                 html = html + match mark {
                     "**" => "<strong>${inline(inside)}</strong>"
                     "*" => "<em>${inline(inside)}</em>"
@@ -93,11 +93,11 @@ fn item_text(line: string) -> string?
     example item_text("12 eggs") == none
 {
     if line.starts_with("- ") || line.starts_with("* ") {
-        return line.slice(2, line.len())
+        return line[2..]
     }
     let dot = line.index_of(". ") ?? 0
-    if dot > 0 && line.slice(0, dot).chars().all(fn(mark: string) -> bool { return "0123456789".contains(mark) }) {
-        return line.slice(dot + 2, line.len())
+    if dot > 0 && line[..dot].chars().all(fn(mark: string) -> bool { return "0123456789".contains(mark) }) {
+        return line[dot + 2..]
     }
     return none
 }
@@ -121,29 +121,29 @@ fn blocks(text: string) -> list<Block> {
             while at < lines.len() && lines[at] != "```" {
                 at = at + 1
             }
-            found.push(Block.Code(line.slice(3, line.len()).trim(), lines.slice(start + 1, at)))
+            found.push(Block.Code(line[3..].trim(), lines[start + 1..at]))
             at = at + 1
         } else if heading_level(line) > 0 {
             let level = heading_level(line)
-            found.push(Block.Heading(level, line.slice(level + 1, line.len()).trim()))
+            found.push(Block.Heading(level, line[level + 1..].trim()))
         } else if line == "---" {
             found.push(Block.Line)
         } else if line.starts_with("> ") {
             while at < lines.len() && lines[at].starts_with("> ") {
                 at = at + 1
             }
-            found.push(Block.Quote(lines.slice(start, at).map(fn(line: string) -> string { return line.slice(2, line.len()) })))
+            found.push(Block.Quote(lines[start..at].map(fn(line: string) -> string { return line[2..] })))
         } else if item_text(line) != none {
             while at < lines.len() && item_text(lines[at]) != none {
                 at = at + 1
             }
-            let items = lines.slice(start, at).map(fn(line: string) -> string { return item_text(line) ?? "" })
+            let items = lines[start..at].map(fn(line: string) -> string { return item_text(line) ?? "" })
             found.push(Block.Items("0123456789".contains(line[0]), items))
         } else {
             while at < lines.len() && !starts_block(lines[at]) {
                 at = at + 1
             }
-            found.push(Block.Paragraph(lines.slice(start, at).join(" ")))
+            found.push(Block.Paragraph(lines[start..at].join(" ")))
         }
     }
     return found
