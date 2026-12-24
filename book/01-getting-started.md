@@ -4,16 +4,23 @@ Khipu looks like JavaScript with the sharp edges filed off. It has no `null` and
 
 ## Install
 
-You need [Rust](https://rustup.rs). Then:
+To try the first chapters without installing anything, use the [playground](https://psychedelicdevx.github.io/khipu/playground/), which runs Khipu in your browser. It has no files, tasks or servers; those need the installed command.
+
+To install it you need [Rust](https://rustup.rs). Then:
 
 ```bash
-git clone git@github.com:psychedelicdevx/khipu.git
+git clone https://github.com/psychedelicdevx/khipu.git
 cd khipu
-scripts/build-playground.sh
 cargo install --path .
 ```
 
-The `build-playground.sh` step is optional: it builds the web runtime that `khipu web` embeds (chapter 13). Without it everything else works.
+Only `khipu web` (chapter 13) needs one more thing, the web runtime. Build it once and install again:
+
+```bash
+rustup target add wasm32-unknown-unknown
+scripts/build-playground.sh
+cargo install --path .
+```
 
 ## Run a file
 
