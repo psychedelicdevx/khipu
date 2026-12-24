@@ -404,6 +404,99 @@ fn a_range_waits_for_its_task_as_two_numbers() {
     assert_eq!(string(program), "[0, 1, 2, \"end\"] [true] 3");
 }
 
+const LONG: &str = "fn fib(n: number) -> number {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+fn long(kind: number) -> number {
+    let total = kind
+    let items = [1, 2, 3]
+    if kind == 0 {
+        let i = 0
+        while i < 20000000 {
+            total = (total + i * 7) % 1000003
+            i = i + 1
+        }
+    }
+    if kind == 1 {
+        for i in range(3, 20000000) {
+            total = (total + i * 7) % 1000003
+        }
+    }
+    if kind == 2 {
+        for i in range(5000000) {
+            push(items, i)
+        }
+        for item in items {
+            total = (total + item * 7) % 1000003
+            if item % 1000 == 0 {
+                push(items, total)
+            }
+            if len(items) > 5100000 {
+                break
+            }
+        }
+    }
+    if kind == 3 {
+        for _ in range(2) {
+            total = total + fib(32)
+        }
+    }
+    if kind == 4 {
+        for _ in range(2) {
+            for i in range(10000000) {
+                total = (total + i * 7) % 1000003
+            }
+        }
+    }
+    return total + len(items)
+}
+";
+
+#[test]
+fn a_long_native_loop_gives_way_to_a_new_task_and_to_a_waiting_one() {
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let program = format!(
+        "{LONG}let out = channel()
+let questions = channel()
+fn work(kind: number) {{
+    send(out, [kind, long(kind)])
+}}
+fn answer() {{
+    while true {{
+        send(receive(questions), true)
+    }}
+}}
+for _ in range({workers} * 4) {{
+    spawn(answer)
+}}
+let want = [0, 1, 2, 3, 4].map(long)
+for n in range({workers}) {{
+    spawn(work, n % 5)
+}}
+spawn(fn() {{ send(out, none) }})
+let early = receive(out) == none
+let reply = channel()
+send(questions, reply)
+let answered = false
+let right = true
+let left = {workers}
+while left > 0 {{
+    select {{
+        yes = receive(reply) => answered = left == {workers}
+        got = receive(out) => {{
+            right = right && got[1] == want[got[0]]
+            left = left - 1
+        }}
+    }}
+}}
+\"${{early}} ${{answered}} ${{right}}\""
+    );
+    assert_eq!(string(&program), "true true true");
+}
+
 #[test]
 fn a_large_copy_shares_the_text_and_the_field_names_that_were_shared() {
     let program = "let word = \"wo\" + \"rd\"\nlet made = range(100).map(fn(n) { return { n: n, word: word } })\npush(made, { n: 100, word: \"wo\" + \"rd\" })\nmade";

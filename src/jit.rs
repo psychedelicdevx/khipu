@@ -12,11 +12,20 @@ use cranelift_jit::{
 };
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
-use crate::kernel::{Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt, offset};
+use crate::kernel::{self, Arith, Cmp, Elem, Expr, Kernel, Kind, Part, Signature, Stmt, offset};
+use crate::native::{LEFT, Turns};
+use crate::task::Wish;
 
-pub const MAX_DEPTH: u32 = 10_000;
+pub use crate::native::MAX_DEPTH;
 
 const REMAINDER: i32 = std::mem::offset_of!(Context, remainder) as i32;
+const TURNS: i32 = std::mem::offset_of!(Context, turns) as i32;
+const LEAVE: i32 = std::mem::offset_of!(Wish, leave) as i32;
+const LIMIT: i32 = std::mem::offset_of!(Wish, limit) as i32;
+const AGAIN: i32 = std::mem::offset_of!(Turns, again) as i32;
+const NEXT: i32 = std::mem::offset_of!(Turns, next) as i32;
+const END: i32 = std::mem::offset_of!(Turns, end) as i32;
+const PIECE: i64 = 4_096;
 
 #[repr(C)]
 #[derive(Default)]
@@ -29,6 +38,7 @@ pub struct Context {
     pub length: f64,
     pub globals: usize,
     pub remainder: f64,
+    pub turns: usize,
 }
 
 pub const TOO_DEEP: u32 = 1;
@@ -41,6 +51,10 @@ pub type Entry = unsafe extern "C" fn(*mut Context, *mut f64, *mut f64) -> f64;
 pub struct Compiled {
     pub entry: Entry,
     pub signature: Signature,
+}
+
+extern "C" fn pause() {
+    crate::task::pause();
 }
 
 extern "C" fn remainder(x: f64, y: f64) -> f64 {
@@ -232,6 +246,7 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
         .map_err(|e| e.to_string())?;
     builder.memory_provider(Box::new(memory));
     builder.symbol("khipu_remainder", remainder as *const u8);
+    builder.symbol("khipu_pause", pause as *const u8);
     builder.symbol("khipu_push_number", push_number as *const u8);
     builder.symbol("khipu_push_bool", push_bool as *const u8);
     builder.symbol("khipu_text_new", text_new as *const u8);
@@ -264,6 +279,10 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
 
     let mut functions = FunctionBuilderContext::new();
     let remainder_id = define_remainder(&mut module, &mut functions, remainder_id)?;
+    let pause_id = match crate::task::wish() {
+        Some(wish) => Some((define_pause(&mut module, &mut functions)?, wish)),
+        None => None,
+    };
 
     let mut ids = Vec::with_capacity(kernels.len());
     for (index, kernel) in kernels.iter().enumerate() {
@@ -293,7 +312,7 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
             kernel,
             ids[index],
             &ids,
-            [remainder_id, push_number_id, push_bool_id],
+            ([remainder_id, push_number_id, push_bool_id], pause_id),
             texts,
         )?;
         define_entry(
@@ -351,6 +370,34 @@ fn define_remainder(
     let exact = b.inst_results(call)[0];
     b.ins()
         .store(MemFlagsData::trusted(), exact, params[0], REMAINDER);
+    b.ins().return_(&[]);
+    b.finalize(module.target_config());
+    module
+        .define_function(id, &mut context)
+        .map_err(|e| e.to_string())?;
+    module.clear_context(&mut context);
+    Ok(id)
+}
+
+fn define_pause(
+    module: &mut JITModule,
+    functions: &mut FunctionBuilderContext,
+) -> Result<FuncId, String> {
+    let signature = module.make_signature();
+    let target = module
+        .declare_function("khipu_pause", Linkage::Import, &signature)
+        .map_err(|e| e.to_string())?;
+    let mut context = module.make_context();
+    context.func.signature.call_conv = CallConv::PreserveAll;
+    let id = module
+        .declare_function("pause", Linkage::Local, &context.func.signature)
+        .map_err(|e| e.to_string())?;
+    let callee = module.declare_func_in_func(target, &mut context.func);
+    let mut b = FunctionBuilder::new(&mut context.func, functions);
+    let block = b.create_block();
+    b.switch_to_block(block);
+    b.seal_block(block);
+    b.ins().call(callee, &[]);
     b.ins().return_(&[]);
     b.finalize(module.target_config());
     module
@@ -461,6 +508,7 @@ struct Lowering<'a, 'b> {
     turn: Option<(u32, Variable)>,
     callees: Vec<FuncRef>,
     remainder: FuncRef,
+    pause: Option<(FuncRef, &'static Wish)>,
     push: [FuncRef; 2],
     texts: Texts<FuncRef>,
     terminated: bool,
@@ -472,7 +520,7 @@ fn define_kernel(
     kernel: &Kernel,
     id: FuncId,
     ids: &[FuncId],
-    helpers: [FuncId; 3],
+    (helpers, pause): ([FuncId; 3], Option<(FuncId, &'static Wish)>),
     texts: Texts<FuncId>,
 ) -> Result<(), String> {
     let mut context = module.make_context();
@@ -483,6 +531,8 @@ fn define_kernel(
         .collect();
     let [remainder, push_number, push_bool] =
         helpers.map(|helper| module.declare_func_in_func(helper, &mut context.func));
+    let pause =
+        pause.map(|(helper, wish)| (module.declare_func_in_func(helper, &mut context.func), wish));
     let texts = texts.map(|helper| module.declare_func_in_func(helper, &mut context.func));
     let mut b = FunctionBuilder::new(&mut context.func, functions);
 
@@ -542,10 +592,33 @@ fn define_kernel(
     let depth = b.ins().load(types::I32, MemFlagsData::trusted(), state, 0);
     let deeper = b.ins().iadd_imm_s(depth, 1);
     b.ins().store(MemFlagsData::trusted(), deeper, state, 0);
-    let too_deep = b
-        .ins()
-        .icmp_imm_s(IntCC::SignedGreaterThan, deeper, i64::from(MAX_DEPTH));
-    b.ins().brif(too_deep, overflow, &[], body, &[]);
+    let too_deep = |b: &mut FunctionBuilder| {
+        b.ins()
+            .icmp_imm_s(IntCC::SignedGreaterThan, deeper, i64::from(MAX_DEPTH))
+    };
+    match pause {
+        Some((pause, wish)) => {
+            let asked = b.create_block();
+            let paused = b.create_block();
+            b.set_cold_block(asked);
+            b.set_cold_block(paused);
+            let limit = watched(&mut b, wish, LIMIT);
+            let past = b.ins().icmp(IntCC::SignedGreaterThan, deeper, limit);
+            b.ins().brif(past, asked, &[], body, &[]);
+            b.switch_to_block(asked);
+            b.seal_block(asked);
+            let too_deep = too_deep(&mut b);
+            b.ins().brif(too_deep, overflow, &[], paused, &[]);
+            b.switch_to_block(paused);
+            b.seal_block(paused);
+            b.ins().call(pause, &[]);
+            b.ins().jump(body, &[]);
+        }
+        None => {
+            let too_deep = too_deep(&mut b);
+            b.ins().brif(too_deep, overflow, &[], body, &[]);
+        }
+    }
 
     b.switch_to_block(overflow);
     b.seal_block(overflow);
@@ -568,6 +641,7 @@ fn define_kernel(
         turn: None,
         callees,
         remainder,
+        pause,
         push: [push_number, push_bool],
         texts,
         terminated: false,
@@ -633,6 +707,12 @@ fn define_kernel(
     Ok(())
 }
 
+fn watched(b: &mut FunctionBuilder, wish: &'static Wish, offset: i32) -> Value {
+    let wish = b.ins().iconst(types::I64, std::ptr::from_ref(wish) as i64);
+    let flags = MemFlagsData::trusted().with_volatile(true);
+    b.ins().load(types::I32, flags, wish, offset)
+}
+
 fn failure_values(b: &mut FunctionBuilder, kinds: &[Kind]) -> Vec<Value> {
     kinds
         .iter()
@@ -646,6 +726,78 @@ fn failure_values(b: &mut FunctionBuilder, kinds: &[Kind]) -> Vec<Value> {
 }
 
 impl Lowering<'_, '_> {
+    fn turns(&mut self) -> Value {
+        self.b
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), self.state, TURNS)
+    }
+
+    fn exact(&mut self, next: Value, otherwise: Block) -> Value {
+        if self.b.func.dfg.value_type(next) == types::F64 {
+            return next;
+        }
+        let float = self.b.ins().fcvt_from_sint(types::F64, next);
+        let back = self.b.ins().fcvt_to_sint_sat(types::I64, float);
+        let same = self.b.ins().icmp(IntCC::Equal, back, next);
+        let fits = self.b.create_block();
+        self.b.set_cold_block(fits);
+        self.b.ins().brif(same, fits, &[], otherwise, &[]);
+        self.b.switch_to_block(fits);
+        self.b.seal_block(fits);
+        float
+    }
+
+    fn in_pieces(&self, body: &[Stmt]) -> bool {
+        self.pause.is_some() && self.callees.len() == 1 && kernel::one_level(body, true)
+    }
+
+    fn next_piece(&mut self, more: Value, after: Block, next: (Value, Value)) {
+        let ask = self.b.create_block();
+        let refill = self.b.create_block();
+        self.b.ins().brif(more, ask, &[], after, &[]);
+        self.b.switch_to_block(ask);
+        self.b.seal_block(ask);
+        self.next_turn(refill, Some(next));
+        self.b.switch_to_block(refill);
+        self.b.seal_block(refill);
+    }
+
+    fn next_turn(&mut self, header: Block, next: Option<(Value, Value)>) {
+        let Some((pause, wish)) = self.pause else {
+            self.b.ins().jump(header, &[]);
+            return;
+        };
+        let asked = self.b.create_block();
+        self.b.set_cold_block(asked);
+        let leaves =
+            self.kernel.loop_vars > 0 && self.loops.is_empty() && self.kernel.enters_cheaply();
+        if !leaves {
+            let limit = watched(&mut self.b, wish, LIMIT);
+            self.b.ins().brif(limit, header, &[], asked, &[]);
+            self.b.switch_to_block(asked);
+            self.b.seal_block(asked);
+            self.b.ins().call(pause, &[]);
+            self.b.ins().jump(header, &[]);
+            return;
+        }
+        let leave = watched(&mut self.b, wish, LEAVE);
+        self.b.ins().brif(leave, asked, &[], header, &[]);
+        self.b.switch_to_block(asked);
+        self.b.seal_block(asked);
+        let next = next.map(|(next, end)| (self.exact(next, header), end));
+        if let Some((next, end)) = next {
+            let turns = self.turns();
+            let one = self.b.ins().iconst(types::I64, 1);
+            for (value, offset) in [(next, NEXT), (end, END), (one, AGAIN)] {
+                self.b
+                    .ins()
+                    .store(MemFlagsData::trusted(), value, turns, offset);
+            }
+        }
+        let left = self.b.ins().f64const(LEFT);
+        self.b.ins().jump(self.exit, &block_args(&[left]));
+    }
+
     fn block(&mut self, block: &[Stmt]) {
         for stmt in block {
             if self.terminated {
@@ -756,12 +908,22 @@ impl Lowering<'_, '_> {
                 let inner = self.b.create_block();
                 let latch = self.b.create_block();
                 let after = self.b.create_block();
+                let piece = self.in_pieces(body).then(|| {
+                    let start = self.b.use_var(self.locals[*counter as usize]);
+                    let stop = self.b.declare_var(types::F64);
+                    self.b.def_var(stop, start);
+                    (stop, self.b.create_block())
+                });
                 self.b.ins().jump(header, &[]);
                 self.b.switch_to_block(header);
                 let current = self.b.use_var(self.locals[*counter as usize]);
                 let len = self.b.use_var(self.locals[*list as usize + 2]);
-                let more = self.b.ins().fcmp(FloatCC::LessThan, current, len);
-                self.b.ins().brif(more, inner, &[], after, &[]);
+                let (bound, done) = match piece {
+                    Some((stop, piece)) => (self.b.use_var(stop), piece),
+                    None => (len, after),
+                };
+                let more = self.b.ins().fcmp(FloatCC::LessThan, current, bound);
+                self.b.ins().brif(more, inner, &[], done, &[]);
                 self.b.switch_to_block(inner);
                 self.b.seal_block(inner);
                 if !matches!(elem, Elem::Struct(_)) {
@@ -787,7 +949,22 @@ impl Lowering<'_, '_> {
                 let one = self.b.ins().f64const(1.0);
                 let next = self.b.ins().fadd(current, one);
                 self.b.def_var(self.locals[*counter as usize], next);
-                self.b.ins().jump(header, &[]);
+                if let Some((stop, piece)) = piece {
+                    self.b.ins().jump(header, &[]);
+                    self.b.switch_to_block(piece);
+                    self.b.seal_block(piece);
+                    let current = self.b.use_var(self.locals[*counter as usize]);
+                    let len = self.b.use_var(self.locals[*list as usize + 2]);
+                    let more = self.b.ins().fcmp(FloatCC::LessThan, current, len);
+                    self.next_piece(more, after, (current, current));
+                    let most = self.b.ins().f64const(PIECE as f64);
+                    let far = self.b.ins().fadd(current, most);
+                    let near = self.b.ins().fmin(far, len);
+                    self.b.def_var(stop, near);
+                    self.b.ins().jump(header, &[]);
+                } else {
+                    self.next_turn(header, Some((next, next)));
+                }
                 self.b.seal_block(header);
                 self.b.switch_to_block(after);
                 self.b.seal_block(after);
@@ -861,14 +1038,23 @@ impl Lowering<'_, '_> {
                 self.branch(condition, inner, after);
                 self.b.switch_to_block(inner);
                 self.b.seal_block(inner);
-                self.loops.push((header, after));
+                let latch = match self.pause {
+                    Some(_) => self.b.create_block(),
+                    None => header,
+                };
+                self.loops.push((latch, after));
                 self.terminated = false;
                 self.turn = None;
                 self.block(body);
                 if !self.terminated {
-                    self.b.ins().jump(header, &[]);
+                    self.b.ins().jump(latch, &[]);
                 }
                 self.loops.pop();
+                if latch != header {
+                    self.b.switch_to_block(latch);
+                    self.b.seal_block(latch);
+                    self.next_turn(header, None);
+                }
                 self.b.seal_block(header);
                 self.b.switch_to_block(after);
                 self.b.seal_block(after);
@@ -903,6 +1089,42 @@ impl Lowering<'_, '_> {
                 self.b.switch_to_block(good);
                 self.b.seal_block(good);
             }
+            Stmt::Begin {
+                counter,
+                limit,
+                fresh,
+            } => {
+                if self.pause.is_none() {
+                    return self.block(fresh);
+                }
+                let first = self.b.create_block();
+                let again = self.b.create_block();
+                let ready = self.b.create_block();
+                let turns = self.turns();
+                let left = self
+                    .b
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), turns, AGAIN);
+                self.b.ins().brif(left, again, &[], first, &[]);
+                self.b.switch_to_block(again);
+                self.b.seal_block(again);
+                for (slot, offset) in [(Some(counter), NEXT), (limit.as_ref(), END)] {
+                    if let Some(slot) = slot {
+                        let value =
+                            self.b
+                                .ins()
+                                .load(types::F64, MemFlagsData::trusted(), turns, offset);
+                        self.b.def_var(self.locals[*slot as usize], value);
+                    }
+                }
+                self.b.ins().jump(ready, &[]);
+                self.b.switch_to_block(first);
+                self.b.seal_block(first);
+                self.block(fresh);
+                self.b.ins().jump(ready, &[]);
+                self.b.switch_to_block(ready);
+                self.b.seal_block(ready);
+            }
             Stmt::For {
                 counter,
                 limit,
@@ -919,11 +1141,20 @@ impl Lowering<'_, '_> {
                 let end = self.b.ins().fcvt_to_sint_sat(types::I64, end);
                 let at = self.b.declare_var(types::I64);
                 self.b.def_var(at, start);
+                let piece = self.in_pieces(body).then(|| {
+                    let stop = self.b.declare_var(types::I64);
+                    self.b.def_var(stop, start);
+                    (stop, self.b.create_block())
+                });
                 self.b.ins().jump(header, &[]);
                 self.b.switch_to_block(header);
                 let current = self.b.use_var(at);
-                let more = self.b.ins().icmp(IntCC::SignedLessThan, current, end);
-                self.b.ins().brif(more, inner, &[], after, &[]);
+                let (bound, done) = match piece {
+                    Some((stop, piece)) => (self.b.use_var(stop), piece),
+                    None => (end, after),
+                };
+                let more = self.b.ins().icmp(IntCC::SignedLessThan, current, bound);
+                self.b.ins().brif(more, inner, &[], done, &[]);
                 self.b.switch_to_block(inner);
                 self.b.seal_block(inner);
                 let current = self.b.use_var(at);
@@ -942,7 +1173,24 @@ impl Lowering<'_, '_> {
                 let current = self.b.use_var(at);
                 let next = self.b.ins().iadd_imm_s(current, 1);
                 self.b.def_var(at, next);
-                self.b.ins().jump(header, &[]);
+                if let Some((stop, piece)) = piece {
+                    self.b.ins().jump(header, &[]);
+                    self.b.switch_to_block(piece);
+                    self.b.seal_block(piece);
+                    let current = self.b.use_var(at);
+                    let limit = self.b.use_var(self.locals[*limit as usize]);
+                    let more = self.b.ins().icmp(IntCC::SignedLessThan, current, end);
+                    self.next_piece(more, after, (current, limit));
+                    let left = self.b.ins().isub(end, current);
+                    let most = self.b.ins().iconst(types::I64, PIECE);
+                    let turns = self.b.ins().umin(left, most);
+                    let near = self.b.ins().iadd(current, turns);
+                    self.b.def_var(stop, near);
+                    self.b.ins().jump(header, &[]);
+                } else {
+                    let limit = self.b.use_var(self.locals[*limit as usize]);
+                    self.next_turn(header, Some((next, limit)));
+                }
                 self.b.seal_block(header);
                 self.b.switch_to_block(after);
                 self.b.seal_block(after);
