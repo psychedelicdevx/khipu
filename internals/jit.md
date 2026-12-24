@@ -175,6 +175,20 @@ Each local of the `Kernel` becomes a Cranelift `Variable`, set with `def_var` an
 
 `terminated` records that the current block already ends in a jump, after a `return`, `break` or `continue`. `block` stops there, since Cranelift does not accept an instruction after a terminator. An `if` whose two arms both terminate leaves a `merge` block no one jumps to, and that block is given a jump to `exit` so that it is well formed.
 
+### Small kernels are put inline
+
+A call from one kernel to another costs little, but a function like `fn double(n) { return n * 2 }` does even less. `resolve_group` sets `small` on a kernel whose body has fewer than `LARGE`, 48, statements and expressions, no loop and no text, with everything it calls counted in. Where a kernel calls a small one, `Lowering::inline` lowers the callee's body in place, as often as it is called. `Effects` in `src/kernel.rs` does the counting together with its other work. A function that calls itself, or that two functions reach through each other, counts itself again on each round and so is never small.
+
+The inlined body gets its own set of variables from `bind`, the function that sets up the parameters of any kernel, and its own `exit` and `propagate` blocks, which lead back into the caller. Three things stay as with a real call:
+
+- **The recursion limit.** `deeper` is the depth of the kernel that holds the code and `inlined` the number of calls inlined at this place, one in the other. The body begins with a comparison of the two against `MAX_DEPTH` and faults as the call would. The depth in the context is not changed, since nothing in between reads it.
+- **Faults.** A failed check stores the line of the callee, and the way back goes through each `propagate` in turn. The list of calls below an error comes from running again on the bytecode, as for every kernel.
+- **A function given a new value.** What a name means is decided for the group as a whole and checked where the group is entered, so it makes no difference whether the body stands in the caller or beside it.
+
+The kernel of a small function is still compiled on its own, since the bytecode calls it through its `Entry`. The questions about [giving way](#the-checks-that-let-a-loop-give-way) are answered from the group, not from what is left of its calls: a loop that calls a small function checks at the end of each turn, as it did when the call was made.
+
+A loop that makes no call at all after this, which `resolve_group` notes as `stays`, holds the globals of its group in variables of their own. It loads them from the buffer at its start and stores them at `exit`, which every path passes, so that a counter kept by a closure can stay in a register for the whole loop. A kernel that does call another reads and writes the buffer each time, because the callee may too.
+
 ### Expressions that need care
 
 - **Indexing.** `in_range` checks that the index is whole, not negative and less than the length, all in `f64`. Each of the three comparisons is false for `NaN`, so `NaN` fails. Only then is the index converted with `fcvt_to_sint_sat`, which saturates rather than trapping, multiplied by the element's size and added to the data pointer. A `for item in list` skips the check, because its counter was compared with the length at the head of the same turn and a kernel never shortens a list.

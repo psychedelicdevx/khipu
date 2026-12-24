@@ -1,0 +1,9 @@
+let N = 500000
+
+let count = 0
+let last = 0
+for i in range(N) {
+    count = count + 1
+    last = count
+}
+print(last)

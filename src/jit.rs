@@ -309,8 +309,8 @@ pub fn compile(kernels: &[Kernel]) -> Result<Vec<Compiled>, String> {
         define_kernel(
             &mut module,
             &mut functions,
-            kernel,
-            ids[index],
+            kernels,
+            index,
             &ids,
             ([remainder_id, push_number_id, push_bool_id], pause_id),
             texts,
@@ -499,8 +499,12 @@ fn define_entry(
 
 struct Lowering<'a, 'b> {
     b: FunctionBuilder<'b>,
+    kernels: &'a [Kernel],
     kernel: &'a Kernel,
     state: Value,
+    deeper: Value,
+    inlined: u32,
+    held: Vec<Variable>,
     locals: Vec<Variable>,
     exit: Block,
     propagate: Block,
@@ -514,15 +518,56 @@ struct Lowering<'a, 'b> {
     terminated: bool,
 }
 
+fn bind(
+    b: &mut FunctionBuilder,
+    kernel: &Kernel,
+    params: &[Value],
+    texts: Texts<FuncRef>,
+) -> Vec<Variable> {
+    let mut locals = Vec::with_capacity(kernel.locals.len());
+    for kind in &kernel.locals {
+        let variable = b.declare_var(ty(*kind));
+        let initial = match kind {
+            Kind::Num | Kind::None => b.ins().f64const(0.0),
+            Kind::Bool => b.ins().iconst(types::I8, 0),
+            Kind::Struct(_) | Kind::Closure => unreachable!("never a local"),
+            Kind::List(_) => b.ins().iconst(types::I64, 0),
+            Kind::Text => {
+                let call = b.ins().call(texts.new, &[]);
+                b.inst_results(call)[0]
+            }
+        };
+        b.def_var(variable, initial);
+        locals.push(variable);
+    }
+    let offsets = kernel.param_offsets();
+    for (logical, base) in kernel.param_bases.iter().enumerate() {
+        let parts = match kernel.signature.params[logical] {
+            Kind::Struct(index) => kernel.layouts[index as usize].1.len(),
+            Kind::List(_) => 3,
+            Kind::Closure => 0,
+            _ => 1,
+        };
+        for part in 0..parts {
+            b.def_var(
+                locals[*base as usize + part],
+                params[offsets[logical] + part],
+            );
+        }
+    }
+    locals
+}
+
 fn define_kernel(
     module: &mut JITModule,
     functions: &mut FunctionBuilderContext,
-    kernel: &Kernel,
-    id: FuncId,
+    kernels: &[Kernel],
+    index: usize,
     ids: &[FuncId],
     (helpers, pause): ([FuncId; 3], Option<(FuncId, &'static Wish)>),
     texts: Texts<FuncId>,
 ) -> Result<(), String> {
+    let kernel = &kernels[index];
     let mut context = module.make_context();
     context.func.signature = signature(module, kernel);
     let callees: Vec<FuncRef> = ids
@@ -553,45 +598,23 @@ fn define_kernel(
     let params: Vec<Value> = b.block_params(entry).to_vec();
     let state = params[0];
     let pointer = (kernel.loop_vars > 0).then(|| params[1]);
-    let mut locals = Vec::with_capacity(kernel.locals.len());
-    for kind in &kernel.locals {
-        let variable = b.declare_var(ty(*kind));
-        let initial = match kind {
-            Kind::Num | Kind::None => b.ins().f64const(0.0),
-            Kind::Bool => b.ins().iconst(types::I8, 0),
-            Kind::Struct(_) | Kind::Closure => unreachable!("never a local"),
-            Kind::List(_) => b.ins().iconst(types::I64, 0),
-            Kind::Text => {
-                let call = b.ins().call(texts.new, &[]);
-                b.inst_results(call)[0]
-            }
-        };
-        b.def_var(variable, initial);
-        locals.push(variable);
-    }
     let shift = 1 + usize::from(pointer.is_some());
     let offsets = kernel.param_offsets();
-    for (logical, base) in kernel.param_bases.iter().enumerate() {
-        match kernel.signature.params[logical] {
-            Kind::Struct(index) => {
-                for (field, _) in kernel.layouts[index as usize].1.iter().enumerate() {
-                    let value = params[shift + offsets[logical] + field];
-                    b.def_var(locals[*base as usize + field], value);
-                }
-            }
-            Kind::List(_) => {
-                let at = shift + offsets[logical];
-                for part in 0..3 {
-                    b.def_var(locals[*base as usize + part], params[at + part]);
-                }
-            }
-            Kind::Closure => {}
-            _ => b.def_var(locals[*base as usize], params[shift + offsets[logical]]),
-        }
-    }
+    let locals = bind(&mut b, kernel, &params[shift..], texts);
     let depth = b.ins().load(types::I32, MemFlagsData::trusted(), state, 0);
     let deeper = b.ins().iadd_imm_s(depth, 1);
     b.ins().store(MemFlagsData::trusted(), deeper, state, 0);
+    let mut held = Vec::new();
+    if kernel.stays && kernel.loop_vars > 0 && !kernel.globals.is_empty() {
+        let globals = b.ins().load(types::I64, MemFlagsData::trusted(), state, 32);
+        for at in 0..kernel.globals.len() as i32 {
+            let value = b
+                .ins()
+                .load(types::F64, MemFlagsData::trusted(), globals, 8 * at);
+            held.push(b.declare_var(types::F64));
+            b.def_var(held[at as usize], value);
+        }
+    }
     let too_deep = |b: &mut FunctionBuilder| {
         b.ins()
             .icmp_imm_s(IntCC::SignedGreaterThan, deeper, i64::from(MAX_DEPTH))
@@ -632,8 +655,12 @@ fn define_kernel(
 
     let mut lowering = Lowering {
         b,
+        kernels,
         kernel,
         state,
+        deeper,
+        inlined: 0,
+        held,
         locals,
         exit,
         propagate,
@@ -664,6 +691,16 @@ fn define_kernel(
         if *kind == Kind::Text {
             let text = lowering.b.use_var(lowering.locals[slot]);
             lowering.b.ins().call(texts.free, &[text]);
+        }
+    }
+    if kernel.writes_globals && !lowering.held.is_empty() {
+        let globals = lowering.globals();
+        for (at, held) in lowering.held.iter().enumerate() {
+            let value = lowering.b.use_var(*held);
+            lowering
+                .b
+                .ins()
+                .store(MemFlagsData::trusted(), value, globals, 8 * at as i32);
         }
     }
     if let Some(pointer) = pointer {
@@ -701,7 +738,7 @@ fn define_kernel(
     lowering.b.finalize(module.target_config());
 
     module
-        .define_function(id, &mut context)
+        .define_function(ids[index], &mut context)
         .map_err(|e| format!("{e:?}"))?;
     module.clear_context(&mut context);
     Ok(())
@@ -725,7 +762,7 @@ fn failure_values(b: &mut FunctionBuilder, kinds: &[Kind]) -> Vec<Value> {
         .collect()
 }
 
-impl Lowering<'_, '_> {
+impl<'a> Lowering<'a, '_> {
     fn turns(&mut self) -> Value {
         self.b
             .ins()
@@ -839,10 +876,14 @@ impl Lowering<'_, '_> {
                     }
                     _ => value,
                 };
-                let globals = self.globals();
-                self.b
-                    .ins()
-                    .store(MemFlagsData::trusted(), raw, globals, 8 * *at as i32);
+                if let Some(held) = self.held.get(*at as usize) {
+                    self.b.def_var(*held, raw);
+                } else {
+                    let globals = self.globals();
+                    self.b
+                        .ins()
+                        .store(MemFlagsData::trusted(), raw, globals, 8 * *at as i32);
+                }
             }
             Stmt::MakeStruct(base, fields) => {
                 for (at, field) in fields.iter().enumerate() {
@@ -1408,6 +1449,59 @@ impl Lowering<'_, '_> {
         self.b.block_params(merge)[0]
     }
 
+    fn inline(&mut self, callee: &'a Kernel, args: &[Value]) -> Vec<Value> {
+        let caller = self.kernel;
+        let after = self.b.create_block();
+        let propagate = self.b.create_block();
+        for kind in callee.flat_returns() {
+            self.b.append_block_param(after, ty(kind));
+            self.b.append_block_param(propagate, ty(kind));
+        }
+        let locals = bind(&mut self.b, callee, args, self.texts);
+        let locals = std::mem::replace(&mut self.locals, locals);
+        let exit = std::mem::replace(&mut self.exit, after);
+        let outer = std::mem::replace(&mut self.propagate, propagate);
+        let turn = self.turn.take();
+        self.kernel = callee;
+        self.inlined += 1;
+
+        let room = i64::from(MAX_DEPTH - self.inlined);
+        let too_deep = self
+            .b
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThan, self.deeper, room);
+        let overflow = self.b.create_block();
+        let body = self.b.create_block();
+        self.b.ins().brif(too_deep, overflow, &[], body, &[]);
+        self.b.switch_to_block(overflow);
+        self.b.seal_block(overflow);
+        self.fault(TOO_DEEP, 0);
+        let failed = failure_values(&mut self.b, &callee.flat_returns());
+        self.b.ins().jump(propagate, &block_args(&failed));
+        self.b.switch_to_block(body);
+        self.b.seal_block(body);
+        self.block(&callee.body);
+        if !self.terminated {
+            let failed = failure_values(&mut self.b, &callee.flat_returns());
+            self.b.ins().jump(after, &block_args(&failed));
+        }
+
+        self.inlined -= 1;
+        self.kernel = caller;
+        self.turn = turn;
+        self.propagate = outer;
+        self.exit = exit;
+        self.locals = locals;
+        self.b.switch_to_block(propagate);
+        self.b.seal_block(propagate);
+        let failed = failure_values(&mut self.b, &caller.flat_returns());
+        self.b.ins().jump(outer, &block_args(&failed));
+        self.b.switch_to_block(after);
+        self.b.seal_block(after);
+        self.terminated = false;
+        self.b.block_params(after).to_vec()
+    }
+
     fn expression(&mut self, expr: &Expr) -> Vec<Value> {
         let value = match expr {
             Expr::Num(n) => self.b.ins().f64const(*n),
@@ -1421,11 +1515,15 @@ impl Lowering<'_, '_> {
                 self.b.use_var(self.locals[*slot as usize])
             }
             Expr::Global(at) => {
-                let globals = self.globals();
-                let raw =
+                let raw = if let Some(held) = self.held.get(*at as usize) {
+                    self.b.use_var(*held)
+                } else {
+                    let globals = self.globals();
+                    let at = 8 * *at as i32;
                     self.b
                         .ins()
-                        .load(types::F64, MemFlagsData::trusted(), globals, 8 * *at as i32);
+                        .load(types::F64, MemFlagsData::trusted(), globals, at)
+                };
                 match self.kernel.globals[*at as usize].1 {
                     Kind::Bool => {
                         let zero = self.b.ins().f64const(0.0);
@@ -1567,6 +1665,9 @@ impl Lowering<'_, '_> {
                 let mut values = vec![self.state];
                 for arg in args {
                     values.extend(self.expression(arg));
+                }
+                if self.kernels[*index as usize].small {
+                    return self.inline(&self.kernels[*index as usize], &values[1..]);
                 }
                 let call = self.b.ins().call(self.callees[*index as usize], &values);
                 let results = self.b.inst_results(call).to_vec();
