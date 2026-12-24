@@ -17,3 +17,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [chess.kp](chess.kp) | Lists the legal moves of a chess position and counts all games of a few moves | one task for each first move, so every core counts | `chess.kp 4`, `chess.kp 5 "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"` |
 | [rays.kp](rays.kp) | A ray tracer with light, shadow and mirrors, drawn in letters or to a picture file | small structs with methods, a picture drawn on every core | `rays.kp scene.ppm 1280` |
 | [lisp](lisp/main.kp) | A small Lisp: functions that keep their names, lists, loops written as calls | an enum for values, `match`, a program in four files | `lisp/main.kp program.lisp`, or `lisp/main.kp -` to type into it |
+| [sheet.kp](sheet.kp) | A spreadsheet: formulas, blocks of cells, and cells that need each other | a formula as an enum, a parser written as methods | `sheet.kp costs.txt`, with `;` between the cells |
