@@ -158,3 +158,122 @@ test "what a rook, a pawn and a knight attack" {
     assert(is_attacked(board, square("e3"), -1), "the knight jumps")
     assert(!is_attacked(board, square("b3"), 1), "the pawn does not take forwards")
 }
+
+struct Move {
+    start: number
+    end: number
+    promotion: number
+
+    fn name(self) -> string {
+        if self.promotion == 0 {
+            return name_of(self.start) + name_of(self.end)
+        }
+        return name_of(self.start) + name_of(self.end) + letters[self.promotion]
+    }
+}
+
+fn add_piece_moves(moves: list<Move>, position: Position, place: number, steps: list<number>, slides: bool) {
+    let board = position.board
+    for step in steps {
+        let at = place + step
+        while board[at] == 0 && slides {
+            moves.push(Move { start: place, end: at, promotion: 0 })
+            at = at + step
+        }
+        if board[at] != edge && board[at] * position.side <= 0 {
+            moves.push(Move { start: place, end: at, promotion: 0 })
+        }
+    }
+}
+
+fn add_pawn_move(moves: list<Move>, place: number, end: number) {
+    if end < 30 || end > 90 {
+        for promotion in [queen, rook, bishop, knight] {
+            moves.push(Move { start: place, end: end, promotion: promotion })
+        }
+    } else {
+        moves.push(Move { start: place, end: end, promotion: 0 })
+    }
+}
+
+fn add_pawn_moves(moves: list<Move>, position: Position, place: number) {
+    let board = position.board
+    let ahead = -10 * position.side
+    if board[place + ahead] == 0 {
+        add_pawn_move(moves, place, place + ahead)
+        let home = match position.side {
+            1 => 8
+            _ => 3
+        }
+        if (place / 10).floor() == home && board[place + 2 * ahead] == 0 {
+            moves.push(Move { start: place, end: place + 2 * ahead, promotion: 0 })
+        }
+    }
+    for sideways in [-1, 1] {
+        let end = place + ahead + sideways
+        if end == position.passed || board[end] != edge && board[end] * position.side < 0 {
+            add_pawn_move(moves, place, end)
+        }
+    }
+}
+
+fn add_castling(moves: list<Move>, position: Position) {
+    let board = position.board
+    let other = -position.side
+    let home = 95
+    let wings = "KQ"
+    if position.side < 0 {
+        home = 25
+        wings = "kq"
+    }
+    if position.castling.contains(wings[0]) && board[home + 1] == 0 && board[home + 2] == 0 {
+        if ![home, home + 1, home + 2].any(fn(place: number) -> bool { return is_attacked(board, place, other) }) {
+            moves.push(Move { start: home, end: home + 2, promotion: 0 })
+        }
+    }
+    if position.castling.contains(wings[1]) && board[home - 1] == 0 && board[home - 2] == 0 && board[home - 3] == 0 {
+        if ![home, home - 1, home - 2].any(fn(place: number) -> bool { return is_attacked(board, place, other) }) {
+            moves.push(Move { start: home, end: home - 2, promotion: 0 })
+        }
+    }
+}
+
+fn moves_of(position: Position) -> list<Move> {
+    let moves: list<Move> = []
+    let board = position.board
+    for place in range(21, 99) {
+        let piece = board[place] * position.side
+        if piece > 0 && board[place] != edge {
+            match piece {
+                1 => add_pawn_moves(moves, position, place)
+                2 => add_piece_moves(moves, position, place, jumps, false)
+                3 => add_piece_moves(moves, position, place, diagonal, true)
+                4 => add_piece_moves(moves, position, place, straight, true)
+                5 => add_piece_moves(moves, position, place, around, true)
+                _ => add_piece_moves(moves, position, place, around, false)
+            }
+        }
+    }
+    add_castling(moves, position)
+    return moves
+}
+
+fn names(moves: list<Move>) -> list<string> {
+    return moves.map(fn(move: Move) -> string { return move.name() })
+}
+
+test "the first moves" {
+    assert_eq(moves_of(read_fen(start)).len(), 20)
+}
+
+test "a pawn takes, promotes and passes by" {
+    let position = read_fen("3n3k/2P5/8/4pP2/8/8/8/7K w - e6 0 1")
+    let found = names(moves_of(position))
+    assert(found.contains("c7c8q") && found.contains("c7d8n"))
+    assert(found.contains("f5e6") && !found.contains("f5g6"))
+}
+
+test "a king castles only over squares nobody attacks" {
+    let found = names(moves_of(read_fen("4kr2/8/8/8/8/8/8/R3K2R w KQ - 0 1")))
+    assert(found.contains("e1c1") && !found.contains("e1g1"))
+}
