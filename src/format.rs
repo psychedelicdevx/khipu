@@ -32,6 +32,7 @@ pub fn format(source: &str) -> Result<String, Error> {
                     tokens.get(1),
                     None | Some(
                         Token::Equals
+                            | Token::Update(_)
                             | Token::Dot
                             | Token::QuestionDot
                             | Token::LeftParen
@@ -259,6 +260,15 @@ mod tests {
         assert_eq!(
             format("let  x=( 1+2 )*-3\nprint( x ,[1,2][ 0 ] )\n").unwrap(),
             "let x = (1 + 2) * -3\nprint(x, [1, 2][0])\n"
+        );
+    }
+
+    #[test]
+    fn spaces_updates_like_assignments() {
+        assert_eq!(
+            format("fn f()\n  uses none\n{\nn+=1\nxs[ 0 ]-=-2\np.x  *=3\n}\ncosts/=2\nuses %=2\n")
+                .unwrap(),
+            "fn f()\n    uses none\n{\n    n += 1\n    xs[0] -= -2\n    p.x *= 3\n}\ncosts /= 2\nuses %= 2\n"
         );
     }
 
