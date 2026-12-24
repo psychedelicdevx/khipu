@@ -77,7 +77,7 @@ When a client sends both, the cookie wins and the token is never looked at, so a
 
 ## POST /signup
 
-The body is JSON with a `name` and a `password`. `credentials` checks what can be checked before any field is touched: that the request says `content-type: application/json`, that what `request.json()` gave is a record and not a list or a number, that both fields are there, and that both are strings; then that each has a sensible length. It gives `{}` for anything else, which the route turns into a 400 that says what it wanted. Khipu has no way to ask a value its type yet, so the shape tests go through `Json.stringify`: a record's text starts with `{` and a string's with `"`. What cannot be guarded is a body that claims to be JSON and is not: `request.json()` stops the handler with an error, and since Khipu has no way to catch one, the server answers 500 and writes an `error` line. A route that must answer 400 there needs a JSON parser that gives `none` instead, which the standard library does not have:
+The body is JSON with a `name` and a `password`. `credentials` checks what can be checked before any field is touched: that the request says `content-type: application/json`, that what `request.json()` gave is a record and not a list or a number, that both fields are there, and that both are strings; then that each has a sensible length. It gives `{}` for anything else, which the route turns into a 400 that says what it wanted. Khipu has no way to ask a value its type yet, so the shape tests go through `Json.stringify`: a record's text starts with `{` and a string's with `"`. A body that claims to be JSON and is not needs no test: `request.json()` stops the handler, and the client gets a 400 that says where the JSON is broken:
 
 ```excerpt examples/backend/main.kp
 fn sign_up(request: Request, params: list<list<string>>) -> Response {
@@ -204,6 +204,83 @@ Http.serve(port, Http.router(routes, not_found))
 ```
 
 Because the handler is an `Http.router`, the server's own metrics are labelled by route pattern, so `http_requests_total{method="POST",route="/signin",status="429"}` counts the refused guesses without the program doing anything.
+
+## Forms, limits and other origins
+
+The example speaks JSON to a client that is not a browser. These are the parts it would need for pages, tried in a small server of their own:
+
+```js
+fn sign(request: Request, params: list<list<string>>) -> Response {
+    let form = request.form()
+    let saved = 0
+    for file in form.files {
+        saved = saved + 1
+        file.save("photo-${saved}.png")
+    }
+    return Response.redirect("/guests/${form.get("name") ?? "nobody"}")
+}
+
+fn guest(request: Request, params: list<list<string>>) -> Response {
+    let page = request.query_number("page") ?? 1
+    return Response.text("${request.param("name")}, page ${page}")
+}
+
+let routes = [
+    Route { method: "POST", pattern: "/guests", handler: sign, max_body: 5000000, timeout: 10 },
+    Route { method: "GET", pattern: "/guests/:name", handler: guest },
+]
+let router = Http.router(routes, Http.files("public"))
+let api = Http.cors(router, { origins: ["https://app.example.com"] })
+Http.serve(8080, Http.secure(api, {}))
+```
+
+`request.form()` reads what a `<form>` sends, files included, and a large file waits on disk and not in memory. After a form comes a `redirect`, so that reloading the page does not send it twice. `max_body` and `timeout` hold for one route: a larger body is a 413, a handler that takes longer a 504.
+
+What is wrong with a request is answered for you. `/guests/ada?page=two` is a 400 that says `the parameter 'page' should be a number, got 'two'`, without a line in the handler.
+
+`Http.cors` lets the pages of one other origin read the answers and `Http.secure` adds the headers that a browser needs to protect your visitors. Both take a handler and give a handler. A function of your own can do the same, and that is all there is to it:
+
+```js
+fn versioned(handler: fn(Request) -> Response) -> fn(Request) -> Response {
+    return fn(request: Request) -> Response {
+        let response = handler(request)
+        response.headers = merge(response.headers, { "x-version": "7" })
+        return response
+    }
+}
+
+fn hello(request: Request) -> Response {
+    return Response.text("hello")
+}
+
+Http.serve(8080, versioned(hello))
+```
+
+## Calling other services
+
+A backend often asks others. [`Http.client`](../reference/stdlib/http.md#client) keeps what all calls to one service share, and tries again when the service is busy:
+
+```js
+fn handle(request: Request) -> Response {
+    return Response.text("${request.path} for ${request.headers.authorization}")
+}
+
+Http.serve(8080, handle)
+```
+
+```js
+let shop = Http.client({ base: "http://localhost:8080", headers: { authorization: "Bearer x" }, retries: 3 })
+print(shop.get("/orders/1").body)
+for reply in shop.get_all(["/orders/2", "/orders/3"]) {
+    print(reply.body)
+}
+```
+
+```output
+/orders/1 for Bearer x
+/orders/2 for Bearer x
+/orders/3 for Bearer x
+```
 
 ## A session at the terminal
 
