@@ -537,6 +537,18 @@ fn entries(value: record) -> list<list<any>>
     return out
 }
 
+fn merge(first: record, second: record) -> record
+    example merge({ a: 1, b: 2 }, { b: 3, c: 4 }) == { a: 1, b: 3, c: 4 }
+{
+    return merge#(first, second)
+}
+
+fn without(value: record, names: list<string>) -> record
+    example without({ a: 1, b: 2 }, ["b"]) == { a: 1 }
+{
+    return without#(value, names)
+}
+
 fn list#len<T>(self: list<T>) -> number
     costs 1
     example [1, 2, 3].len() == 3

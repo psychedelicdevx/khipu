@@ -82,3 +82,24 @@ print(dearest)
 [3, 4] [["tea", 3], ["coffee", 4]]
 ["coffee", 4]
 ```
+
+## merge, without
+
+```text
+fn merge(first: record, second: record) -> record
+fn without(value: record, names: list<string>) -> record
+```
+
+A new record with the fields of both, where a field of the second takes the place of one with the same name in the first, and a new record that leaves out some fields. This is how to get a record with other fields, since one that is made keeps the fields it has. A name that is not there is passed over.
+
+```js
+let defaults = { color: "black", size: 12 }
+let chosen = merge(defaults, { size: 14, bold: true })
+print(chosen, without(chosen, ["bold", "italic"]))
+print(defaults)
+```
+
+```output
+{color: "black", size: 14, bold: true} {color: "black", size: 14}
+{color: "black", size: 12}
+```
