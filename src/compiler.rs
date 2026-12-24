@@ -81,6 +81,7 @@ pub enum Code {
     AddConst(u32),
     SubConst(u32),
     UpdateGlobal(u32, Op),
+    UpdateGlobalRead(u32, Op),
     UpdateGlobalConst(u32, Op, u32),
     UpdateLocal(u32, Op),
     UpdateLocalConst(u32, Op, u32),
@@ -142,6 +143,21 @@ pub(crate) fn text_parts(expr: &Expr) -> Option<Vec<&Expr>> {
             Some(parts)
         }
         _ => None,
+    }
+}
+
+fn quiet(expr: &Expr) -> bool {
+    match expr {
+        Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None | Expr::Variable(_) => true,
+        Expr::Template(items) | Expr::List(items) => items.iter().all(quiet),
+        Expr::Record(fields) => fields.iter().all(|(_, value)| quiet(value)),
+        Expr::Index(a, b) | Expr::Binary(a, _, b) => quiet(a) && quiet(b),
+        Expr::Field(inner, ..)
+        | Expr::OptionalField(inner, ..)
+        | Expr::Negate(inner)
+        | Expr::Not(inner)
+        | Expr::Line(_, inner) => quiet(inner),
+        _ => false,
     }
 }
 
@@ -817,8 +833,11 @@ impl Compiler<'_> {
                 let code = match (self.resolve(name)?, constant) {
                     (Var::Global(slot), Some(c)) => Some(Code::UpdateGlobalConst(slot, *op, c)),
                     (Var::Local(slot), Some(c)) => Some(Code::UpdateLocalConst(slot, *op, c)),
-                    (Var::Global(slot), None) => Some(Code::UpdateGlobal(slot, *op)),
-                    (Var::Local(slot), None) => Some(Code::UpdateLocal(slot, *op)),
+                    (Var::Global(slot), None) if quiet(right) => {
+                        Some(Code::UpdateGlobal(slot, *op))
+                    }
+                    (Var::Global(slot), None) => Some(Code::UpdateGlobalRead(slot, *op)),
+                    (Var::Local(slot), None) if quiet(right) => Some(Code::UpdateLocal(slot, *op)),
                     _ => None,
                 };
                 match code {
@@ -826,6 +845,9 @@ impl Compiler<'_> {
                         self.emit(code);
                     }
                     Some(code) => {
+                        if matches!(code, Code::UpdateGlobalRead(..)) {
+                            self.get_variable(name)?;
+                        }
                         self.expression(right)?;
                         self.emit(code);
                     }

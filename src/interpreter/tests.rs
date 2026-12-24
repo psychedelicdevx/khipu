@@ -1213,3 +1213,30 @@ fn an_enum_value_equals_itself_without_looking_inside() {
         "enum Box {\n    Of(any)\n}\nlet n = Box.Of(0 / 0)\nn == n && n != Box.Of(0 / 0)"
     ));
 }
+
+#[test]
+fn a_variable_is_read_before_the_call_that_changes_it() {
+    let change = "fn f() -> number {\n    x = 10\n    return 5\n}\n";
+    assert_eq!(number(&format!("let x = 1\n{change}x = x + f()\nx")), 6.0);
+    assert_eq!(number(&format!("let x = 1\n{change}x = x - f()\nx")), -4.0);
+    assert_eq!(
+        number(&format!("let x = 1\n{change}x = x + (0 + f())\nx")),
+        6.0
+    );
+    assert_eq!(
+        number(&format!(
+            "let x = 1\n{change}x = x + match 1 {{\n    _ => f()\n}}\nx"
+        )),
+        6.0
+    );
+    assert_eq!(
+        string(
+            "let s = \"a\"\nfn f() -> string {\n    s = \"z\"\n    return \"b\"\n}\ns = s + f()\ns"
+        ),
+        "ab"
+    );
+    assert_eq!(
+        string("let s = \"\"\nfor i in range(3) {\n    s = s + \"${i}\"\n}\ns"),
+        "012"
+    );
+}

@@ -817,6 +817,16 @@ impl Vm {
                         };
                         update!(place, op, value);
                     }
+                    Code::UpdateGlobalRead(slot, op) => {
+                        let value = self.stack.pop().expect("value");
+                        let read = self.stack.pop().expect("value read before");
+                        let mut globals = closure.globals.borrow_mut();
+                        let place = &mut globals.values[slot as usize];
+                        if matches!(place, Some(Value::Function(_) | Value::Native(_))) {
+                            crate::native::invalidate();
+                        }
+                        update!(place.insert(read), op, value);
+                    }
                     Code::JumpUnlessLessConst(c, target) => {
                         jump_unless_const!(Op::Less, |x, y| x < y, c, target);
                     }
