@@ -189,3 +189,13 @@ fn a_whole_random_number_is_in_its_range() {
         "Random.seed needs a whole number of at most 9007199254740991, got 0.5"
     );
 }
+
+#[test]
+fn a_seeded_shuffle_is_the_same_every_time() {
+    assert_eq!(
+        shown(
+            "let made = range(2).map(fn(_: number) -> list<number> {\n    let r = Random.seed(9)\n    let xs = [1, 2, 3, 4, 5, 6, 7, 8]\n    r.shuffle(xs)\n    return xs.concat(r.sample(xs, 3)).concat([r.pick(xs) ?? 0])\n})\n[made[0] == made[1], made[0].take(8).sorted(), made[0].slice(8, 11).unique().len()]"
+        ),
+        "[true, [1, 2, 3, 4, 5, 6, 7, 8], 3]"
+    );
+}

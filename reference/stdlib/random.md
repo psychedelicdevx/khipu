@@ -50,3 +50,24 @@ print(random.number(), random.int(1, 6), random.int(1, 6))
 |---|---|
 | `low` above `high` | `int needs a whole number of 5 or more, got 1` |
 | an end that is not whole | `int needs a whole number, got 0.5` |
+
+## pick, shuffle, sample
+
+```text
+fn Random.pick<T>(self, items: list<T>) -> T?
+fn Random.shuffle<T>(self, items: list<T>)
+fn Random.sample<T>(self, items: list<T>, count: number) -> list<T>
+```
+
+The same as the [list methods](lists.md#shuffle-sample-pick) of these names, with the numbers of this source. `shuffle` changes the list it is given, from the last position down to the second, exchanging each with one drawn by `int(0, position)`.
+
+```js
+let random = Random.seed(2024)
+let deck = ["ace", "king", "queen", "jack"]
+random.shuffle(deck)
+print(deck, random.pick(deck), random.sample(range(1, 50), 6).sorted())
+```
+
+```output
+["king", "jack", "ace", "queen"] king [9, 12, 24, 28, 31, 41]
+```

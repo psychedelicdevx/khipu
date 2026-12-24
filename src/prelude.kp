@@ -1467,6 +1467,37 @@ struct Random {
         whole#("int", high, low)
         return low + (self.number() * (high - low + 1)).floor()
     }
+
+    fn pick<T>(self, items: list<T>) -> T?
+        example Random.seed(1).pick([7]) == 7
+        example Random.seed(1).pick([]) == none
+    {
+        if len(items) == 0 {
+            return none
+        }
+        return items[self.int(0, len(items) - 1)]
+    }
+
+    fn shuffle<T>(self, items: list<T>)
+        example Random.seed(1).shuffle([1, 2]) == none
+    {
+        let at = len(items) - 1
+        while at > 0 {
+            items.swap(at, self.int(0, at))
+            at = at - 1
+        }
+    }
+
+    fn sample<T>(self, items: list<T>, count: number) -> list<T>
+        example Random.seed(1).sample([1, 2, 3], 2).len() == 2
+    {
+        let size = math2#("min", whole#("sample", count, 0), len(items))
+        let out = slice#(items, 0, len(items))
+        for at in range(size) {
+            out.swap(at, self.int(at, len(out) - 1))
+        }
+        return slice#(out, 0, size)
+    }
 }
 
 struct File {
