@@ -229,6 +229,7 @@ Items are separated by commas, and `--allow` can be given more than once. It has
 - A host is compared as the program wrote it, without regard to case: `net=localhost` does not give `127.0.0.1`, and `net=example.com` does not give `www.example.com`. A redirect to another host needs that host in the list too. The proxy named by `HTTP_PROXY` and similar variables is not used.
 - A path is followed to where it really leads, so neither `..` nor a symbolic link gets out of a folder. A path that ends in a link to nothing is refused. Anyone else who can change the links in the folder while the program runs can still lead it elsewhere.
 - With `--allow`, an SQLite database cannot `ATTACH` another one, nor run `VACUUM`, which attaches one itself: both fail with `too many attached databases - max 0`. The pragmas that name another place, `temp_store_directory`, `data_store_directory` and `lock_proxy_file`, fail with `not authorized`. `:memory:` needs nothing. SQLite may put temporary files, which have no name once they are open, in the system's own temporary folder, with any list, `none` included.
+- `file=one.db` is enough to open that database. SQLite keeps further files beside it, `one.db-journal` while it writes, or `one.db-wal` and `one.db-shm` in WAL mode, which may stay after the program ends. The list need not name them, but their folder has to be writable, or a write fails with `attempt to write a readonly database`. Where `one.db` is a symbolic link they are beside the file it leads to. `File` is not given them by `file=one.db`, so a program that copies or deletes a database with those files needs the folder in its list.
 - Printing, `input`, `Process.args`, `Process.now` and `Process.exit` are always given, and so are the program's own files and the modules they import.
 
 A refusal is an error like any other: it stops the program, or the task or request it happened in.
@@ -270,7 +271,7 @@ A replay touches nothing outside: it writes no file, sends no request, runs no q
 | an error in a spawned task | 1 | the error, with `in a spawned task: ` before the message |
 | a failure inside Khipu itself | 1 | the internal panic message |
 
-`Process.exit` needs a whole number (`Process.exit needs a whole number, got 1.5`). Before exiting it flushes standard output and lets a running web server finish the requests it has, waiting up to 10 seconds.
+`Process.exit` needs a whole number (`Process.exit needs a whole number, got 1.5`). Before exiting it flushes standard output and lets a running web server finish the requests it has, waiting up to 10 seconds. A request or websocket that calls `Process.exit` itself, or through a task it spawned, is not waited for, and its client gets no answer.
 
 So `print("before")` followed by `Process.exit(300)` prints `before` and exits with status 255.
 
