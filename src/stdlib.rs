@@ -254,6 +254,21 @@ fn repeat(args: &[Value]) -> Result<Value, String> {
     if count < 0 {
         return Err(format!("repeat needs a count of 0 or more, got {count}"));
     }
+    if let Value::List(items) = &args[0] {
+        let items = items.borrow();
+        let len = (items.len() as u128) * (count as u128);
+        if len > 100_000_000 {
+            return Err("repeat would make a list of more than 100 million items".to_string());
+        }
+        let len = len as usize;
+        charge(len);
+        return Ok(Value::from_list(match &*items {
+            List::Numbers(items) => {
+                List::Numbers(items.iter().copied().cycle().take(len).collect())
+            }
+            items => List::from_values(items.values().iter().cycle().take(len).cloned().collect()),
+        }));
+    }
     let piece = text(&args[0], "repeat")?;
     if (piece.len() as u128) * (count as u128) > 1 << 30 {
         return Err("repeat would make a string longer than 1 GB".to_string());
@@ -343,7 +358,26 @@ fn reversed(args: &[Value]) -> Result<Value, String> {
 }
 
 #[inline]
-fn order(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering, String> {
+pub(crate) fn order(
+    a: &Value,
+    b: &Value,
+    work: &Cell<usize>,
+) -> Result<std::cmp::Ordering, String> {
+    if let (Value::List(x), Value::List(y)) = (a, b) {
+        let (x, y) = (x.borrow(), y.borrow());
+        for (a, b) in x.iter().zip(y.iter()) {
+            let found = order_plain(&a, &b, work)?;
+            if found.is_ne() {
+                return Ok(found);
+            }
+        }
+        return Ok(x.len().cmp(&y.len()));
+    }
+    order_plain(a, b, work)
+}
+
+#[inline]
+fn order_plain(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering, String> {
     work.set(work.get() + 1);
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => Ok(x.total_cmp(y)),
@@ -360,9 +394,20 @@ fn order(a: &Value, b: &Value, work: &Cell<usize>) -> Result<std::cmp::Ordering,
 }
 
 fn sortable(values: &[Value], work: &Cell<usize>) -> Result<(), String> {
-    if let Some(first) = values.first() {
-        for value in &values[1..] {
-            order(first, value, work)?;
+    if values.len() < 2 {
+        return Ok(());
+    }
+    let mut keys: Vec<Value> = Vec::new();
+    for value in values {
+        let (Value::List(_), Value::List(items)) = (&values[0], value) else {
+            order(&values[0], value, work)?;
+            continue;
+        };
+        for (at, item) in items.borrow().iter().enumerate() {
+            if at == keys.len() {
+                keys.push(item.clone());
+            }
+            order_plain(&keys[at], &item, work)?;
         }
     }
     Ok(())
@@ -424,9 +469,31 @@ fn math(args: &[Value]) -> Result<Value, String> {
         "sin" => x.sin(),
         "cos" => x.cos(),
         "tan" => x.tan(),
-        "log" if x <= 0.0 => return Err(format!("log needs a number above 0, got {x}")),
+        "asin" | "acos" if x.abs() > 1.0 => {
+            return Err(format!("{name} needs a number from -1 to 1, got {x}"));
+        }
+        "asin" => x.asin(),
+        "acos" => x.acos(),
+        "atan" => x.atan(),
+        "sinh" => x.sinh(),
+        "cosh" => x.cosh(),
+        "tanh" => x.tanh(),
+        "asinh" => x.asinh(),
+        "acosh" if x < 1.0 => return Err(format!("acosh needs a number of 1 or more, got {x}")),
+        "acosh" => x.acosh(),
+        "atanh" if x.abs() >= 1.0 => {
+            return Err(format!("atanh needs a number between -1 and 1, got {x}"));
+        }
+        "atanh" => x.atanh(),
+        "log" | "log2" | "log10" if x <= 0.0 => {
+            return Err(format!("{name} needs a number above 0, got {x}"));
+        }
         "log" => x.ln(),
+        "log2" => x.log2(),
+        "log10" => x.log10(),
         "exp" => x.exp(),
+        "cbrt" => x.cbrt(),
+        "trunc" => x.trunc(),
         other => return Err(format!("unknown math function '{other}'")),
     };
     Ok(Value::Number(result))
@@ -439,6 +506,9 @@ fn math2(args: &[Value]) -> Result<Value, String> {
     let result = match name {
         "pow" => x.powf(y),
         "atan2" => x.atan2(y),
+        "hypot" => x.hypot(y),
+        "min" => x.min(y),
+        "max" => x.max(y),
         other => return Err(format!("unknown math function '{other}'")),
     };
     Ok(Value::Number(result))

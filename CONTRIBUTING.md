@@ -121,6 +121,8 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |
 | `src/timer.rs`, `src/timer/` | The one thread that fills the channels of `Time.sleep`, `Time.after` and `Time.every` when they are due, and its tests |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
+| `src/lists.rs`, `src/text.rs`, `src/number.rs`, `src/records.rs` | The Rust under the newer methods of lists, strings, numbers and records, and the seeded generator behind `Random`; `src/text/graphemes.txt` holds the ranges of Unicode 17 that keep a character in one piece, one letter for each class |
+| `src/bigint.rs`, `src/decimal.rs` | `BigInt` and `Decimal`: limbs of nine decimal digits, so text goes in and out without a conversion, Karatsuba's multiplication and Knuth's division |
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
 | `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
 | `src/postgres.rs`, `src/postgres/` | Protocol messages (`messages.rs`), the URL, TLS, SCRAM sign-in and queries (`connection.rs`), the type mapping (`types.rs`), and their tests |

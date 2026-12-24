@@ -38,6 +38,52 @@ true
 true
 ```
 
+A program that needs the same random numbers again, for a test or a game that can be replayed, makes its own source with a seed. It gives the same numbers on every machine:
+
+```js
+let random = Random.seed(2024)
+let deck = ["ace", "king", "queen", "jack"]
+random.shuffle(deck)
+let again = ["ace", "king", "queen", "jack"]
+Random.seed(2024).shuffle(again)
+print(deck == again, random.int(1, 6) <= 6)
+```
+
+```text
+true true
+```
+
+## Money and very large numbers
+
+A `number` holds the nearest binary fraction, so `0.1 + 0.2` is not quite 0.3. For money there is `Decimal`, which keeps every digit and rounds only where it is told to, and how:
+
+```js
+let price = Decimal.of(19.99)
+let tax = price.multiply(Decimal.of(0.075)).round(2, "half_up")
+let total = price.add(tax)
+print(tax.to_string(), total.format(2), 0.1 + 0.2)
+print(Decimal.of(100).divide(Decimal.of(3), 2, "down").to_string())
+```
+
+```text
+1.5 21.49 0.30000000000000004
+33.33
+```
+
+`BigInt` holds whole numbers of any size, where a `number` is exact only up to `Number.max_whole()`:
+
+```js
+print(BigInt.of(2).power(100).to_string())
+print(Number.max_whole(), (255).to_base(16), Number.parse("ff", 16))
+```
+
+```text
+1267650600228229401496703205376
+9007199254740991 ff 255
+```
+
+Both are structs with methods in place of operators: `a.add(b)`, `a.multiply(b)`, `a.compare(b)`. To show a plain number to people there is `(1234567.891).format_with({ places: 2, group: "," })`, which gives `1,234,567.89`, and `(0.256).percent(1)`, which gives `25.6%`.
+
 ## File
 
 Files are read and written as text. Paths are relative to where you run the program:
