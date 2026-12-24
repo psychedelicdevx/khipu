@@ -20,9 +20,9 @@ KHIPU = ROOT / "target" / "release" / "khipu"
 PAGE = ROOT / "reference" / "11-grammar.md"
 KEYWORDS = set("break continue else enum false fn for from if import in let match none return struct true while".split())
 OPENED = {"arguments", "index", "list", "group", "record", "block", "arm", "receiver"}
-SYMBOL = re.compile(r"\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|[-+*/%<>!=?()\[\]{},:.]")
+SYMBOL = re.compile(r"\.\.=|\.\.|\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|[-+*/%<>!=?()\[\]{},:.]")
 NAME = re.compile(r"[^\W\d]\w*")
-NUMBER = re.compile(r"[0-9][0-9.]*")
+NUMBER = re.compile(r"[0-9](?:[0-9]|\.(?!\.))*")
 RULE = re.compile(r'\(\*.*?\*\)|"([^"]+)"|([a-z]+)|([=;|(){}\[\]])', re.S)
 BEYOND = re.compile(
     r"can only be used|can only be written|listed twice|defined twice|start with a capital letter"
