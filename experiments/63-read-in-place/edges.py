@@ -121,8 +121,23 @@ class Edges:
             part = r.choice([first, first, second, "none", part]) if self.fit != ".more" else r.choice([second, first, part])
         return x, part
 
+    def one_place(self):
+        """Things of several shapes, whose values are of one kind, read one after the other at one place in the code."""
+        r = self.r
+        kind = r.choice([['""', '"a"', '"b"', '"ab"'], ["0", "1", "2", "(0 / 0)"], ['"a"', "none"]])
+        one = lambda: r.choice(kind)
+        make = [lambda: f"{{ name: {one()}, more: {one()} }}", lambda: f"{{ more: {one()}, name: {one()} }}", lambda: f"{{ less: {one()}, name: {one()} }}",
+                lambda: f"Thing {{ name: {one()}, more: {one()} }}", lambda: f"Pair {{ name: {one()}, more: {one()} }}"]
+        things, read = ", ".join(r.choice(make)() for _ in range(6)), ".name"
+        if r.random() < 0.4:
+            things, read = ", ".join(f"[{one()}, {one()}]" for _ in range(4)), f"[{r.choice(['0', '1', '1', '0.5', '1.5', '2'])}]"
+        tests = "\n".join(f"        if each{read} {r.choice(['==', '!='])} {r.choice(['y', one(), one()])} {{\n            found = found + \"{at}\"\n        }}" for at in range(3))
+        return f"let each: any = none\n    let found = \"\"\n    y = {one()}\n    for thing in [{things}] {{\n        each = thing\n{tests}\n        found = found + \" \"\n    }}\n    print(found)"
+
     def body(self, name):
         r, test = self.r, self.test(name)
+        if r.random() < 0.15:
+            return self.one_place()
         return r.choice([
             f"if {test} {{\n        print(\"yes\")\n    }} else {{\n        print(\"no\")\n    }}",
             f"if {test} && {self.test(name)} {{\n        print(\"both\")\n    }}",
@@ -140,7 +155,7 @@ class Edges:
         for at in range(r.randint(2, 4)):
             x, y = self.things()
             parts.append(f"fn made{at}(x: any, y: any) -> any\n    requires {self.test('x').replace('i]', '0]')}\n    ensures {r.choice(['result == x', 'x[0] == result', 'result != y.name', 'x.name == y'])}\n"
-                         f"    example made{at}({x}, {y.replace('same(x)', '1')}) == {self.value(0)}\n{{\n    let i = 0\n    {self.body('x')}\n    return {r.choice(['x', 'y', 'x[0]', 'x.name'])}\n}}\n")
+                         f"    example made{at}({x}, {y.replace('same(x)', '1')}) == {self.value(0)}\n{{\n    let i = 0\n    {self.body('x').replace('    y = ', '    let y = ')}\n    return {r.choice(['x', 'y', 'x[0]', 'x.name'])}\n}}\n")
         for at in range(24):
             x, y = self.things()
             if r.random() < 0.15:
