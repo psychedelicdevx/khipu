@@ -209,6 +209,15 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &["invalid JSON: *", "* cannot be written as JSON"],
     ),
+    (
+        "K406",
+        ANY,
+        &[
+            "wrong pattern*",
+            "the pattern has no group '*'",
+            "'${' is never closed in the replacement '*'",
+        ],
+    ),
     ("K601", ANY, &["deadlock: *"]),
     (
         "K602",
@@ -423,6 +432,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "can only sort *",
             "select can only receive *",
             "repeat would make *",
+            "Regex.replace would make *",
             "unknown HTTP method '*'",
         ],
     ),

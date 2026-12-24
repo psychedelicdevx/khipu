@@ -1104,6 +1104,82 @@ struct Jwt {
     }
 }
 
+struct Match {
+    text: string,
+    start: number,
+    end: number,
+    groups: list<string?>,
+    pattern: string,
+
+    fn group(self, name: string) -> string?
+        example Regex.compile("(?<year>[0-9]+)").find("in 1984")?.group("year") == "1984"
+    {
+        return regex_group#(self.pattern, self.groups, name)
+    }
+}
+
+struct Regex {
+    pattern: string,
+
+    fn compile(pattern: string) -> Regex
+        example Regex.compile("[0-9]+").matches("room 12") == true
+    {
+        regex_check#(pattern)
+        return Regex { pattern: pattern }
+    }
+
+    fn escape(text: string) -> string
+        example Regex.compile(Regex.escape("1+1")).matches("1+1=2") == true
+    {
+        return regex_escape#(text)
+    }
+
+    fn matches(self, text: string) -> bool
+        example Regex.compile("^[a-z]+$").matches("abc") == true
+        example Regex.compile("^[a-z]+$").matches("abc1") == false
+    {
+        return regex_matches#(self.pattern, text)
+    }
+
+    fn find(self, text: string) -> Match?
+        example Regex.compile("[0-9]+").find("room 12")?.start == 5
+        example Regex.compile("[0-9]+").find("room") == none
+    {
+        return regex_find#(Match, self.pattern, text)
+    }
+
+    fn find_all(self, text: string) -> list<Match>
+        example Regex.compile("[0-9]+").find_all("1, 22, 333").len() == 3
+    {
+        return regex_find_all#(Match, self.pattern, text)
+    }
+
+    fn replace(self, text: string, with: string) -> string
+        example Regex.compile("(\\w+)@(\\w+)").replace("ada@home", "$2: $1") == "home: ada"
+    {
+        return regex_replace#(self.pattern, text, with)
+    }
+
+    fn replace_with(self, text: string, with: fn(Match) -> string) -> string
+        example Regex.compile("[a-z]+").replace_with("ada 1815", fn(m) { return m.text.upper() }) == "ADA 1815"
+    {
+        let out = ""
+        let copied = 0
+        for found in self.find_all(text) {
+            out = out + text.slice(copied, found.start)
+            out = out + with(found)
+            copied = found.end
+        }
+        return out + text.slice(copied, text.len())
+    }
+
+    fn split(self, text: string) -> list<string>
+        example Regex.compile(", *").split("a,b,  c").len() == 3
+    {
+        return regex_split#(self.pattern, text)
+    }
+}
+
 struct Response {
     status: number,
     body: any,

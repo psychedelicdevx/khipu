@@ -1153,6 +1153,28 @@ Right:
 print(Json.parse("{\"name\": 1}"))
 ```
 
+### K406: a regular expression that is wrong
+
+`Regex.compile` cannot read the pattern, or a replacement or `Match.group` names a group the pattern does not have. The message says at which character of the pattern it stopped and shows the pattern from there. [The syntax](stdlib/regex.md#the-syntax) is on the page of `Regex`.
+
+```js
+print(Regex.compile("[a-z").matches("abc"))
+```
+
+```error
+error[K406]: wrong pattern at character 1, '[a-z': this '[' is never closed, write \[ for the character
+ --> main.kp:1
+  |
+1 | print(Regex.compile("[a-z").matches("abc"))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+print(Regex.compile("[a-z]").matches("abc"))
+```
+
 ## Contracts and tests
 
 ### K501: a call that breaks a requires

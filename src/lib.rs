@@ -61,6 +61,7 @@ pub mod property;
 pub mod record;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redis;
+pub mod regex;
 pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
