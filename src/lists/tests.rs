@@ -138,3 +138,17 @@ fn swap_and_fill_change_the_list() {
         (2, "index 2 is out of range, the length is 2")
     );
 }
+
+#[test]
+fn repeat_has_a_limit() {
+    assert_eq!(shown("[true].repeat(2)"), "[true, true]");
+    assert_eq!(shown("[1].repeat(0)"), "[]");
+    assert_eq!(
+        error("[1].repeat(-1)").message,
+        "repeat needs a count of 0 or more, got -1"
+    );
+    assert_eq!(
+        error("[1].repeat(100000001)").message,
+        "repeat would make a list of more than 100 million items"
+    );
+}

@@ -254,6 +254,21 @@ fn repeat(args: &[Value]) -> Result<Value, String> {
     if count < 0 {
         return Err(format!("repeat needs a count of 0 or more, got {count}"));
     }
+    if let Value::List(items) = &args[0] {
+        let items = items.borrow();
+        let len = (items.len() as u128) * (count as u128);
+        if len > 100_000_000 {
+            return Err("repeat would make a list of more than 100 million items".to_string());
+        }
+        let len = len as usize;
+        charge(len);
+        return Ok(Value::from_list(match &*items {
+            List::Numbers(items) => {
+                List::Numbers(items.iter().copied().cycle().take(len).collect())
+            }
+            items => List::from_values(items.values().iter().cycle().take(len).cloned().collect()),
+        }));
+    }
     let piece = text(&args[0], "repeat")?;
     if (piece.len() as u128) * (count as u128) > 1 << 30 {
         return Err("repeat would make a string longer than 1 GB".to_string());

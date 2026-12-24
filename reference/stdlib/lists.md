@@ -253,6 +253,28 @@ print([[1, 2], [], [3]].flat(), [[[1], [2]], [[3]]].flat())
 [1, 2, 3] [[1], [2], [3]]
 ```
 
+## repeat
+
+```text
+fn list.repeat<T>(self: list<T>, count: number) -> list<T>
+```
+
+A new list with the items that many times over, which is also the short way to make a list of a given length. A list or record in it is the same value each time, not a copy, so a grid needs `range(3).map(fn(_: number) -> list<number> { return [0].repeat(3) })`.
+
+```js
+print([0].repeat(5), ["a", "b"].repeat(2))
+```
+
+```output
+[0, 0, 0, 0, 0] ["a", "b", "a", "b"]
+```
+
+| Case | Error |
+|---|---|
+| a count below 0 | `repeat needs a count of 0 or more, got -1` |
+| a count that is not whole | `repeat needs a whole number, got 1.5` |
+| a result over 100 million items | `repeat would make a list of more than 100 million items` |
+
 ## sorted, sort_by, sorted_desc, sort_by_desc
 
 ```text

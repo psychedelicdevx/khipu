@@ -391,6 +391,13 @@ fn list#flat<T>(self: list<list<T>>) -> list<T>
     return out
 }
 
+fn list#repeat<T>(self: list<T>, count: number) -> list<T>
+    example [0].repeat(3) == [0, 0, 0]
+    example [1, 2].repeat(2) == [1, 2, 1, 2]
+{
+    return repeat#(self, count)
+}
+
 fn list#reversed<T>(self: list<T>) -> list<T>
     costs len(self)
     example [1, 2].reversed()[0] == 2
