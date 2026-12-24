@@ -69,6 +69,7 @@ pub mod stdlib;
 pub mod task;
 #[cfg(test)]
 mod testing;
+mod text;
 pub mod value;
 pub mod vm;
 pub mod wasmgen;

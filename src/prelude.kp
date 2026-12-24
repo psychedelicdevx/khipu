@@ -28,6 +28,18 @@ fn string#trim(self: string) -> string
     return trim#(self)
 }
 
+fn string#trim_start(self: string) -> string
+    example " a ".trim_start() == "a "
+{
+    return trim_start#(self)
+}
+
+fn string#trim_end(self: string) -> string
+    example " a ".trim_end() == " a"
+{
+    return trim_end#(self)
+}
+
 fn string#split(self: string, separator: string) -> list<string>
     example "a,b".split(",").len() == 2
 {

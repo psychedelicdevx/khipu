@@ -67,6 +67,8 @@ const FREE: &[&str] = &[
     "limit_address#",
     "whole#",
     "order#",
+    "trim_start#",
+    "trim_end#",
 ];
 
 #[test]
@@ -84,6 +86,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::jwt::NATIVES.iter())
         .chain(crate::limit::NATIVES.iter())
         .chain(crate::lists::NATIVES)
+        .chain(crate::text::NATIVES)
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

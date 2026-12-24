@@ -36,20 +36,24 @@ print("Straße 5".upper(), "ÇA VA".lower())
 STRASSE 5 ça va
 ```
 
-## trim
+## trim, trim_start, trim_end
 
 ```text
 fn string.trim(self: string) -> string
+fn string.trim_start(self: string) -> string
+fn string.trim_end(self: string) -> string
 ```
 
-The string without the spaces, tabs and line ends at its start and end.
+The string without the spaces, tabs and line ends at both ends, at its start or at its end.
 
 ```js
 print("[" + "  two words \n".trim() + "]")
+print("[" + "  two words \n".trim_start().trim_end() + "]", "[" + "  two words ".trim_end() + "]")
 ```
 
 ```output
 [two words]
+[two words] [  two words]
 ```
 
 ## split
