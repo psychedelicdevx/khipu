@@ -6,7 +6,7 @@ A Khipu program is a UTF-8 text file. The lexer (`src/lexer.rs`) turns it into a
 
 The lexer reads the source one Unicode character at a time. Space, tab (`\t`) and carriage return (`\r`) separate tokens and are otherwise ignored, so files with `\r\n` line endings behave exactly like files with `\n`. A line feed (`\n`) is not whitespace: it is a token of its own, the end of a line, and the parser uses it to end statements (see [Lines](#lines)).
 
-Every other character that does not start a token is an error, reported on its line. This includes other Unicode whitespace such as the no-break space, the semicolon, single quotes and backticks, and the characters `&`, `|`, `#`, `@`, `^`, `~` and `$` outside a string:
+Every other character that does not start a token is an error, reported on its line. This includes other Unicode whitespace such as the no-break space, the semicolon, single quotes and backticks, and the characters `#`, `@` and `$` outside a string:
 
 ```js
 let total = 1; print(total)
@@ -68,19 +68,19 @@ A token is one of: a number, a string, a name, a keyword, an operator or punctua
 | `?.` | read a field unless the value is `none` |
 | `->` | the return type of a function |
 | `=>` | an arm of `match` or `select` |
-| `+=` `-=` `*=` `/=` `%=` | [change a variable, an item or a field](04-statements.md#updating-in-place) |
+| `<<` `>>` | [move the bits of a whole number](03-expressions.md#bit-operations); the second also closes two types, as in `list<list<number>>` |
+| `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=`, and `<<=` `>>=` of three characters | [change a variable, an item or a field](04-statements.md#updating-in-place) |
 
 | One character | Meaning |
 |---|---|
 | `+` `-` `*` `/` `%` | arithmetic; `-` is also negation |
+| `&` `\|` `^` `~` | [bits](03-expressions.md#bit-operations): and, or, exclusive or, not |
 | `<` `>` | comparison; also the brackets of type parameters, as in `list<number>` and `fn first<T>(...)` |
 | `!` | not |
 | `=` | binding and assignment |
 | `?` | after a type, makes it optional: `number?`; where an expression goes, a [hole](03-expressions.md#holes) |
 | `(` `)` `[` `]` `{` `}` | grouping, calls, lists, indexing, blocks, records |
 | `,` `:` `.` | separators, annotations, fields and methods |
-
-A single `&` or `|` is not an operator; it is an unexpected character.
 
 ## Numbers
 

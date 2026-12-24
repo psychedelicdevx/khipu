@@ -10,26 +10,25 @@ The first digit says what kind of error it is: 1 the text of the program, 2 name
 
 ### K101: a character, number or escape that Khipu does not have
 
-The program holds something that is not a token of the language: an operator from another language, a number that is not written as one, such as `1.2.3`, `1__0` or `0b12`, an unknown `\` escape, or [text over several lines](01-lexical-structure.md#text-over-several-lines) whose lines do not start like its last one.
+The program holds something that is not a token of the language: a sign from another language, a number that is not written as one, such as `1.2.3`, `1__0` or `0b12`, an unknown `\` escape, or [text over several lines](01-lexical-structure.md#text-over-several-lines) whose lines do not start like its last one.
 
 ```js
-let a = 1
-let both = a > 0 & a < 2
+let total = 1; print(total)
 ```
 
 ```error
-error[K101]: unexpected character '&'
- --> main.kp:2
+error[K101]: unexpected character ';'
+ --> main.kp:1
   |
-2 | let both = a > 0 & a < 2
-  |                  ^
+1 | let total = 1; print(total)
+  |              ^
 ```
 
 Right:
 
 ```js
-let a = 1
-let both = a > 0 && a < 2
+let total = 1
+print(total)
 ```
 
 ### K102: something is opened and never closed
@@ -1052,7 +1051,7 @@ print(xs[len(xs) - 1])
 
 ### K402: a value that a built-in function cannot take
 
-The type or the value of an argument is not one the function can work with.
+The type or the value of an argument is not one the function can work with. A [bit operation](03-expressions.md#bit-operations) on a fraction, or on or into a number too large for it, is this error too.
 
 ```js
 print((-4).sqrt())

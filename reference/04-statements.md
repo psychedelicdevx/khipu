@@ -8,7 +8,7 @@ A program is a sequence of statements, run top to bottom. This chapter covers th
 program   = { statement newline } ;
 block     = "{" { statement newline } "}" ;
 statement = "let" name [ ":" type ] "=" expression
-          | target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression
+          | target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression
           | "if" expression block [ "else" ( block | "if" ... ) ]
           | "while" expression block
           | "for" name "in" expression block
@@ -125,7 +125,7 @@ error[K107]: only a name, a list item or a field can be assigned to
 
 ### Updating in place
 
-`target += value` gives the target what `target + value` is, and `-=`, `*=`, `/=` and `%=` do the same with their operator. The targets are those of `=`, and the value on the right is worked out whole before the operator is applied: `n *= 2 + 3` is `n = n * (2 + 3)`. `+=` also joins text.
+`target += value` gives the target what `target + value` is, and `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=` do the same with their operator. The targets are those of `=`, and the value on the right is worked out whole before the operator is applied: `n *= 2 + 3` is `n = n * (2 + 3)`. `+=` also joins text.
 
 The target is evaluated once, before the value. `items[next()] += 1` calls `next` once, and `make().count += 1` calls `make` once.
 
