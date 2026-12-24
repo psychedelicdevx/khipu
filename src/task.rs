@@ -1526,6 +1526,7 @@ pub fn pause() {
         me.wish.clear();
         return;
     }
+    CURRENT.set(None);
     let program = RUNNING.take();
     let request = crate::log::current();
     let waiting = DESK.with_borrow_mut(|desk| {

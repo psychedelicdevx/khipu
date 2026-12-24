@@ -20,7 +20,9 @@ struct Dot {
 let hits = 0
 let scale = 3
 
-fn mix(a: number, b: number) -> number {
+fn mix(a: number, b: number) -> number
+    ensures result < 10007
+{
     return (a * scale + b) % 10007
 }
 
@@ -36,7 +38,10 @@ fn fib(n: number) -> number {
     return fib(n - 1) + fib(n - 2)
 }
 
-fn climb(n: number) -> number {
+fn climb(n: number) -> number
+    requires n >= 0
+    ensures result < 10007
+{
     let total = 0
     for i in range(n) {
         total = (total + i * scale) % 10007
@@ -146,6 +151,7 @@ class Task:
                 [f"total = total + xs[{i} + len(xs)]"] if shape != "items" else ["total = total + xs[len(xs)]"],
                 ["for bad in range(total + 0.5) {", "    total = total + bad", "}"],
                 ["xs[0] = xs[0] + 1", "total = total + ys[0 - 1]"],
+                ["total = total + climb(0 - 2)"],
             ])
             body += [f"seen = seen + 1", f"if seen > {at} {{"] + ["    " + line for line in bad] + ["}"]
         self.can_skip = before

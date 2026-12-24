@@ -1063,6 +1063,7 @@ impl Effects {
                 self.expression(value, known);
                 self.writes = true;
             }
+            Stmt::Begin { fresh, .. } => self.block(fresh, known),
             Stmt::BrokenContract => self.check(),
             Stmt::Whole(..) | Stmt::Break | Stmt::Continue => {}
         }
