@@ -9,8 +9,7 @@ fn read_grid(text: string) -> list<number>
 
 fn show(grid: list<number>) -> string {
     let lines: list<string> = []
-    for row in 0..size {
-        let cells = grid[row * size..row * size + size]
+    for cells in grid.chunks(size) {
         lines.push(cells.map(fn(cell: number) -> string {
             return match cell {
                 0 => "."
@@ -53,7 +52,7 @@ test "a cell sees its row, its column and its box" {
 }
 
 fn choices(grid: list<number>, cell: number) -> list<number> {
-    let taken = range(10).map(fn(_: number) -> bool { return false })
+    let taken = [false].repeat(10)
     for peer in peers[cell] {
         taken[grid[peer]] = true
     }
