@@ -3,9 +3,10 @@
 mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::path::PathBuf;
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const ECHO: &str = r#"
@@ -293,5 +294,111 @@ fn the_store_keeps_values_for_every_connection() {
     );
     let dir = server.dir.clone();
     assert!(server.stop().status.success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn khipu(dir: &Path, args: &[&str]) -> (bool, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_khipu"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("khipu-net-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn post_office() -> (u16, JoinHandle<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heard = std::thread::spawn(move || {
+        let mut stream = BufReader::new(listener.accept().unwrap().0);
+        drop(listener);
+        let (mut heard, mut in_data, mut answer) = (Vec::new(), false, "220 ready\r\n");
+        loop {
+            stream.get_mut().write_all(answer.as_bytes()).unwrap();
+            let from = heard.len();
+            if stream.read_until(b'\n', &mut heard).unwrap() == 0 {
+                return heard;
+            }
+            let line = &heard[from..];
+            answer = match line {
+                b".\r\n" if in_data => {
+                    in_data = false;
+                    "250 queued as 7\r\n"
+                }
+                _ if in_data => "",
+                b"DATA\r\n" => {
+                    in_data = true;
+                    "354 go on\r\n"
+                }
+                b"QUIT\r\n" => return heard,
+                _ => "250 ok\r\n",
+            };
+        }
+    });
+    (port, heard)
+}
+
+#[test]
+fn a_replay_gives_back_datagrams_tls_and_mail_without_a_network() {
+    let dir = folder("tape");
+    let (port, heard) = post_office();
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/tests");
+    let source = r#"
+let clock = Net.udp(0)
+spawn(fn() {
+    let asked: any = clock.receive_from()
+    clock.send_to(asked.host, asked.port, "${asked.data.to_string()} tock")
+})
+let one = Net.udp(0)
+one.send_to("127.0.0.1", clock.port, "tick")
+let told: any = one.receive_from()
+print(told.data.to_string(), told.port == clock.port, clock.port)
+
+let server = Net.listen_tls(0, "TESTS/khipu-cert.pem", "TESTS/khipu-key.pem")
+spawn(fn() {
+    server.serve(fn(c: Connection) uses Net { c.write("${c.read_line()} over TLS\n") })
+})
+let c = Net.connect_tls_with("localhost", server.port, { certificate: "TESTS/khipu-cert.pem" })
+c.write("hello\n")
+print(c.read_line(), c.read_line(), c.problem())
+server.close()
+
+let mail = Mail { sender: "ada@example.com", to: ["bob@example.com"], subject: "Hi", text: "Hello" }
+for d in Smtp.connect("smtp://localhost:PORT?sslmode=disable").send(mail) {
+    print(d.address, d.accepted, d.answer)
+}
+print(mail.source())
+Net.connect_tls("localhost", clock.port)
+"#
+    .replace("TESTS", tests)
+    .replace("PORT", &port.to_string());
+    std::fs::write(dir.join("main.kp"), source).unwrap();
+    let first = khipu(&dir, &["--record", "run.tape", "main.kp"]);
+    assert!(
+        first
+            .1
+            .contains(" true ")
+            && first.1.contains("\nhello over TLS none none\nbob@example.com true 250 queued as 7\nFrom: ada@example.com\r\n"),
+        "{first:?}"
+    );
+    assert!(
+        first.2.starts_with("error[K901]: cannot reach localhost:"),
+        "{first:?}"
+    );
+    assert!(!heard.join().unwrap().is_empty());
+    std::fs::remove_file(dir.join("main.kp")).unwrap();
+    assert_eq!(khipu(&dir, &["replay", "run.tape"]), first);
+    assert_eq!(khipu(&dir, &["replay", "run.tape"]), first);
     std::fs::remove_dir_all(&dir).unwrap();
 }
