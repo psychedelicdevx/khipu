@@ -955,7 +955,7 @@ fn changes(function: &Expr) -> HashSet<&str> {
     changed
 }
 
-fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
+pub(crate) fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
     match node {
         Node::Expr(Expr::Function { params, .. }) => {
             bound.extend(params.iter().map(String::as_str));
