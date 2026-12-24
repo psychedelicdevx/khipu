@@ -94,6 +94,12 @@ khipu explain K201
 
 `khipu --help` lists every command, and `khipu completions zsh` prints a script for [completion in your shell](docs/tooling.md#the-command-line).
 
+Run it again whenever one of its files changes:
+
+```bash
+khipu watch test examples/testing.kp
+```
+
 Turn a program into one file that runs on a computer without Khipu:
 
 ```bash

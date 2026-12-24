@@ -282,7 +282,7 @@ What a program in another language takes for granted and Khipu still lacks.
 
 - [x] `khipu --help`, `khipu --version`, `khipu new`, and suggestions for a mistyped command
 - [x] `khipu build`: one executable file with the program inside
-- [ ] `khipu watch`: run or test again when a file changes
+- [x] `khipu watch`: run or test again when a file changes
 - [ ] A debugger: breakpoints, steps, calls and variables, in the terminal and in editors
 - [ ] `khipu test` by name, in parallel, with coverage; `khipu bench` for a program's own benchmarks
 - [ ] `khipu profile`: where the time and the memory of a program go

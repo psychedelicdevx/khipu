@@ -291,6 +291,7 @@ Every other command ends with 0 when all went well, with 1 when a program, a fil
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted |
 | `khipu new`, `init`, `add`, `remove`, `install` | 0; 1 on any failure ([Commands](07-modules-and-packages.md#commands)) |
 | `khipu build [file.kp] [-o app] [--target khipu]` | makes [one executable file](../docs/tooling.md#one-executable-file). 0; 1 when a file has an error, cannot be read or written, or signing fails, and then nothing is written |
+| `khipu watch <file.kp, run, test or check> ...` | runs [again and again](../docs/tooling.md#running-again-when-a-file-changes) until it is stopped with Ctrl-C or a signal, and then 0; 1 when it cannot start |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure |
 | `khipu --help`, `--version`, `help [command]` | 0; 2 for a command that does not exist |
 | `khipu completions <zsh\|bash\|fish>` | 0; 2 for another shell |

@@ -132,6 +132,22 @@ Functions that work only with numbers and bools are compiled to machine code whi
 
 `scripts/soak-http.sh` builds the release binary, starts `benchmarks/http/server.kp`, runs `wrk` against `/hello` and samples the server's resident memory once a minute into `rss.log`, so a leak shows as a rising line. `DURATION` (default one hour), `THREADS`, `CONNECTIONS`, `PORT` and `OUT` are environment variables. `RATE` holds the load at a fixed number of requests per second, so a short run at several times the usual load exercises what grows with the number of requests: a leak per request, a table that never shrinks, a counter that overflows. It is passed to `wrk -R`, which only the wrk2 build has; with a plain `wrk` the script stops and says so. `RATE=5000 DURATION=10m scripts/soak-http.sh` is a ten-minute run at five thousand requests per second. It does not replace the 24-hour run, which also covers what only time brings: timer drift, port exhaustion, expiring TLS tickets. `scripts/soak-backend.sh` takes the same variables and soaks the example backend instead. The runs so far are in [docs/audit.md](audit.md).
 
+## Running again when a file changes
+
+```bash
+khipu watch main.kp
+khipu watch run
+khipu watch test main.kp shapes.kp
+```
+
+`khipu watch` runs a file, the project (`run`), tests (`test`) or a check (`check`), and does it again whenever one of the files changes: those given, every file they import, `khipu.json` and what it lists in `files`. In a terminal it clears the screen first. When a run ends it says so on standard error with the time it took:
+
+```text
+khipu watch: ended with status 1 after 38 ms; waiting for a change
+```
+
+A program that is still running, such as a server, is asked to stop as Ctrl-C would, finishes the requests it is answering, and then the new one starts, so for a moment nobody listens on the port. When the changed files have a mistake, the errors are printed and the program that ran before goes on. Words after the file go to the program, and `--allow` stands before it: `khipu watch --allow net,file=data main.kp`.
+
 ## One executable file
 
 `khipu build main.kp -o app` makes one file that runs without Khipu and without the program's own files. `khipu build` alone builds the project of the current folder and names the file after it:

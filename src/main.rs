@@ -69,6 +69,12 @@ fn main() {
                 }
             }
             Some("build") => build(&args[2..]),
+            Some("watch") => {
+                if let Err(message) = khipu::watch::start(&args[2..]) {
+                    complain(&message);
+                    process::exit(1);
+                }
+            }
             Some("rename" | "move" | "extract") => edit(&args[1..]),
             Some("new" | "init") => {
                 let cwd = std::env::current_dir().unwrap_or_default();
@@ -207,7 +213,12 @@ fn take_started(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut lists = Vec::new();
     let mut record = None;
     for at in [1, 2] {
-        if at == 2 && !matches!(args.get(1).map(String::as_str), Some("run" | "test")) {
+        if at == 2
+            && !matches!(
+                args.get(1).map(String::as_str),
+                Some("run" | "test" | "watch")
+            )
+        {
             break;
         }
         while let Some(flag @ ("--allow" | "--record")) = args.get(at).map(String::as_str) {

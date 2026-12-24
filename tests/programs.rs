@@ -88,7 +88,10 @@ if Process.args().contains("fail") {
     assert_eq!(run(KHIPU, &["install"], &shop).0, 0);
     let (code, out, err) = run(KHIPU, &["build"], &shop);
     assert_eq!((code, err.as_str()), (0, ""));
-    assert!(out.starts_with("wrote shop, ") && out.ends_with(" MB\n"), "{out}");
+    assert!(
+        out.starts_with("wrote shop, ") && out.ends_with(" MB\n"),
+        "{out}"
+    );
 
     let away = Folder::new("built");
     std::fs::rename(shop.join("shop"), away.0.join("app")).unwrap();
@@ -97,9 +100,7 @@ if Process.args().contains("fail") {
     }
     let app = away.0.join("app");
     let shown = |args: &str| {
-        format!(
-            "<total> 3 8\n{args}\n<p>é</p> 3 [\"home.html\", \"parts\"]\ntrue true false\n"
-        )
+        format!("<total> 3 8\n{args}\n<p>é</p> 3 [\"home.html\", \"parts\"]\ntrue true false\n")
     };
     assert_eq!(run(&app, &[], &away.0), (0, shown("[]"), String::new()));
     let args = ["--help", "--json", "test", "x.kp"];
@@ -108,7 +109,10 @@ if Process.args().contains("fail") {
 
     let (code, _, err) = run(&app, &["fail"], &away.0);
     assert_eq!(code, 1);
-    assert!(err.contains("shop/lib/sums.kp:2") || err.contains("lib/sums.kp:2"), "{err}");
+    assert!(
+        err.contains("shop/lib/sums.kp:2") || err.contains("lib/sums.kp:2"),
+        "{err}"
+    );
     assert!(err.contains("requires items.len() > 0"), "{err}");
     let (code, _, err) = run(&app, &["write"], &away.0);
     assert_eq!(code, 1);
@@ -144,7 +148,10 @@ fn a_program_with_a_mistake_is_not_built() {
         err
     };
     let said = fails(&["build", "main.kp"]);
-    assert!(said.contains("lib.kp:1") && !said.contains("main.kp"), "{said}");
+    assert!(
+        said.contains("lib.kp:1") && !said.contains("main.kp"),
+        "{said}"
+    );
     assert!(fails(&["build", "lost.kp"]).contains("gone.kp"));
     assert!(fails(&["build", "none.kp"]).starts_with("could not read none.kp: "));
     assert_eq!(
@@ -170,7 +177,10 @@ fn a_program_with_a_mistake_is_not_built() {
         here.write("x", "");
         here.write("p/main.kp", "print(1)\n");
         here.write("p/khipu.json", format!("{{ \"files\": {files} }}"));
-        assert_eq!(fails(&["build", "p/main.kp"]), format!("error: {message}\n"));
+        assert_eq!(
+            fails(&["build", "p/main.kp"]),
+            format!("error: {message}\n")
+        );
     }
     let mut left: Vec<_> = std::fs::read_dir(&here.0)
         .unwrap()
@@ -178,4 +188,107 @@ fn a_program_with_a_mistake_is_not_built() {
         .collect();
     left.sort();
     assert_eq!(left, ["fine.kp", "lib.kp", "lost.kp", "main.kp", "p", "x"]);
+}
+
+#[test]
+fn a_watched_program_runs_again_and_a_mistake_keeps_the_old_server() {
+    use std::io::{BufRead, BufReader};
+    let here = Folder::new("watch");
+    here.write("lib.kp", "let word = \"one\"\n");
+    here.write(
+        "main.kp",
+        "import lib from \"lib.kp\"\nprint(lib.word, Process.args())\n",
+    );
+    let start = |args: &[&str]| {
+        let mut child = Command::new(KHIPU)
+            .args(args)
+            .current_dir(&here.0)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let out = child.stdout.take().unwrap();
+        let err = child.stderr.take().unwrap();
+        for stream in [
+            Box::new(out) as Box<dyn std::io::Read + Send>,
+            Box::new(err),
+        ] {
+            let tell = tell.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let _ = tell.send(line);
+                }
+            });
+        }
+        (child, told)
+    };
+    let until = |told: &std::sync::mpsc::Receiver<String>, wanted: &str| loop {
+        let line = told.recv_timeout(std::time::Duration::from_secs(30));
+        if line
+            .unwrap_or_else(|_| panic!("no line with {wanted}"))
+            .contains(wanted)
+        {
+            break;
+        }
+    };
+    let end = |mut child: std::process::Child| {
+        let pid = child.id().to_string();
+        assert!(Command::new("kill").arg(pid).status().unwrap().success());
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+    };
+
+    let (child, told) = start(&["watch", "--allow", "none", "main.kp", "a"]);
+    until(&told, "one [\"a\"]");
+    until(&told, "khipu watch: ended after ");
+    here.write("lib.kp", "let word = \"second\"\n");
+    until(&told, "second [\"a\"]");
+    here.write("lib.kp", "let word = \n");
+    until(&told, "lib.kp:1");
+    until(&told, "khipu watch: ended with status 1 after ");
+    end(child);
+
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let serve = |answer: &str| {
+        let text = format!(
+            "fn handle(request: Request) -> Response {{\n    return Response.text({answer})\n}}\nprint(\"ready\", {answer})\nHttp.serve({port}, handle)\n"
+        );
+        here.write("server.kp", text);
+    };
+    let ask = || {
+        use std::io::{Read, Write};
+        let mut answer = String::new();
+        for _ in 0..200 {
+            if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+                let head = "GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
+                stream.write_all(head.as_bytes()).unwrap();
+                let _ = stream.read_to_string(&mut answer);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        answer
+    };
+    serve("\"first\"");
+    let (child, told) = start(&["watch", "server.kp"]);
+    until(&told, "ready first");
+    assert!(ask().ends_with("first"));
+    serve("missing");
+    until(&told, "server.kp changed and has a mistake");
+    assert!(ask().ends_with("first"));
+    serve("\"third\"");
+    until(&told, "ready third");
+    assert!(ask().ends_with("third"));
+    end(child);
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    let (code, _, err) = run(KHIPU, &["watch", "fmt"], &here.0);
+    assert_eq!(code, 1);
+    assert_eq!(
+        err,
+        "error: khipu watch takes a file, run, test or check, got 'fmt'\n"
+    );
 }

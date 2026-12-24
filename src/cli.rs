@@ -216,6 +216,15 @@ pub const COMMANDS: &[Command] = &[
         more: "A recording is made with: khipu --record run.tape main.kp",
     },
     Command {
+        name: "watch",
+        takes: "[--allow <list>] <file.kp, run, test or check> ...",
+        about: "run, test or check again whenever a file changes",
+        flags: &[ALLOW],
+        words: (1, ANY),
+        follows: Follows::Programs,
+        more: "For example: khipu watch main.kp, khipu watch run, khipu watch test main.kp\nIt looks at the files, all they import and what khipu.json lists in files. A server\nfinishes its requests before the new one starts, and goes on when the change has a mistake.",
+    },
+    Command {
         name: "build",
         takes: "[file.kp] [-o app] [--target khipu]",
         about: "make one executable file out of a program",
@@ -316,7 +325,7 @@ impl Command {
     }
 
     pub fn check(&self, words: &[String]) -> Result<(), String> {
-        if self.name == "run" {
+        if self.name == "run" || self.name == "watch" && !words.is_empty() {
             return Ok(());
         }
         let mut count = 0;

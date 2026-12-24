@@ -122,6 +122,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/new.rs`, `src/new/` | `khipu new` and `khipu init`, and the programs a project starts with |
 | `src/pack.rs` | What a program is made of, all it imports, as one block of bytes; and answering its imports and file reads from that block |
 | `src/build.rs` | `khipu build`: putting that block behind a copy of Khipu, the header of a macOS executable and its signature |
+| `src/watch.rs` | `khipu watch`: the files a program is made of, looked at ten times a second, and the process that is stopped and started again |
 | `src/web.rs`, `build.rs` | `khipu web`: one self-contained HTML page per program |
 | `src/vm.rs` | Runs the bytecode: one tight loop, calls without native recursion |
 | `src/kernel.rs` | Finds functions that work only with numbers and bools, and lowers them to a small typed IR |
