@@ -1,3 +1,5 @@
+mod ranges;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -7,6 +9,8 @@ use crate::compiler::Proto;
 use crate::native::{Tier, Woven};
 
 use crate::parser::{Block, Expr as Ast, Op, Stmt as AstStmt, Type};
+use crate::ranges::{KEY, RANGE, TURNS};
+use ranges::{arith, walked};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -352,9 +356,10 @@ pub struct LoopSource {
 impl LoopSource {
     #[must_use]
     pub fn list(&self) -> Option<Place> {
-        let AstStmt::For(_, Ast::Variable(list), _) = &self.stmt else {
+        let AstStmt::For(_, items, _) = &self.stmt else {
             return None;
         };
+        let list = walked(items)?;
         self.vars
             .iter()
             .find(|(name, _)| name == list)
@@ -1575,6 +1580,20 @@ impl Lowering<'_> {
                 let base = self.declare_struct(name, layout_index);
                 Stmt::MakeStruct(base, lowered)
             }
+            AstStmt::Let(name, None, Ast::Variable(list))
+                if name == "items#" && self.list_base(list).is_some() =>
+            {
+                let list = self.resolve(list).expect("checked by the guard");
+                self.scopes
+                    .last_mut()
+                    .expect("inside a block")
+                    .insert(name.clone(), list);
+                return Ok(Vec::new());
+            }
+            AstStmt::Let(name, None, Ast::Call(callee, args)) if matches!(&**callee, Ast::Variable(callee) if callee == TURNS) =>
+            {
+                return self.turn_count(name, args);
+            }
             AstStmt::Let(name, annotation, value) => {
                 if let Ast::StructLit(struct_name, field_exprs) = value {
                     if annotation.is_some() {
@@ -1735,7 +1754,8 @@ impl Lowering<'_> {
             }
             AstStmt::Expr(expr) => Stmt::Discard(self.expression(expr)?.0),
             AstStmt::Test(..) => return Ok(Vec::new()),
-            AstStmt::For(name, Ast::Variable(list), body) => {
+            AstStmt::For(name, items, body) if walked(items).is_some() => {
+                let list = walked(items).expect("checked by the guard");
                 let Some((list, elem)) = self.list_base(list) else {
                     return unsupported("a for loop over something other than a list variable");
                 };
@@ -1771,13 +1791,24 @@ impl Lowering<'_> {
                 let Ast::Call(callee, args) = iterable else {
                     return unsupported("a for loop over something other than range");
                 };
+                let written = matches!(&**callee, Ast::Variable(callee) if callee == RANGE);
                 let is_range = matches!(&**callee, Ast::Variable(callee) if callee == "range")
                     && self.resolve("range").is_none()
                     && self.builtins.range;
-                if !is_range || args.is_empty() || args.len() > 2 {
+                if !written && (!is_range || args.is_empty() || args.len() > 2) {
                     return unsupported("a for loop over something other than range");
                 }
                 let (start, end) = match &args[..] {
+                    [start, end, Ast::Bool(counts)] => {
+                        let start =
+                            self.operand(start, Kind::Num, "a range bound that is not a number")?;
+                        let end =
+                            self.operand(end, Kind::Num, "a range bound that is not a number")?;
+                        match counts {
+                            true => (start, arith(Arith::Add, end, Expr::Num(1.0))),
+                            false => (start, end),
+                        }
+                    }
                     [end] => (
                         Expr::Num(0.0),
                         self.operand(end, Kind::Num, "a range bound that is not a number")?,
@@ -1786,7 +1817,7 @@ impl Lowering<'_> {
                         self.operand(start, Kind::Num, "a range bound that is not a number")?,
                         self.operand(end, Kind::Num, "a range bound that is not a number")?,
                     ),
-                    _ => unreachable!("checked above"),
+                    _ => return unsupported("a range that is not written out"),
                 };
                 let counter = self.declare("", Kind::Num);
                 let limit = self.declare("", Kind::Num);
@@ -2075,6 +2106,11 @@ impl Lowering<'_> {
                 let Ast::Variable(name) = &**callee else {
                     return unsupported("calling something other than a named function");
                 };
+                if let (KEY, [Ast::Variable(items), turn]) = (name.as_str(), &args[..])
+                    && self.list_base(items).is_some()
+                {
+                    return self.expression(turn);
+                }
                 if self.resolve(name).is_some() {
                     return unsupported("calling a local variable");
                 }
