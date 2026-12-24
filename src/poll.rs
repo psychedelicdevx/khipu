@@ -2,6 +2,8 @@ use std::io;
 use std::os::fd::RawFd;
 use std::time::Duration;
 
+const MANY_FILES: libc::rlim_t = 10_240;
+
 pub struct Poller(RawFd);
 
 #[must_use]
@@ -16,6 +18,23 @@ pub fn processor_time() -> Duration {
     time(usage.ru_utime) + time(usage.ru_stime)
 }
 
+fn allow_many_files() {
+    let mut most = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the kernel writes one rlimit into the live local.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut most) } != 0 {
+        return;
+    }
+    let wanted = most.rlim_max.min(MANY_FILES);
+    if most.rlim_cur < wanted {
+        most.rlim_cur = wanted;
+        // SAFETY: the kernel reads one rlimit from the live local.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const most) };
+    }
+}
+
 fn check(result: libc::c_int) -> io::Result<libc::c_int> {
     if result < 0 {
         Err(io::Error::last_os_error())
@@ -27,6 +46,7 @@ fn check(result: libc::c_int) -> io::Result<libc::c_int> {
 #[cfg(target_os = "macos")]
 impl Poller {
     pub fn new() -> io::Result<Poller> {
+        allow_many_files();
         // SAFETY: kqueue takes no arguments and returns a new descriptor or -1.
         check(unsafe { libc::kqueue() }).map(Poller)
     }
@@ -92,6 +112,7 @@ impl Poller {
 #[cfg(target_os = "linux")]
 impl Poller {
     pub fn new() -> io::Result<Poller> {
+        allow_many_files();
         // SAFETY: epoll_create1 takes a flag and returns a new descriptor or -1.
         check(unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) }).map(Poller)
     }
