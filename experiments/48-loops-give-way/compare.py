@@ -11,7 +11,8 @@ if the loop was on the bytecode when it failed, so those are left out.
 When several tasks fail, it is chance which of them is the first to print its
 error and how many do before the process ends, on the first build too. A build
 that prints something else is right if every error it prints is one that the
-first build prints in one of 60 runs, with the same output and exit code.
+first build prints in one of 60 runs, with the same output and exit code. The
+process may end while an error is being printed, so a beginning of one counts.
 """
 
 import argparse
@@ -34,10 +35,14 @@ def errors(ran):
 def raced(program, found, right):
     known, (same, wanted) = errors(right), errors(found)
     for _ in range(60):
-        if same != known[0] or wanted <= known[1]:
+        if same != known[0] or explained(wanted, known[1]):
             break
         known[1].update(errors(run(options.builds[0], program))[1])
-    return same == known[0] and wanted <= known[1]
+    return same == known[0] and explained(wanted, known[1])
+
+
+def explained(wanted, known):
+    return all(any(error.startswith(part) for error in known) for part in wanted)
 
 
 def run(*command):
