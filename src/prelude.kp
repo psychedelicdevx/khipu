@@ -105,6 +105,18 @@ fn string#code_at(self: string, index: number) -> number
     return codes#(self[index])[0]
 }
 
+fn string#graphemes(self: string) -> list<string>
+    example "né".graphemes() == ["n", "é"]
+{
+    return graphemes#(self)
+}
+
+fn string#reversed(self: string) -> string
+    example "abc".reversed() == "cba"
+{
+    return reversed_text#(self)
+}
+
 fn from_code(code: number) -> string
     example from_code(233) == "é"
 {

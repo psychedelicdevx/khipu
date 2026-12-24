@@ -1,4 +1,8 @@
+mod graphemes;
+
 use crate::value::{List, Native, Value, charge, expect_number as number, expect_text as text};
+
+use graphemes::graphemes;
 
 pub static NATIVES: &[Native] = &[
     native("trim_start#", trim_start),
@@ -12,6 +16,8 @@ pub static NATIVES: &[Native] = &[
     native("made_of#", made_of),
     native("codes#", codes),
     native("from_code#", from_code),
+    native("graphemes#", graphemes_native),
+    native("reversed_text#", reversed),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -127,6 +133,17 @@ fn from_code(args: &[Value]) -> Result<Value, String> {
         .flatten()
         .map(|c| Value::text(c.to_string()))
         .ok_or_else(|| format!("from_code needs the number of a Unicode character, got {code}"))
+}
+
+fn graphemes_native(args: &[Value]) -> Result<Value, String> {
+    let found = graphemes(text(&args[0], "graphemes")?);
+    Ok(Value::list(found.into_iter().map(Value::str).collect()))
+}
+
+fn reversed(args: &[Value]) -> Result<Value, String> {
+    let mut found = graphemes(text(&args[0], "reversed")?);
+    found.reverse();
+    Ok(Value::text(found.concat()))
 }
 
 #[cfg(test)]

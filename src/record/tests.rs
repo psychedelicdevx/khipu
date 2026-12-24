@@ -78,6 +78,8 @@ const FREE: &[&str] = &[
     "made_of#",
     "codes#",
     "from_code#",
+    "graphemes#",
+    "reversed_text#",
 ];
 
 #[test]

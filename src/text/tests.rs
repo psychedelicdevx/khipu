@@ -85,3 +85,25 @@ fn a_character_and_its_number() {
         );
     }
 }
+
+#[test]
+fn what_people_see_as_one_character_stays_together() {
+    for (text, parts) in [
+        ("", 0),
+        ("ab", 2),
+        ("e\u{301}a", 2),
+        ("\r\n\n", 2),
+        ("👨‍👩‍👧‍👦👍🏽", 2),
+        ("🇵🇪🇽🇰🇩", 3),
+        ("한국어", 3),
+        ("\u{1112}\u{1161}\u{11ab}", 1),
+        ("क्षि", 1),
+        ("நி", 1),
+        ("a\u{200d}b", 2),
+    ] {
+        let found = super::graphemes(text);
+        assert_eq!(found.len(), parts, "{text:?} {found:?}");
+        assert_eq!(found.concat(), text);
+    }
+    assert_eq!(string("\"ae\u{301}👍🏽\".reversed()"), "👍🏽e\u{301}a");
+}

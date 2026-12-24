@@ -186,6 +186,26 @@ lijqv
 | a position past the end | `index 5 is out of range, the length is 2` |
 | a number no character has | `from_code needs the number of a Unicode character, got 55296` |
 
+## graphemes, reversed
+
+```text
+fn string.graphemes(self: string) -> list<string>
+fn string.reversed(self: string) -> string
+```
+
+What a reader sees as one character can be several code points: a letter with an accent of its own, a flag, a family. `graphemes` gives a list of these, by the rules of Unicode 17, and its length is the number of characters on the screen. `reversed` turns the string around without taking them apart.
+
+```js
+let text = "né👍🏽🇵🇪"
+print(text.len(), text.graphemes().len(), text.graphemes())
+print("stressed".reversed(), text.reversed())
+```
+
+```output
+6 4 ["n", "é", "👍🏽", "🇵🇪"]
+desserts 🇵🇪👍🏽én
+```
+
 ## contains, starts_with, ends_with
 
 ```text
