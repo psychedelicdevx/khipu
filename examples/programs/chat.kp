@@ -98,3 +98,64 @@ test "everyone hears what is said, and a newcomer what was said before" {
     ])
     close(events)
 }
+
+let events = channel()
+
+fn listen(id: string, socket: channel) {
+    let text = receive(socket)
+    while text != none {
+        if text.trim() != "" {
+            send(events, Event.Said(id, text.slice(0, 1000)))
+        }
+        text = receive(socket)
+    }
+    send(events, Event.Left(id))
+}
+
+fn talk(socket: channel) {
+    let name = (receive(socket) ?? "").trim().slice(0, 30)
+    if name == "" {
+        name = "guest"
+    }
+    let id = Auth.token(16)
+    let outbox = channel()
+    send(events, Event.Joined(id, name, outbox))
+    spawn(listen, id, socket)
+    let message = receive(outbox)
+    while message != none {
+        send(socket, Json.stringify(message))
+        message = receive(outbox)
+    }
+}
+
+let page = [
+    "<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width\"><title>Chat</title>",
+    "<style>body{font:1rem/1.5 system-ui;max-width:36rem;margin:2rem auto;padding:0 1rem}li{list-style:none}ul{padding:0;height:60vh;overflow:auto}.note{opacity:.6}</style>",
+    "<h1>Chat</h1><ul id=\"talk\" role=\"log\" aria-live=\"polite\"></ul>",
+    "<form><label><span id=\"what\">Your name</span> <input autocomplete=\"off\" autofocus></label> <button>Send</button></form>",
+    "<script>",
+    "const [talk, what, form, input] = ['#talk', '#what', 'form', 'input'].map(name => document.querySelector(name))",
+    "const socket = new WebSocket(location.href.replace(/^http/, 'ws'))",
+    "socket.onmessage = event => {",
+    "  const message = JSON.parse(event.data), line = document.createElement('li')",
+    "  line.className = message.what == 'said' ? '' : 'note'",
+    "  line.textContent = message.who + (message.what == 'said' ? ': ' + message.text : ' ' + message.what)",
+    "  talk.append(line); line.scrollIntoView()",
+    "}",
+    "form.onsubmit = event => {",
+    "  event.preventDefault(); socket.send(input.value); input.value = ''; what.textContent = 'Say'",
+    "}",
+    "</script>",
+].join("\n")
+
+fn handle(request: Request) -> Response {
+    if request.is_websocket() {
+        return Response.websocket(talk)
+    }
+    return Response.html(page)
+}
+
+test "a browser gets the page" {
+    let asked = Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }
+    assert(handle(asked).body.contains("<h1>Chat</h1>"))
+}
