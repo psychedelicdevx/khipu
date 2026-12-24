@@ -26,44 +26,67 @@ print((16).sqrt(), Math.sqrt(2), Math.cbrt(-27))
 |---|---|
 | a number below 0 | `sqrt needs a number of 0 or more, got -1` |
 
-## floor, ceil, round
+## floor, ceil, round, trunc
 
 ```text
 fn number.floor(self: number) -> number
 fn number.ceil(self: number) -> number
 fn number.round(self: number) -> number
+fn number.trunc(self: number) -> number
 fn Math.floor(x: number) -> number
 fn Math.ceil(x: number) -> number
 fn Math.round(x: number) -> number
+fn Math.trunc(x: number) -> number
 ```
 
-The nearest whole number below, above, or on either side. `round` takes a half away from zero, so 2.5 becomes 3 and -2.5 becomes -3.
+The nearest whole number below, above, on either side, or towards zero. `round` takes a half away from zero, so 2.5 becomes 3 and -2.5 becomes -3; `trunc` drops what is after the point.
 
 ```js
-print((2.7).floor(), (-1.5).floor(), (2.1).ceil(), (2.5).round(), Math.round(-2.5))
+print((2.7).floor(), (-1.5).floor(), (2.1).ceil(), (2.5).round(), Math.round(-2.5), (-1.5).trunc())
 ```
 
 ```output
-2 -2 3 3 -3
+2 -2 3 3 -3 -1
 ```
 
 To round to two decimals, round the number times 100 and divide by 100.
 
-## abs
+## abs, sign
 
 ```text
 fn number.abs(self: number) -> number
+fn number.sign(self: number) -> number
 fn Math.abs(x: number) -> number
+fn Math.sign(x: number) -> number
 ```
 
-The number without its sign.
+The number without its sign, and the sign alone: 1, -1, or 0 for 0.
 
 ```js
-print((-3).abs(), Math.abs(3))
+print((-3).abs(), Math.abs(3), (-3).sign(), Math.sign(0))
 ```
 
 ```output
-3 3
+3 3 -1 0
+```
+
+## is_whole, is_finite, is_nan
+
+```text
+fn number.is_whole(self: number) -> bool
+fn number.is_finite(self: number) -> bool
+fn number.is_nan(self: number) -> bool
+```
+
+Whether the number has nothing after the point, whether it is neither `inf` nor `-inf` nor `NaN`, and whether it is `NaN`, which is the only way to find out, since `NaN` is not equal to itself.
+
+```js
+let ratio = 0 / 0
+print((3).is_whole(), (3.5).is_whole(), (1 / 0).is_finite(), ratio.is_nan(), ratio == ratio)
+```
+
+```output
+true false false true false
 ```
 
 ## pow

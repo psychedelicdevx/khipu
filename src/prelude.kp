@@ -392,11 +392,53 @@ fn number#round(self: number) -> number
     return math#("round", self)
 }
 
+fn number#trunc(self: number) -> number
+    example (2.7).trunc() == 2
+    example (-2.7).trunc() == -2
+{
+    return math#("trunc", self)
+}
+
 fn number#abs(self: number) -> number
     example (-2.5).abs() == 2.5
     example (2.5).abs() == 2.5
 {
     return math#("abs", self)
+}
+
+fn number#sign(self: number) -> number
+    example (-2.5).sign() == -1
+    example (0).sign() == 0
+    example (7).sign() == 1
+{
+    if self > 0 {
+        return 1
+    }
+    if self < 0 {
+        return -1
+    }
+    return self
+}
+
+fn number#is_whole(self: number) -> bool
+    example (3).is_whole() == true
+    example (3.5).is_whole() == false
+{
+    return self % 1 == 0
+}
+
+fn number#is_finite(self: number) -> bool
+    example (3).is_finite() == true
+    example (1 / 0).is_finite() == false
+{
+    return self - self == 0
+}
+
+fn number#is_nan(self: number) -> bool
+    example (0 / 0).is_nan() == true
+    example (3).is_nan() == false
+{
+    return self != self
 }
 
 fn number#pow(self: number, exponent: number) -> number
@@ -1174,6 +1216,18 @@ struct Math {
         example Math.round(2.4) == 2
     {
         return math#("round", x)
+    }
+
+    fn trunc(x: number) -> number
+        example Math.trunc(-2.7) == -2
+    {
+        return math#("trunc", x)
+    }
+
+    fn sign(x: number) -> number
+        example Math.sign(-2.5) == -1
+    {
+        return x.sign()
     }
 
     fn min(a: number, b: number) -> number

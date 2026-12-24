@@ -26,3 +26,15 @@ fn functions_that_undo_others_name_what_they_cannot_take() {
         "true"
     );
 }
+
+#[test]
+fn kinds_of_numbers() {
+    let asked = "fn(n: number) -> list<any> { return [n.is_whole(), n.is_finite(), n.is_nan()] }";
+    assert_eq!(
+        shown(&format!(
+            "[1 / 0, 0 / 0, -0, 1.5, (2).pow(80)].map({asked})"
+        )),
+        "[[false, false, false], [false, false, true], [true, true, false], [false, true, false], [true, true, false]]"
+    );
+    assert_eq!(shown("(0 / 0).sign()"), "NaN");
+}
