@@ -171,3 +171,171 @@ test "what cannot be read" {
     assert_eq(parse("1 2"), Formula.Wrong("'2' is not expected here"))
     assert_eq(parse("SUM(A1"), Formula.Wrong("SUM( is never closed"))
 }
+
+enum Result {
+    Empty
+    Number(number)
+    Text(string)
+    Wrong(string)
+}
+
+struct Cell {
+    name: string
+    text: string
+    result: Result?
+    busy: bool
+}
+
+struct Sheet {
+    cells: list<Cell>
+
+    fn set(self, name: string, text: string)
+        requires is_cell(name)
+    {
+        for cell in self.cells {
+            cell.result = none
+        }
+        for cell in self.cells {
+            if cell.name == name {
+                cell.text = text
+                return
+            }
+        }
+        self.cells.push(Cell { name: name, text: text, busy: false })
+    }
+
+    fn get(self, name: string) -> Result {
+        for cell in self.cells {
+            if cell.name == name {
+                if cell.busy {
+                    return Result.Wrong("${name} needs itself")
+                }
+                if cell.result == none {
+                    cell.busy = true
+                    cell.result = self.read(cell.text)
+                    cell.busy = false
+                }
+                return cell.result ?? Result.Empty
+            }
+        }
+        return Result.Empty
+    }
+
+    fn read(self, text: string) -> Result {
+        if text.starts_with("=") {
+            return self.work_out(parse(text.slice(1, text.len())))
+        }
+        let number = text.to_number()
+        if number == none {
+            return Result.Text(text)
+        }
+        return Result.Number(number ?? 0)
+    }
+
+    fn work_out(self, formula: Formula) -> Result {
+        return match formula {
+            Number(n) => Result.Number(n)
+            Cell(name) => self.get(name)
+            Sign(sign, left, right) => combine(sign, self.work_out(left), self.work_out(right))
+            Call(name, args) => call(name, args.map(fn(arg: Formula) -> Result { return self.work_out(arg) }))
+            Wrong(reason) => Result.Wrong(reason)
+        }
+    }
+}
+
+fn numbers_of(results: list<Result>) -> list<number> {
+    let numbers: list<number> = []
+    for result in results {
+        match result {
+            Number(n) => numbers.push(n)
+            _ => {}
+        }
+    }
+    return numbers
+}
+
+fn first_wrong(results: list<Result>) -> Result? {
+    return results.find(fn(result: Result) -> bool {
+        return match result {
+            Wrong(_) => true
+            _ => false
+        }
+    })
+}
+
+fn combine(sign: string, left: Result, right: Result) -> Result {
+    let wrong = first_wrong([left, right])
+    if wrong != none {
+        return wrong ?? left
+    }
+    let sides = [left, right].map(fn(side: Result) -> Result {
+        return match side {
+            Empty => Result.Number(0)
+            _ => side
+        }
+    })
+    let numbers = numbers_of(sides)
+    if numbers.len() < 2 {
+        return Result.Wrong("${sign} needs two numbers")
+    }
+    if sign == "/" && numbers[1] == 0 {
+        return Result.Wrong("division by zero")
+    }
+    return Result.Number(match sign {
+        "+" => numbers[0] + numbers[1]
+        "-" => numbers[0] - numbers[1]
+        "*" => numbers[0] * numbers[1]
+        _ => numbers[0] / numbers[1]
+    })
+}
+
+fn call(name: string, args: list<Result>) -> Result {
+    let wrong = first_wrong(args)
+    if wrong != none {
+        return wrong ?? Result.Empty
+    }
+    let numbers = numbers_of(args)
+    let average = numbers.sum() / numbers.len().max(1)
+    return match name {
+        "SUM" => Result.Number(numbers.sum())
+        "COUNT" => Result.Number(numbers.len())
+        "AVERAGE" => Result.Number(average)
+        "MIN" => Result.Number(numbers.min() ?? 0)
+        "MAX" => Result.Number(numbers.max() ?? 0)
+        _ => Result.Wrong("there is no ${name}")
+    }
+}
+
+fn sheet_of(rows: list<list<string>>) -> Sheet {
+    let sheet = Sheet { cells: [] }
+    for row in range(rows.len()) {
+        for column in range(rows[row].len()) {
+            if rows[row][column] != "" {
+                sheet.set(cell_name(column, row + 1), rows[row][column])
+            }
+        }
+    }
+    return sheet
+}
+
+test "a formula uses cells that come after it" {
+    let sheet = sheet_of([["=B1*2", "=C1+1", "20"]])
+    assert_eq(sheet.get("A1"), Result.Number(42))
+    sheet.set("C1", "1")
+    assert_eq(sheet.get("A1"), Result.Number(4))
+}
+
+test "cells that need each other say so, and the others go on" {
+    let sheet = sheet_of([["=B1", "=C1+1", "=A1", "=1+1"]])
+    assert_eq(sheet.get("A1"), Result.Wrong("A1 needs itself"))
+    assert_eq(sheet.get("D1"), Result.Number(2))
+}
+
+test "blocks, texts and empty cells" {
+    let sheet = sheet_of([["name", "3"], ["", "4"], ["=SUM(A1:B3)", "=AVERAGE(B1:B2)"]])
+    assert_eq(sheet.get("A3"), Result.Wrong("A3 needs itself"))
+    assert_eq(sheet.get("B3"), Result.Number(3.5))
+    assert_eq(sheet_of([["=A2+1"]]).get("A1"), Result.Number(1))
+    assert_eq(sheet_of([["a", "=A1+1"]]).get("B1"), Result.Wrong("+ needs two numbers"))
+    assert_eq(sheet_of([["=1/0"]]).get("A1"), Result.Wrong("division by zero"))
+}
