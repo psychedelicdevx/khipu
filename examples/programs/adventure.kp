@@ -1,0 +1,77 @@
+struct Way {
+    direction: string
+    room: string
+    needs: string?
+    refusal: string?
+}
+
+struct Room {
+    name: string
+    text: string
+    ways: list<Way>
+}
+
+struct Thing {
+    name: string
+    text: string
+    place: string
+}
+
+let rooms = [
+    Room {
+        name: "shore",
+        text: "You stand on a cold shore. A path goes north to a lighthouse. East, a cave opens in the rock.",
+        ways: [
+            Way { direction: "north", room: "hall" },
+            Way { direction: "east", room: "cave", needs: "lamp", refusal: "It is too dark to go in without a light." },
+        ],
+    },
+    Room {
+        name: "hall",
+        text: "The round hall of the lighthouse. Stairs go up. The door south leads to the shore.",
+        ways: [
+            Way { direction: "south", room: "shore" },
+            Way { direction: "up", room: "top", needs: "key", refusal: "The door at the head of the stairs is locked." },
+        ],
+    },
+    Room {
+        name: "cave",
+        text: "Water drips from the roof of the cave. The way out is west.",
+        ways: [Way { direction: "west", room: "shore" }],
+    },
+    Room {
+        name: "top",
+        text: "The top of the tower. The great light is out, and a ship is coming in. Stairs go down.",
+        ways: [Way { direction: "down", room: "hall" }],
+    },
+]
+
+fn things() -> list<Thing> {
+    return [
+        Thing { name: "lamp", text: "An oil lamp, half full. It burns.", place: "hall" },
+        Thing { name: "key", text: "An iron key, green with age.", place: "cave" },
+        Thing { name: "shell", text: "You hear the sea in it. The sea is also in front of you.", place: "shore" },
+    ]
+}
+
+fn room_named(name: string) -> Room
+    requires rooms.any(fn(room: Room) -> bool { return room.name == name })
+{
+    return rooms.find(fn(room: Room) -> bool { return room.name == name }) ?? rooms[0]
+}
+
+test "every way leads to a room, and back" {
+    for room in rooms {
+        for way in room.ways {
+            assert(room_named(way.room).ways.any(fn(back: Way) -> bool { return back.room == room.name }), "no way back to ${room.name}")
+        }
+    }
+}
+
+test "whatever a way needs can be found" {
+    for room in rooms {
+        for way in room.ways {
+            assert(way.needs == none || things().any(fn(thing: Thing) -> bool { return thing.name == way.needs }))
+        }
+    }
+}
