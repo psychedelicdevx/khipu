@@ -7,7 +7,7 @@ use super::{Config, Connection};
 
 struct Pool {
     config: Config,
-    idle: Vec<Connection>,
+    idle: Vec<(Connection, Instant)>,
     open: usize,
     waiting: usize,
     freed: Arc<Condvar>,
@@ -85,7 +85,7 @@ fn add(pools: &mut Pools, config: Config, open: usize) -> usize {
 
 pub fn release(id: usize) {
     let pool = with(|pools| pools.pools.remove(&id));
-    for connection in pool.into_iter().flat_map(|pool| pool.idle) {
+    for (connection, _) in pool.into_iter().flat_map(|pool| pool.idle) {
         connection.close();
     }
 }
@@ -93,15 +93,19 @@ pub fn release(id: usize) {
 const UNKNOWN: &str = "this database handle was not made by connect";
 
 pub fn take(id: usize) -> Result<Connection, String> {
-    match reserve(id, PATIENCE)? {
-        Ok(connection) => Ok(connection),
-        Err(config) => Connection::open(&config).inspect_err(|_| {
-            with(|pools| shrink(pools, id));
-        }),
+    let (idle, config) = reserve(id, PATIENCE)?;
+    if let Some((mut connection, since)) = idle {
+        if connection.alive(since.elapsed()) {
+            return Ok(connection);
+        }
+        connection.close();
     }
+    Connection::open(&config).inspect_err(|_| forget(id))
 }
 
-fn reserve(id: usize, patience: Duration) -> Result<Result<Connection, Config>, String> {
+type Reserved = (Option<(Connection, Instant)>, Config);
+
+fn reserve(id: usize, patience: Duration) -> Result<Reserved, String> {
     let deadline = Instant::now() + patience;
     let mut held = pools();
     let mut waited = false;
@@ -118,13 +122,9 @@ fn reserve(id: usize, patience: Duration) -> Result<Result<Connection, Config>, 
             if free > 1 && pool.waiting > 0 {
                 pool.freed.notify_one();
             }
-            return Ok(match pool.idle.pop() {
-                Some(connection) => Ok(connection),
-                None => {
-                    pool.open += 1;
-                    Err(pool.config.clone())
-                }
-            });
+            let idle = pool.idle.pop();
+            pool.open += usize::from(idle.is_none());
+            return Ok((idle, pool.config.clone()));
         }
         if stuck {
             return Err(pool.config.full());
@@ -154,7 +154,7 @@ impl Pool {
 pub fn give(id: usize, connection: Connection) {
     let dropped = with(|pools| match pools.pools.get_mut(&id) {
         Some(pool) if connection.reusable() => {
-            pool.idle.push(connection);
+            pool.idle.push((connection, Instant::now()));
             pool.freed.notify_one();
             None
         }
@@ -185,7 +185,7 @@ pub fn close(id: usize) -> Result<(), String> {
         pool.open -= pool.idle.len();
         Ok::<_, &str>(std::mem::take(&mut pool.idle))
     })?;
-    for connection in idle {
+    for (connection, _) in idle {
         connection.close();
     }
     Ok(())

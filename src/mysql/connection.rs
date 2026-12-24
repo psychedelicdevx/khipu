@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Write};
+use std::net::TcpStream;
 
 use super::messages::{self as wire, Column, Cursor, Done};
 use super::types;
@@ -25,6 +26,7 @@ struct Statement {
 
 pub struct Connection {
     stream: BufReader<Box<dyn Duplex>>,
+    pub socket: Option<TcpStream>,
     sequence: u8,
     statements: HashMap<String, Statement>,
     in_transaction: bool,
@@ -38,6 +40,7 @@ impl Connection {
         let unreachable =
             |error: std::io::Error| format!("cannot reach the database at {place}: {error}");
         let mut tcp = dial(&config.host, config.port, unreachable)?;
+        let socket = tcp.try_clone().map_err(unreachable)?;
         let mut sequence = 0;
         let hello = wire::read(&mut tcp, &mut sequence).map_err(unreachable)?;
         let hello = wire::greeting(&hello)?;
@@ -55,7 +58,9 @@ impl Connection {
         } else {
             Box::new(tcp)
         };
-        Connection::over(stream, config, &hello, sequence)
+        let mut connection = Connection::over(stream, config, &hello, sequence)?;
+        connection.socket = Some(socket);
+        Ok(connection)
     }
 
     pub fn over(
@@ -66,6 +71,7 @@ impl Connection {
     ) -> Result<Connection, String> {
         let mut connection = Connection {
             stream: BufReader::new(stream),
+            socket: None,
             sequence,
             statements: HashMap::new(),
             in_transaction: false,

@@ -1,3 +1,6 @@
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
+
 use crate::value::{Native, Value};
 
 pub static NATIVES: [Native; 7] = [
@@ -79,6 +82,12 @@ pub enum Outcome {
 
 #[cfg(not(target_arch = "wasm32"))]
 const NOT_SQL: &str = "this handle was made by Redis.connect, and Redis does not run SQL";
+
+#[cfg(not(target_arch = "wasm32"))]
+const LONG_REST: Duration = Duration::from_secs(30);
+
+#[cfg(not(target_arch = "wasm32"))]
+const TIME_TO_ANSWER: Duration = Duration::from_secs(5);
 
 #[cfg(not(target_arch = "wasm32"))]
 const NOT_REDIS: &str = "this handle was made for a database, not by Redis.connect";
@@ -202,6 +211,37 @@ impl Connection {
             Connection::Sqlite(connection) => connection.is_autocommit(),
             Connection::Redis(connection) => !connection.broken,
         }
+    }
+
+    fn socket(&self) -> Option<&std::net::TcpStream> {
+        match self {
+            Connection::Postgres(connection) => connection.socket.as_ref(),
+            Connection::Mysql(connection) => connection.socket.as_ref(),
+            Connection::Redis(connection) => connection.socket.as_ref(),
+            Connection::Sqlite(_) => None,
+        }
+    }
+
+    pub fn alive(&mut self, rested: Duration) -> bool {
+        use std::os::fd::AsRawFd;
+        let Some(socket) = self.socket() else {
+            return true;
+        };
+        if crate::poll::readable(socket.as_raw_fd(), Duration::ZERO) {
+            return false;
+        }
+        if rested < LONG_REST {
+            return true;
+        }
+        let _ = socket.set_read_timeout(Some(TIME_TO_ANSWER));
+        let answered = match self {
+            Connection::Redis(connection) => connection.call(&[b"PING".to_vec()]).is_ok(),
+            _ => self.run("select 1", &[]).is_ok(),
+        };
+        if let Some(socket) = self.socket() {
+            let _ = socket.set_read_timeout(None);
+        }
+        answered
     }
 
     pub fn close(self) {

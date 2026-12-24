@@ -101,6 +101,7 @@ pub struct Outcome {
 
 pub struct Connection {
     stream: BufReader<Box<dyn Duplex>>,
+    pub socket: Option<TcpStream>,
     pub broken: bool,
     pub status: u8,
 }
@@ -111,6 +112,7 @@ impl Connection {
         let unreachable =
             |error: std::io::Error| format!("cannot reach the database at {place}: {error}");
         let mut tcp = dial(&config.host, config.port, unreachable)?;
+        let socket = tcp.try_clone().map_err(unreachable)?;
         let stream: Box<dyn Duplex> = if config.tls {
             tcp.write_all(&messages::SSL_REQUEST).map_err(unreachable)?;
             let mut answer = [0u8; 1];
@@ -131,7 +133,9 @@ impl Connection {
         ring::rand::SystemRandom::new()
             .fill(&mut random)
             .map_err(|_| "cannot make a random nonce to sign in with".to_string())?;
-        Connection::over(stream, config, &crate::encoding::base64(&random))
+        let mut connection = Connection::over(stream, config, &crate::encoding::base64(&random))?;
+        connection.socket = Some(socket);
+        Ok(connection)
     }
 
     pub fn over(
@@ -141,6 +145,7 @@ impl Connection {
     ) -> Result<Connection, String> {
         let mut connection = Connection {
             stream: BufReader::new(stream),
+            socket: None,
             broken: false,
             status: b'I',
         };
