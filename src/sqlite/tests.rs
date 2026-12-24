@@ -395,6 +395,49 @@ fn a_commit_or_rollback_run_inside_a_transaction_is_reported_as_ending_it() {
     }
 }
 
+#[test]
+fn a_query_names_its_columns_as_they_are_when_it_runs() {
+    let path = scratch("columns");
+    pass(&format!(
+        r#"
+let one = Sqlite.connect("{path}")
+let two = Sqlite.connect("{path}")
+one.query("create table t (a)", [])
+one.query("insert into t values (1)", [])
+assert_eq(one.query("select * from t", []), [{{ a: 1 }}])
+two.query("alter table t add column b bool default 1", [])
+assert_eq(one.query("select * from t", []), [{{ a: 1, b: true }}])
+two.query("alter table t rename column a to c", [])
+assert_eq(one.query(" select * from t; ", []), [{{ c: 1, b: true }}])
+let inside = "select name as called, type from pragma_table_info('t')"
+assert_eq(one.query(inside, []), [{{ called: "c", type: "" }}, {{ called: "b", type: "bool" }}])
+"#
+    ));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn names_in_a_file_that_are_not_text_are_read_like_other_broken_text() {
+    let path = scratch("broken");
+    super::open(&path)
+        .unwrap()
+        .execute_batch("create table t (abcd efgh); insert into t values (7)")
+        .unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    for name in [b"abcd", b"efgh"] {
+        let at = bytes.windows(4).position(|four| four == name).unwrap();
+        bytes[at + 2..at + 4].copy_from_slice(b"\xff\xfe");
+    }
+    std::fs::write(&path, bytes).unwrap();
+    pass(&format!(
+        r#"
+let rows = Sqlite.connect("{path}").query("select * from t", [])
+assert_eq("${{rows[0]}}", "{{ab��: 7}}")
+"#
+    ));
+    std::fs::remove_file(path).unwrap();
+}
+
 const LOOKED_AT: &str = "
     analysis_limit application_id auto_vacuum automatic_index busy_timeout cache_size
     cache_spill case_sensitive_like cell_size_check checkpoint_fullfsync collation_list
