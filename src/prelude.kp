@@ -837,6 +837,12 @@ struct File {
     {
         return temporary#(true)
     }
+
+    fn read_piece(path: string, start: number, length: number) -> bytes uses File
+        example File.read_piece("src/prelude.kp", 0, 2).to_string() == "fn"
+    {
+        return read_piece#(path, start, length)
+    }
 }
 
 struct FileInfo {

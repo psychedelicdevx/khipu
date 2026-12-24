@@ -293,3 +293,25 @@ fn a_file_is_replaced_in_one_step_and_keeps_its_permissions_and_links() {
         "cannot write AT/no/one: it does not exist"
     );
 }
+
+#[test]
+fn a_piece_of_a_file_is_read() {
+    let folder = Folder::new("piece");
+    folder.does("File.write(at + \"/one\", \"abcdef\")");
+    let piece = |start: &str, length: &str| {
+        folder.says(&format!(
+            "File.read_piece(at + \"/one\", {start}, {length}).to_string() ?? \"\""
+        ))
+    };
+    assert_eq!(piece("1", "3"), "bcd");
+    assert_eq!(piece("4", "1000000000000"), "ef");
+    assert_eq!(piece("9", "3"), "");
+    assert_eq!(
+        folder.fails("File.read_piece(at + \"/one\", -1, 3)"),
+        "'start' should be 0 or more, got -1"
+    );
+    assert_eq!(
+        folder.fails("File.read_piece(at + \"/one\", 0, 0.5)"),
+        "File.read_piece needs a whole number, got 0.5"
+    );
+}

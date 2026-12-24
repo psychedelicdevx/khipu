@@ -335,3 +335,24 @@ print(File.list(folder))
 
 They are made in the system's folder for such files, which `TMPDIR` can name. A program killed with `kill -9` leaves them there. To keep the result, `move` it to its place.
 
+## read_piece
+
+```text
+fn File.read_piece(path: string, start: number, length: number) -> bytes uses File
+```
+
+At most `length` bytes from the byte `start` on, counted from 0. There are fewer when the file ends before, and none past its end, so a file of any size can be read in pieces.
+
+```js
+File.write("log.txt", "one two three")
+print(File.read_piece("log.txt", 4, 3).to_string())
+print(File.read_piece("log.txt", 100, 3).len())
+```
+
+```output
+two
+0
+```
+
+A negative number fails with `'start' should be 0 or more, got -1`.
+
