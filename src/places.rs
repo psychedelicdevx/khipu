@@ -83,6 +83,13 @@ pub fn count(text: &Rc<String>) -> usize {
     known(text, |places| *places.count.get_or_insert_with(counted))
 }
 
+pub fn char_at(text: &Rc<String>, at: usize) -> Option<char> {
+    if at < STEP {
+        return text.chars().nth(at);
+    }
+    text[byte_of(text, at)..].chars().next()
+}
+
 pub fn byte_of(text: &Rc<String>, at: usize) -> usize {
     if at < STEP {
         return walk(text, 0, at);

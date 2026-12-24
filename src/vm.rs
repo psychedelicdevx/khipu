@@ -2021,8 +2021,7 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
         }
         Value::Str(text) => {
             let at = position(index, text.len()).ok();
-            let byte = at.map_or(text.len(), |at| places::byte_of(text, at));
-            match text[byte..].chars().next() {
+            match at.and_then(|at| places::char_at(text, at)) {
                 Some(found) => Ok(Value::text(found.to_string())),
                 None => position(index, places::count(text)).map(|_| Value::None),
             }

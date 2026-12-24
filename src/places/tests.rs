@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
-use super::{STEP, TEXTS, byte_of, count, forget};
+use super::{STEP, TEXTS, byte_of, char_at, count, forget};
 use crate::testing::string;
 use crate::value::{append_text, charged};
 
 fn agrees(text: &Rc<String>, at: usize) {
     let byte = text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
     assert_eq!(byte_of(text, at), byte, "{at} in {} bytes", text.len());
+    assert_eq!(char_at(text, at), text.chars().nth(at));
 }
 
 #[test]
