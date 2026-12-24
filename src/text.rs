@@ -9,6 +9,7 @@ pub static NATIVES: &[Native] = &[
     native("last_index_of#", last_index_of),
     native("padding#", padding),
     native("title#", title),
+    native("made_of#", made_of),
 ];
 
 const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, String>) -> Native {
@@ -94,6 +95,20 @@ fn title(args: &[Value]) -> Result<Value, String> {
         inside = c.is_alphanumeric() || inside && matches!(c, '\'' | '’');
     }
     Ok(Value::text(out))
+}
+
+fn made_of(args: &[Value]) -> Result<Value, String> {
+    let what = text(&args[1], "made_of")?;
+    let whole = text(&args[0], what)?;
+    let all = |test: fn(char) -> bool| !whole.is_empty() && whole.chars().all(test);
+    let has = |test: fn(char) -> bool| whole.chars().any(test);
+    Ok(Value::Bool(match what {
+        "is_digit" => all(|c| c.is_ascii_digit()),
+        "is_letter" => all(char::is_alphabetic),
+        "is_space" => all(char::is_whitespace),
+        "is_upper" => has(char::is_uppercase) && !has(char::is_lowercase),
+        _ => has(char::is_lowercase) && !has(char::is_uppercase),
+    }))
 }
 
 #[cfg(test)]

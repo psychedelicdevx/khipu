@@ -196,6 +196,33 @@ print("v1.2".strip_prefix("v"), "1.2".strip_prefix("v"), "notes.txt".strip_suffi
 1.2 1.2 notes
 ```
 
+## is_digit, is_letter, is_space, is_upper, is_lower
+
+```text
+fn string.is_digit(self: string) -> bool
+fn string.is_letter(self: string) -> bool
+fn string.is_space(self: string) -> bool
+fn string.is_upper(self: string) -> bool
+fn string.is_lower(self: string) -> bool
+```
+
+What a string, or one character of it, is made of. The first three ask it of every character: a digit from 0 to 9, a letter of any alphabet, or a space, tab or line end. An empty string is none of them. `is_upper` and `is_lower` need at least one letter of that case and none of the other, and pass over characters without case.
+
+```js
+print("2024".is_digit(), "2.5".is_digit(), "né".is_letter(), " \n".is_space(), "".is_space())
+print("A-1".is_upper(), "Ab".is_upper(), "1".is_lower())
+let letters = "a1 b2".chars().filter(fn(c: string) -> bool { return c.is_letter() })
+print(letters)
+```
+
+```output
+true false true true false
+true false false
+["a", "b"]
+```
+
+`is_digit` does not mean the string is a number: ask [`to_number`](#to_number) for that.
+
 ## replace
 
 ```text

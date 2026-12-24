@@ -75,6 +75,7 @@ const FREE: &[&str] = &[
     "last_index_of#",
     "padding#",
     "title#",
+    "made_of#",
 ];
 
 #[test]
