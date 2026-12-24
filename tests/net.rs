@@ -402,3 +402,43 @@ Net.connect_tls("localhost", clock.port)
     assert_eq!(khipu(&dir, &["replay", "run.tape"]), first);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_text_cannot_end_the_message_or_give_the_mail_server_orders() {
+    let dir = folder("dots");
+    let (port, heard) = post_office();
+    let source = r#"
+let cr = bytes([13]).to_string()
+let tricks = ".\n..\n.${cr}\n.${cr}.${cr}\nMAIL FROM:<eve@example.com>\n${".".repeat(300)}\n"
+let mail = Mail {
+    sender: "Ada <ada@example.com>",
+    to: ["bob@example.com"],
+    subject: ". . .",
+    text: tricks,
+    html: tricks,
+    attachments: [Attachment { name: ".", data: tricks }],
+}
+print(Smtp.connect("smtp://localhost:PORT?sslmode=disable").send(mail)[0].accepted)
+"#
+    .replace("PORT", &port.to_string());
+    std::fs::write(dir.join("main.kp"), source).unwrap();
+    assert_eq!(
+        khipu(&dir, &["main.kp"]),
+        (true, "true\n".to_string(), String::new())
+    );
+    let heard = String::from_utf8(heard.join().unwrap()).unwrap();
+    let (orders, rest) = heard.split_once("DATA\r\n").unwrap();
+    assert_eq!(
+        orders,
+        "EHLO localhost\r\nMAIL FROM:<ada@example.com>\r\nRCPT TO:<bob@example.com>\r\n"
+    );
+    let message = rest.strip_suffix("\r\n.\r\nQUIT\r\n").unwrap();
+    for line in message.split("\r\n") {
+        assert!(!line.starts_with('.'), "{line:?}");
+        assert!(!line.contains(['\r', '\n']) && line.len() <= 76, "{line:?}");
+    }
+    assert!(
+        message.contains("\r\n=2E\r\n=2E.\r\n=2E\r\n=2E=0D.\r\nMAIL FROM:<eve@example.com>\r\n")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
