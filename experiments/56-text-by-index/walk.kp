@@ -1,0 +1,104 @@
+let given = Process.args()
+let letters = given[0].to_number() ?? 0
+let piece = "abcdefghij"
+if given[1] == "accents" {
+    piece = "abcdéfghij"
+}
+if given[1] == "wide" {
+    piece = "日本語éa🦙ß한글x"
+}
+let text = piece.repeat(letters / 10)
+let way = given[2]
+
+fn forwards(text: string) -> number {
+    let found = 0
+    let i = 0
+    while i < len(text) {
+        if text[i] == "a" {
+            found = found + 1
+        }
+        i = i + 1
+    }
+    return found
+}
+
+fn backwards(text: string) -> number {
+    let found = 0
+    let i = len(text) - 1
+    while i >= 0 {
+        if text[i] == "a" {
+            found = found + 1
+        }
+        i = i - 1
+    }
+    return found
+}
+
+fn jumps(text: string) -> number {
+    let found = 0
+    let i = 0
+    while i + 7 < len(text) {
+        if text[i + 7] == text[i] {
+            found = found + 1
+        }
+        i = i + 3
+    }
+    return found
+}
+
+fn both_ends(text: string) -> number {
+    let found = 0
+    let i = 0
+    let j = len(text) - 1
+    while i < j {
+        if text[i] == text[j] {
+            found = found + 1
+        }
+        i = i + 1
+        j = j - 1
+    }
+    return found
+}
+
+fn two_texts(a: string, b: string) -> number {
+    let same = 0
+    let i = 0
+    while i < len(a) && i < len(b) {
+        if a[i] == b[i] {
+            same = same + 1
+        }
+        i = i + 1
+    }
+    return same
+}
+
+fn slices(text: string) -> number {
+    let found = 0
+    let i = 0
+    while i < len(text) {
+        if text.slice(i, i + 2) == "ab" {
+            found = found + 1
+        }
+        i = i + 1
+    }
+    return found
+}
+
+fn grows(piece: string, letters: number) -> number {
+    let text = ""
+    while len(text) < letters {
+        text = text + piece
+    }
+    return len(text)
+}
+
+print(match way {
+    "forwards" => forwards(text),
+    "backwards" => backwards(text),
+    "jumps" => jumps(text),
+    "both_ends" => both_ends(text),
+    "two_texts" => two_texts(text, text + "!"),
+    "slices" => slices(text),
+    "grows" => grows("é", letters),
+    _ => 0,
+})

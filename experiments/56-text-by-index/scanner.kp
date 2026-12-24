@@ -1,0 +1,98 @@
+enum Kind {
+    Name,
+    Number,
+    Text,
+    Comment,
+    Sign,
+}
+
+struct Token {
+    kind: Kind,
+    text: string,
+    line: number,
+}
+
+struct Scanner {
+    source: string,
+    at: number,
+    line: number,
+
+    fn done(self) -> bool {
+        return self.at >= len(self.source)
+    }
+
+    fn here(self) -> string {
+        return self.source[self.at]
+    }
+
+    fn while_in(self, wanted: string) {
+        while !self.done() && wanted.contains(self.here()) {
+            self.at = self.at + 1
+        }
+    }
+
+    fn until(self, end: string) {
+        while !self.done() && self.here() != end {
+            if self.here() == "\\" {
+                self.at = self.at + 1
+            }
+            self.at = self.at + 1
+        }
+    }
+
+    fn next(self) -> Token {
+        let start = self.at
+        let line = self.line
+        let first = self.here()
+        let kind = Kind.Sign
+        self.at = self.at + 1
+        if LETTERS.contains(first) {
+            self.while_in(LETTERS + DIGITS)
+            kind = Kind.Name
+        } else if DIGITS.contains(first) {
+            self.while_in(DIGITS + ".")
+            kind = Kind.Number
+        } else if first == "\"" {
+            self.until("\"")
+            self.at = self.at + 1
+            kind = Kind.Text
+        } else if first == "/" && !self.done() && self.here() == "/" {
+            self.until("\n")
+            kind = Kind.Comment
+        }
+        return Token { kind: kind, text: self.source.slice(start, self.at), line: line }
+    }
+
+    fn all(self) -> list<Token> {
+        let tokens: list<Token> = []
+        while !self.done() {
+            let c = self.here()
+            if c == "\n" {
+                self.line = self.line + 1
+            }
+            if c == " " || c == "\n" {
+                self.at = self.at + 1
+            } else {
+                tokens.push(self.next())
+            }
+        }
+        return tokens
+    }
+}
+
+let LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+let DIGITS = "0123456789"
+
+let given = Process.args()
+let size = given[0].to_number() ?? 0
+let library = File.read("src/prelude.kp")
+let source = library.repeat((size / len(library)).ceil()).slice(0, size)
+if given[1] == "accents" {
+    source = "// déjà vu\n" + source
+}
+let tokens = Scanner { source: source, at: 0, line: 1 }.all()
+let letters = 0
+for token in tokens {
+    letters = letters + len(token.text)
+}
+print(len(tokens), letters, tokens[len(tokens) - 1])
