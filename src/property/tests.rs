@@ -94,7 +94,7 @@ fn numbers_reach_the_bounds_a_requires_sets() {
     }
     assert!(matches!(
         only(&source.replace("LIMIT", "46297")),
-        Outcome::Held(100)
+        Outcome::Held(1000)
     ));
 }
 
@@ -143,13 +143,13 @@ fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
         held(
             "fn root(n: number) -> number\n    requires n >= 0\n    ensures result >= 0\n{\n    return n.sqrt()\n}"
         ),
-        100
+        1000
     );
     assert_eq!(
         held(
             "fn first<T>(items: list<T>) -> T\n    requires items.len() > 0\n{\n    return items[0]\n}"
         ),
-        100
+        1000
     );
     assert_eq!(
         held("fn one() -> number\n    ensures result == 1\n{\n    return 1\n}"),
@@ -158,7 +158,11 @@ fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
     let rare = held(
         "fn only(n: number) -> number\n    requires n == 7777\n    ensures result == 7778\n{\n    return n + 1\n}",
     );
-    assert!((1..100).contains(&rare), "{rare}");
+    assert!((1..1000).contains(&rare), "{rare}");
+    let long = held(
+        "fn turns(n: number) -> number\n    ensures result == 15000\n{\n    let i = 0\n    while i < 15000 {\n        i = i + 1\n    }\n    return i\n}",
+    );
+    assert!((100..1000).contains(&long), "{long}");
 }
 
 #[test]
@@ -229,7 +233,7 @@ fn a_function_that_cannot_be_tried_says_why() {
 #[test]
 fn a_variable_named_like_a_type_is_a_variable() {
     let source = "fn f(n: number) -> number\n    ensures result == n\n{\n    let number = n\n    return number\n}";
-    assert!(matches!(only(source), Outcome::Held(100)));
+    assert!(matches!(only(source), Outcome::Held(1000)));
 }
 
 #[test]

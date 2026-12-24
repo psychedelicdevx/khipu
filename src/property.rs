@@ -9,9 +9,11 @@ use crate::parser::{
 };
 use crate::value::write_number;
 
-const CALLS: usize = 100;
-const ATTEMPTS: usize = 1000;
+const CALLS: usize = 1000;
+const FEWEST_CALLS: usize = 100;
+const ATTEMPTS: usize = 10_000;
 const SLICES: usize = 20;
+const SLICES_IN_ALL: u64 = 200;
 const TOO_LONG: usize = 10;
 const SHRINKS: usize = 1000;
 const DEEPEST: usize = 4;
@@ -211,8 +213,10 @@ impl<'a> World<'a> {
 
         let wanted = if types.is_empty() { 1 } else { CALLS };
         let (mut held, mut slow, mut refused) = (0, 0, false);
+        let begun = interpreter.slices();
         for attempt in 0..ATTEMPTS {
-            if held == wanted || slow == TOO_LONG {
+            let long = interpreter.slices() - begun > SLICES_IN_ALL;
+            if held == wanted || slow == TOO_LONG || long && held >= FEWEST_CALLS {
                 break;
             }
             making.size = 2 + attempt / 4;
