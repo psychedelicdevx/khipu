@@ -1,0 +1,63 @@
+struct Chance {
+    seed: number
+
+    fn next(self) -> number {
+        self.seed = (self.seed * 48271) % 2147483647
+        return self.seed / 2147483647
+    }
+
+    fn below(self, limit: number) -> number {
+        return (self.next() * limit).floor()
+    }
+}
+
+let width = 7
+let height = 7
+let shapes = [
+    [".###.", "#...#", "#...#", "#...#", ".###."],
+    ["..#..", ".##..", "..#..", "..#..", ".###."],
+    ["###..", "...#.", "..#..", ".#...", "####."],
+    ["###..", "...#.", ".##..", "...#.", "###.."],
+    ["#..#.", "#..#.", "#####", "...#.", "...#."],
+    ["####.", "#....", "###..", "...#.", "###.."],
+    [".##..", "#....", "###..", "#..#.", ".##.."],
+    ["####.", "...#.", "..#..", ".#...", ".#..."],
+    [".##..", "#..#.", ".##..", "#..#.", ".##.."],
+    [".##..", "#..#.", ".###.", "...#.", ".##.."],
+]
+
+fn draw(digit: number, chance: Chance, noise: number) -> list<number>
+    requires digit >= 0 && digit < 10 && digit % 1 == 0
+    requires chance.seed >= 1 && chance.seed < 2147483647 && chance.seed % 1 == 0
+    ensures result.len() == width * height
+{
+    let dots = range(width * height).map(fn(_: number) -> number { return 0 })
+    let left = chance.below(3)
+    let top = chance.below(3)
+    for y in range(5) {
+        for x in range(5) {
+            if shapes[digit][y][x] == "#" {
+                dots[(y + top) * width + x + left] = 1
+            }
+        }
+    }
+    return dots.map(fn(dot: number) -> number {
+        if chance.next() < noise {
+            return 1 - dot
+        }
+        return dot
+    })
+}
+
+fn show(dots: list<number>) -> string {
+    return range(height).map(fn(y: number) -> string {
+        return dots.slice(y * width, (y + 1) * width).map(fn(dot: number) -> string { return ".#"[dot] }).join("")
+    }).join("\n")
+}
+
+test "a digit without noise is its shape, somewhere" {
+    let dots = draw(1, Chance { seed: 1 }, 0)
+    assert_eq(dots.sum(), 8)
+    assert(show(dots).contains(".##."))
+    assert_eq(draw(7, Chance { seed: 5 }, 0.1), draw(7, Chance { seed: 5 }, 0.1))
+}
