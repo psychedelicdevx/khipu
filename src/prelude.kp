@@ -1661,6 +1661,70 @@ struct BigInt {
     }
 }
 
+struct Decimal {
+    digits: string,
+
+    fn of(value: number) -> Decimal
+        example Decimal.of(12.5).digits == "12.5"
+    {
+        return Decimal { digits: decimal_of#(value) }
+    }
+
+    fn parse(text: string) -> Decimal?
+        example Decimal.parse("12.50") == Decimal.of(12.5)
+        example Decimal.parse("12,50") == none
+    {
+        let digits = decimal_parse#(text)
+        if digits == none {
+            return none
+        }
+        return Decimal { digits: digits }
+    }
+
+    fn add(self, other: Decimal) -> Decimal
+        example Decimal.of(0.1).add(Decimal.of(0.2)) == Decimal.of(0.3)
+    {
+        return Decimal { digits: decimal#("add", self.digits, other.digits) }
+    }
+
+    fn subtract(self, other: Decimal) -> Decimal
+        example Decimal.of(1).subtract(Decimal.of(0.9)) == Decimal.of(0.1)
+    {
+        return Decimal { digits: decimal#("subtract", self.digits, other.digits) }
+    }
+
+    fn multiply(self, other: Decimal) -> Decimal
+        example Decimal.of(1.1).multiply(Decimal.of(1.1)) == Decimal.of(1.21)
+    {
+        return Decimal { digits: decimal#("multiply", self.digits, other.digits) }
+    }
+
+    fn negate(self) -> Decimal
+        example Decimal.of(1.5).negate() == Decimal.of(-1.5)
+    {
+        return Decimal { digits: decimal#("subtract", "0", self.digits) }
+    }
+
+    fn compare(self, other: Decimal) -> number
+        example Decimal.of(1.5).compare(Decimal.of(1.25)) == 1
+        example Decimal.of(1.5).compare(Decimal.of(2)) == -1
+    {
+        return decimal#("compare", self.digits, other.digits)
+    }
+
+    fn to_string(self) -> string
+        example Decimal.of(1.5).to_string() == "1.5"
+    {
+        return self.digits
+    }
+
+    fn to_number(self) -> number
+        example Decimal.of(1.5).to_number() == 1.5
+    {
+        return to_number#(self.digits) ?? self.compare(Decimal.of(0)) / 0
+    }
+}
+
 struct File {
     fn read(path: string) -> string uses File
         example File.read("src/prelude.kp").len() > 0

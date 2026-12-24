@@ -97,6 +97,9 @@ const FREE: &[&str] = &[
     "big_parse#",
     "big_power#",
     "big_power_mod#",
+    "decimal#",
+    "decimal_of#",
+    "decimal_parse#",
 ];
 
 #[test]
@@ -118,6 +121,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::number::NATIVES)
         .chain(crate::records::NATIVES)
         .chain(crate::bigint::NATIVES)
+        .chain(crate::decimal::NATIVES)
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();
