@@ -1441,6 +1441,34 @@ struct Number {
     }
 }
 
+struct Random {
+    start: number,
+    drawn: number,
+
+    fn seed(seed: number) -> Random
+        example Random.seed(7).number() == Random.seed(7).number()
+    {
+        seeded#(seed, 0)
+        return Random { start: seed, drawn: 0 }
+    }
+
+    fn number(self) -> number
+        example Random.seed(1).number() == 0.5665615751722809
+    {
+        let found = seeded#(self.start, self.drawn)
+        self.drawn = self.drawn + 1
+        return found
+    }
+
+    fn int(self, low: number, high: number) -> number
+        example Random.seed(1).int(1, 6) == 4
+    {
+        whole#("int", low, low)
+        whole#("int", high, low)
+        return low + (self.number() * (high - low + 1)).floor()
+    }
+}
+
 struct File {
     fn read(path: string) -> string uses File
         example File.read("src/prelude.kp").len() > 0

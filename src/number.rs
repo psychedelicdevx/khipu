@@ -5,6 +5,7 @@ pub static NATIVES: &[Native] = &[
     native("format_number#", format_number),
     native("to_base#", to_base),
     native("parse_base#", parse_base),
+    native("seeded#", seeded),
 ];
 
 const MAX_WHOLE: f64 = 9_007_199_254_740_991.0;
@@ -169,6 +170,25 @@ fn parse_base(args: &[Value]) -> Result<Value, String> {
         .map(|n| n as f64)
         .filter(|n| *n <= MAX_WHOLE);
     Ok(found.map_or(Value::None, |n| Value::Number(sign * n)))
+}
+
+fn split_mix(seed: u64, drawn: u64) -> u64 {
+    let mut x = seed.wrapping_add(drawn.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+fn seeded(args: &[Value]) -> Result<Value, String> {
+    let seed = number(&args[0], "Random.seed")?;
+    let drawn = number(&args[1], "Random.seed")?;
+    if seed.fract() != 0.0 || seed.abs() > MAX_WHOLE {
+        return Err(format!(
+            "Random.seed needs a whole number of at most {MAX_WHOLE}, got {seed}"
+        ));
+    }
+    let bits = split_mix(seed as i64 as u64, drawn as u64);
+    Ok(Value::Number((bits >> 11) as f64 / (1u64 << 53) as f64))
 }
 
 #[cfg(test)]

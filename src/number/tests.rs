@@ -152,3 +152,40 @@ fn divisors_and_multiples() {
         "[3, 7, 11]"
     );
 }
+
+#[test]
+fn a_seed_gives_the_published_numbers_of_splitmix64() {
+    let first: Vec<u64> = (0..5).map(|n| super::split_mix(1_234_567, n)).collect();
+    assert_eq!(
+        first,
+        [
+            6_457_827_717_110_365_317,
+            3_203_168_211_198_807_973,
+            9_817_491_932_198_370_423,
+            4_593_380_528_125_082_431,
+            16_408_922_859_458_223_821,
+        ]
+    );
+}
+
+#[test]
+fn a_whole_random_number_is_in_its_range() {
+    assert_eq!(
+        shown(
+            "let r = Random.seed(3)\nlet rolls = range(500).map(fn(_: number) -> number { return r.int(-2, 2) })\nrolls.unique().sorted()"
+        ),
+        "[-2, -1, 0, 1, 2]"
+    );
+    assert_eq!(
+        error("Random.seed(1).int(5, 1)").message,
+        "int needs a whole number of 5 or more, got 1"
+    );
+    assert_eq!(
+        error("Random.seed(1).int(0.5, 1)").message,
+        "int needs a whole number, got 0.5"
+    );
+    assert_eq!(
+        error("Random.seed(0.5)").message,
+        "Random.seed needs a whole number of at most 9007199254740991, got 0.5"
+    );
+}

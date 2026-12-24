@@ -89,6 +89,7 @@ const FREE: &[&str] = &[
     "format_number#",
     "to_base#",
     "parse_base#",
+    "seeded#",
 ];
 
 #[test]
