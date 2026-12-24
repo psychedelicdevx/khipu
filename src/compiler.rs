@@ -82,11 +82,6 @@ pub enum Code {
     AddConst(u32),
     SubConst(u32),
     UpdateGlobal(u32, Op),
-    AddToGlobal(u32),
-    AddToCaptured(u32),
-    AddToCell(u32),
-    AddToField(u32),
-    AddToItem,
     UpdateGlobalConst(u32, Op, u32),
     UpdateLocal(u32, Op),
     UpdateLocalConst(u32, Op, u32),
@@ -110,6 +105,12 @@ pub enum Code {
     TextConst(u32),
     TextLocal(u32),
     TextValue,
+    TextFrom(u32),
+    TextAdd,
+    AddToLocal(u32, u32),
+    JoinLocal(u32),
+    AddToUnder(u32),
+    JoinGlobal(u32),
     MakeStructDef(u32),
     MakeStruct(u32),
     MakeEnumDef(u32),
@@ -151,40 +152,81 @@ pub(crate) fn text_parts(expr: &Expr) -> Option<Vec<&Expr>> {
     }
 }
 
-fn quiet(expr: &Expr) -> bool {
-    match expr {
-        Expr::Number(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None | Expr::Variable(_) => true,
-        Expr::Template(items) | Expr::List(items) => items.iter().all(quiet),
-        Expr::Record(fields) => fields.iter().all(|(_, value)| quiet(value)),
-        Expr::Index(a, b) | Expr::Binary(a, _, b) => quiet(a) && quiet(b),
-        Expr::Field(inner, ..)
-        | Expr::OptionalField(inner, ..)
-        | Expr::Negate(inner)
-        | Expr::Not(inner)
-        | Expr::Line(_, inner) => quiet(inner),
-        _ => false,
+enum Piece<'e> {
+    Const(String),
+    Shown(&'e Expr),
+    Added(&'e Expr),
+}
+
+impl<'e> Piece<'e> {
+    fn push(pieces: &mut Vec<Piece<'e>>, operand: &'e Expr) {
+        let Some(parts) = text_parts(operand) else {
+            pieces.push(Piece::Added(operand));
+            return;
+        };
+        for part in parts {
+            match (part, pieces.last_mut()) {
+                (Expr::Str(text), Some(Piece::Const(last))) => last.push_str(text),
+                (Expr::Str(text), _) => pieces.push(Piece::Const(text.clone())),
+                (computed, _) => pieces.push(Piece::Shown(computed)),
+            }
+        }
     }
 }
 
-fn appended(value: &Expr) -> Option<(&Expr, &Expr)> {
-    match value {
-        Expr::Binary(left, Op::Add, right)
-            if matches!(**left, Expr::Field(..) | Expr::Index(..))
-                && !matches!(**right, Expr::Number(_)) =>
-        {
-            Some((left, right))
+fn text_chain(expr: &Expr) -> Option<Vec<&Expr>> {
+    let mut after = Vec::new();
+    let mut found = None;
+    let mut rest = expr;
+    while let Expr::Binary(left, Op::Add, right) = rest {
+        if let Expr::Str(_) = &**right {
+            found = Some((&**left, after.len() + 1));
+        } else if !after.is_empty() && text_parts(right).is_some() {
+            found = Some((rest, after.len()));
         }
-        _ => None,
+        after.push(&**right);
+        rest = left;
     }
+    if text_parts(rest).is_some() {
+        found = Some((rest, after.len()));
+    }
+    let (first, count) = found?;
+    after.truncate(count);
+    after.push(first);
+    after.reverse();
+    Some(after)
+}
+
+fn appended<'e>(name: &str, expr: &'e Expr) -> Option<Vec<&'e Expr>> {
+    let mut operands = Vec::new();
+    let mut rest = expr;
+    while let Expr::Binary(left, Op::Add, right) = rest {
+        if matches!(**right, Expr::Number(_)) {
+            return None;
+        }
+        operands.push(&**right);
+        rest = left;
+    }
+    operands.reverse();
+    (operands.len() > 1 && matches!(rest, Expr::Variable(target) if target == name))
+        .then_some(operands)
 }
 
 fn assigns(expr: &Expr, name: &str) -> bool {
     let mut found = false;
     visit_expr(expr, &mut |node| {
-        found |= matches!(node, Node::Stmt(Stmt::Assign(to, _)) if to == name);
-        true
+        found |= matches!(node, Node::Stmt(Stmt::Assign(target, _)) if target == name);
+        !found
     });
     found
+}
+
+fn room(pieces: &[Piece]) -> u32 {
+    let of = |piece: &Piece| match piece {
+        Piece::Const(text) => text.len(),
+        Piece::Shown(_) | Piece::Added(_) => 24,
+    };
+    pieces.iter().map(of).sum::<usize>() as u32
 }
 
 fn fuse(code: &[Code], label: usize, next: Code) -> Option<(usize, Code)> {
@@ -887,61 +929,57 @@ impl Compiler<'_> {
                     Expr::Number(n) => Some(self.constant(Value::Number(n))),
                     _ => None,
                 };
-                let adds = constant.is_none() && matches!(op, Op::Add);
-                match (self.resolve(name)?, constant) {
-                    (Var::Global(slot), Some(c)) => {
-                        self.emit(Code::UpdateGlobalConst(slot, *op, c));
+                let code = match (self.resolve(name)?, constant) {
+                    (Var::Global(slot), Some(c)) => Some(Code::UpdateGlobalConst(slot, *op, c)),
+                    (Var::Local(slot), Some(c)) => Some(Code::UpdateLocalConst(slot, *op, c)),
+                    (Var::Global(slot), None) => Some(Code::UpdateGlobal(slot, *op)),
+                    (Var::Local(slot), None) => Some(Code::UpdateLocal(slot, *op)),
+                    _ => None,
+                };
+                match code {
+                    Some(code @ (Code::UpdateGlobalConst(..) | Code::UpdateLocalConst(..))) => {
+                        self.emit(code);
                     }
-                    (Var::Local(slot), Some(c)) => {
-                        self.emit(Code::UpdateLocalConst(slot, *op, c));
-                    }
-                    (Var::Global(slot), None) if quiet(right) => {
+                    Some(code) => {
                         self.expression(right)?;
-                        self.emit(Code::UpdateGlobal(slot, *op));
+                        self.emit(code);
                     }
-                    (Var::Local(slot), None) if !assigns(right, name) => {
-                        self.expression(right)?;
-                        self.emit(Code::UpdateLocal(slot, *op));
-                    }
-                    (Var::Global(slot), None) if adds => {
-                        self.add_to(&[left, right], Code::AddToGlobal(slot))?;
-                        self.emit(Code::SetGlobal(slot));
-                    }
-                    (Var::Captured(index), None) if adds => {
-                        self.add_to(&[left, right], Code::AddToCaptured(index))?;
-                        self.emit(Code::SetCaptured(index));
-                    }
-                    (Var::Cell(slot), None) if adds => {
-                        self.add_to(&[left, right], Code::AddToCell(slot))?;
-                        self.emit(Code::SetCell(slot));
-                    }
-                    _ => {
+                    None => {
                         self.expression(expr)?;
                         self.set_variable(name)?;
                     }
                 }
             }
             Stmt::Assign(name, expr) => {
+                if let Some(operands) = appended(name, expr) {
+                    match self.resolve(name)? {
+                        Var::Local(slot) if !assigns(expr, name) => {
+                            let add = |room| Code::AddToLocal(slot, room);
+                            self.append(&operands, add)?;
+                            self.emit(Code::JoinLocal(slot));
+                            return Ok(());
+                        }
+                        Var::Global(slot) => {
+                            self.emit(Code::GetGlobal(slot));
+                            self.current().temps += 1;
+                            self.append(&operands, Code::AddToUnder)?;
+                            self.current().temps -= 1;
+                            self.emit(Code::JoinGlobal(slot));
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
+                }
                 self.value(expr)?;
                 self.set_variable(name)?;
             }
             Stmt::SetIndex(target, index, value) => {
-                match appended(value) {
-                    Some((left, right)) => {
-                        self.add_to(&[target, index, left, right], Code::AddToItem)?;
-                    }
-                    None => self.operands([target, index, value])?,
-                }
+                self.operands([target, index, value])?;
                 self.emit(Code::SetIndex);
             }
             Stmt::SetField(target, name, value, _) => {
+                self.operands([target, value])?;
                 let name = self.name_constant(name);
-                match appended(value) {
-                    Some((left, right)) => {
-                        self.add_to(&[target, left, right], Code::AddToField(name))?;
-                    }
-                    None => self.operands([target, value])?,
-                }
                 self.emit(Code::SetField(name));
             }
             Stmt::If(condition, then_block, else_block) => {
@@ -1316,47 +1354,65 @@ impl Compiler<'_> {
         }
     }
 
-    fn template(&mut self, parts: &[&Expr]) -> Result<(), Error> {
-        let mut pieces: Vec<Result<String, &Expr>> = Vec::new();
-        for part in parts {
-            match (part, pieces.last_mut()) {
-                (Expr::Str(text), Some(Ok(last))) => last.push_str(text),
-                (Expr::Str(text), _) => pieces.push(Ok(text.clone())),
-                (computed, _) => pieces.push(Err(computed)),
-            }
+    fn text(&mut self, operands: &[&Expr]) -> Result<(), Error> {
+        let mut pieces = Vec::new();
+        for operand in operands {
+            Piece::push(&mut pieces, operand);
         }
-        let capacity: usize = pieces
-            .iter()
-            .map(|piece| piece.as_ref().map_or(24, String::len))
-            .sum();
-        let first = match pieces.first() {
-            Some(Ok(text)) => text.clone(),
-            _ => String::new(),
-        };
-        let skip = usize::from(!first.is_empty() || pieces.is_empty());
-        let first = self.name_constant(&first);
-        self.emit(Code::TextStart(first, capacity as u32));
+        let room = room(&pieces);
+        let mut pieces = pieces.into_iter().peekable();
+        if let Some(Piece::Added(first)) = pieces.next_if(|piece| matches!(piece, Piece::Added(_)))
+        {
+            self.expression(first)?;
+            self.emit(Code::TextFrom(room - 24));
+        } else {
+            let first = match pieces.next_if(|piece| matches!(piece, Piece::Const(_))) {
+                Some(Piece::Const(text)) => text,
+                _ => String::new(),
+            };
+            let first = self.name_constant(&first);
+            self.emit(Code::TextStart(first, room));
+        }
+        self.pieces(pieces)
+    }
+
+    fn pieces<'e>(&mut self, pieces: impl IntoIterator<Item = Piece<'e>>) -> Result<(), Error> {
         self.current().temps += 1;
-        for piece in pieces.into_iter().skip(skip) {
-            match piece {
-                Ok(text) => {
+        for piece in pieces {
+            let (computed, code) = match piece {
+                Piece::Const(text) => {
                     let index = self.name_constant(&text);
                     self.emit(Code::TextConst(index));
+                    continue;
                 }
-                Err(computed) => {
-                    self.expression(computed)?;
-                    self.emit(Code::TextValue);
-                }
-            }
+                Piece::Shown(computed) => (computed, Code::TextValue),
+                Piece::Added(computed) => (computed, Code::TextAdd),
+            };
+            self.expression(computed)?;
+            self.emit(code);
         }
         self.current().temps -= 1;
         Ok(())
     }
 
-    fn add_to(&mut self, operands: &[&Expr], add: Code) -> Result<(), Error> {
-        self.operands(operands.iter().copied())?;
-        self.emit(add);
-        Ok(())
+    fn append(&mut self, operands: &[&Expr], add: impl Fn(u32) -> Code) -> Result<(), Error> {
+        let certain = operands
+            .iter()
+            .position(|operand| text_parts(operand).is_some())
+            .map_or(operands.len(), |at| at + 1);
+        let mut pieces = Vec::new();
+        for operand in &operands[certain..] {
+            Piece::push(&mut pieces, operand);
+        }
+        self.expression(operands[0])?;
+        self.emit(add(24 * (certain as u32 - 1) + room(&pieces)));
+        self.current().temps += 1;
+        for operand in &operands[1..certain] {
+            self.expression(operand)?;
+            self.emit(Code::Add);
+        }
+        self.current().temps -= 1;
+        self.pieces(pieces)
     }
 
     fn operands<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) -> Result<(), Error> {
@@ -1390,9 +1446,9 @@ impl Compiler<'_> {
                 let index = self.name_constant(text);
                 self.emit(Code::Constant(index));
             }
-            Expr::Template(_) => self.template(&text_parts(expr).expect("a template is text"))?,
-            Expr::Binary(_, Op::Add, _) if text_parts(expr).is_some() => {
-                self.template(&text_parts(expr).expect("checked by the guard"))?;
+            Expr::Template(_) => self.text(&[expr])?,
+            Expr::Binary(_, Op::Add, _) if text_chain(expr).is_some() => {
+                self.text(&text_chain(expr).expect("checked by the guard"))?;
             }
             Expr::List(items) => {
                 self.operands(items)?;

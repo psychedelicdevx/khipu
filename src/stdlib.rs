@@ -8,7 +8,7 @@ use crate::value::{
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
-pub static NATIVES: [Native; 49] = [
+pub static NATIVES: [Native; 50] = [
     native("upper#", upper),
     native("lower#", lower),
     native("trim#", trim),
@@ -18,6 +18,7 @@ pub static NATIVES: [Native; 49] = [
     native("starts_with#", starts_with),
     native("ends_with#", ends_with),
     native("replace#", replace),
+    native("escape_html#", escape_html),
     native("index_of#", index_of),
     native("slice#", slice),
     native("repeat#", repeat),
@@ -107,7 +108,12 @@ fn lower(args: &[Value]) -> Result<Value, String> {
 }
 
 fn trim(args: &[Value]) -> Result<Value, String> {
-    Ok(Value::str(text(&args[0], "trim")?.trim()))
+    let whole = text(&args[0], "trim")?;
+    let trimmed = whole.trim();
+    if trimmed.len() == whole.len() {
+        return Ok(args[0].clone());
+    }
+    Ok(Value::str(trimmed))
 }
 
 fn split(args: &[Value]) -> Result<Value, String> {
@@ -158,10 +164,37 @@ fn replace(args: &[Value]) -> Result<Value, String> {
     let whole = text(&args[0], "replace")?;
     let from = text(&args[1], "replace")?;
     let to = text(&args[2], "replace")?;
-    if from.is_empty() {
-        return Ok(Value::str(whole));
+    if from.is_empty() || !whole.contains(from) {
+        return Ok(args[0].clone());
     }
     Ok(exact(whole.replace(from, to)))
+}
+
+fn escape_html(args: &[Value]) -> Result<Value, String> {
+    let whole = text(&args[0], "escape")?;
+    let mut escaped = String::new();
+    let mut copied = 0;
+    for (at, byte) in whole.bytes().enumerate() {
+        let entity = match byte {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#39;",
+            _ => continue,
+        };
+        if copied == 0 {
+            escaped.reserve(whole.len() + 16);
+        }
+        escaped.push_str(&whole[copied..at]);
+        escaped.push_str(entity);
+        copied = at + 1;
+    }
+    if copied == 0 {
+        return Ok(args[0].clone());
+    }
+    escaped.push_str(&whole[copied..]);
+    Ok(exact(escaped))
 }
 
 fn index_of(args: &[Value]) -> Result<Value, String> {

@@ -1,7 +1,7 @@
 use super::{OWN, SHOWN, TAKEN, decode, encode};
 use crate::value::Value;
 
-const FREE: [&str; 62] = [
+const FREE: [&str; 63] = [
     "len",
     "push",
     "range",
@@ -18,6 +18,7 @@ const FREE: [&str; 62] = [
     "starts_with#",
     "ends_with#",
     "replace#",
+    "escape_html#",
     "index_of#",
     "slice#",
     "repeat#",
