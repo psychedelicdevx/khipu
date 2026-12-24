@@ -269,8 +269,8 @@ What a program in another language takes for granted and Khipu still lacks.
 - [ ] `Csv` and `Toml`, read and written, with errors that name the line
 - [ ] Folders, paths and what is known about a file; temporary files; watching for changes
 - [ ] Running other programs, with input, output and an exit code
-- [ ] `Net`: TCP and UDP, client and server, with TLS
-- [ ] `Mail`: a message with attachments, sent over SMTP
+- [x] `Net`: TCP and UDP, client and server, with TLS
+- [x] `Mail`: a message with attachments, sent over SMTP
 - [ ] `Mysql`, with the same calls as `Postgres` and `Sqlite`, and migrations for all three
 - [ ] Forms and uploads, server-sent events, CORS and a folder of files in one call for `Http`
 - [ ] More for lists, text, numbers and random values with a seed
