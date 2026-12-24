@@ -549,7 +549,6 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         mut keep_alive,
     } = job;
     let limits = hub.limits;
-    ACTIVE.fetch_add(1, Ordering::SeqCst);
     lock(&conn.stream).wait(Some(limits.request_timeout));
     loop {
         let (upgrade, id, ip) = {
@@ -804,6 +803,7 @@ impl Hub {
                             head,
                         };
                         conn.started = None;
+                        ACTIVE.fetch_add(1, Ordering::SeqCst);
                         self.queued.fetch_add(1, Ordering::SeqCst);
                         jobs.put(Job {
                             conn,
@@ -1299,6 +1299,20 @@ mod tests {
             incoming: Raw { buf: raw, head },
             keep_alive,
         }
+    }
+
+    #[test]
+    fn a_request_counts_as_running_as_soon_as_it_waits_for_a_worker() {
+        let hub = Hub::new(Limits::default()).unwrap();
+        let jobs = Jobs::new(1);
+        let mut waiting = job(0).conn;
+        waiting.buf = b"GET / HTTP/1.1\r\n\r\n".to_vec();
+        hub.readable(Entry::Http(waiting), &jobs);
+        assert_eq!(lock(&jobs.queue).waiting.len(), 1);
+        let start = Instant::now();
+        drain(Duration::from_millis(60));
+        ACTIVE.fetch_sub(1, Ordering::SeqCst);
+        assert!(start.elapsed() >= Duration::from_millis(60));
     }
 
     #[test]
