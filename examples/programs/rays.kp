@@ -187,3 +187,49 @@ test "rows come back in their order" {
         assert_eq(picture[y], trace_row(balls, y, 8, 6))
     }
 }
+
+fn level(light: number) -> number
+    ensures result >= 0 && result <= 255 && result % 1 == 0
+    example level(1) == 255
+    example level(0) == 0
+{
+    return (light.clamp(0, 1).sqrt() * 255).round()
+}
+
+fn as_ppm(rows: list<list<Vec>>) -> bytes {
+    let values: list<number> = []
+    for row in rows {
+        for colour in row {
+            values.push(level(colour.x))
+            values.push(level(colour.y))
+            values.push(level(colour.z))
+        }
+    }
+    let head = "P6 ${rows[0].len()} ${rows.len()} 255\n".to_bytes()
+    return bytes(range(head.len()).map(fn(i: number) -> number { return head[i] }).concat(values))
+}
+
+fn as_text(rows: list<list<Vec>>) -> string {
+    let shades = " .:-=+*#%@"
+    return rows.map(fn(row: list<Vec>) -> string {
+        return row.map(fn(colour: Vec) -> string {
+            return shades[(colour.dot(vec(0.3, 0.6, 0.1)) * 9.99).floor().clamp(0, 9)]
+        }).join("")
+    }).join("\n")
+}
+
+test "a picture file starts with its size" {
+    let file = as_ppm([[vec(1, 0, 0), vec(0, 0, 1)]])
+    assert_eq(file.slice(0, 11).to_string(), "P6 2 1 255\n")
+    assert_eq(file.len(), 11 + 6)
+}
+
+let args = Process.args()
+if args.is_empty() {
+    print(as_text(trace(balls, 78, 26)))
+} else {
+    let width = args.slice(1, 2).join("").to_number() ?? 640
+    let height = (width * 0.625).round()
+    File.write_bytes(args[0], as_ppm(trace(balls, width, height)))
+    print("${args[0]} is ${width} by ${height}")
+}
