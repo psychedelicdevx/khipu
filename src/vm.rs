@@ -396,7 +396,7 @@ impl Vm {
             return Ok(None);
         };
         let depth = self.frames.len() as u32;
-        if self.preemptive && !native.leaves && task::paused() {
+        if self.preemptive && !native.kernel.leaves && task::paused() {
             return Ok(Some(true));
         }
         let mut run =

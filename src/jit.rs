@@ -1669,7 +1669,6 @@ mod tests {
             arity: kernels[0].arity() as u8,
             bool_params: 0,
             plain: false,
-            leaves: false,
             returns: kernels[0].signature.returns,
             shape: None,
             generation: 0,

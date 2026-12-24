@@ -301,12 +301,14 @@ A loop in a task's function compiles to a native kernel like a loop in the top l
 
 A loop that receives, sends or sleeps never becomes a kernel, since no kernel lowers those calls, so a task waiting inside a loop still parks and frees its worker.
 
-A kernel does not count down `budget`. It gives way when it is asked to, which is what [Experiment 48](../experiments/48-loops-give-way.md) added. The thread `khipu-clock` looks at the workers every millisecond (`TICK`), and only while one of them runs native code, which `calculate` tells it. When such a worker has something waiting, a job in the pool, another ready task or a woken one, the clock presses its `Wish`:
+A kernel does not count down `budget`. It gives way when it is asked to, which is what [Experiment 48](../experiments/48-loops-give-way.md) added. `press` in `src/task.rs` looks at the workers that run native code, which `calculate` tells it. When such a worker has something waiting, a job in the pool, another ready task or a woken one, it presses the worker's `Wish`:
 
 - **The first press asks the loop to leave.** The outermost loop of the kernel stops after its turn, its variables are written back, and the VM returns `YIELDED` with the instruction pointer at the `Loop`, so the next turn of the task enters the loop again. A `for` keeps its position in `Vm::left`. If the kernel then refuses, `Code::Loop` puts the rest of the range, or the list and the position, on the stack, as the start of the loop would have, and goes on at the loop's `ForNext`.
-- **The second press, one tick later, asks for a pause.** A loop inside the loop, or a function that it calls, cannot leave: what the outer ones are doing is in registers and on the stack. It calls `pause`, which runs each waiting task for one turn on top of the paused calculation and then returns to it.
+- **The second press asks for a pause.** A loop inside the loop, or a function that it calls, cannot leave: what the outer ones are doing is in registers and on the stack. It calls `pause`, which runs each waiting task for one turn on top of the paused calculation and then returns to it.
 
 A paused calculation goes on only when what runs on top of it has returned, so nothing long may start there. `Vm::native_loop` asks `paused()`: a loop that can leave runs and is asked to leave like any other, and one that could only pause is put off until the worker is back at the bottom. So a task with such a loop still waits for the calculation it met, as every task did before. A second calculation on the same worker is the only thing that waits this way.
+
+Two threads call `press`. The one that spawns a task and finds no idle worker, or wakes a task whose worker is in native code, presses twice at once, but not if it was done less than a millisecond ago (`TICK`), or a program that sends a million small messages would do little else than enter loops. For everything else there is the thread `khipu-clock`, which presses once every `TICK` for as long as a worker runs native code. Nothing depends on it being on time: when every core is busy the system may wake it 10 ms late.
 
 `turn` clears the wish before each task, so a press meant for one task does not reach the next by more than chance, and a press too many costs one entry into the loop.
 

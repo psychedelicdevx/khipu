@@ -31,7 +31,6 @@ pub struct Native {
     pub arity: u8,
     pub bool_params: u16,
     pub plain: bool,
-    pub leaves: bool,
     pub returns: Kind,
     pub shape: Option<&'static Shape>,
     pub generation: u32,
@@ -278,7 +277,13 @@ fn install(
         let kinds = &kernel.signature.params;
         let native = Native {
             target,
-            kernel: Box::leak(Box::new(kernel.clone())),
+            kernel: Box::leak(Box::new(Kernel {
+                leaves: kernels.len() == 1
+                    && kernel.loop_vars > 0
+                    && kernel.one_level()
+                    && kernel.enters_cheaply(),
+                ..kernel.clone()
+            })),
             arity: kinds.len() as u8,
             bool_params: kinds.iter().enumerate().fold(0, |mask, (at, kind)| {
                 mask | (u16::from(*kind == Kind::Bool) << at)
@@ -286,10 +291,6 @@ fn install(
             plain: kinds
                 .iter()
                 .all(|kind| matches!(kind, Kind::Num | Kind::Bool)),
-            leaves: kernels.len() == 1
-                && kernel.loop_vars > 0
-                && kernel.one_level()
-                && kernel.enters_cheaply(),
             returns: kernel.signature.returns,
             shape: returned_shape(kernel),
             generation,

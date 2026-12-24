@@ -1150,6 +1150,10 @@ pub fn wake(worker: usize, task: u64) {
     if let Some(workers) = WORKERS.get() {
         lock(&workers[worker].inbox).woken.push(task);
         workers[worker].signal.notify_one();
+        #[cfg(not(target_arch = "wasm32"))]
+        if workers[worker].native.load(Ordering::SeqCst) {
+            press(true);
+        }
     }
 }
 
@@ -1237,9 +1241,14 @@ fn enqueue(task: u64, values: Graph, done: Option<Done>, name: Option<Arc<str>>)
         });
         pool.idle.pop()
     };
-    if let Some(index) = idle {
-        lock(&workers[index].inbox).poked = true;
-        workers[index].signal.notify_one();
+    match idle {
+        Some(index) => {
+            lock(&workers[index].inbox).poked = true;
+            workers[index].signal.notify_one();
+        }
+        None => {
+            press(true);
+        }
     }
 }
 
@@ -1440,6 +1449,38 @@ static TICKING: AtomicBool = AtomicBool::new(false);
 static CLOCK: OnceLock<std::thread::Thread> = OnceLock::new();
 
 #[cfg(not(target_arch = "wasm32"))]
+static PRESSED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn press(at_once: bool) -> bool {
+    let now = std::time::Instant::now();
+    if at_once {
+        let mut pressed = lock(&PRESSED);
+        if pressed.is_some_and(|before| now - before < TICK) {
+            return true;
+        }
+        *pressed = Some(now);
+    }
+    let queued = !lock(&POOL).jobs.is_empty();
+    let mut native = false;
+    for worker in workers() {
+        if worker.native.load(Ordering::SeqCst) {
+            native = true;
+            if queued
+                || worker.more.load(Ordering::Relaxed)
+                || !lock(&worker.inbox).woken.is_empty()
+            {
+                worker.wish.press();
+                if at_once {
+                    worker.wish.press();
+                }
+            }
+        }
+    }
+    native
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run_clock() {
     let workers = workers();
     let _ = CLOCK.set(std::thread::current());
@@ -1449,20 +1490,7 @@ fn run_clock() {
             continue;
         }
         std::thread::sleep(TICK);
-        let queued = !lock(&POOL).jobs.is_empty();
-        let mut native = false;
-        for worker in workers {
-            if worker.native.load(Ordering::SeqCst) {
-                native = true;
-                if queued
-                    || worker.more.load(Ordering::Relaxed)
-                    || !lock(&worker.inbox).woken.is_empty()
-                {
-                    worker.wish.press();
-                }
-            }
-        }
-        if !native {
+        if !press(false) {
             TICKING.store(false, Ordering::SeqCst);
             if workers
                 .iter()
