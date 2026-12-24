@@ -15,8 +15,11 @@ for round in $(seq $rounds); do
             pool-full) set -- 1 $khipu $bin/full.kp ;;
             pool-uneven) set -- 1 $khipu $bin/uneven.kp ;;
             full) set -- 40 $bin/translated $bin/t/full 10 40 ;;
-            uneven) set -- 20 $bin/translated $bin/t/uneven 20 20 ;;
-            translated) set -- 40 $bin/translated $bin/t/crunch 10 40 ;;
+            uneven) set -- 20 $bin/translated $bin/t/uneven 25 20 ;;
+            translated) set -- 40 $bin/translated $bin/t/crunch 20 40 ;;
+            tasks-128) set -- 1 $bin/engine $bin/m/s128.mlmodelc ane 100 1 ;;
+            tasks-1024) set -- 5 $bin/engine $bin/m/s1024.mlmodelc ane 100 5 ;;
+            tasks-4096) set -- 10 $bin/engine $bin/m/s4096.mlmodelc ane 100 10 ;;
             shader) set -- 200 $bin/shader 200 ;;
             processor) set -- 2 $bin/engine $bin/crunch.mlmodelc cpu 100 2 ;;
         esac
