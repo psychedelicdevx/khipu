@@ -79,6 +79,7 @@ const FREE: &[&str] = &[
     "hash_start#",
     "hash_add#",
     "hash_finish#",
+    "time_at#",
 ];
 
 #[test]

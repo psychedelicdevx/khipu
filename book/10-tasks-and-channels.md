@@ -151,6 +151,48 @@ working on the report
 worker stopped
 ```
 
+## Waiting for a while
+
+`Time.sleep(seconds)` makes a task wait. It holds no worker while it does, so thousands can sleep at once. `Time.after(seconds)` gives a channel that gets a value when the time is over, which is how a `select` gives up:
+
+```js
+let answers = channel()
+
+fn slow() {
+    Time.sleep(3)
+    send(answers, 42)
+}
+
+spawn(slow)
+
+select {
+    n = receive(answers) => print("the answer is", n)
+    receive(Time.after(0.2)) => print("no answer after 0.2 seconds")
+}
+```
+
+```text
+no answer after 0.2 seconds
+```
+
+(The program ends here with `slow` still asleep, so Khipu warns that a task was still running.) Something that has to happen again and again takes its turns from `Time.every(seconds)`, a channel that gets the numbers 1, 2, 3 and so on, one for each beat:
+
+```js
+let beat = Time.every(0.1)
+for _ in range(3) {
+    print("checked, time number", receive(beat))
+}
+close(beat)
+```
+
+```text
+checked, time number 1
+checked, time number 2
+checked, time number 3
+```
+
+If a turn takes longer than the beat, the beats that nobody took are left out instead of piling up. Chapter 11 has the rest of `Time`.
+
 ## Closing a channel
 
 `close(ch)` says nothing more will be sent. `receive` still gives what was already queued, then `none` from then on, so a worker can loop until the channel runs dry instead of needing a second channel to be told to stop. `select` sees a closed channel the same way and runs its arm with `none`. Sending on a closed channel is an error that points at the `send`:

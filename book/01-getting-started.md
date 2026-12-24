@@ -41,6 +41,8 @@ khipu hello.kp
 hello, world
 ```
 
+A line to try something needs no file: `khipu -e 'print(1 + 2)'` prints `3`.
+
 `print` takes any number of values and writes them on one line, separated by spaces.
 
 ## Mistakes show where they happen
