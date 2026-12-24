@@ -1,3 +1,7 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, channel};
+
 use crate::encoding::base64_decode;
 use crate::testing::{error, string};
 
@@ -227,4 +231,219 @@ fn a_carriage_return_alone_is_refused_too() {
     let line = "Hi\rBcc: x@example.com";
     assert!(super::message::one_line("subject", line).is_err());
     assert!(super::message::Address::parse("to", "a@example.com\r").is_err());
+}
+
+#[test]
+fn a_mail_server_is_named_by_a_url() {
+    for (url, message) in [
+        (
+            "http://example.com",
+            "'url' should be a mail server such as smtp://user:password@smtp.example.com",
+        ),
+        (
+            "smtp://user:pw@",
+            "'url' should name the host of a mail server",
+        ),
+        (
+            "smtp://a:0",
+            "'port' should be a number from 1 to 65535, got '0'",
+        ),
+        (
+            "smtps://a?sslmode=disable",
+            "'sslmode' should be disable, for smtp://, or require, got 'disable'",
+        ),
+        (
+            "smtp://a?tls=no",
+            "'tls' should be a parameter Smtp knows, which are sslmode and sslrootcert",
+        ),
+    ] {
+        let error = error(&format!("Smtp.connect(\"{url}\")"));
+        assert_eq!(error.message, message);
+        assert!(error.code().is_some());
+    }
+    assert!(!string("\"${Smtp.connect(\"smtp://ada:secret@localhost\")}\"").contains("secret"));
+}
+
+trait Both: Read + Write + Send {}
+impl<T: Read + Write + Send> Both for T {}
+
+struct Desk {
+    stream: BufReader<Box<dyn Both>>,
+    said: Vec<String>,
+}
+
+impl Desk {
+    fn tell(&mut self, text: &str) {
+        let _ = self.stream.get_mut().write_all(text.as_bytes());
+        let _ = self.stream.get_mut().flush();
+    }
+
+    fn hear(&mut self) -> Option<String> {
+        let mut line = String::new();
+        self.stream.read_line(&mut line).ok()?;
+        let line = line.strip_suffix("\r\n")?.to_string();
+        self.said.push(line.clone());
+        Some(line)
+    }
+
+    fn run(mut self, offers: &str, end: &str) -> Vec<String> {
+        while let Some(line) = self.hear() {
+            let word = line.split([' ', ':']).next().unwrap().to_string();
+            match word.as_str() {
+                "EHLO" => self.tell(&format!("250-hello\r\n{offers}250 SIZE 1000000\r\n")),
+                "MAIL" => self.tell("250 ok\r\n"),
+                "RCPT" if line.contains("full") => {
+                    self.tell("452-4.2.2 the mailbox\r\n452 4.2.2 is full\r\n");
+                }
+                "RCPT" if line.contains("unknown") => self.tell("550 5.1.1 no such user\r\n"),
+                "RCPT" => self.tell("250 2.1.5 ok\r\n"),
+                "DATA" => {
+                    self.tell("354 go on\r\n");
+                    while self.hear().is_some_and(|line| line != ".") {}
+                    self.tell(end);
+                }
+                "AUTH" if line.starts_with("AUTH PLAIN ") => {
+                    self.tell(if line.ends_with("AGFkYQBwQHNz") {
+                        "235 2.7.0 signed in\r\n"
+                    } else {
+                        "535 5.7.8 wrong password\r\n"
+                    })
+                }
+                "AUTH" => {
+                    self.tell("334 VXNlcm5hbWU6\r\n");
+                    self.hear();
+                    self.tell("334 UGFzc3dvcmQ6\r\n");
+                    self.hear();
+                    self.tell("235 2.7.0 signed in\r\n");
+                }
+                _ => return self.said,
+            }
+        }
+        self.said
+    }
+}
+
+fn secured(tcp: TcpStream) -> Box<dyn Both> {
+    let config =
+        crate::http::tls::server_tls("tests/khipu-cert.pem", "tests/khipu-key.pem").unwrap();
+    let tls = rustls::ServerConnection::new(config).unwrap();
+    Box::new(rustls::StreamOwned::new(tls, tcp))
+}
+
+fn post_office(
+    from_the_start: bool,
+    first: &'static str,
+    later: &'static str,
+    end: &'static str,
+) -> (u16, Receiver<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, heard) = channel();
+    std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let again = tcp.try_clone().unwrap();
+        let stream: Box<dyn Both> = if from_the_start {
+            secured(tcp)
+        } else {
+            Box::new(tcp)
+        };
+        let mut desk = Desk {
+            stream: BufReader::new(stream),
+            said: Vec::new(),
+        };
+        desk.tell("220 localhost ready\r\n");
+        let mut said = Vec::new();
+        if first.contains("STARTTLS") {
+            said.push(desk.hear().unwrap());
+            desk.tell(&format!("250-hello\r\n{first}250 SIZE 1000000\r\n"));
+            said.push(desk.hear().unwrap());
+            desk.tell("220 go on\r\n");
+            desk = Desk {
+                stream: BufReader::new(secured(again)),
+                said,
+            };
+        }
+        let _ = sender.send(desk.run(later, end));
+    });
+    (port, heard)
+}
+
+const MESSAGE: &str = "Mail { sender: \"Ada <ada@example.com>\", to: [\"bob@example.com\", \"full@example.com\"], cc: [\"unknown@example.com\"], bcc: [\"Eve <eve@example.com>\", \"bob@example.com\"], subject: \"Hi\", text: \".hidden\\nend\" }";
+
+#[test]
+fn a_message_goes_out_over_starttls_and_each_recipient_has_an_answer() {
+    let (port, heard) = post_office(
+        false,
+        "250-STARTTLS\r\n",
+        "250-AUTH LOGIN PLAIN\r\n",
+        "250 2.0.0 queued as 7\r\n",
+    );
+    assert_eq!(
+        string(&format!(
+            "let post = Smtp.connect(\"smtp://ada:p%40ss@localhost:{port}?sslrootcert=tests/khipu-cert.pem\")\npost.send({MESSAGE}).map(fn(d: Delivery) -> string {{ return \"${{d.address}} ${{d.accepted}} ${{d.answer}}\" }}).join(\"|\")"
+        )),
+        "bob@example.com true 250 2.0.0 queued as 7|full@example.com false 452 4.2.2 the mailbox 4.2.2 is full|unknown@example.com false 550 5.1.1 no such user|eve@example.com true 250 2.0.0 queued as 7"
+    );
+    let said = heard.recv().unwrap();
+    assert_eq!(
+        said[..9],
+        [
+            "EHLO localhost",
+            "STARTTLS",
+            "EHLO localhost",
+            "AUTH PLAIN AGFkYQBwQHNz",
+            "MAIL FROM:<ada@example.com>",
+            "RCPT TO:<bob@example.com>",
+            "RCPT TO:<full@example.com>",
+            "RCPT TO:<unknown@example.com>",
+            "RCPT TO:<eve@example.com>",
+        ]
+    );
+    assert_eq!(said[said.len() - 4..], ["=2Ehidden", "end", ".", "QUIT"]);
+}
+
+#[test]
+fn a_server_that_speaks_tls_from_the_start_and_knows_only_login_works_too() {
+    let (port, heard) = post_office(
+        true,
+        "",
+        "250-AUTH LOGIN\r\n",
+        "554 5.7.1 looks like spam\r\n",
+    );
+    assert_eq!(
+        string(&format!(
+            "let post = Smtp.connect(\"smtps://ada:p%40ss@localhost:{port}?sslrootcert=tests/khipu-cert.pem\")\nlet sent = post.send(Mail {{ sender: \"ada@example.com\", to: [\"bob@example.com\"], subject: \"\" }})\n\"${{sent[0].accepted}} ${{sent[0].answer}}\""
+        )),
+        "false 554 5.7.1 looks like spam"
+    );
+    let said = heard.recv().unwrap();
+    assert_eq!(said[1..4], ["AUTH LOGIN", "YWRh", "cEBzcw=="]);
+}
+
+#[test]
+fn a_server_that_cannot_be_trusted_or_refuses_is_an_error_that_says_so() {
+    let send = |url: String| error(&format!("Smtp.connect(\"{url}\").send({MESSAGE})")).message;
+    let (port, _heard) = post_office(false, "", "250-AUTH PLAIN\r\n", "");
+    assert_eq!(
+        send(format!("smtp://ada:pw@localhost:{port}")),
+        format!(
+            "the mail server at localhost:{port} does not offer TLS; add ?sslmode=disable to the URL to send without it"
+        )
+    );
+    let (port, _heard) = post_office(false, "", "250-AUTH PLAIN\r\n", "");
+    assert_eq!(
+        send(format!("smtp://ada:pw@localhost:{port}?sslmode=disable")),
+        format!("the mail server at localhost:{port} refused: 535 5.7.8 wrong password")
+    );
+    let (port, _heard) = post_office(false, "", "250-AUTH CRAM-MD5\r\n", "");
+    assert_eq!(
+        send(format!("smtp://ada:pw@localhost:{port}?sslmode=disable")),
+        format!(
+            "the mail server at localhost:{port} offers neither PLAIN nor LOGIN to sign in with"
+        )
+    );
+    assert_eq!(
+        error("Smtp.connect(\"smtp://localhost\").send(Mail { sender: \"a@example.com\", to: [], subject: \"\" })").message,
+        "'to' should name at least one address, got an empty list"
+    );
 }

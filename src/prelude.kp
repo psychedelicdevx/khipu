@@ -1095,6 +1095,127 @@ struct Mail {
     }
 }
 
+struct Delivery {
+    address: string,
+    accepted: bool,
+    answer: string,
+}
+
+struct Smtp {
+    settings: fn() -> record,
+
+    fn connect(url: string) -> Smtp uses Net
+        example Smtp.connect != none
+    {
+        let settings = mail_server#(url)
+        return Smtp { settings: fn() -> record { return settings } }
+    }
+
+    fn send(self, mail: Mail) -> list<Delivery> uses Net
+        example fn(s: Smtp, m: Mail) -> list<Delivery> { return s.send(m) } != none
+    {
+        let settings = self.settings()
+        let sender = mail_address#(mail.sender, "sender")
+        let to: list<string> = []
+        let add = fn(addresses: list<string>, what: string) {
+            for address in addresses {
+                let place = mail_address#(address, what)
+                if !to.contains(place) {
+                    to.push(place)
+                }
+            }
+        }
+        add(mail.to, "to")
+        add(mail.cc ?? [], "cc")
+        add(mail.bcc ?? [], "bcc")
+        if to.is_empty() {
+            mail_fail#("'to' should name at least one address, got an empty list")
+        }
+        let source = mail.source()
+        let server = "the mail server at ${settings.host}:${settings.port}"
+        let connection = Net.connect(settings.host, settings.port)
+        connection.timeout(120)
+        if settings.tls == "first" {
+            connection.start_tls(settings.host, settings.options)
+        }
+        let listen = fn() -> record uses Net {
+            let lines: list<string> = []
+            let line: any = connection.read_line()
+            while line != none && lines.len() < 100 {
+                lines.push(line.slice(4, line.len()))
+                if line.slice(3, 4) != "-" {
+                    return { code: line.slice(0, 3).to_number() ?? 0, lines: lines, text: "${line.slice(0, 3)} ${lines.join(" ")}" }
+                }
+                line = connection.read_line()
+            }
+            return { code: 0, lines: lines, text: connection.problem() ?? "it closed the connection" }
+        }
+        let end = bytes([13, 10]).to_string()
+        let ask = fn(line: string) -> record uses Net {
+            connection.write("${line}${end}")
+            return listen()
+        }
+        let must = fn(said: record, code: number) -> list<string> {
+            if said.code != code {
+                mail_fail#("${server} refused: ${said.text}")
+            }
+            return said.lines
+        }
+        must(listen(), 220)
+        let offers = must(ask("EHLO localhost"), 250)
+        if settings.tls == "later" {
+            if !offers.any(fn(line: string) -> bool { return line.trim().upper() == "STARTTLS" }) {
+                mail_fail#("${server} does not offer TLS; add ?sslmode=disable to the URL to send without it")
+            }
+            must(ask("STARTTLS"), 220)
+            connection.start_tls(settings.host, settings.options)
+            offers = must(ask("EHLO localhost"), 250)
+        }
+        if settings.user != "" {
+            let ways: list<string> = []
+            for line in offers {
+                if line.upper().starts_with("AUTH ") {
+                    ways = line.trim().upper().split(" ")
+                }
+            }
+            if ways.contains("PLAIN") {
+                let secret = mail_encoded#(["", settings.user, settings.password])
+                must(ask("AUTH PLAIN ${secret}"), 235)
+            } else if ways.contains("LOGIN") {
+                must(ask("AUTH LOGIN"), 334)
+                must(ask(mail_encoded#([settings.user])), 334)
+                must(ask(mail_encoded#([settings.password])), 235)
+            } else {
+                mail_fail#("${server} offers neither PLAIN nor LOGIN to sign in with")
+            }
+        }
+        let begun = ask("MAIL FROM:<${sender}>")
+        let deliveries: list<Delivery> = []
+        for address in to {
+            let said = begun
+            if begun.code == 250 {
+                said = ask("RCPT TO:<${address}>")
+            }
+            deliveries.push(Delivery { address: address, accepted: said.code == 250 || said.code == 251, answer: said.text })
+        }
+        if deliveries.any(fn(one: Delivery) -> bool { return one.accepted }) {
+            let said = ask("DATA")
+            if said.code == 354 {
+                said = ask("${source}.")
+            }
+            for one in deliveries {
+                if one.accepted {
+                    one.accepted = said.code == 250
+                    one.answer = said.text
+                }
+            }
+        }
+        connection.write("QUIT${end}")
+        connection.close()
+        return deliveries
+    }
+}
+
 struct Log {
     fn debug(message: string, fields: record)
         example Log.debug("not written below info", {}) == none

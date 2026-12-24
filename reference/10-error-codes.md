@@ -1618,7 +1618,7 @@ Right: `khipu --allow net=example.com,file=notes.txt main.kp`. [What a program m
 
 ### K901: another computer that did not answer
 
-The address is wrong, nothing listens there, or the connection broke. The message ends with the reason.
+The address is wrong, nothing listens there, or the connection broke. For mail it is also a server that refuses to be used. The message ends with the reason.
 
 ```text
 print(Http.get("http://localhost:1/").body)

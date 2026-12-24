@@ -396,6 +396,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "lost the connection to *",
             "* closed the connection*",
             "the database at * does not accept TLS*",
+            "the mail server at *",
             "the server *",
             "the server's *",
             "cannot make a random nonce *",

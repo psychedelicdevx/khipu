@@ -217,7 +217,7 @@ A program may read, write and connect to whatever the person who started it can.
 
 | In the list | Gives |
 |---|---|
-| `net=<host>`, `net=<host>:<port>` | connecting to that host, on any port or on that one: `Http`, websockets, `Postgres`, `Redis` and `Net`; `Net.resolve` needs the host with any port |
+| `net=<host>`, `net=<host>:<port>` | connecting to that host, on any port or on that one: `Http`, websockets, `Postgres`, `Redis`, `Net` and `Smtp`; `Net.resolve` needs the host with any port |
 | `file=<path>` | that file, or that folder and everything in it: `File`, `Response.file`, `Sqlite`, Unix sockets and the certificates and keys a program names |
 | `serve=<port>` | listening on that port, for `Http` and `Net` |
 | `env=<name>` | reading that variable with `Process.env` |

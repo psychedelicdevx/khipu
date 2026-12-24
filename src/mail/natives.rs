@@ -1,5 +1,7 @@
 use super::message::{Address, Message, Part, one_line, unstructured};
-use crate::value::Value;
+use crate::encoding::base64;
+use crate::postgres::connection::{host_port, port_or};
+use crate::value::{Value, expect_text};
 
 const OWN: [&str; 9] = [
     "from",
@@ -166,4 +168,74 @@ fn message(value: &Value) -> Result<Message, String> {
 
 pub fn source(args: &[Value]) -> Result<Value, String> {
     message(&args[0]).map(|message| Value::text(message.written()))
+}
+
+pub fn address(args: &[Value]) -> Result<Value, String> {
+    let what = expect_text(&args[1], "send")?;
+    let found = Address::parse(what, expect_text(&args[0], what)?)?;
+    Ok(Value::text(found.place))
+}
+
+pub fn encoded(args: &[Value]) -> Result<Value, String> {
+    let Value::List(parts) = &args[0] else {
+        return Err("internal error: nothing to encode".to_string());
+    };
+    let parts: Vec<String> = parts.borrow().iter().map(|part| part.to_string()).collect();
+    Ok(Value::text(base64(parts.join("\0").as_bytes())))
+}
+
+pub fn fail(args: &[Value]) -> Result<Value, String> {
+    Err(expect_text(&args[0], "send")?.to_string())
+}
+
+pub fn server(args: &[Value]) -> Result<Value, String> {
+    let url = expect_text(&args[0], "Smtp.connect")?;
+    let (from_the_start, rest) = match url.split_once("://") {
+        Some(("smtp", rest)) => (false, rest),
+        Some(("smtps", rest)) => (true, rest),
+        _ => {
+            return Err(
+                "'url' should be a mail server such as smtp://user:password@smtp.example.com"
+                    .to_string(),
+            );
+        }
+    };
+    let decode = |text: &str| crate::encoding::percent_decode(&text.replace('+', "%2B"));
+    let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (user, address) = rest.rsplit_once('@').unwrap_or(("", rest));
+    let (user, password) = user.split_once(':').unwrap_or((user, ""));
+    let (host, port) = host_port(address.trim_end_matches('/'));
+    if host.is_empty() || host.contains('/') {
+        return Err("'url' should name the host of a mail server".to_string());
+    }
+    let port = port_or(port, if from_the_start { 465 } else { 587 })?;
+    let mut tls = if from_the_start { "first" } else { "later" };
+    let mut options = Vec::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        match pair.split_once('=').unwrap_or((pair, "")) {
+            ("sslmode", "require") => {}
+            ("sslmode", "disable") if !from_the_start => tls = "never",
+            ("sslmode", other) => {
+                return Err(format!(
+                    "'sslmode' should be disable, for smtp://, or require, got '{other}'"
+                ));
+            }
+            ("sslrootcert", path) => {
+                options.push(("certificate".into(), Value::text(decode(path))))
+            }
+            (other, _) => {
+                return Err(format!(
+                    "'{other}' should be a parameter Smtp knows, which are sslmode and sslrootcert"
+                ));
+            }
+        }
+    }
+    Ok(Value::record(vec![
+        ("host".into(), Value::str(host)),
+        ("port".into(), Value::Number(f64::from(port))),
+        ("user".into(), Value::text(decode(user))),
+        ("password".into(), Value::text(decode(password))),
+        ("tls".into(), Value::str(tls)),
+        ("options".into(), Value::record(options)),
+    ]))
 }
