@@ -89,6 +89,7 @@ pub struct Outer<'a> {
     layouts: RefCell<Vec<Layout>>,
     closures: &'a [ClosureVar],
     strings: bool,
+    contracts: bool,
 }
 
 impl<'a> Outer<'a> {
@@ -101,6 +102,7 @@ impl<'a> Outer<'a> {
             layouts: RefCell::new(structs.to_vec()),
             closures: &[],
             strings: false,
+            contracts: false,
         }
     }
 
@@ -203,6 +205,7 @@ pub enum Stmt {
     SetIndexList(u32, Elem, Box<Expr>, Expr, Option<u32>),
     SetItemField(u32, Box<Expr>, u32, Expr, Option<u32>),
     Text(u32, Vec<Part>),
+    BrokenContract,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -959,7 +962,7 @@ fn counted(condition: &Expr, body: &[Stmt], turn: &Turn) -> Option<Expr> {
 
 fn always_returns(block: &[Stmt]) -> bool {
     block.iter().any(|stmt| match stmt {
-        Stmt::Return(_) => true,
+        Stmt::Return(_) | Stmt::BrokenContract => true,
         Stmt::If(_, then, otherwise) => always_returns(then) && always_returns(otherwise),
         Stmt::While(Expr::Bool(true), body) => !escapes(body),
         _ => false,
@@ -972,6 +975,134 @@ fn escapes(block: &[Stmt]) -> bool {
         Stmt::If(_, then, otherwise) => escapes(then) || escapes(otherwise),
         _ => false,
     })
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Effects {
+    writes: bool,
+    checks: bool,
+    checks_after_writing: bool,
+}
+
+fn checks_after_writing(kernels: &[Kernel]) -> bool {
+    let mut known = vec![Effects::default(); kernels.len()];
+    loop {
+        let before = known.clone();
+        for (at, kernel) in kernels.iter().enumerate() {
+            let mut effects = Effects::default();
+            effects.block(&kernel.body, &known);
+            known[at] = effects;
+        }
+        if known == before {
+            return known.iter().any(|effects| effects.checks_after_writing);
+        }
+    }
+}
+
+impl Effects {
+    fn check(&mut self) {
+        self.checks = true;
+        self.checks_after_writing |= self.writes;
+    }
+
+    fn block(&mut self, block: &[Stmt], known: &[Effects]) {
+        for stmt in block {
+            self.statement(stmt, known);
+        }
+    }
+
+    fn turns(&mut self, condition: Option<&Expr>, body: &[Stmt], known: &[Effects]) {
+        let before = self.writes;
+        for _ in 0..2 {
+            if let Some(condition) = condition {
+                self.expression(condition, known);
+            }
+            self.block(body, known);
+            if self.writes == before {
+                break;
+            }
+        }
+    }
+
+    fn statement(&mut self, stmt: &Stmt, known: &[Effects]) {
+        match stmt {
+            Stmt::Set(_, value)
+            | Stmt::SetGlobal(_, value)
+            | Stmt::SetField(_, _, value)
+            | Stmt::Return(value)
+            | Stmt::Discard(value) => self.expression(value, known),
+            Stmt::MakeStruct(_, values) => {
+                for value in values {
+                    self.expression(value, known);
+                }
+            }
+            Stmt::Text(_, parts) => {
+                for part in parts {
+                    if let Part::Number(value) = part {
+                        self.expression(value, known);
+                    }
+                }
+            }
+            Stmt::If(condition, then, otherwise) => {
+                self.expression(condition, known);
+                let before = self.writes;
+                self.block(then, known);
+                let then_writes = std::mem::replace(&mut self.writes, before);
+                self.block(otherwise, known);
+                self.writes |= then_writes;
+            }
+            Stmt::While(condition, body) => self.turns(Some(condition), body, known),
+            Stmt::For { body, .. } | Stmt::ForList { body, .. } => self.turns(None, body, known),
+            Stmt::Push(_, _, value) => {
+                self.expression(value, known);
+                self.writes = true;
+            }
+            Stmt::SetIndexList(_, _, index, value, _)
+            | Stmt::SetItemField(_, index, _, value, _) => {
+                self.expression(index, known);
+                self.expression(value, known);
+                self.writes = true;
+            }
+            Stmt::BrokenContract => self.check(),
+            Stmt::Whole(..) | Stmt::Break | Stmt::Continue => {}
+        }
+    }
+
+    fn expression(&mut self, expr: &Expr, known: &[Effects]) {
+        match expr {
+            Expr::Num(_)
+            | Expr::Bool(_)
+            | Expr::Local(_)
+            | Expr::Global(_)
+            | Expr::Struct(..)
+            | Expr::GetField(..)
+            | Expr::ListLen(_)
+            | Expr::TextLen(_) => {}
+            Expr::Neg(inner)
+            | Expr::Not(inner)
+            | Expr::IsWhole(inner)
+            | Expr::IndexList(_, _, inner, _)
+            | Expr::ItemField(_, inner, _, _) => self.expression(inner, known),
+            Expr::IndexRow(_, left, right, ..)
+            | Expr::Arith(_, left, right)
+            | Expr::Compare(_, _, left, right)
+            | Expr::And(left, right)
+            | Expr::Or(left, right) => {
+                self.expression(left, known);
+                self.expression(right, known);
+            }
+            Expr::Call(callee, args) => {
+                for arg in args {
+                    self.expression(arg, known);
+                }
+                let callee = known[*callee as usize];
+                if callee.checks {
+                    self.check();
+                }
+                self.writes |= callee.writes;
+            }
+        }
+    }
 }
 
 impl Lowering<'_> {
@@ -1207,7 +1338,13 @@ impl Lowering<'_> {
         for (line, stmt) in block {
             self.line = *line as u32;
             match self.statement(stmt) {
-                Ok(lowered) => out.extend(lowered),
+                Ok(lowered) => {
+                    let leaves = always_returns(&lowered);
+                    out.extend(lowered);
+                    if leaves {
+                        break;
+                    }
+                }
                 Err(error) => {
                     result = Err(error);
                     break;
@@ -1296,6 +1433,7 @@ impl Lowering<'_> {
                 self.changes(slot);
                 Stmt::Set(slot, value)
             }
+            AstStmt::If(Ast::Bool(true), then, None) => return self.block(then),
             AstStmt::If(condition, then, otherwise) => {
                 let condition = self.condition(condition)?;
                 let then = self.block(then)?;
@@ -1376,6 +1514,12 @@ impl Lowering<'_> {
                 let value = self.operand(value, elem.kind(), "pushing a value of another type")?;
                 self.changes(base);
                 Stmt::Push(base, elem, value)
+            }
+            AstStmt::Expr(Ast::Call(callee, _))
+                if self.outer.contracts
+                    && matches!(&**callee, Ast::Variable(name) if name == "contract#") =>
+            {
+                Stmt::BrokenContract
             }
             AstStmt::Expr(expr) => Stmt::Discard(self.expression(expr)?.0),
             AstStmt::Test(..) => return Ok(Vec::new()),
@@ -1902,6 +2046,9 @@ fn resolve_group(
             }
         }
         let Some(callee) = missing else {
+            if checks_after_writing(&kernels) {
+                return unsupported("a contract checked after a write to a list");
+            }
             let used = outer.used.borrow();
             let layouts = outer.layouts.borrow();
             for kernel in &mut kernels {
@@ -1949,7 +2096,8 @@ pub fn group_of(
     builtins: Builtins,
     globals: &GlobalKinds,
 ) -> Lowered<Vec<Kernel>> {
-    let outer = Outer::new(builtins, globals, structs);
+    let mut outer = Outer::new(builtins, globals, structs);
+    outer.contracts = true;
     let signature = assumed_signature(source, &outer)?;
     resolve_group(
         &|callees| lower(source, &signature, callees, &outer, true),
@@ -1970,6 +2118,7 @@ pub fn group_loop(
 ) -> Lowered<Vec<Kernel>> {
     let mut outer = Outer::new(builtins, globals, structs);
     outer.closures = closures;
+    outer.contracts = true;
     outer.strings = cfg!(not(target_arch = "wasm32"));
     let find = |name: &str| {
         closures

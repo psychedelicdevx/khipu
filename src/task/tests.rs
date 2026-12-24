@@ -115,6 +115,30 @@ fn runs_tasks_that_talk_over_channels() {
 }
 
 #[test]
+fn a_wait_ends_once_and_a_late_message_wakes_the_next_waiter() {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let Value::Channel(channel) = super::channel(&[]).unwrap() else {
+        panic!("expected a channel");
+    };
+    let program = super::program();
+    let waits = [(); 2].map(|()| {
+        let wait = super::lock(&program.world).begin(true);
+        let none = super::take_or_wait(&[Arc::clone(&channel)], &wait, None, 1, &program);
+        assert!(none.is_none());
+        wait
+    });
+    assert!(super::lock(&program.world).end(&waits[0]));
+    assert!(!super::lock(&program.world).end(&waits[0]));
+    assert_eq!(super::lock(&program.world).blocked, 1);
+
+    super::send(&[Value::Channel(channel), Value::Number(1.0)]).unwrap();
+    assert!(waits[1].over.load(Ordering::Acquire));
+    assert_eq!(super::lock(&program.world).blocked, 0);
+}
+
+#[test]
 fn a_task_waiting_on_a_channel_is_named_when_the_program_ends() {
     let program =
         "fn waiter() {\n    receive(channel())\n}\nfn done() {\n}\nspawn(waiter)\nspawn(done)";

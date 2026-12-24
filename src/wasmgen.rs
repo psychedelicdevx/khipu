@@ -210,7 +210,8 @@ fn unsupported_kernel(kernel: &Kernel) -> bool {
             | Stmt::SetItemField(..)
             | Stmt::Push(..)
             | Stmt::ForList { .. }
-            | Stmt::Text(..) => true,
+            | Stmt::Text(..)
+            | Stmt::BrokenContract => true,
             Stmt::Set(slot, _) => {
                 matches!(
                     kernel.locals.get(*slot as usize),
@@ -619,6 +620,7 @@ impl Emitter<'_> {
             | Stmt::Push(..)
             | Stmt::ForList { .. }
             | Stmt::Text(..)
+            | Stmt::BrokenContract
             | Stmt::SetGlobal(..) => unreachable!(),
         }
     }

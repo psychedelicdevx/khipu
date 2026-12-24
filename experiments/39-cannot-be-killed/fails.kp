@@ -1,0 +1,24 @@
+let jobs = channel()
+let results = channel()
+
+fn work() {
+    let sum = 0
+    let job = receive(jobs)
+    while job != none {
+        let i = 0
+        while i < 3000000 {
+            sum = (sum + i * job) % 1000003
+            i = i + 1
+        }
+        send(results, sum)
+        job = receive(jobs)
+    }
+}
+
+spawn(work)
+for n in range(100) {
+    send(jobs, n)
+    print("done", n, receive(results))
+}
+send(jobs, "a hundred")
+print("never", receive(results))

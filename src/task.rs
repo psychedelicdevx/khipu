@@ -86,7 +86,7 @@ pub fn seal(channel: &Channel) {
         state.waiters.drain(..).collect()
     };
     for waiter in woken {
-        if waiter.armed.swap(false, Ordering::AcqRel) {
+        if waiter.wait.armed.swap(false, Ordering::AcqRel) {
             waiter.woken();
         }
     }
@@ -100,19 +100,26 @@ struct ChannelState {
     failure: Option<String>,
 }
 
+struct Wait {
+    armed: AtomicBool,
+    over: AtomicBool,
+    counted: bool,
+}
+
 struct Waiter {
-    armed: Arc<AtomicBool>,
+    wait: Arc<Wait>,
     worker: Option<usize>,
     task: u64,
-    counted: bool,
     program: Program,
 }
 
 impl Waiter {
-    fn woken(&self) {
+    fn woken(&self) -> bool {
         {
             let mut world = lock(&self.program.world);
-            world.blocked -= usize::from(self.counted);
+            if !world.end(&self.wait) {
+                return false;
+            }
             world.waiting.remove(&self.task);
         }
         match self.worker {
@@ -122,6 +129,7 @@ impl Waiter {
                 self.program.wake.notify_all();
             }
         }
+        true
     }
 }
 
@@ -712,6 +720,23 @@ struct World {
     waiting: HashMap<u64, bool>,
 }
 
+impl World {
+    fn begin(&mut self, counted: bool) -> Arc<Wait> {
+        self.blocked += usize::from(counted);
+        Arc::new(Wait {
+            armed: AtomicBool::new(true),
+            over: AtomicBool::new(false),
+            counted,
+        })
+    }
+
+    fn end(&mut self, wait: &Wait) -> bool {
+        let first = !wait.over.swap(true, Ordering::AcqRel);
+        self.blocked -= usize::from(first && wait.counted);
+        first
+    }
+}
+
 struct Bookkeeping {
     world: Mutex<World>,
     wake: Condvar,
@@ -794,10 +819,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 fn take_or_wait(
     channels: &[Arc<Channel>],
-    armed: &Arc<AtomicBool>,
+    wait: &Arc<Wait>,
     worker: Option<usize>,
     task: u64,
-    counted: bool,
     program: &Program,
 ) -> Option<(usize, Result<Graph, String>)> {
     for (index, channel) in channels.iter().enumerate() {
@@ -819,12 +843,11 @@ fn take_or_wait(
         }
         state
             .waiters
-            .retain(|waiter| waiter.armed.load(Ordering::Acquire));
+            .retain(|waiter| waiter.wait.armed.load(Ordering::Acquire));
         state.waiters.push_back(Waiter {
-            armed: Arc::clone(armed),
+            wait: Arc::clone(wait),
             worker,
             task,
-            counted,
             program: Arc::clone(program),
         });
     }
@@ -840,19 +863,14 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         crate::record::received(tape, channels, index, value)
     };
     let counted = channels.iter().all(|channel| channel.port.is_none());
-    let count = usize::from(counted);
     let program = program();
     if let Some((worker, task)) = CURRENT.get() {
-        let armed = Arc::new(AtomicBool::new(true));
         let tape = crate::record::hold();
         let mut world = lock(&program.world);
-        world.blocked += count;
-        if let Some((index, value)) =
-            take_or_wait(channels, &armed, Some(worker), task, counted, &program)
-        {
-            if armed.swap(false, Ordering::AcqRel) {
-                world.blocked -= count;
-            }
+        let wait = world.begin(counted);
+        if let Some((index, value)) = take_or_wait(channels, &wait, Some(worker), task, &program) {
+            wait.armed.store(false, Ordering::Release);
+            world.end(&wait);
             drop(world);
             return received(tape, index, value);
         }
@@ -862,26 +880,24 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
     }
     loop {
         let me = next_id();
-        let armed = Arc::new(AtomicBool::new(true));
         let tape = crate::record::hold();
         let mut world = lock(&program.world);
-        world.blocked += count;
-        if let Some((index, value)) = take_or_wait(channels, &armed, None, me, counted, &program) {
-            if armed.swap(false, Ordering::AcqRel) {
-                world.blocked -= count;
-            }
+        let wait = world.begin(counted);
+        if let Some((index, value)) = take_or_wait(channels, &wait, None, me, &program) {
+            wait.armed.store(false, Ordering::Release);
+            world.end(&wait);
             drop(world);
             return received(tape, index, value);
         }
         drop(tape);
-        while armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
+        while wait.armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
             world = program
                 .wake
                 .wait(world)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        if armed.swap(false, Ordering::AcqRel) {
-            world.blocked -= 1;
+        world.end(&wait);
+        if wait.armed.swap(false, Ordering::AcqRel) {
             drop(world);
             let deadlock =
                 "deadlock: every task is waiting on a channel that will never get a value";
@@ -922,23 +938,28 @@ pub fn send(args: &[Value]) -> Result<Value, String> {
     Ok(Value::None)
 }
 
+fn next_waiter(channel: &Channel) -> Option<Waiter> {
+    let mut state = lock(&channel.state);
+    loop {
+        let waiter = state.waiters.pop_front()?;
+        if waiter.wait.armed.swap(false, Ordering::AcqRel) {
+            return Some(waiter);
+        }
+    }
+}
+
 fn push(channel: &Channel, packed: Graph) -> Result<(), ()> {
-    let woken = {
+    {
         let mut state = lock(&channel.state);
         if state.closed {
             return Err(());
         }
         state.queue.push_back(packed);
-        loop {
-            match state.waiters.pop_front() {
-                Some(waiter) if waiter.armed.swap(false, Ordering::AcqRel) => break Some(waiter),
-                Some(_) => {}
-                None => break None,
-            }
+    }
+    while let Some(waiter) = next_waiter(channel) {
+        if waiter.woken() {
+            break;
         }
-    };
-    if let Some(waiter) = woken {
-        waiter.woken();
     }
     Ok(())
 }

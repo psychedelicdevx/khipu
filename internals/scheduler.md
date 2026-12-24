@@ -96,10 +96,12 @@ A task's VM is made with `preemptive` set. `budget` starts at `SLICE` in `src/vm
 
 ### The armed flag
 
-A wait is one `Arc<AtomicBool>`, `armed`, set to true when the wait begins. `take_or_wait` walks the channels in order. On each it takes the oldest queued value if there is one, returns the channel's failure if it has one, or returns `none` if it is closed; otherwise it drops the disarmed waiters from that channel and appends a new `Waiter` sharing the same `armed`. Whoever swaps `armed` from true to false first owns the wait:
+A wait is one `Arc<Wait>`, made by `World::begin`, whose flag `armed` is true when the wait begins. `take_or_wait` walks the channels in order. On each it takes the oldest queued value if there is one, returns the channel's failure if it has one, or returns `none` if it is closed; otherwise it drops the disarmed waiters from that channel and appends a new `Waiter` sharing the same `Wait`. Whoever swaps `armed` from true to false first owns the wait:
 
 ```excerpt src/task.rs
-                Some(waiter) if waiter.armed.swap(false, Ordering::AcqRel) => break Some(waiter),
+        if waiter.wait.armed.swap(false, Ordering::AcqRel) {
+            return Some(waiter);
+        }
 ```
 
 So one value wakes one wait, however many channels the wait is registered on, and a `select` that registered on three channels is woken by whichever is sent to first. The waiters it left on the other two stay in their queues disarmed. `push` skips them, and the next `take_or_wait` on that channel drops them.
@@ -126,21 +128,25 @@ The woken task does not receive the value it was woken by. It runs `wait_for` ag
     let counted = channels.iter().all(|channel| channel.port.is_none());
 ```
 
-Under the `World` lock it adds that count to `blocked` before it looks at any channel, then calls `take_or_wait`. If a channel was ready, it swaps `armed` to false, and if that swap found `armed` still true, it takes the count back off. If the swap found it false, a sender got to one of the waiters registered earlier in the same walk, and that sender's `Waiter::woken` has already taken it off. The increment is undone exactly once, by whichever side disarmed the wait. On the task's side that is
+Under the `World` lock, `World::begin` adds the wait to `blocked` before it looks at any channel, and then `take_or_wait` walks them. The count is taken back off by `World::end`, under the same lock, and `over` makes sure that happens once, whoever comes first:
 
 ```excerpt src/task.rs
-            if armed.swap(false, Ordering::AcqRel) {
-                world.blocked -= count;
-            }
+    fn end(&mut self, wait: &Wait) -> bool {
+        let first = !wait.over.swap(true, Ordering::AcqRel);
+        self.blocked -= usize::from(first && wait.counted);
+        first
+    }
 ```
 
-and on the sender's side
+The side that waited calls it as soon as it stops waiting: when a channel was ready, and on the top level also when the sleep ends. The sender's side calls it in `Waiter::woken`:
 
 ```excerpt src/task.rs
-    fn woken(&self) {
+    fn woken(&self) -> bool {
         {
             let mut world = lock(&self.program.world);
-            world.blocked -= usize::from(self.counted);
+            if !world.end(&self.wait) {
+                return false;
+            }
             world.waiting.remove(&self.task);
         }
         match self.worker {
@@ -150,10 +156,13 @@ and on the sender's side
                 self.program.wake.notify_all();
             }
         }
+        true
     }
 ```
 
-When nothing was ready, the task inserts its number into `waiting`, notifies `wake` so the top level can look at the counts again, and returns `BLOCKED`. When a sender later wins the swap, `Waiter::woken` subtracts from `blocked` if the wait was counted, removes the task from `waiting`, and calls `wake(worker, task)`, which pushes the task number onto that worker's inbox and signals it. The worker moves the task from `parked` to `ready` the next time round its loop.
+A sender swaps `armed` under the channel's lock and only then takes the `World` lock, and in between the waiter may already have seen the flag, taken the value and gone on to wait for something else. If only the sender took the count off, that waiter would be in `blocked` twice for a moment, and a program with one busy task could be told of a deadlock while the answer was on its way. So a waiter that goes on ends its own wait, and `woken` returns `false` to the sender that comes late. That sender's value may still lie in the queue, since a `select` can have gone on with a value from another channel, so `push` then wakes the next armed waiter, which finds the value or waits again.
+
+When nothing was ready, the task inserts its number into `waiting`, notifies `wake` so the top level can look at the counts again, and returns `BLOCKED`. When a sender later wins the swap, `Waiter::woken` ends the wait, removes the task from `waiting`, and calls `wake(worker, task)`, which pushes the task number onto that worker's inbox and signals it. The worker moves the task from `parked` to `ready` the next time round its loop.
 
 The worker cannot miss this wake-up. The task is put in `parked` by the same thread that ran it, right after `resume` returns, and that thread only reads its inbox at the top of its loop, after that. A wake-up for a task the worker has not parked is dropped, which happens only when the task had already found a value on a later channel of its own walk and carried on.
 
@@ -166,7 +175,7 @@ A channel with a `port` is fed from outside the program: a websocket by the serv
 The top level is not a task: `CURRENT` is empty on its thread, and it has no worker to park on. `wait_for` sends it down a second path, which registers a `Waiter` with no worker and then sleeps on the program's `wake` condvar under the `World` lock:
 
 ```excerpt src/task.rs
-        while armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
+        while wait.armed.load(Ordering::Acquire) && (!counted || world.blocked < world.live) {
 ```
 
 It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
@@ -333,7 +342,7 @@ Each task's `while` loop runs as a kernel on its worker. The function as a whole
 
 A change to the scheduler is safe when every one of these still holds. Each comes from a bug that was found, or from the reasoning above.
 
-- **Every increment of `blocked` is undone exactly once.** `wait_for` adds before it looks; the undo belongs to whichever side swaps `armed` from true to false, the waiter itself or `Waiter::woken`. A new way to end a wait, a timeout for instance, must win that swap before it touches `blocked`, or the count drifts and a later program reports a deadlock that is not there, or never reports a real one.
+- **Every increment of `blocked` is undone exactly once.** `wait_for` adds before it looks; the undo is `World::end`, called by the waiter as soon as it stops waiting and by `Waiter::woken`, and the first of the two counts. A new way to end a wait, a timeout for instance, must go through it and never touch `blocked` itself, or the count drifts and a later program reports a deadlock that is not there, or never reports a real one.
 - **While a run is recorded, the tape's lock comes before both.** `spawn`, a `send` or `close` between tasks, and each attempt to receive hold the lock of `src/record.rs` from before they act until their line is written, so the order of the lines is the order things happened. `wait_for` lets it go before it sleeps. Nothing may take it while holding `World` or a channel.
 - **Locks are taken `World` first, then a channel, never the other way.** `wait_for` holds the `World` lock while `take_or_wait` locks each channel. `push`, `seal` and `fail` collect their waiters under the channel's lock and call `woken`, which takes the `World` lock, only after letting the channel's go. A change that wakes a waiter while still holding a channel's lock can deadlock the scheduler itself.
 - **Anything that can make `blocked >= live` true notifies `wake`.** Today that is a task blocking on a counted wait and a task finishing. Waking a waiter with no worker takes the `World` lock before notifying, as `Waiter::woken` does.
