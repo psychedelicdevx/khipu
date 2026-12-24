@@ -23,3 +23,4 @@ Without arguments each one shows what it does on something small of its own and 
 | [huffman.kp](huffman.kp) | Packs a file with Huffman's codes and unpacks it | a tree as an enum, an `ensures` that unpacks what was packed | `huffman.kp pack notes.txt notes.packed` |
 | [site](site/main.kp) | Turns a folder of Markdown into a web site, and finds links that lead nowhere | text from a page that cannot become markup, one task for each page | `site/main.kp notes public` |
 | [links.kp](links.kp) | A link shortener with a page, serves on port 8080 | SQLite inside the program, a server tested without a network | `LINKS_DB=links.db khipu examples/programs/links.kp` |
+| [chat.kp](chat.kp) | A chat room in the browser, serves on port 8080 | tasks and channels instead of locks, websockets | `chat.kp`, then open <http://localhost:8080> in two windows |
