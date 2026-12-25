@@ -256,6 +256,11 @@ fn reports_every_error_with_its_line() {
         ),
         ("let x = 1.2.3", 1, "'1.2.3' is not a valid number"),
         ("let x = 1 @ 2", 1, "unexpected character '@'"),
+        (
+            "let x = 1\nprint('a')",
+            2,
+            "unexpected character ''', a string is written with double quotes",
+        ),
         ("let s = \"\\q\"", 1, "unknown escape '\\q'"),
         (
             "\"a\".repeat(-1)",
@@ -798,7 +803,7 @@ fn an_example_inside_a_string_is_a_test() {
             .unwrap()
             .into_iter()
             .filter_map(|(_, stmt)| match stmt {
-                crate::parser::Stmt::Test(title, ..) => Some(title),
+                crate::parser::Stmt::Test(test, ..) => Some(test.title().to_string()),
                 _ => None,
             })
             .collect()

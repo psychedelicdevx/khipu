@@ -1,0 +1,65 @@
+let db = Sqlite.connect(Process.env("TODO_DB") ?? ":memory:")
+db.execute("create table if not exists people (id integer primary key, name text unique not null, hash text not null)", [])
+db.execute("create table if not exists todos (id integer primary key, person integer not null references people (id), text text not null, done boolean not null default false)", [])
+
+let nobody = Auth.hash(Auth.token(16))
+
+fn sign_up(name: string, password: string) -> number? uses Database
+    requires name.len() >= 1 && name.len() <= 40
+    requires password.len() >= 8 && password.len() <= 200
+{
+    let made = db.query("insert into people (name, hash) values ($1, $2) on conflict (name) do nothing returning id", [name, Auth.hash(password)])
+    return made.first()?.id
+}
+
+fn sign_in(name: string, password: string) -> number? uses Database {
+    let person = db.query("select id, hash from people where name = $1", [name]).first()
+    if Auth.verify(password, person?.hash ?? nobody) {
+        return person?.id
+    }
+    return none
+}
+
+test "a name can be taken once" {
+    assert(sign_up("ada", "a good password") != none)
+    assert_eq(sign_up("ada", "another password"), none)
+}
+
+test "only the right password opens the door" {
+    let id = sign_up("bo", "bo's password")
+    assert_eq(sign_in("bo", "bo's password"), id)
+    assert_eq(sign_in("bo", "Bo's password"), none)
+    assert_eq(sign_in("eve", "whatever"), none)
+}
+
+fn todos_of(person: number) -> list<record> uses Database {
+    return db.query("select id, text, done from todos where person = $1 order by id", [person])
+}
+
+fn add_todo(person: number, text: string) -> record uses Database
+    requires text.len() >= 1 && text.len() <= 500
+    ensures result.text == text && !result.done
+{
+    return db.one("insert into todos (person, text) values ($1, $2) returning id, text, done", [person, text])
+}
+
+fn set_done(person: number, id: number, done: bool) -> bool uses Database {
+    return db.execute("update todos set done = $1 where id = $2 and person = $3", [done, id, person]) == 1
+}
+
+fn remove_todo(person: number, id: number) -> bool uses Database {
+    return db.execute("delete from todos where id = $1 and person = $2", [id, person]) == 1
+}
+
+test "a person's own list" {
+    let cy = sign_up("cy", "cy's password") ?? 0
+    let di = sign_up("di", "di's password") ?? 0
+    let milk = add_todo(cy, "milk")
+    assert(set_done(cy, milk.id, true))
+    assert_eq(todos_of(cy), [{ id: milk.id, text: "milk", done: true }])
+    assert_eq(todos_of(di), [])
+    assert(!set_done(di, milk.id, false), "di cannot change it")
+    assert(!remove_todo(di, milk.id), "di cannot remove it")
+    assert(remove_todo(cy, milk.id))
+    assert_eq(todos_of(cy), [])
+}

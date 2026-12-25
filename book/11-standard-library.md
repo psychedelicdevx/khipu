@@ -38,6 +38,52 @@ true
 true
 ```
 
+A program that needs the same random numbers again, for a test or a game that can be replayed, makes its own source with a seed. It gives the same numbers on every machine:
+
+```js
+let random = Random.seed(2024)
+let deck = ["ace", "king", "queen", "jack"]
+random.shuffle(deck)
+let again = ["ace", "king", "queen", "jack"]
+Random.seed(2024).shuffle(again)
+print(deck == again, random.int(1, 6) <= 6)
+```
+
+```text
+true true
+```
+
+## Money and very large numbers
+
+A `number` holds the nearest binary fraction, so `0.1 + 0.2` is not quite 0.3. For money there is `Decimal`, which keeps every digit and rounds only where it is told to, and how:
+
+```js
+let price = Decimal.of(19.99)
+let tax = price.multiply(Decimal.of(0.075)).round(2, "half_up")
+let total = price.add(tax)
+print(tax.to_string(), total.format(2), 0.1 + 0.2)
+print(Decimal.of(100).divide(Decimal.of(3), 2, "down").to_string())
+```
+
+```text
+1.5 21.49 0.30000000000000004
+33.33
+```
+
+`BigInt` holds whole numbers of any size, where a `number` is exact only up to `Number.max_whole()`:
+
+```js
+print(BigInt.of(2).power(100).to_string())
+print(Number.max_whole(), (255).to_base(16), Number.parse("ff", 16))
+```
+
+```text
+1267650600228229401496703205376
+9007199254740991 ff 255
+```
+
+Both are structs with methods in place of operators: `a.add(b)`, `a.multiply(b)`, `a.compare(b)`. To show a plain number to people there is `(1234567.891).format_with({ places: 2, group: "," })`, which gives `1,234,567.89`, and `(0.256).percent(1)`, which gives `25.6%`.
+
 ## File
 
 Files are read and written as text. Paths are relative to where you run the program:
@@ -96,6 +142,32 @@ none
 ```
 
 (With the terminal closed, as in the checker that runs this book, the list is empty: `[]`.) A program that wants to stop early does it with `Process.exit(1)`, and the number is the exit code your shell sees.
+
+## Time
+
+`Time.now()` is the present moment, in UTC, with a field for everything a calendar and a clock show, from `year` to `millisecond`, and `unix`, the seconds since 1970. `Time.at(seconds)` makes the same from such a number:
+
+```js
+let t = Time.at(1798126200)
+print("${t.day}.${t.month}.${t.year}, ${t.hour}:${t.minute}")
+```
+
+```text
+24.12.2026, 15:30
+```
+
+`Time.sleep(seconds)` waits, `Time.after` and `Time.every` are timers for a `select` (chapter 10), and `Time.measure` says how many seconds a function took:
+
+```js
+let took = Time.measure(fn() -> number {
+    return range(1000000).sum()
+})
+print(took < 5)
+```
+
+```text
+true
+```
 
 ## Json
 
@@ -294,6 +366,25 @@ Connections come from a pool, one per URL for the whole process and shared by ev
 
 Connections use TLS unless the URL ends in `?sslmode=disable`, and the server's certificate must be signed by a well-known authority or by the one named in `sslrootcert=/path/to/root.crt`. Khipu signs in with SCRAM-SHA-256, the default since Postgres 14, and refuses servers that ask for no password, a password in clear text, or MD5, with an error that says which.
 
+## Mysql
+
+`Mysql.connect(url)` gives the same `Database` for MySQL or MariaDB, from a URL like `mysql://user:password@host:3306/name`. Values are written `$1`, `$2` here too, so a query moves between the databases as long as its SQL does:
+
+```js
+let url = Process.env("MYSQL_URL")
+if url != none {
+    let shop = Mysql.connect(url ?? "")
+    shop.execute("create table if not exists items (id int auto_increment primary key, name varchar(80), sold boolean)", [])
+    let id = shop.transaction(fn(inside: Database) -> any {
+        inside.execute("insert into items (name, sold) values ($1, $2)", ["tea", false])
+        return inside.one("select last_insert_id() as id", []).id
+    })
+    print(shop.one("select name, sold from items where id = $1", [id]))
+}
+```
+
+A `boolean` column comes back as a bool, dates and times as their text, and `json` parsed. Two things differ from Postgres. MySQL has no `returning`, so the number of a new row is asked for inside the same transaction, as above. And MySQL commits a transaction by itself when it meets `create`, `alter` or `drop`, and gives one up at some errors, such as a deadlock; the next statement then stops with an error, so nothing after that point is saved on its own.
+
 ## Sqlite
 
 `Sqlite.connect(path)` opens the database in a file, creating the file if it is not there, and gives the same `Database` that `Postgres.connect` gives, so `query`, `execute`, `one` and `transaction` behave the same and a program moves from one to the other by changing the line that connects. The path `":memory:"` gives a database that lives in memory, a new and empty one for each call, which suits tests and small tools. SQLite's `file:` URIs are refused, so the path is always a plain path or `":memory:"`. This is the program from the Postgres section with only that line changed, and a table made first:
@@ -322,6 +413,32 @@ Columns arrive as Khipu values: integers and reals both as numbers, so an intege
 `transaction` works as it does for Postgres: it commits when `body` returns, and rolls back if anything in `body` stops with an error, a failed statement included, with that error carrying on. It begins with `begin immediate`, so the transaction takes the right to write when it starts and two transactions never find out halfway through that one of them has to give way.
 
 A file database has a pool of connections like a Postgres URL, up to 20 per path, shared by every worker of `Http.serve`. Only one connection writes to a file at a time; another that wants to write waits up to five seconds for it and then stops with `sqlite error: database is locked`. A memory database has a single connection, because a second one would be a second, empty database, so handlers take turns with it, and a query on `db` from inside one of its own transactions stops with an error saying the connection is in use; use the `Database` the transaction hands to `body`. `close()` closes the idle connections, which for a memory database ends it: a later call starts on an empty one.
+
+## Migrate
+
+The tables of a program change with the program, and every database it runs on has to follow. `Migrate.run(db, folder)` does that from a folder of numbered files, one for each change:
+
+```text
+migrations/001_users.sql
+migrations/002_notes.sql
+migrations/003_age_of_users.sql
+```
+
+Each file holds SQL, such as `alter table users add column age integer`. Call it when the program starts, before the first query. It applies the files this database has not seen, in order, and gives their names:
+
+```js
+File.write("001_users.sql", "create table users (id integer primary key, name text)")
+let db = Sqlite.connect("app.db")
+for name in Migrate.run(db, ".") {
+    print("applied", name)
+}
+```
+
+```output
+applied 001_users.sql
+```
+
+What was applied is kept in the database, in a table called `khipu_migrations`, so the next start applies nothing, and ten servers starting together apply each file once. A file that was applied must stay as it is: if one is changed or gone, `Migrate.run` stops the program, because the database no longer matches the folder. To change something again, write the next file. `Migrate.status(db, folder)` says of every file whether it is applied, without changing anything.
 
 ## Redis
 

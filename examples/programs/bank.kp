@@ -1,0 +1,208 @@
+struct Account {
+    owner: string
+    cents: number
+}
+
+fn is_amount(cents: number) -> bool {
+    return cents >= 0 && cents % 1 == 0 && cents < 1000000000000
+}
+
+fn open(owner: string, cents: number) -> Account
+    requires !owner.is_empty()
+    requires is_amount(cents)
+    ensures result.cents == cents
+{
+    return Account { owner: owner, cents: cents }
+}
+
+test "an account starts with what is paid in" {
+    assert_eq(open("ada", 500), Account { owner: "ada", cents: 500 })
+}
+
+test "nobody starts with a debt" fails "requires is_amount(cents)" {
+    open("ada", -1)
+}
+
+test "there is no half a cent" fails "requires is_amount(cents)" {
+    open("ada", 0.5)
+}
+
+fn money(cents: number) -> string
+    requires is_amount(cents)
+    ensures result.contains(".")
+    example money(5) == "0.05"
+    example money(123450) == "1234.50"
+{
+    let rest = "${cents % 100}"
+    if rest.len() == 1 {
+        rest = "0" + rest
+    }
+    return "${(cents / 100).floor()}.${rest}"
+}
+
+fn deposited(balance: number, cents: number) -> number
+    requires is_amount(balance) && is_amount(cents)
+    ensures result >= balance && result - cents == balance
+{
+    return balance + cents
+}
+
+fn withdrawn(balance: number, cents: number) -> number
+    requires is_amount(balance) && is_amount(cents)
+    requires cents <= balance
+    ensures is_amount(result) && result + cents == balance
+{
+    return balance - cents
+}
+
+test "nobody takes more than there is" fails "requires cents <= balance" {
+    withdrawn(100, 101)
+}
+
+fn transfer(from_account: Account, to_account: Account, cents: number) -> number
+    requires is_amount(from_account.cents) && is_amount(to_account.cents) && is_amount(cents)
+    requires cents <= from_account.cents
+    ensures from_account.cents + to_account.cents == result
+{
+    let total = from_account.cents + to_account.cents
+    from_account.cents = withdrawn(from_account.cents, cents)
+    to_account.cents = deposited(to_account.cents, cents)
+    return total
+}
+
+test "a transfer changes both sides" {
+    let ada = open("ada", 500)
+    let bo = open("bo", 20)
+    assert_eq(transfer(ada, bo, 120), 520)
+    assert_eq([ada.cents, bo.cents], [380, 140])
+}
+
+test "a transfer to oneself changes nothing" {
+    let ada = open("ada", 500)
+    transfer(ada, ada, 500)
+    assert_eq(ada.cents, 500)
+}
+
+fn interest(cents: number, percent: number) -> number
+    requires is_amount(cents)
+    requires percent >= 0 && percent <= 20
+    ensures result % 1 == 0 && result >= 0
+    ensures result <= cents
+    example interest(10000, 2.5) == 250
+    example interest(1, 20) == 0
+{
+    return (cents * percent / 100).floor()
+}
+
+fn shares(cents: number, people: number) -> list<number>
+    requires is_amount(cents)
+    requires people >= 1 && people <= 1000 && people % 1 == 0
+    ensures result.len() == people
+    ensures result.sum() == cents
+    example shares(100, 3) == [34, 33, 33]
+{
+    let each = (cents / people).floor()
+    let left = cents % people
+    return range(people).map(fn(i: number) -> number {
+        if i < left {
+            return each + 1
+        }
+        return each
+    })
+}
+
+enum Order {
+    Pay(string, number)
+    Take(string, number)
+    Move(string, string, number)
+}
+
+struct Bank {
+    accounts: list<Account>
+
+    fn find(self, owner: string) -> Account? {
+        return self.accounts.find(fn(account: Account) -> bool { return account.owner == owner })
+    }
+
+    fn total(self) -> number {
+        return self.accounts.sum_by(fn(account: Account) -> number { return account.cents })
+    }
+
+    fn run(self, order: Order) -> string {
+        return match order {
+            Pay(owner, cents) => self.pay(owner, cents)
+            Take(owner, cents) => self.take(owner, cents)
+            Move(giver, taker, cents) => self.move_money(giver, taker, cents)
+        }
+    }
+
+    fn pay(self, owner: string, cents: number) -> string {
+        let account = self.find(owner) ?? open(owner, 0)
+        if self.find(owner) == none {
+            self.accounts.push(account)
+        }
+        account.cents = deposited(account.cents, cents)
+        return "${owner} pays in ${money(cents)} and has ${money(account.cents)}"
+    }
+
+    fn take(self, owner: string, cents: number) -> string {
+        let account = self.find(owner)
+        if account == none {
+            return "${owner} has no account"
+        }
+        let account = account ?? open(owner, 0)
+        if cents > account.cents {
+            return "${owner} has ${money(account.cents)}, which is less than ${money(cents)}"
+        }
+        account.cents = withdrawn(account.cents, cents)
+        return "${owner} takes out ${money(cents)} and has ${money(account.cents)}"
+    }
+
+    fn move_money(self, giver: string, taker: string, cents: number) -> string {
+        let from_account = self.find(giver)
+        let to_account = self.find(taker)
+        if from_account == none || to_account == none {
+            return "${giver} and ${taker} do not both have an account"
+        }
+        let from_account = from_account ?? open(giver, 0)
+        let to_account = to_account ?? open(taker, 0)
+        if cents > from_account.cents {
+            return "${giver} has ${money(from_account.cents)}, which is less than ${money(cents)}"
+        }
+        transfer(from_account, to_account, cents)
+        return "${giver} sends ${taker} ${money(cents)}"
+    }
+}
+
+test "a day of business" {
+    let bank = Bank { accounts: [] }
+    bank.run(Order.Pay("ada", 10000))
+    bank.run(Order.Pay("bo", 500))
+    assert_eq(bank.run(Order.Move("ada", "bo", 2550)), "ada sends bo 25.50")
+    assert_eq(bank.run(Order.Take("bo", 99999)), "bo has 30.50, which is less than 999.99")
+    assert_eq(bank.run(Order.Take("eve", 1)), "eve has no account")
+    assert_eq(bank.total(), 10500)
+}
+
+test "ten thousand transfers in any order lose nothing" {
+    let bank = Bank { accounts: [open("ada", 100000), open("bo", 100000), open("cy", 100000)] }
+    let names = ["ada", "bo", "cy"]
+    for i in 0..10000 {
+        bank.run(Order.Move(names[i % 3], names[(i * 7 + 1) % 3], i * 7919 % 5000))
+    }
+    assert_eq(bank.total(), 300000)
+    assert(bank.accounts.all(fn(account: Account) -> bool { return is_amount(account.cents) }))
+}
+
+let bank = Bank { accounts: [] }
+let day = [
+    Order.Pay("ada", 125000),
+    Order.Pay("bo", 9900),
+    Order.Move("ada", "bo", 40050),
+    Order.Take("bo", 50000),
+    Order.Take("ada", 5),
+]
+for order in day {
+    print(bank.run(order))
+}
+print("the bank holds ${money(bank.total())}")

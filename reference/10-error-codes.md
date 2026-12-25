@@ -10,7 +10,7 @@ The first digit says what kind of error it is: 1 the text of the program, 2 name
 
 ### K101: a character, number or escape that Khipu does not have
 
-The program holds something that is not a token of the language: an operator from another language, a number with two points, or a `\` escape other than `\n`, `\t`, `\"`, `\\` and `\$`.
+The program holds something that is not a token of the language: an operator or a quote from another language, a number with two points, or a `\` escape other than `\n`, `\t`, `\"`, `\\` and `\$`.
 
 ```js
 let a = 1
@@ -111,7 +111,7 @@ let size = match n {
 
 ### K105: a statement where it cannot stand
 
-`return` belongs in a function, `break` and `continue` in a loop, and `test` and `example` at the top level.
+`return` belongs in a function, `break` and `continue` in a loop, and `test`, `before`, `after` and `example` at the top level.
 
 ```js
 let n = 3
@@ -604,7 +604,7 @@ fn count(path: string) -> number uses File {
 
 ### K213: a `uses` of something that does not exist
 
-The things a function can use are `File`, `Http`, `Process`, `Database` and `Redis`; `uses none` says that it uses none of them.
+The things a function can use are `File`, `Http`, `Process`, `Database`, `Redis` and `Time`; `uses none` says that it uses none of them.
 
 ```js
 fn load(path: string) -> string uses Files {
@@ -613,7 +613,7 @@ fn load(path: string) -> string uses Files {
 ```
 
 ```error
-error[K213]: unknown effect 'Files', a function can use File, Http, Process, Database, Redis or none
+error[K213]: unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time or none
  --> main.kp:1
   |
 1 | fn load(path: string) -> string uses Files {
@@ -793,7 +793,7 @@ if len(names) > 0 {
 
 ### K307: a loop over something that has no items
 
-`for` goes through a list or a string. `range(n)` is the list of numbers below `n`, and `keys(record)` the list of a record's field names.
+`for` goes through a list or a string. `0..n` is the list of numbers below `n`, and `keys(record)` the list of a record's field names. With two names, `for name, value in record` goes through the fields too.
 
 ```js
 let ages = { ana: 30, ben: 25 }
@@ -1023,6 +1023,34 @@ fn total(xs: list<number>) -> number
     costs len(xs)
 {
     return xs.sum()
+}
+```
+
+### K315: a range that cannot be counted
+
+A range goes from one whole number to another, by a whole number other than 0. `xs[a..b]` needs numbers too.
+
+```js
+let last = "10"
+for n in 0..last {
+    print(n)
+}
+```
+
+```error
+error[K315]: a range needs numbers, got string
+ --> main.kp:2
+  |
+2 | for n in 0..last {
+  | ^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+let last = 10
+for n in 0..last {
+    print(n)
 }
 ```
 
@@ -1412,6 +1440,32 @@ test "nobody takes more than there is" fails "requires amount <= balance" {
 }
 ```
 
+### K508: a snapshot that differs
+
+`assert_snapshot` compares a value with a file written by an earlier `khipu test --update`, and the two differ, or there is no such file yet. When the new value is the right one, `khipu test --update` keeps it. The same code stands for one name used for two different values, and for `assert_snapshot` in a program that `khipu test` did not start.
+
+```js
+test "the page" {
+    assert_snapshot("page", "<h1>Khipu</h1>")
+}
+```
+
+```error
+error[K508]: there is no snapshot 'page' yet; khipu test --update writes snapshots/main/page.txt
+ --> main.kp:2
+  |
+2 |     assert_snapshot("page", "<h1>Khipu</h1>")
+  |                      ^^^^
+```
+
+Right, for a text as short as this one:
+
+```js
+test "the page" {
+    assert_eq("<h1>" + "Khipu" + "</h1>", "<h1>Khipu</h1>")
+}
+```
+
 ## Tasks
 
 ### K601: a deadlock
@@ -1774,6 +1828,32 @@ let db = Sqlite.connect(":memory:")
 db.transaction(fn(tx: Database) {
     tx.execute("create table users (name text)", [])
 })
+```
+
+### K925: a migration that cannot be applied
+
+Each file runs in a transaction that `Migrate.run` begins and commits. A file that was applied stays as it is, and what comes next goes into a new file with a higher number.
+
+```js
+File.write("001_users.sql", "create table users (name text); commit")
+let db = Sqlite.connect(":memory:")
+Migrate.run(db, ".")
+```
+
+```error
+error[K925]: migration 001_users.sql: it ended the transaction it runs in; leave out begin, commit and rollback
+ --> main.kp:3
+  |
+3 | Migrate.run(db, ".")
+  | ^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+File.write("001_users.sql", "create table users (name text)")
+let db = Sqlite.connect(":memory:")
+Migrate.run(db, ".")
 ```
 
 ### K908: a cookie, session, token or password that is not accepted

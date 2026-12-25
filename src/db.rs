@@ -1,6 +1,9 @@
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
+
 use crate::value::{Native, Value};
 
-pub static NATIVES: [Native; 7] = [
+pub static NATIVES: [Native; 9] = [
     Native {
         name: "db_connect#",
         function: connect,
@@ -22,6 +25,14 @@ pub static NATIVES: [Native; 7] = [
         function: commit,
     },
     Native {
+        name: "db_migrate#",
+        function: migrate,
+    },
+    Native {
+        name: "db_migrations#",
+        function: migrations,
+    },
+    Native {
         name: "redis_run#",
         function: redis_run,
     },
@@ -33,7 +44,7 @@ pub static NATIVES: [Native; 7] = [
 
 #[cfg(target_arch = "wasm32")]
 fn unavailable(_: &[Value]) -> Result<Value, String> {
-    Err("Postgres, Sqlite and Redis are not available in the playground".to_string())
+    Err("Postgres, Mysql, Sqlite and Redis are not available in the playground".to_string())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -47,17 +58,22 @@ use unavailable as begin;
 #[cfg(target_arch = "wasm32")]
 use unavailable as commit;
 #[cfg(target_arch = "wasm32")]
+use unavailable as migrate;
+#[cfg(target_arch = "wasm32")]
+use unavailable as migrations;
+#[cfg(target_arch = "wasm32")]
 use unavailable as redis_run;
 #[cfg(target_arch = "wasm32")]
 use unavailable as redis_subscribe;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{postgres, redis, sqlite};
+use crate::{mysql, postgres, redis, sqlite};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub enum Config {
     Postgres(postgres::connection::Config),
+    Mysql(postgres::connection::Config),
     Sqlite(String),
     Redis(redis::Config),
 }
@@ -65,6 +81,7 @@ pub enum Config {
 #[cfg(not(target_arch = "wasm32"))]
 pub enum Connection {
     Postgres(postgres::connection::Connection),
+    Mysql(mysql::connection::Connection),
     Sqlite(rusqlite::Connection),
     Redis(redis::Connection),
 }
@@ -72,11 +89,17 @@ pub enum Connection {
 #[cfg(not(target_arch = "wasm32"))]
 pub enum Outcome {
     Postgres(postgres::connection::Outcome),
-    Sqlite(Vec<Value>, f64),
+    Rows(Vec<Value>, f64),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 const NOT_SQL: &str = "this handle was made by Redis.connect, and Redis does not run SQL";
+
+#[cfg(not(target_arch = "wasm32"))]
+const LONG_REST: Duration = Duration::from_secs(30);
+
+#[cfg(not(target_arch = "wasm32"))]
+const TIME_TO_ANSWER: Duration = Duration::from_secs(5);
 
 #[cfg(not(target_arch = "wasm32"))]
 const NOT_REDIS: &str = "this handle was made for a database, not by Redis.connect";
@@ -86,6 +109,7 @@ impl Config {
     pub fn parse(kind: &str, target: &str) -> Result<Config, String> {
         match kind {
             "postgres" => postgres::connection::Config::parse(target).map(Config::Postgres),
+            "mysql" => mysql::connection::parse(target).map(Config::Mysql),
             "sqlite" if target.is_empty() || target.starts_with("file:") => Err(format!(
                 "'path' should be a file path or :memory:, got '{target}'"
             )),
@@ -97,7 +121,7 @@ impl Config {
 
     pub fn place(&self) -> String {
         match self {
-            Config::Postgres(config) => config.place(),
+            Config::Postgres(config) | Config::Mysql(config) => config.place(),
             Config::Sqlite(path) => path.clone(),
             Config::Redis(config) => config.place(),
         }
@@ -133,6 +157,10 @@ impl Connection {
                 crate::allow::net(&config.host, config.port)?;
                 postgres::connection::Connection::open(config).map(Connection::Postgres)
             }
+            Config::Mysql(config) => {
+                crate::allow::net(&config.host, config.port)?;
+                mysql::connection::Connection::open(config).map(Connection::Mysql)
+            }
             Config::Sqlite(path) => sqlite::open(path).map(Connection::Sqlite),
             Config::Redis(config) => {
                 crate::allow::net(&config.host, config.port)?;
@@ -147,17 +175,34 @@ impl Connection {
                 let params = postgres::types::params(params)?;
                 connection.run(sql, &params).map(Outcome::Postgres)
             }
+            Connection::Mysql(connection) => {
+                let outcome = connection.run(sql, params)?;
+                Ok(Outcome::Rows(outcome.rows, outcome.count))
+            }
             Connection::Sqlite(connection) => {
                 let (rows, count) = sqlite::run(connection, sql, params)?;
-                Ok(Outcome::Sqlite(rows, count))
+                Ok(Outcome::Rows(rows, count))
             }
             Connection::Redis(_) => Err(NOT_SQL.to_string()),
+        }
+    }
+
+    fn script(&mut self, sql: &str) -> Result<(), (usize, String)> {
+        let whole = |error| (0, error);
+        match self {
+            Connection::Postgres(connection) => connection.script(sql).map_err(whole),
+            Connection::Mysql(connection) => connection.script(sql),
+            Connection::Sqlite(connection) => connection
+                .execute_batch(sql)
+                .map_err(|error| whole(sqlite::failed(error))),
+            Connection::Redis(_) => Err(whole(NOT_SQL.to_string())),
         }
     }
 
     pub fn begin(&mut self) -> Result<(), String> {
         match self {
             Connection::Postgres(connection) => connection.run("begin", &[]).map(|_| ()),
+            Connection::Mysql(connection) => connection.begin(),
             Connection::Sqlite(connection) => connection
                 .execute_batch("begin immediate")
                 .map_err(sqlite::failed),
@@ -177,22 +222,56 @@ impl Connection {
                 }
                 Ok(())
             }
+            Connection::Mysql(connection) => connection.finish(commit),
             Connection::Sqlite(connection) => sqlite::finish(connection, commit),
             Connection::Redis(_) => Err(NOT_SQL.to_string()),
         }
     }
 
-    pub fn reusable(&self) -> bool {
+    pub fn reusable(&mut self) -> bool {
         match self {
             Connection::Postgres(connection) => !connection.broken && connection.status == b'I',
+            Connection::Mysql(connection) => connection.reusable(),
             Connection::Sqlite(connection) => connection.is_autocommit(),
             Connection::Redis(connection) => !connection.broken,
         }
     }
 
+    fn socket(&self) -> Option<&std::net::TcpStream> {
+        match self {
+            Connection::Postgres(connection) => connection.socket.as_ref(),
+            Connection::Mysql(connection) => connection.socket.as_ref(),
+            Connection::Redis(connection) => connection.socket.as_ref(),
+            Connection::Sqlite(_) => None,
+        }
+    }
+
+    pub fn alive(&mut self, rested: Duration) -> bool {
+        use std::os::fd::AsRawFd;
+        let Some(socket) = self.socket() else {
+            return true;
+        };
+        if crate::poll::readable(socket.as_raw_fd(), Duration::ZERO) {
+            return false;
+        }
+        if rested < LONG_REST {
+            return true;
+        }
+        let _ = socket.set_read_timeout(Some(TIME_TO_ANSWER));
+        let answered = match self {
+            Connection::Redis(connection) => connection.call(&[b"PING".to_vec()]).is_ok(),
+            _ => self.run("select 1", &[]).is_ok(),
+        };
+        if let Some(socket) = self.socket() {
+            let _ = socket.set_read_timeout(None);
+        }
+        answered
+    }
+
     pub fn close(self) {
         match self {
             Connection::Postgres(connection) => connection.close(),
+            Connection::Mysql(connection) => connection.close(),
             Connection::Sqlite(connection) => drop(connection),
             Connection::Redis(connection) => drop(connection),
         }
@@ -211,14 +290,14 @@ impl Outcome {
     fn count(&self) -> f64 {
         match self {
             Outcome::Postgres(outcome) => postgres::connection::affected(&outcome.tag),
-            Outcome::Sqlite(_, count) => *count,
+            Outcome::Rows(_, count) => *count,
         }
     }
 
     fn rows(self) -> Result<Vec<Value>, String> {
         match self {
             Outcome::Postgres(outcome) => postgres::types::rows(&outcome),
-            Outcome::Sqlite(rows, _) => Ok(rows),
+            Outcome::Rows(rows, _) => Ok(rows),
         }
     }
 }
@@ -263,7 +342,12 @@ pub(crate) fn run(args: &[Value]) -> Result<Value, String> {
         }
     };
     let outcome = match &args[1] {
-        Value::Number(lease) => pool::leased(*lease as u64, |held| held.run(sql, &params))?,
+        Value::Number(lease) => pool::leased(*lease as u64, |held| match held {
+            Connection::Sqlite(connection) if connection.is_autocommit() => {
+                Err(sqlite::ENDED.to_string())
+            }
+            _ => held.run(sql, &params),
+        })?,
         _ => {
             let mut connection = pool::take(id)?;
             let outcome = connection.run(sql, &params);
@@ -347,6 +431,11 @@ fn close(args: &[Value]) -> Result<Value, String> {
     pool::close(pool_id(&args[0])?)?;
     Ok(Value::None)
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod migrate;
+#[cfg(not(target_arch = "wasm32"))]
+use migrate::{run as migrate, status as migrations};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod pool;

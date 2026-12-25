@@ -869,6 +869,12 @@ fn a_real_server_round_trips_every_type_rolls_back_and_returns_connections() {
         "a transaction cannot start inside another"
     );
     assert_eq!(db::pool::counts(id).0, db::pool::counts(id).1);
+    assert_eq!(
+        run("db.execute(\"copy khipu_rollback from stdin\", [])")
+            .unwrap_err()
+            .message,
+        "postgres error 57014: COPY from stdin failed: khipu sends no rows to a copy statement"
+    );
     run("db.execute(\"drop table khipu_rollback\", [])\ndb.close()").unwrap();
     assert_eq!(db::pool::counts(id), (0, 0));
 }

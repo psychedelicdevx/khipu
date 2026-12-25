@@ -1,0 +1,395 @@
+let digits = "0123456789."
+let capitals = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+fn tokens(text: string) -> list<string>
+    example tokens("A1+2.5 * (B2 - 3)") == ["A1", "+", "2.5", "*", "(", "B2", "-", "3", ")"]
+    example tokens("SUM(A1:A9)") == ["SUM", "(", "A1", ":", "A9", ")"]
+{
+    let found: list<string> = []
+    let word = ""
+    for mark in text + " " {
+        if (digits + capitals).contains(mark.upper()) {
+            word = word + mark.upper()
+        } else {
+            if word != "" {
+                found.push(word)
+                word = ""
+            }
+            if mark != " " {
+                found.push(mark)
+            }
+        }
+    }
+    return found
+}
+
+fn is_cell(name: string) -> bool
+    example is_cell("B12")
+    example is_cell("SUM") == false
+    example is_cell("12") == false
+{
+    return name.len() >= 2 && capitals.contains(name[0]) && name[1..].is_digit()
+}
+
+fn cell_name(column: number, row: number) -> string
+    requires column >= 0 && column < 26 && column % 1 == 0
+    ensures result.ends_with("${row}")
+    example cell_name(1, 12) == "B12"
+{
+    return "${capitals[column]}${row}"
+}
+
+fn cells_between(first: string, last: string) -> list<string>
+    requires is_cell(first) && is_cell(last)
+    example cells_between("A1", "B2") == ["A1", "A2", "B1", "B2"]
+{
+    let found: list<string> = []
+    let rows = [first, last].map(fn(name: string) -> number { return name[1..].to_number() ?? 0 })
+    for column in capitals.index_of(first[0]) ?? 0..(capitals.index_of(last[0]) ?? 0) + 1 {
+        for row in rows[0]..rows[1] + 1 {
+            found.push(cell_name(column, row))
+        }
+    }
+    return found
+}
+
+enum Formula {
+    Number(number)
+    Cell(string)
+    Sign(string, Formula, Formula)
+    Call(string, list<Formula>)
+    Wrong(string)
+}
+
+struct Parser {
+    tokens: list<string>
+    at: number
+
+    fn peek(self) -> string {
+        if self.at < self.tokens.len() {
+            return self.tokens[self.at]
+        }
+        return ""
+    }
+
+    fn take(self) -> string {
+        let token = self.peek()
+        self.at = self.at + 1
+        return token
+    }
+
+    fn sum(self) -> Formula {
+        let left = self.product()
+        while ["+", "-"].contains(self.peek()) {
+            left = Formula.Sign(self.take(), left, self.product())
+        }
+        return left
+    }
+
+    fn product(self) -> Formula {
+        let left = self.single()
+        while ["*", "/"].contains(self.peek()) {
+            left = Formula.Sign(self.take(), left, self.single())
+        }
+        return left
+    }
+
+    fn single(self) -> Formula {
+        let token = self.take()
+        if token == "-" {
+            return Formula.Sign("-", Formula.Number(0), self.single())
+        }
+        if token == "(" {
+            let inside = self.sum()
+            if self.take() != ")" {
+                return Formula.Wrong("a ( is never closed")
+            }
+            return inside
+        }
+        if self.peek() == "(" {
+            return self.call(token)
+        }
+        if is_cell(token) {
+            return Formula.Cell(token)
+        }
+        let number = token.to_number()
+        if number == none {
+            return Formula.Wrong("'${token}' is not a number or a cell")
+        }
+        return Formula.Number(number ?? 0)
+    }
+
+    fn call(self, name: string) -> Formula {
+        self.take()
+        let args: list<Formula> = []
+        while self.peek() != ")" {
+            if self.at >= self.tokens.len() {
+                return Formula.Wrong("${name}( is never closed")
+            }
+            let first = self.peek()
+            args.push(self.sum())
+            if self.peek() == ":" && is_cell(first) {
+                self.take()
+                let last = self.take()
+                if !is_cell(last) {
+                    return Formula.Wrong("${first}: needs a cell after it")
+                }
+                args.pop()
+                args = args.concat(cells_between(first, last).map(fn(name: string) -> Formula { return Formula.Cell(name) }))
+            }
+            if self.peek() == "," {
+                self.take()
+            }
+        }
+        self.take()
+        return Formula.Call(name, args)
+    }
+}
+
+fn parse(text: string) -> Formula {
+    let parser = Parser { tokens: tokens(text), at: 0 }
+    let formula = parser.sum()
+    if parser.peek() != "" {
+        return Formula.Wrong("'${parser.peek()}' is not expected here")
+    }
+    return formula
+}
+
+test "products come before sums, and equal signs go from left to right" {
+    assert_eq(parse("1+2*3"), Formula.Sign("+", Formula.Number(1), Formula.Sign("*", Formula.Number(2), Formula.Number(3))))
+    assert_eq(parse("5-2-1"), Formula.Sign("-", Formula.Sign("-", Formula.Number(5), Formula.Number(2)), Formula.Number(1)))
+}
+
+test "a block of cells" {
+    assert_eq(parse("SUM(A1:A2, 5)"), Formula.Call("SUM", [Formula.Cell("A1"), Formula.Cell("A2"), Formula.Number(5)]))
+}
+
+test "what cannot be read" {
+    assert_eq(parse("(1+2"), Formula.Wrong("a ( is never closed"))
+    assert_eq(parse("1 2"), Formula.Wrong("'2' is not expected here"))
+    assert_eq(parse("SUM(A1"), Formula.Wrong("SUM( is never closed"))
+}
+
+enum Result {
+    Empty
+    Number(number)
+    Text(string)
+    Wrong(string)
+}
+
+struct Cell {
+    name: string
+    text: string
+    result: Result?
+    busy: bool
+}
+
+struct Sheet {
+    cells: list<Cell>
+
+    fn set(self, name: string, text: string)
+        requires is_cell(name)
+    {
+        for cell in self.cells {
+            cell.result = none
+        }
+        for cell in self.cells {
+            if cell.name == name {
+                cell.text = text
+                return
+            }
+        }
+        self.cells.push(Cell { name: name, text: text, busy: false })
+    }
+
+    fn get(self, name: string) -> Result {
+        for cell in self.cells {
+            if cell.name == name {
+                if cell.busy {
+                    return Result.Wrong("${name} needs itself")
+                }
+                if cell.result == none {
+                    cell.busy = true
+                    cell.result = self.read(cell.text)
+                    cell.busy = false
+                }
+                return cell.result ?? Result.Empty
+            }
+        }
+        return Result.Empty
+    }
+
+    fn read(self, text: string) -> Result {
+        if text.starts_with("=") {
+            return self.work_out(parse(text[1..]))
+        }
+        let number = text.to_number()
+        if number == none {
+            return Result.Text(text)
+        }
+        return Result.Number(number ?? 0)
+    }
+
+    fn work_out(self, formula: Formula) -> Result {
+        return match formula {
+            Number(n) => Result.Number(n)
+            Cell(name) => self.get(name)
+            Sign(sign, left, right) => combine(sign, self.work_out(left), self.work_out(right))
+            Call(name, args) => call(name, args.map(fn(arg: Formula) -> Result { return self.work_out(arg) }))
+            Wrong(reason) => Result.Wrong(reason)
+        }
+    }
+}
+
+fn numbers_of(results: list<Result>) -> list<number> {
+    let numbers: list<number> = []
+    for result in results {
+        match result {
+            Number(n) => numbers.push(n)
+            _ => {}
+        }
+    }
+    return numbers
+}
+
+fn first_wrong(results: list<Result>) -> Result? {
+    return results.find(fn(result: Result) -> bool {
+        return match result {
+            Wrong(_) => true
+            _ => false
+        }
+    })
+}
+
+fn combine(sign: string, left: Result, right: Result) -> Result {
+    let wrong = first_wrong([left, right])
+    if wrong != none {
+        return wrong ?? left
+    }
+    let sides = [left, right].map(fn(side: Result) -> Result {
+        return match side {
+            Empty => Result.Number(0)
+            _ => side
+        }
+    })
+    let numbers = numbers_of(sides)
+    if numbers.len() < 2 {
+        return Result.Wrong("${sign} needs two numbers")
+    }
+    if sign == "/" && numbers[1] == 0 {
+        return Result.Wrong("division by zero")
+    }
+    return Result.Number(match sign {
+        "+" => numbers[0] + numbers[1]
+        "-" => numbers[0] - numbers[1]
+        "*" => numbers[0] * numbers[1]
+        _ => numbers[0] / numbers[1]
+    })
+}
+
+fn call(name: string, args: list<Result>) -> Result {
+    let wrong = first_wrong(args)
+    if wrong != none {
+        return wrong ?? Result.Empty
+    }
+    let numbers = numbers_of(args)
+    let average = numbers.sum() / numbers.len().max(1)
+    return match name {
+        "SUM" => Result.Number(numbers.sum())
+        "COUNT" => Result.Number(numbers.len())
+        "AVERAGE" => Result.Number(average)
+        "MIN" => Result.Number(numbers.min() ?? 0)
+        "MAX" => Result.Number(numbers.max() ?? 0)
+        _ => Result.Wrong("there is no ${name}")
+    }
+}
+
+fn sheet_of(rows: list<list<string>>) -> Sheet {
+    let sheet = Sheet { cells: [] }
+    for row in 0..rows.len() {
+        for column in 0..rows[row].len() {
+            if rows[row][column] != "" {
+                sheet.set(cell_name(column, row + 1), rows[row][column])
+            }
+        }
+    }
+    return sheet
+}
+
+test "a formula uses cells that come after it" {
+    let sheet = sheet_of([["=B1*2", "=C1+1", "20"]])
+    assert_eq(sheet.get("A1"), Result.Number(42))
+    sheet.set("C1", "1")
+    assert_eq(sheet.get("A1"), Result.Number(4))
+}
+
+test "cells that need each other say so, and the others go on" {
+    let sheet = sheet_of([["=B1", "=C1+1", "=A1", "=1+1"]])
+    assert_eq(sheet.get("A1"), Result.Wrong("A1 needs itself"))
+    assert_eq(sheet.get("D1"), Result.Number(2))
+}
+
+test "blocks, texts and empty cells" {
+    let sheet = sheet_of([["name", "3"], ["", "4"], ["=SUM(A1:B3)", "=AVERAGE(B1:B2)"]])
+    assert_eq(sheet.get("A3"), Result.Wrong("A3 needs itself"))
+    assert_eq(sheet.get("B3"), Result.Number(3.5))
+    assert_eq(sheet_of([["=A2+1"]]).get("A1"), Result.Number(1))
+    assert_eq(sheet_of([["a", "=A1+1"]]).get("B1"), Result.Wrong("+ needs two numbers"))
+    assert_eq(sheet_of([["=1/0"]]).get("A1"), Result.Wrong("division by zero"))
+}
+
+fn show(result: Result) -> string {
+    return match result {
+        Empty => ""
+        Number(n) => "${(n * 100).round() / 100}"
+        Text(text) => text
+        Wrong(reason) => "#${reason}"
+    }
+}
+
+fn pad(text: string, width: number) -> string
+    requires width >= 0 && width < 1000 && width % 1 == 0
+    ensures result.len() >= width
+{
+    return text.pad_end(width, " ")
+}
+
+fn table(rows: list<list<string>>) -> string {
+    let sheet = sheet_of(rows)
+    let shown = range(rows.len()).map(fn(row: number) -> list<string> {
+        return range(rows[row].len()).map(fn(column: number) -> string { return show(sheet.get(cell_name(column, row + 1))) })
+    })
+    let columns = shown.map(fn(row: list<string>) -> number { return row.len() }).max() ?? 0
+    let widths = range(columns).map(fn(column: number) -> number {
+        return shown.map(fn(row: list<string>) -> number { return row[column..column + 1].join("").len() }).max() ?? 0
+    })
+    return shown.map(fn(row: list<string>) -> string {
+        return range(row.len()).map(fn(column: number) -> string { return pad(row[column], widths[column]) }).join("  ").trim()
+    }).join("\n")
+}
+
+fn read_rows(text: string) -> list<list<string>> {
+    return text.trim().lines().map(fn(line: string) -> list<string> {
+        return line.split(";").map(fn(cell: string) -> string { return cell.trim() })
+    })
+}
+
+test "a table lines up" {
+    assert_eq(table(read_rows("tea; 2\ncoffee; =B1*2")), "tea     2\ncoffee  4")
+}
+
+let sample = [
+    "item;    price; count; total",
+    "tea;     3.5;   12;    =B2*C2",
+    "coffee;  4.25;  8;     =B3*C3",
+    "cups;    11;    2;     =B4*C4",
+    "all;     ;      =SUM(C2:C4); =SUM(D2:D4)",
+    "average; ;      ;      =D5/C5",
+]
+
+let file = Process.args().first()
+if file == none {
+    print(table(read_rows(sample.join("\n"))))
+} else {
+    print(table(read_rows(File.read(file ?? ""))))
+}

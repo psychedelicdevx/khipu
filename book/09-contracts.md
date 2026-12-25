@@ -316,7 +316,7 @@ Write the body, and the example starts to count. A program that calls the functi
 
 ## What a function uses
 
-A contract says what a function gives back. `uses` says what it reaches on the way: `File`, `Http`, `Process`, `Database` or `Redis`.
+A contract says what a function gives back. `uses` says what it reaches on the way: `File`, `Http`, `Process`, `Database`, `Redis` or `Time`.
 
 ```js
 fn load(path: string) -> list<string> uses File {
@@ -377,6 +377,29 @@ test "nobody takes more than there is" fails "requires amount <= balance" {
 ```
 
 The test passes because the call stops with that error. It fails if the call goes through, or if some other error comes first, and then that error is shown. The first error ends the test, so each refused call gets a test of its own.
+
+Tests that change something shared can start fresh each time. `before { ... }` runs before every test of the file, and `after { ... }` after it, even if it failed:
+
+```js
+let basket: list<string> = []
+
+before {
+    basket = ["tea"]
+}
+
+test "adds" {
+    push(basket, "bread")
+    assert_eq(basket, ["tea", "bread"])
+}
+
+test "starts with tea" {
+    assert_eq(basket, ["tea"])
+}
+```
+
+A value too long to write into a test, such as a page of HTML, can be kept in a file instead. `assert_snapshot("page", render(order))` compares it with `snapshots/<your file>/page.txt`, and `khipu test --update` writes that file. Read it once, commit it, and from then on every change to the page shows up as a failing test with the lines that differ.
+
+As a program grows, `khipu test` without a file tests all of it, `khipu test --only basket` only the tests with that word in their name, and `khipu test --slowest` says which ones take the time. If a test fails only now and then, `khipu test --record tapes` runs it again until it does and keeps a recording that `khipu replay` repeats exactly.
 
 ## Exercises
 

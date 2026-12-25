@@ -158,7 +158,8 @@ fn ready(fd: RawFd, events: libc::c_short, timeout: Duration) -> bool {
         events,
         revents: 0,
     };
-    let millis = timeout.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+    let least = u128::from(!timeout.is_zero());
+    let millis = timeout.as_millis().clamp(least, i32::MAX as u128) as libc::c_int;
     // SAFETY: one pollfd is passed from a live local.
     unsafe { libc::poll(&raw mut wanted, 1, millis) > 0 }
 }

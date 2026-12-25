@@ -1850,3 +1850,29 @@ fn handle(request: Request) -> Response {
     ));
     assert!(raw_get(port, "/news").ends_with("the client left"));
 }
+
+#[test]
+fn the_client_asks_again_on_the_connection_it_has() {
+    use std::io::{BufRead, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for connection in 1..=9 {
+            let (stream, _) = listener.accept().unwrap();
+            let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+            while let Some(Ok(line)) = lines.next() {
+                if line.is_empty() {
+                    let mut answer = &stream;
+                    write!(
+                        answer,
+                        "HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n{connection}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    });
+    let ask = format!("Http.get(\"http://127.0.0.1:{port}/\").body");
+    assert_eq!(string(&format!("{ask} + {ask} + {ask}")), "111");
+}

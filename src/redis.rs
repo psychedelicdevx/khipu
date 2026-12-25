@@ -201,7 +201,7 @@ pub fn failed(text: &str) -> String {
 
 pub struct Connection {
     stream: BufReader<Box<dyn Duplex>>,
-    socket: Option<TcpStream>,
+    pub socket: Option<TcpStream>,
     pub broken: bool,
 }
 

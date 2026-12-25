@@ -1,0 +1,17 @@
+fn work(socket: channel) {
+    let message = receive(socket)
+    while message != none {
+        let parts = []
+        for i in range(200) {
+            push(parts, "${message}:${i}".repeat(1 + i * i % 300))
+        }
+        send(socket, "${len(parts.join(",").split(":"))}")
+        message = receive(socket)
+    }
+}
+
+fn answer(request: Request) -> Response {
+    return Response.websocket(work)
+}
+
+Http.serve((Process.env("PORT") ?? "8080").to_number() ?? 8080, answer)

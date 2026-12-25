@@ -4,18 +4,22 @@ Every function the language comes with, a page for each part of the library. An 
 
 | Page | Holds |
 |---|---|
-| [Built-in functions](builtins.md) | `print`, `len`, `push`, `range`, `assert`, `assert_eq` |
+| [Built-in functions](builtins.md) | `print`, `len`, `push`, `range`, `assert`, `assert_eq`, `assert_snapshot` |
 | [Strings](strings.md) | the methods of `string` |
 | [Lists](lists.md) | the methods of `list` |
-| [Records](records.md) | `keys`, and what else works on a record |
-| [Numbers](numbers.md) | the methods of `number` and `bool`, and `Math` |
+| [Records](records.md) | `keys`, `values`, `entries` and what else works on a record |
+| [Numbers](numbers.md) | the methods of `number` and `bool`, `Math` and `Number` |
+| [Decimal](decimal.md) | `Decimal`, exact amounts for money |
+| [BigInt](bigint.md) | `BigInt`, whole numbers of any size |
+| [Random](random.md) | `Random`, random numbers from a seed |
 | [Bytes](bytes.md) | `bytes(values)` and the methods of `bytes` |
 | [Tasks and channels](channels.md) | `spawn`, `channel`, `send`, `receive`, `close` |
 | [Files](file.md) | `File` |
 | [Process](process.md) | `Process` and `input` |
+| [Time](time.md) | `Time` |
 | [Json](json.md) | `Json` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
-| [Databases](database.md) | `Database`, `Postgres`, `Sqlite` |
+| [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite`, `Migrate` |
 | [Redis](redis.md) | `Redis` |
 | [Log](log.md) | `Log` |
 | [Metrics](metrics.md) | `Metrics` |

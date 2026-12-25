@@ -1,3 +1,5 @@
+mod ranges;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -144,6 +146,28 @@ pub struct Arm {
     pub line: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Test {
+    Block {
+        title: String,
+        fails: Option<String>,
+    },
+    Example(String),
+    Before,
+    After,
+}
+
+impl Test {
+    #[must_use]
+    pub fn title(&self) -> &str {
+        match self {
+            Test::Block { title, .. } | Test::Example(title) => title,
+            Test::Before => "before",
+            Test::After => "after",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let(String, Option<Type>, Expr),
@@ -159,7 +183,7 @@ pub enum Stmt {
     Import(String, Import),
     Struct(Arc<StructDecl>),
     Enum(Arc<EnumDecl>),
-    Test(String, Option<String>, Block),
+    Test(Test, Block),
     Expr(Expr),
 }
 
@@ -317,6 +341,20 @@ impl Parser {
 
     pub fn parse(source: &str) -> Result<Block, Error> {
         Self::prepare(source)?.0.parse_program()
+    }
+
+    pub fn parse_after(source: &str, lines: usize) -> Result<Block, Error> {
+        let mut parser = match Self::prepare(source) {
+            Ok((parser, _)) => parser,
+            Err(mut error) => {
+                error.line += lines;
+                return Err(error);
+            }
+        };
+        for (_, line) in &mut parser.tokens {
+            *line += lines;
+        }
+        parser.parse_program()
     }
 
     pub fn indexed(source: &str) -> Result<(Block, Index), Error> {
@@ -485,10 +523,27 @@ impl Parser {
                 }
                 let fails = self.fails()?;
                 Ok(Stmt::Test(
-                    title,
-                    fails,
+                    Test::Block { title, fails },
                     self.inside(Scope::Function, Self::block)?,
                 ))
+            }
+            Some(Token::Ident(word))
+                if matches!(word.as_str(), "before" | "after")
+                    && matches!(self.peek_next(), Some(Token::LeftBrace)) =>
+            {
+                let kind = if word == "before" {
+                    Test::Before
+                } else {
+                    Test::After
+                };
+                self.advance();
+                if self.blocks > 0 {
+                    return Err(self.error(format!(
+                        "'{}' can only be written at the top level",
+                        kind.title()
+                    )));
+                }
+                Ok(Stmt::Test(kind, self.inside(Scope::Function, Self::block)?))
             }
             Some(Token::Ident(word))
                 if word == "select" && matches!(self.peek_next(), Some(Token::LeftBrace)) =>
@@ -529,17 +584,7 @@ impl Parser {
             }
             Some(Token::For) => {
                 self.pos += 1;
-                let name = self.identifier()?;
-                let named = self.pos;
-                self.expect(Token::In)?;
-                let iterable = self.restricted_expression()?;
-                let body = self.inside(Scope::Loop, |parser| {
-                    let body = std::mem::replace(&mut parser.pos, named);
-                    parser.mention(Role::Let);
-                    parser.pos = body;
-                    parser.loop_body()
-                })?;
-                Ok(Stmt::For(name, iterable, body))
+                self.for_statement()
             }
             Some(Token::Import) => {
                 self.pos += 1;
@@ -824,9 +869,13 @@ impl Parser {
     }
 
     fn expression(&mut self) -> Result<Expr, Error> {
+        self.nested(Self::range)
+    }
+
+    fn nested(&mut self, read: fn(&mut Self) -> Result<Expr, Error>) -> Result<Expr, Error> {
         self.deeper()?;
         let result = self.beside(|parser| {
-            let found = parser.coalesce()?;
+            let found = read(parser)?;
             parser.taller()?;
             Ok(found)
         });
@@ -956,9 +1005,7 @@ impl Parser {
                 }
                 Some(Token::LeftBracket) => {
                     self.pos += 1;
-                    let index = self.free_expression()?;
-                    self.expect(Token::RightBracket)?;
-                    expr = Expr::Index(Box::new(expr), Box::new(index));
+                    expr = self.index(expr)?;
                 }
                 Some(Token::Dot) => {
                     self.pos += 1;
@@ -1211,8 +1258,7 @@ impl Parser {
                     self.examples.push((
                         line,
                         Stmt::Test(
-                            format!("{label}: {text}"),
-                            None,
+                            Test::Example(format!("{label}: {text}")),
                             vec![(line, Stmt::Expr(check))],
                         ),
                     ));
@@ -1796,7 +1842,7 @@ pub fn contract_text(fail: &Expr) -> Option<String> {
 
 const RETURNED: &str = ", but it returned ";
 
-pub const EFFECTS: [&str; 5] = ["File", "Http", "Process", "Database", "Redis"];
+pub const EFFECTS: [&str; 6] = ["File", "Http", "Process", "Database", "Redis", "Time"];
 
 pub const UNWRITTEN: &str = " has no body yet";
 const UNWRITTEN_RESULT: &str = "result#";

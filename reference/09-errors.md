@@ -146,7 +146,7 @@ With `--json` anywhere before the file's name, as in `khipu --json main.kp`, `kh
 
 A failure that is not an error in a program, such as a file that cannot be read, a usage line or an error from the package commands, is `{"kind":"error","message":"<the text>"}` with the text that would have been printed, without `error: `. The warning about tasks still waiting or running when a program or a test ends is `{"kind":"warning","message":"<the text after warning: >"}`. Output the program prints itself is not changed, and an error from a request handler is a log line as it is without `--json` ([Log](../book/11-standard-library.md#log)).
 
-`khipu test --json` prints one object per test on standard output instead of the file's name and the `✓` and `✗` lines: `{"file": <path>, "test": <name>, "passed": true}`, or `"passed": false` with the error under `"error"`, and the text under `"expected"` when the test should have [failed with another](05-functions-and-contracts.md#tests-that-must-fail). A file that fails to parse or to run its setup is one object with `"test": null`. A [function without a body](05-functions-and-contracts.md#functions-without-a-body) is `{"file": <path>, "function": <name>, "line": <n>, "unimplemented": true}`, before the file's tests, and a test that stopped because it called one has `"passed": null` and the function's name under `"needs"`; one that reached a hole has `the '?' on line <n>` there. A function tried with [random calls](05-functions-and-contracts.md#random-calls) is `{"file": <path>, "function": <name>}` with `"passed": true` and the number of `"calls"`, `"passed": false` with the failing `"call"` as source text and its `"error"`, or `"passed": null` with `"needs"`, or with `"skipped"` and the reason it was not called; when its calls ran too long, `"call"` is one of them. The last line is `{"passed": <n>, "failed": <n>, "unimplemented": <n>}`.
+`khipu test --json` prints one object per test on standard output instead of the file's name and the `✓` and `✗` lines: `{"file": <path>, "test": <name>, "passed": true}`, or `"passed": false` with the error under `"error"`, and the text under `"expected"` when the test should have [failed with another](05-functions-and-contracts.md#tests-that-must-fail). A file that fails to parse or to run its setup is one object with `"test": null`. A [function without a body](05-functions-and-contracts.md#functions-without-a-body) is `{"file": <path>, "function": <name>, "line": <n>, "unimplemented": true}`, before the file's tests, and a test that stopped because it called one has `"passed": null` and the function's name under `"needs"`; one that reached a hole has `the '?' on line <n>` there. A function tried with [random calls](05-functions-and-contracts.md#random-calls) is `{"file": <path>, "function": <name>}` with `"passed": true` and the number of `"calls"`, `"passed": false` with the failing `"call"` as source text and its `"error"`, or `"passed": null` with `"needs"`, or with `"skipped"` and the reason it was not called; when its calls ran too long, `"call"` is one of them. A snapshot that was written is `{"file": <path>, "snapshot": <path>, "written": true}`, and with `--record` a test that was run again is `{"file": <path>, "test": <name>, "recording": <path>, "runs": <n>}`, with `null` as the recording when it did not fail again. The last line is `{"passed": <n>, "failed": <n>, "unimplemented": <n>}`, with `--slowest` also `"slowest"`, a list of `{"test": <name>, "ms": <n>}`.
 
 An `edit` is given for five mistakes: an assignment without `let`, `.` on a value that might be none, a method without `self` called on a value, a `for` over a record, and a variant without its values, which are filled in as [holes](03-expressions.md#holes). For `total = 5` it is `{"column": 1, "width": 0, "text": "let "}`.
 
@@ -230,7 +230,7 @@ Items are separated by commas, and `--allow` can be given more than once. It has
 - A path is followed to where it really leads, so neither `..` nor a symbolic link gets out of a folder. A path that ends in a link to nothing is refused. Anyone else who can change the links in the folder while the program runs can still lead it elsewhere.
 - With `--allow`, an SQLite database cannot `ATTACH` another one, nor run `VACUUM`, which attaches one itself: both fail with `too many attached databases - max 0`. The pragmas that name another place, `temp_store_directory`, `data_store_directory` and `lock_proxy_file`, fail with `not authorized`. `:memory:` needs nothing. SQLite may put temporary files, which have no name once they are open, in the system's own temporary folder, with any list, `none` included.
 - `file=one.db` is enough to open that database. SQLite keeps further files beside it, `one.db-journal` while it writes, or `one.db-wal` and `one.db-shm` in WAL mode, which may stay after the program ends. The list need not name them, but their folder has to be writable, or a write fails with `attempt to write a readonly database`. Where `one.db` is a symbolic link they are beside the file it leads to. `File` is not given them by `file=one.db`, so a program that copies or deletes a database with those files needs the folder in its list.
-- Printing, `input`, `Process.args`, `Process.now` and `Process.exit` are always given, and so are the program's own files and the modules they import.
+- Printing, `input`, `Process.args`, `Process.exit` and the clock (`Process.now`, `Time`) are always given, and so are the program's own files and the modules they import.
 
 A refusal is an error like any other: it stops the program, or the task or request it happened in.
 
@@ -242,22 +242,22 @@ What is recorded, and given back on replay:
 
 - the program's own source and that of every module it imports, so a replay runs the program as it was, whatever the files hold now;
 - what every call to the outside returned, or the error it gave: files, `Process`, `input`, `Http`, databases, Redis, websockets;
-- the clock and random numbers, wherever the library uses them: `Process.now`, `Math.random`, `Auth`, `Jwt`, `Session`, `Limit`, and the times and request numbers in log lines;
+- the clock and random numbers, wherever the library uses them: `Process.now`, `Time`, `Math.random`, `Auth`, `Jwt`, `Session`, `Limit`, and the times and request numbers in log lines;
 - the order of every `spawn`, `send`, `receive`, `select`, `close`, `print` and `Log` line across all tasks;
 - for a server, each request, which worker answered it, and each websocket message.
 
-A replay touches nothing outside: it writes no file, sends no request, runs no query and listens on no port, though `Http.serve` still prints its `listening on` line. A server is given the requests it had, one after another without waiting between them.
+A replay touches nothing outside: it writes no file, waits for no `Time.sleep` or timer, sends no request, runs no query and listens on no port, though `Http.serve` still prints its `listening on` line. A server is given the requests it had, one after another without waiting between them.
 
 - The recording is written as the program runs, so one stopped from outside, or by a crash, is complete up to that point. Its replay goes that far, prints `the recording ends here, while the program was still running` and exits with status 0.
 - The file holds whatever the program read, passwords and tokens included. It can be read only by the user who made it; look at it before giving it to anyone.
 - An existing file is overwritten only when it is itself a recording.
 - The lines of `Log.requests` are not printed again, since the server writes them and not the program.
 - A program that is recorded is slower where it calls the outside or a channel often, since each of those is a line in the file and they are written one at a time. Computing is as fast as before.
-- `khipu test` cannot be recorded.
+- `khipu test --record tapes` runs each failed test alone again, with its file's setup and its `before` and `after`, up to 20 times or 10 seconds, and records the first run that fails to a file in the folder `tapes`. `khipu replay` with that file runs this one test again. The random calls of a contract are the same every time, so they are not recorded.
 
 ## Every way a program stops
 
-`khipu <file.kp>` and `khipu run`:
+`khipu <file.kp>`, `khipu -e <program>`, `khipu -` and `khipu run`:
 
 | How | Exit status | Standard error |
 |---|---|---|
@@ -281,7 +281,7 @@ Every other command ends with 0 when all went well, with 1 when a program, a fil
 
 | Command | Exit status |
 |---|---|
-| `khipu test <files>` | 0 when no test failed, even if some functions have no body yet or a test reached a hole; 1 when any test failed or a random call broke a contract, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read ([Tests](05-functions-and-contracts.md#tests)) |
+| `khipu test [files]` | 0 when no test failed, even if some functions have no body yet or a test reached a hole; 1 when any test failed or a random call broke a contract, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read, or there is nothing to test ([Tests](05-functions-and-contracts.md#tests)) |
 | `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. Every type error of a file is printed, in the order they were found, while a run stops at the first, and then every [hole](03-expressions.md#holes); after an error in the syntax or in a struct or enum declaration the rest of the file is not checked. 0 when every file passed, holes or not; 1 when any failed; 1 at once when a file cannot be read. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
 | `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name |
 | `khipu replay <recording>` | the status the recorded program ended with; 0 when the recording ends before the program did; 1 when the file is not a recording ([Recording a run](#recording-a-run)) |
@@ -289,8 +289,10 @@ Every other command ends with 0 when all went well, with 1 when a program, a fil
 | `khipu mcp` | 0 when its input ends ([Serving the commands to other programs](../docs/tooling.md#serving-the-commands-to-other-programs)) |
 | `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist |
 | `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted |
-| `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure ([Commands](07-modules-and-packages.md#commands)) |
+| `khipu new`, `init`, `add`, `remove`, `install` | 0; 1 on any failure ([Commands](07-modules-and-packages.md#commands)) |
+| `khipu build [file.kp] [-o app] [--target khipu]` | makes [one executable file](../docs/tooling.md#one-executable-file). 0; 1 when a file has an error, cannot be read or written, or signing fails, and then nothing is written |
+| `khipu watch <file.kp, run, test or check> ...` | runs [again and again](../docs/tooling.md#running-again-when-a-file-changes) until it is stopped with Ctrl-C or a signal, and then 0; 1 when it cannot start |
 | `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure |
 | `khipu --help`, `--version`, `help [command]` | 0; 2 for a command that does not exist |
 | `khipu completions <zsh\|bash\|fish>` | 0; 2 for another shell |
-| `khipu` with no file | the interactive prompt: an error is printed and the prompt goes on; it ends with status 0 at the end of input |
+| `khipu` with no file | the interactive [prompt](../docs/tooling.md#the-prompt): an error is printed and the prompt goes on; it ends with status 0 at the end of input, and with status 130 when a second Ctrl-C comes before the program has stopped |

@@ -1,0 +1,235 @@
+struct Vec {
+    x: number
+    y: number
+    z: number
+
+    fn plus(self, other: Vec) -> Vec {
+        return Vec { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
+    }
+
+    fn minus(self, other: Vec) -> Vec {
+        return Vec { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z }
+    }
+
+    fn times(self, factor: number) -> Vec {
+        return Vec { x: self.x * factor, y: self.y * factor, z: self.z * factor }
+    }
+
+    fn dot(self, other: Vec) -> number {
+        return self.x * other.x + self.y * other.y + self.z * other.z
+    }
+
+    fn unit(self) -> Vec {
+        return self.times(1 / self.dot(self).sqrt())
+    }
+
+    fn reflected(self, normal: Vec) -> Vec {
+        return self.minus(normal.times(2 * self.dot(normal)))
+    }
+}
+
+fn vec(x: number, y: number, z: number) -> Vec {
+    return Vec { x: x, y: y, z: z }
+}
+
+test "a ray comes back from a floor" {
+    assert_eq(vec(1, -1, 0).reflected(vec(0, 1, 0)), vec(1, 1, 0))
+    assert_eq(vec(3, 0, 4).unit(), vec(0.6000000000000001, 0, 0.8))
+}
+
+struct Ball {
+    centre: Vec
+    radius: number
+    colour: Vec
+    shine: number
+}
+
+struct Ray {
+    origin: Vec
+    direction: Vec
+
+    fn at(self, distance: number) -> Vec {
+        return self.origin.plus(self.direction.times(distance))
+    }
+}
+
+struct Hit {
+    distance: number
+    point: Vec
+    normal: Vec
+    colour: Vec
+    shine: number
+}
+
+fn distance_to(ball: Ball, ray: Ray) -> number? {
+    let to_origin = ray.origin.minus(ball.centre)
+    let half = to_origin.dot(ray.direction)
+    let inside = half * half - to_origin.dot(to_origin) + ball.radius * ball.radius
+    if inside < 0 {
+        return none
+    }
+    let root = inside.sqrt()
+    for distance in [-half - root, -half + root] {
+        if distance > 0.001 {
+            return distance
+        }
+    }
+    return none
+}
+
+fn floor_hit(ray: Ray) -> Hit? {
+    if ray.direction.y >= -0.001 {
+        return none
+    }
+    let distance = -ray.origin.y / ray.direction.y
+    if distance <= 0.001 {
+        return none
+    }
+    let point = ray.at(distance)
+    let shade = 0.35
+    if (point.x.floor() + point.z.floor()) % 2 == 0 {
+        shade = 0.9
+    }
+    return Hit { distance: distance, point: point, normal: vec(0, 1, 0), colour: vec(shade, shade, shade), shine: 0.15 }
+}
+
+fn nearest(balls: list<Ball>, ray: Ray) -> Hit? {
+    let hit = floor_hit(ray)
+    let best = hit?.distance ?? 1 / 0
+    for ball in balls {
+        let distance = distance_to(ball, ray) ?? 1 / 0
+        if distance < best {
+            best = distance
+            let point = ray.at(distance)
+            let normal = point.minus(ball.centre).times(1 / ball.radius)
+            hit = Hit { distance: distance, point: point, normal: normal, colour: ball.colour, shine: ball.shine }
+        }
+    }
+    return hit
+}
+
+test "a ray meets the front of a ball" {
+    let ball = Ball { centre: vec(0, 0, 10), radius: 2, colour: vec(1, 0, 0), shine: 0 }
+    assert_eq(distance_to(ball, Ray { origin: vec(0, 0, 0), direction: vec(0, 0, 1) }), 8)
+    assert_eq(distance_to(ball, Ray { origin: vec(0, 3, 0), direction: vec(0, 0, 1) }), none)
+    assert_eq(nearest([ball], Ray { origin: vec(0, 0, 0), direction: vec(0, 0, 1) })?.normal, vec(0, 0, -1))
+}
+
+let light = vec(-0.5, 0.8, -0.4).unit()
+
+fn sky(direction: Vec) -> Vec {
+    let height = direction.y.max(0)
+    return vec(0.75 - 0.5 * height, 0.85 - 0.3 * height, 1)
+}
+
+fn colour_of(balls: list<Ball>, ray: Ray, bounces: number) -> Vec {
+    let hit = nearest(balls, ray)
+    if hit == none {
+        return sky(ray.direction)
+    }
+    let normal = hit?.normal ?? light
+    let point = hit?.point ?? light
+    let brightness = 0.2
+    if nearest(balls, Ray { origin: point, direction: light }) == none {
+        brightness = brightness + 0.8 * normal.dot(light).max(0)
+    }
+    let shine = hit?.shine ?? 0
+    let own = (hit?.colour ?? light).times(brightness * (1 - shine))
+    if shine == 0 || bounces == 0 {
+        return own
+    }
+    let mirrored = Ray { origin: point, direction: ray.direction.reflected(normal) }
+    return own.plus(colour_of(balls, mirrored, bounces - 1).times(shine))
+}
+
+test "a ball throws a shadow on the floor" {
+    let ball = Ball { centre: vec(0, 2, 0), radius: 1, colour: vec(1, 0, 0), shine: 0 }
+    let down = Ray { origin: vec(1.25, 1, 1), direction: vec(0, -1, 0) }
+    assert(colour_of([ball], down, 0).x < colour_of([], down, 0).x)
+}
+
+let balls = [
+    Ball { centre: vec(0, 1, 4), radius: 1, colour: vec(0.9, 0.2, 0.2), shine: 0.3 },
+    Ball { centre: vec(-2.1, 0.7, 3.2), radius: 0.7, colour: vec(0.2, 0.7, 0.3), shine: 0.1 },
+    Ball { centre: vec(1.9, 0.8, 2.9), radius: 0.8, colour: vec(0.95, 0.95, 0.95), shine: 0.8 },
+    Ball { centre: vec(0.6, 0.3, 2.2), radius: 0.3, colour: vec(0.2, 0.4, 0.9), shine: 0.2 },
+]
+
+fn trace_row(balls: list<Ball>, y: number, width: number, height: number) -> list<Vec> {
+    let origin = vec(0, 1.3, -3)
+    return range(width).map(fn(x: number) -> Vec {
+        let direction = vec((x + 0.5 - width / 2) / height, (height / 2 - y - 0.5) / height, 1.4)
+        return colour_of(balls, Ray { origin: origin, direction: direction.unit() }, 4)
+    })
+}
+
+fn trace(balls: list<Ball>, width: number, height: number) -> list<list<Vec>>
+    requires width >= 1 && height >= 1
+    ensures result.len() == height
+{
+    let done = channel()
+    for y in 0..height {
+        spawn(fn() {
+            send(done, { y: y, row: trace_row(balls, y, width, height) })
+        })
+    }
+    let rows: list<list<Vec>> = range(height).map(fn(_: number) -> list<Vec> { return [] })
+    for _ in 0..height {
+        let answer = receive(done)
+        rows[answer.y] = answer.row
+    }
+    return rows
+}
+
+test "rows come back in their order" {
+    let picture = trace(balls, 8, 6)
+    for y in 0..6 {
+        assert_eq(picture[y], trace_row(balls, y, 8, 6))
+    }
+}
+
+fn level(light: number) -> number
+    ensures result >= 0 && result <= 255 && result % 1 == 0
+    example level(1) == 255
+    example level(0) == 0
+{
+    return (light.clamp(0, 1).sqrt() * 255).round()
+}
+
+fn as_ppm(rows: list<list<Vec>>) -> bytes {
+    let values: list<number> = []
+    for row in rows {
+        for colour in row {
+            values.push(level(colour.x))
+            values.push(level(colour.y))
+            values.push(level(colour.z))
+        }
+    }
+    let head = "P6 ${rows[0].len()} ${rows.len()} 255\n".to_bytes()
+    return bytes(range(head.len()).map(fn(i: number) -> number { return head[i] }).concat(values))
+}
+
+fn as_text(rows: list<list<Vec>>) -> string {
+    let shades = " .:-=+*#%@"
+    return rows.map(fn(row: list<Vec>) -> string {
+        return row.map(fn(colour: Vec) -> string {
+            return shades[(colour.dot(vec(0.3, 0.6, 0.1)) * 9.99).floor().clamp(0, 9)]
+        }).join("")
+    }).join("\n")
+}
+
+test "a picture file starts with its size" {
+    let file = as_ppm([[vec(1, 0, 0), vec(0, 0, 1)]])
+    assert_eq(file[..11].to_string(), "P6 2 1 255\n")
+    assert_eq(file.len(), 11 + 6)
+}
+
+let args = Process.args()
+if args.is_empty() {
+    print(as_text(trace(balls, 78, 26)))
+} else {
+    let width = args[1..2].join("").to_number() ?? 640
+    let height = (width * 0.625).round()
+    File.write_bytes(args[0], as_ppm(trace(balls, width, height)))
+    print("${args[0]} is ${width} by ${height}")
+}

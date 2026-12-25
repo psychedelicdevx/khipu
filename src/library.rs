@@ -155,6 +155,7 @@ pub fn natives() -> impl Iterator<Item = &'static Native> {
     crate::value::NATIVES
         .iter()
         .chain(&crate::stdlib::NATIVES)
+        .chain(&crate::ranges::NATIVES)
         .chain(&crate::http::NATIVES)
         .chain(&crate::db::NATIVES)
         .chain(&crate::log::NATIVES)
@@ -164,6 +165,13 @@ pub fn natives() -> impl Iterator<Item = &'static Native> {
         .chain(&crate::auth::NATIVES)
         .chain(&crate::jwt::NATIVES)
         .chain(&crate::limit::NATIVES)
+        .chain(&crate::time::NATIVES)
+        .chain(crate::lists::NATIVES)
+        .chain(crate::text::NATIVES)
+        .chain(crate::number::NATIVES)
+        .chain(crate::records::NATIVES)
+        .chain(crate::bigint::NATIVES)
+        .chain(crate::decimal::NATIVES)
 }
 
 fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {

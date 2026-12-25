@@ -61,6 +61,7 @@
   "while"
   "for"
   "in"
+  "by"
   (break_statement)
   (continue_statement)
 ] @keyword.repeat
@@ -73,11 +74,12 @@
 ] @keyword.import
 
 (test_block keyword: (identifier) @keyword)
+(setup_block keyword: (identifier) @keyword)
 (contract keyword: (identifier) @keyword)
 (select_statement keyword: (identifier) @keyword.conditional)
 
 [
-  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>"
+  "=" "==" "!=" "<" "<=" ">" ">=" "+" "-" "*" "/" "%" "&&" "||" "!" "??" "->" "=>" ".." "..="
 ] @operator
 
 ["." "?." "," ":" "?"] @punctuation.delimiter

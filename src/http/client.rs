@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -33,7 +34,13 @@ impl Resolver for Allowed {
 type Config = ureq::config::ConfigBuilder<ureq::typestate::AgentScope>;
 
 fn agent(limits: impl FnOnce(Config) -> Config) -> ureq::Agent {
-    let mut config = limits(ureq::Agent::config_builder().http_status_as_error(false));
+    let mut config = limits(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_idle_connections(256)
+            .max_idle_connections_per_host(256)
+            .max_idle_age(Duration::from_secs(4)),
+    );
     if crate::allow::restricted() {
         config = config.proxy(None);
     }
@@ -81,11 +88,13 @@ fn ask(
     })
 }
 
+static AGENT: LazyLock<ureq::Agent> =
+    LazyLock::new(|| agent(|config| config.timeout_global(Some(TIMEOUT))));
+
 pub fn fetch(args: &[Value]) -> Result<Value, String> {
     let [method, url, body] = [0, 1, 2].map(|at| text(&args[at], "Http.request"));
     let (method, url, body) = (method?, url?, body?);
-    let agent = agent(|config| config.timeout_global(Some(TIMEOUT)));
-    let mut response = ask(&agent, method, url, body, &headers(&args[3])?)?;
+    let mut response = ask(&AGENT, method, url, body, &headers(&args[3])?)?;
     let status = response.status().as_u16();
     let found: Vec<(String, Value)> = response
         .headers()

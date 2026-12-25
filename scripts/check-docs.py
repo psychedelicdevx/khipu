@@ -200,6 +200,8 @@ class Checker:
             if path.parent.name == "modules" and path.name != "main.kp":
                 continue
             source = path.read_text()
+            if "programs" in path.parts and not SERVES.search(source):
+                continue
             needed = re.findall(r'Process\.env\("(KHIPU_[A-Z_]+)"\)', source)
             missing = [name for name in needed if name not in os.environ]
             if missing:

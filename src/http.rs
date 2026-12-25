@@ -265,9 +265,9 @@ use unavailable as upload_save;
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
-    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, events, fetch, files, is_shutdown,
-    listen, respond, serve, serve_tls, skip_serving, websocket_connect, websocket_protocols,
-    websocket_request,
+    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, events, fetch, files,
+    forget_shutdown, is_shutdown, listen, respond, serve, serve_tls, skip_serving,
+    websocket_connect, websocket_protocols, websocket_request,
 };
 
 pub(crate) mod json;

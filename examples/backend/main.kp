@@ -11,9 +11,8 @@ let audit = Sqlite.connect(Process.env("AUDIT_DB") ?? "audit.sqlite")
 let key = { hs256: Process.env("JWT_SECRET") ?? Auth.token(32) }
 let nobody = Auth.hash(Auth.token(16))
 
-db.execute("create table if not exists users (id serial primary key, name text unique not null, hash text not null, created timestamptz not null default now())", [])
-db.execute("create table if not exists notes (id serial primary key, user_id integer not null references users (id), body text not null, created timestamptz not null default now())", [])
-audit.execute("create table if not exists audit (id integer primary key, at integer not null, request text not null, ip text not null, event text not null, user text not null)", [])
+Migrate.run(db, "examples/backend/migrations")
+Migrate.run(audit, "examples/backend/audit")
 
 Session.keys([Process.env("SESSION_KEY") ?? Session.key()])
 Limit.shared(cache)

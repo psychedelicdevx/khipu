@@ -10,9 +10,10 @@ use crate::format::format;
 use crate::names::{File, Id, Meaning, Project, shown};
 use crate::parser::{Parser, Role, Type};
 
-const KEYWORDS: [&str; 20] = [
+pub(crate) const KEYWORDS: [&str; 22] = [
     "let", "fn", "return", "if", "else", "while", "for", "in", "break", "continue", "import",
-    "from", "struct", "enum", "match", "true", "false", "none", "test", "select",
+    "from", "struct", "enum", "match", "true", "false", "none", "test", "select", "before",
+    "after",
 ];
 
 struct Document {
@@ -242,6 +243,19 @@ impl Document {
         );
         items
     }
+}
+
+#[must_use]
+pub fn names_at(checker: Checker, text: &str, line: usize, column: usize) -> Vec<String> {
+    let document = Document {
+        text: text.to_string(),
+        errors: Vec::new(),
+        latest: checker,
+        good: None,
+    };
+    let items = document.completions(line, column);
+    let labels = items.iter().filter_map(|item| item["label"].as_str());
+    labels.map(str::to_string).collect()
 }
 
 fn read(input: &mut impl BufRead) -> Option<Json> {
