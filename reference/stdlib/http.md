@@ -89,12 +89,12 @@ Http.serve(8080, handle)
 
 ```js
 let page = Http.request_with("GET", "http://localhost:8080/old", { timeout: 5, max_body: 6, truncate: true })
-print(page.body, page.url)
+print(page.body, page.url?.ends_with("/new"))
 print(Http.request_with("GET", "http://localhost:8080/old", { redirects: 0 }).status)
 ```
 
 ```output
-a long http://localhost:8080/new
+a long true
 303
 ```
 

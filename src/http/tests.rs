@@ -2353,7 +2353,7 @@ fn a_request_with_options_says_what_it_sends_and_how_much_it_takes() {
             "GET",
             "/me",
             "{ max_body: 11 }",
-            "${reply.bytes.len()}",
+            "${reply.body.len()}",
             "11".to_string(),
         ),
         (
