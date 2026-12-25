@@ -74,11 +74,15 @@ pub fn http_date(secs: u64) -> String {
 pub fn from_http_date(text: &str) -> Option<u64> {
     let (_, text) = text.split_once(',')?;
     let mut parts = text.split([' ', '-', ':']).filter(|part| !part.is_empty());
-    let mut number = |most: u64| {
+    let mut number = |most: i64| {
         let part = parts.next()?;
-        let month = MONTHS.iter().position(|m| part.eq_ignore_ascii_case(m));
-        let number = month.map_or_else(|| part.parse().ok(), |month| Some(month as u64 + 1))?;
-        (number <= most).then_some(number)
+        let month = (1..=12).find(|&month| {
+            let name = crate::time::text::month(month);
+            name[..3].eq_ignore_ascii_case(part)
+        });
+        month
+            .or_else(|| part.parse().ok())
+            .filter(|number| (0..=most).contains(number))
     };
     let (day, month, year) = (number(31)?, number(12)?, number(9999)?);
     let seconds = number(23)? * 3600 + number(59)? * 60 + number(60)?;
@@ -90,13 +94,7 @@ pub fn from_http_date(text: &str) -> Option<u64> {
     if day == 0 || month == 0 || year < 1970 {
         return Some(0);
     }
-    let (year, month) = if month < 3 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
-    let days = year * 365 + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1;
-    Some(days.checked_sub(719_468)? * 86_400 + seconds)
+    u64::try_from(crate::time::days(year, month, day) * 86_400 + seconds).ok()
 }
 
 fn forbidden_in_value(c: char) -> bool {
