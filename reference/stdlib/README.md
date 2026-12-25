@@ -34,6 +34,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Cookies and sessions](session.md) | `Cookie`, `Session` |
 | [Auth and Jwt](auth.md) | `Auth`, `Jwt` |
 | [Rate limits](limit.md) | `Limit` |
+| [Regular expressions](regex.md) | `Regex`, `Match` |
 
 `khipu api` prints all of the signatures in a terminal, and `khipu api main.kp` those of a file. `scripts/check-docs.py` compares these pages with it, so a function missing here, or one that has since changed, fails the build.
 

@@ -1130,6 +1130,33 @@ fn reads_fields_safely_with_question_dot() {
 }
 
 #[test]
+fn a_method_after_a_question_mark_is_called_only_on_a_value() {
+    let source = "struct User {\n    name: string\n    fn greet(self, word: string) -> string { return word + self.name }\n}\nfn find(id: number) -> User? {\n    if id == 1 { return User { name: \"Ada\" } }\n    return none\n}\nlet asked = []\nfn word(w: string) -> string {\n    push(asked, w)\n    return w\n}\n";
+    let shown = |rest: &str| {
+        run(&format!("{source}{rest}"))
+            .unwrap()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(
+        shown("[find(1)?.greet(word(\"hi \")), find(2)?.greet(word(\"yo \")), asked]"),
+        "[\"hi Ada\", none, [\"hi \"]]"
+    );
+    assert_eq!(
+        shown(
+            "fn f() {\n    let a = 1\n    let b = [a, find(2)?.greet(\"x\") ?? \"nobody\", find(1)?.greet(\"x\")?.len()]\n    let c = 3\n    return [a, b, c]\n}\nf()"
+        ),
+        "[1, [1, \"nobody\", 4], 3]"
+    );
+    assert_eq!(
+        shown(
+            "let r: any = { f: fn(x: number) -> number { return x + 1 } }\nlet no: any = none\n[r?.f(1), no?.f(1), \"ab\"?.upper()]"
+        ),
+        "[2, none, \"AB\"]"
+    );
+}
+
+#[test]
 fn none_is_not_falsy_or_a_number() {
     assert_eq!(
         error("if none {\n}").message,

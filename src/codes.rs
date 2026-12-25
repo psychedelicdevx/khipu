@@ -242,6 +242,16 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "Csv needs the same fields *",
         ],
     ),
+    ("K406", ANY, &[]),
+    (
+        "K407",
+        ANY,
+        &[
+            "wrong pattern*",
+            "the pattern has no group '*'",
+            "'${' is never closed in the replacement '*'",
+        ],
+    ),
     ("K601", ANY, &["deadlock: *"]),
     (
         "K602",
@@ -466,6 +476,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "can only sort *",
             "select can only receive *",
             "* would make a *",
+            "Regex.replace would make *",
             "unknown HTTP method '*'",
             "cannot tell the way to *",
             "* has no option '*', *",

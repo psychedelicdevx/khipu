@@ -1143,6 +1143,29 @@ fn a_file_written_after_its_types_were_read_is_read_again_by_the_import() {
 }
 
 #[test]
+fn a_method_after_a_question_mark_is_checked_and_gives_an_optional() {
+    let user = "struct User {\n    name: string\n    fn greet(self, word: string) -> string { return word + self.name }\n    fn rest(self) {}\n}\nfn find(id: number) -> User? {\n    if id == 1 { return User { name: \"Ada\" } }\n    return none\n}\n";
+    let message = |rest: &str| error(&format!("{user}{rest}")).message;
+    assert_eq!(
+        message("let s: string = find(1)?.greet(\"a\")"),
+        "'s' should be string, got string? (it might be none, use ?? to give a fallback)"
+    );
+    assert_eq!(
+        message("find(1)?.greet(2)"),
+        "argument 1 of 'greet' should be string, got number"
+    );
+    assert_eq!(message("find(1)?.shout()"), "User has no field 'shout'");
+    assert_eq!(
+        message("find(1)?.greet()"),
+        "greet expects 1 argument, got 0"
+    );
+    assert_eq!(
+        message("find(1).greet(\"a\")"),
+        "cannot read field 'greet' of a value that might be none, use '?.greet'"
+    );
+}
+
+#[test]
 fn a_built_in_struct_in_an_imported_one_is_the_same_struct() {
     let page = "struct Page { answer: Response }\nfn make() -> Page { return Page { answer: Response { status: 200, body: \"\", headers: {} } } }";
     let main = "import { Page, make } from \"page.kp\"\nfn status(r: Response) -> number { return r.status }\nfn of(p: Page) -> number { return status(p.answer) }\nof(make())";
