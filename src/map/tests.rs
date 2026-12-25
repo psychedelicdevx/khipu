@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
 use std::rc::Rc;
 
-use super::{Map, Table};
+use super::{EMPTY, Map, Table, feed, home};
 use crate::checker::Checker;
 use crate::gc;
 use crate::parser::Parser;
@@ -66,6 +67,34 @@ fn agrees_with_a_known_map_over_many_random_steps() {
     for (key, value) in &known {
         assert_eq!(map.get(&Value::Number(*key as f64)), Ok(Some(value)));
     }
+}
+
+#[test]
+fn keys_chosen_to_share_a_slot_are_spread_by_the_secret() {
+    let slots = 1024;
+    let chosen: Vec<Value> = (0..)
+        .map(|n| text(&format!("key{n}")))
+        .filter(|key| {
+            let mut state = DefaultHasher::new();
+            feed(key, &mut state).unwrap();
+            home(state.finish()).is_multiple_of(slots)
+        })
+        .take(300)
+        .collect();
+    let mut map = Map::default();
+    for key in &chosen {
+        map.insert(key.clone(), Value::None).unwrap();
+    }
+    assert!(map.slots.len() <= slots);
+    let mask = map.slots.len() - 1;
+    let steps: usize = (0..map.slots.len())
+        .filter(|at| map.slots[*at] != EMPTY)
+        .map(|at| at.wrapping_sub(home(map.slots[at])) & mask)
+        .sum();
+    assert!(
+        steps < 10 * chosen.len(),
+        "{steps} steps, 44850 without a secret"
+    );
 }
 
 #[test]
