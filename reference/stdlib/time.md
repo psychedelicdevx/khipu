@@ -434,7 +434,7 @@ fn Time.every(seconds: number) -> channel uses Time
 A channel that gets a value every so many seconds, the number of the beat, counted from 1. `close` stops it, and so does nobody holding the channel any more.
 
 ```js
-let beat = Time.every(0.05)
+let beat = Time.every(0.25)
 for _ in range(3) {
     print("beat", receive(beat))
 }
