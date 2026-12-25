@@ -4,7 +4,7 @@ use super::{
 
 pub enum Test {
     If(Expr),
-    Let(Pattern, Expr, Vec<Mention>),
+    Let(Pattern, Box<Expr>, Vec<Mention>),
 }
 
 impl Test {
@@ -26,7 +26,7 @@ impl Test {
                     let rest = Pattern::Bind("else#".to_string());
                     vec![arm(pattern, then), arm(rest, otherwise)]
                 };
-                Stmt::Expr(Expr::Match(Box::new(value), arms))
+                Stmt::Expr(Expr::Match(value, arms))
             }
         }
     }
@@ -65,7 +65,8 @@ impl Parser {
         let pattern = self.pattern()?;
         let named = self.index.mentions.split_off(noted);
         self.expect(Token::Equals)?;
-        Ok(Test::Let(pattern, self.restricted_expression()?, named))
+        let value = Box::new(self.restricted_expression()?);
+        Ok(Test::Let(pattern, value, named))
     }
 
     pub(super) fn tested(
