@@ -1262,7 +1262,7 @@ fn test_waits_for_the_tasks_a_test_spawned() {
             "test \"as it should\" fails \"index 7 is out of range\" {\n    spawn(late, 5000000, 7)\n}\n",
             "test \"waiting\" {\n    spawn(stuck, channel())\n}\n",
             "test \"running\" {\n    spawn(busy)\n}\n",
-            "test \"both\" {\n    spawn(busy)\n    spawn(late, 30000000, 8)\n}\n",
+            "test \"both\" {\n    spawn(busy)\n    spawn(late, 3000000, 8)\n}\n",
             "test \"no tasks\" {\n}\n",
         ),
     )
