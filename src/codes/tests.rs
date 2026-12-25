@@ -1,7 +1,8 @@
 use super::*;
 use crate::error::Error;
 
-const FRAGMENTS: [&str; 29] = [
+const FRAGMENTS: [&str; 30] = [
+    "GET, HEAD, POST, PUT, PATCH, DELETE",
     "Content-Type: multipart/1;rn boundary=\"=_khipu_1\"rnrn",
     "1 sent a line that is not UTF-8",
     "the system sends no datagram that large",

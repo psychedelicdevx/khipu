@@ -39,6 +39,45 @@ A page lives in the browser's sandbox, so some things are not available:
 
 Everything else behaves as it does in the terminal: types, structs, enums, `match`, contracts, closures and the whole list and string library.
 
+## Pages that a server sends
+
+The other way to the browser is a server that sends pages, as in chapter 11. `Http.files` serves a whole folder, and `Response.events` sends news to a page that is open:
+
+```js
+fn tick(client: channel) {
+    let n = 0
+    while !client.is_closed() && n < 1000 {
+        n = n + 1
+        send(client, { event: "count", data: n })
+    }
+    close(client)
+}
+
+fn news(request: Request, params: list<list<string>>) -> Response {
+    let client = channel()
+    spawn(tick, client)
+    return Response.events(client)
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "GET", pattern: "/news", handler: news },
+], Http.files("public")))
+```
+
+The page is `public/index.html`:
+
+```html
+<p id="count"></p>
+<script>
+  const news = new EventSource("/news")
+  news.addEventListener("count", event => {
+    document.getElementById("count").textContent = event.data
+  })
+</script>
+```
+
+`Http.files` finds the type of each file, sends it compressed, answers a browser that has it already with a 304, and never leaves the folder. The task that sends the news learns from `is_closed()` that the visitor has gone. A page that also wants to send, a chat for example, needs a [websocket](11-standard-library.md).
+
 ## The playground
 
 The playground runs the interpreter in the browser, in a web worker, so a long loop never freezes the page, and Stop ends it. Errors are underlined as you type, Format tidies the code the way `khipu fmt` does, and Copy link shares a program. The same limits apply as for web pages. To run it yourself:

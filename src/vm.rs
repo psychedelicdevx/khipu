@@ -771,6 +771,9 @@ impl Vm {
                     self.budget -= 1;
                     if self.budget == 0 {
                         self.budget = SLICE;
+                        if let Some(late) = crate::http::late() {
+                            fail!(late);
+                        }
                         if self.preemptive || crate::interrupt::asked() {
                             self.frames.push(Frame {
                                 closure: Rc::clone(&closure),
@@ -1137,6 +1140,9 @@ impl Vm {
                             self.budget -= 1;
                             if self.budget == 0 {
                                 self.budget = SLICE;
+                                if let Some(late) = crate::http::late() {
+                                    fail!(late);
+                                }
                                 if self.preemptive || crate::interrupt::asked() {
                                     self.frames.push(Frame {
                                         closure: Rc::clone(&closure),
@@ -1778,6 +1784,9 @@ impl Vm {
                             self.budget -= 1;
                             if self.budget == 0 {
                                 self.budget = SLICE;
+                                if let Some(late) = crate::http::late() {
+                                    fail!(late);
+                                }
                                 if self.preemptive || crate::interrupt::asked() {
                                     self.frames.push(Frame {
                                         closure: Rc::clone(&closure),

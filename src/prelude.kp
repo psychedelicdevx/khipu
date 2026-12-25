@@ -2529,6 +2529,12 @@ struct Url {
     query: string?,
     fragment: string?,
 
+    fn join(base: string, link: string) -> string
+        example Url.join("https://a.example/b/c?d", "../e") == "https://a.example/e"
+    {
+        return url_join#(base, link)
+    }
+
     fn parse(text: string) -> Url?
         example Url.parse("https://khipu.dev:8080/docs?q=1")?.port == 8080
         example Url.parse("/docs") == none
@@ -3558,6 +3564,7 @@ struct Response {
     body: any,
     headers: record,
     bytes: bytes?,
+    url: string?,
 
     fn ok(self) -> bool
         example Response.text("hi").ok() == true
@@ -3617,6 +3624,18 @@ struct Response {
         example Response.websocket_with(fn(socket) {}, {}).status == 101
     {
         return Response { status: 101, body: { khipu_websocket: handler, khipu_options: options }, headers: {} }
+    }
+
+    fn redirect(location: string) -> Response
+        example Response.redirect("/home").headers.location == "/home"
+    {
+        return Response { status: 303, body: "", headers: { location: location } }
+    }
+
+    fn no_content() -> Response
+        example Response.no_content().status == 204
+    {
+        return Response { status: 204, body: "", headers: {} }
     }
 
     fn unauthorized() -> Response
@@ -3692,11 +3711,51 @@ struct Request {
     bytes: bytes,
     id: string?,
     ip: string?,
+    params: list<list<string>>?,
 
     fn json(self) -> any
         example (Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "{\"a\": 1}", bytes: bytes([]) }).json().a == 1
     {
-        return json_parse#(self.body)
+        return request_json#(self.body)
+    }
+
+    fn param(self, name: string) -> string
+        example (Request { method: "GET", path: "/7", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]), params: [["id", "7"]] }).param("id") == "7"
+    {
+        for param in self.params ?? [] {
+            if param[0] == name {
+                return param[1]
+            }
+        }
+        parameter_missing#(name)
+        return ""
+    }
+
+    fn param_number(self, name: string) -> number
+        example (Request { method: "GET", path: "/7", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]), params: [["id", "7"]] }).param_number("id") == 7
+    {
+        return parameter_number#(name, self.param(name))
+    }
+
+    fn query_param(self, name: string) -> string?
+        example (Request { method: "GET", path: "/", query: "q=tea", query_params: { q: "tea" }, headers: {}, body: "", bytes: bytes([]) }).query_param("q") == "tea"
+        example (Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).query_param("q") == none
+    {
+        if keys(self.query_params).contains(name) {
+            return self.query_params[name]
+        }
+        return none
+    }
+
+    fn query_number(self, name: string) -> number?
+        example (Request { method: "GET", path: "/", query: "page=2", query_params: { page: "2" }, headers: {}, body: "", bytes: bytes([]) }).query_number("page") == 2
+        example (Request { method: "GET", path: "/", query: "page=2", query_params: { page: "2" }, headers: {}, body: "", bytes: bytes([]) }).query_number("size") == none
+    {
+        let text = self.query_param(name)
+        if text == none {
+            return none
+        }
+        return parameter_number#(name, text)
     }
 
     fn form(self) -> Form
@@ -3745,14 +3804,84 @@ struct Route {
     method: string,
     pattern: string,
     handler: any,
+    max_body: number?,
+    timeout: number?,
+}
+
+struct HttpClient {
+    id: number,
+    owner: channel,
+
+    fn request(self, method: string, url: string, body: string, headers: record) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        let parts = client_request#(self.id, method, url, body, headers)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
+    }
+
+    fn get(self, url: string) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        return self.request("GET", url, "", {})
+    }
+
+    fn post(self, url: string, body: string) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        return self.request("POST", url, body, {})
+    }
+
+    fn post_json(self, url: string, value: any) -> Response uses Http
+        example Http.client({}).id > 0
+    {
+        return self.request("POST", url, json_stringify#(value), { "content-type": "application/json" })
+    }
+
+    fn get_all(self, urls: list<string>) -> list<Response> uses Http
+        example Http.client({}).get_all([]).len() == 0
+    {
+        let replies: list<Response> = []
+        for parts in client_get_all#(self.id, urls) {
+            replies.push(Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] })
+        }
+        return replies
+    }
+
+    fn upload(self, url: string, fields: record, files: record) -> Response uses Http, File
+        example Http.client({}).id > 0
+    {
+        let parts = client_upload#(self.id, url, fields, files)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
+    }
+
+    fn download(self, url: string, path: string) -> Response uses Http, File
+        example Http.client({}).id > 0
+    {
+        let parts = client_download#(self.id, url, path)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
+    }
 }
 
 struct Http {
+    fn client(options: record) -> HttpClient uses Http
+        example Http.client({ retries: 3 }).id > 0
+    {
+        let made = client#(options)
+        return HttpClient { id: made[0], owner: made[1] }
+    }
+
     fn request(method: string, url: string, body: string, headers: record) -> Response uses Http
         example Http.request != none
     {
         let parts = fetch#(method, url, body, headers)
-        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
+    }
+
+    fn request_with(method: string, url: string, options: record) -> Response uses Http
+        example Http.request_with != none
+    {
+        let parts = request_with#(method, url, options)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
     }
 
     fn get(url: string) -> Response uses Http
@@ -3825,6 +3954,32 @@ struct Http {
         }
     }
 
+    fn cors(handler: fn(Request) -> Response, options: record) -> fn(Request) -> Response
+        example Http.cors(fn(request: Request) -> Response { return Response.text("hi") }, { origins: "*" })(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).headers["access-control-allow-origin"] == "*"
+    {
+        cors_check#(options)
+        return fn(request: Request) -> Response {
+            let answer = cors#(options, request.method, request.headers)
+            if answer[0] {
+                return Response { status: 204, body: "", headers: answer[1] }
+            }
+            around#(answer[1])
+            let response = handler(request)
+            return Response { status: response.status, body: response.body, headers: headers_with#(response.headers, answer[1]), bytes: response.bytes }
+        }
+    }
+
+    fn secure(handler: fn(Request) -> Response, headers: record) -> fn(Request) -> Response
+        example Http.secure(fn(request: Request) -> Response { return Response.text("hi") }, {})(Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).headers["x-frame-options"] == "DENY"
+    {
+        let all = secure#(headers)
+        return fn(request: Request) -> Response {
+            around#(all)
+            let response = handler(request)
+            return Response { status: response.status, body: response.body, headers: headers_with#(response.headers, all), bytes: response.bytes }
+        }
+    }
+
     fn router(routes: list<Route>, not_found: any) -> fn(Request) -> Response
         example Http.router != none
     {
@@ -3836,6 +3991,10 @@ struct Http {
                 let params = match_path(route.pattern, request.path)
                 if params != none {
                     metrics_route#(route.pattern)
+                    request.params = params
+                    if route.max_body != none || route.timeout != none {
+                        route_limits#(request, route.max_body, route.timeout)
+                    }
                     return route.handler(request, params ?? [])
                 }
             }

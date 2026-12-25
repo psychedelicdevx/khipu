@@ -1129,14 +1129,24 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
             && !world.failed()
             && !crate::interrupt::asked()
         {
-            world = program
-                .wake
-                .wait(world)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            world = match crate::http::left() {
+                None => program
+                    .wake
+                    .wait(world)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                Some(left) if left.is_zero() => break,
+                Some(left) => {
+                    let woken = program.wake.wait_timeout(world, left);
+                    woken.unwrap_or_else(std::sync::PoisonError::into_inner).0
+                }
+            };
         }
         world.end(&wait);
         if wait.armed.swap(false, Ordering::AcqRel) {
             drop(world);
+            if let Some(late) = crate::http::late() {
+                return crate::record::received(crate::record::hold(), channels, 0, Err(late));
+            }
             if crate::interrupt::asked() {
                 return Err(crate::interrupt::STOPPED.to_string());
             }
