@@ -350,7 +350,7 @@ cake, large 4
 
 ## Http
 
-`Http.serve(port, handler)` runs a small web server on `localhost`. The handler is a function from a `Request` to a `Response`. A request has `method`, `path`, `query`, `headers` and `body`, and a `json()` method. `Response` has constructors for the common cases: `Response.text`, `Response.html`, `Response.from_json` and `Response.error(status, message)`:
+`Http.serve(port, handler)` runs a small web server on `localhost`. The handler is a function from a `Request` to a `Response`. A request has `method`, `path`, `query`, `headers` and `body`, and a `json()` method. `Response` has constructors for the common cases: `Response.text`, `Response.html`, `Response.from_json`, `Response.redirect(location)` and `Response.error(status, message)`:
 
 ```js
 fn handle(request: Request) -> Response {

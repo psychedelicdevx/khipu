@@ -416,6 +416,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "the request does not hold a form, *",
+            "the body may have at most *",
+            "the request took longer than *",
+            "the parameter '*' should *",
             "the form does not say what separates its parts",
             "the form is broken: *",
             "the form has more than * parts",
@@ -533,6 +536,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &[
             "cannot reach *",
             "cannot read the reply from *",
+            "the reply from * has more than *",
             "cannot start TLS *",
             "lost the connection to *",
             "* did not answer with events: *",
@@ -575,6 +579,8 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "'*' shifts by *",
             "* does not fit, *",
             "'*' should *",
+            "'*' of a route should *",
+            "the route has no parameter *",
             "* should be *",
             "can only sort *",
             "select can only receive *",

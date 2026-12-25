@@ -1819,6 +1819,426 @@ fn a_folder_is_served_in_one_call_with_large_files_in_pieces() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+const AROUND: &str = "fn note(request: Request, params: list<list<string>>) -> Response {
+    return Response.text(\"${request.param_number(\"id\") + (request.query_number(\"more\") ?? 0)}\")
+}
+fn wrong(request: Request, params: list<list<string>>) -> Response {
+    return Response.text(request.param(\"name\"))
+}
+fn json(request: Request, params: list<list<string>>) -> Response {
+    return Response.from_json(request.json())
+}
+fn wait(request: Request, params: list<list<string>>) -> Response {
+    receive(channel())
+    return Response.no_content()
+}
+fn work(request: Request, params: list<list<string>>) -> Response {
+    let text = \"\"
+    while true {
+        text = \"${text.len()}\"
+    }
+    return Response.text(text)
+}
+fn moved(request: Request, params: list<list<string>>) -> Response {
+    return Response.redirect(\"/notes/7\")
+}
+fn empty(request: Request, params: list<list<string>>) -> Response {
+    return Response.no_content()
+}
+let routes = [
+    Route { method: \"GET\", pattern: \"/notes/:id\", handler: note },
+    Route { method: \"GET\", pattern: \"/wrong\", handler: wrong },
+    Route { method: \"POST\", pattern: \"/json\", handler: json, max_body: 10 },
+    Route { method: \"GET\", pattern: \"/wait\", handler: wait, timeout: 0.2 },
+    Route { method: \"GET\", pattern: \"/work\", handler: work, timeout: 0.2 },
+    Route { method: \"GET\", pattern: \"/moved\", handler: moved },
+    Route { method: \"GET\", pattern: \"/empty\", handler: empty },
+]
+fn missing(request: Request) -> Response {
+    return Response.error(404, \"not found\")
+}
+";
+
+fn around_server() -> u16 {
+    let port = free_port();
+    let source = format!(
+        "{AROUND}let handler = Http.router(routes, missing)\nHttp.serve({port}, Http.secure(Http.cors(handler, {{ origins: [\"https://a.example\"], credentials: true, exposes: [\"x-total\"] }}), {{ \"x-frame-options\": \"SAMEORIGIN\", \"referrer-policy\": none }}))"
+    );
+    std::thread::spawn(move || {
+        let _ = run(&source);
+    });
+    ready(port);
+    port
+}
+
+fn asked(port: u16, request: &str) -> (String, String) {
+    let (head, body) = http_exchange(port, request.as_bytes());
+    (head, String::from_utf8(body).unwrap())
+}
+
+#[test]
+fn a_parameter_that_is_wrong_is_the_mistake_of_the_client_and_is_named() {
+    let port = around_server();
+    for (request, status, body) in [
+        ("GET /notes/7", 200, "7"),
+        ("GET /notes/7?more=2.5", 200, "9.5"),
+        (
+            "GET /notes/x",
+            400,
+            "the parameter 'id' should be a number, got 'x'",
+        ),
+        (
+            "GET /notes/inf",
+            400,
+            "the parameter 'id' should be a number, got 'inf'",
+        ),
+        (
+            "GET /notes/7?more=",
+            400,
+            "the parameter 'more' should be a number, got ''",
+        ),
+        ("GET /wrong", 500, "internal server error"),
+        ("GET /moved", 303, ""),
+        ("GET /empty", 204, ""),
+    ] {
+        let (head, got) = asked(
+            port,
+            &format!("{request} HTTP/1.1\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(
+            head.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{request}: {head}"
+        );
+        assert_eq!(got, body, "{request}");
+        assert!(head.contains("x-frame-options: SAMEORIGIN\r\n"), "{head}");
+        assert_eq!(head.contains("content-length"), status != 204, "{head}");
+    }
+    let (head, _) = asked(port, "GET /moved HTTP/1.1\r\nConnection: close\r\n\r\n");
+    assert!(head.contains("location: /notes/7\r\n"), "{head}");
+}
+
+#[test]
+fn a_route_has_limits_of_its_own_for_size_and_time() {
+    let port = around_server();
+    let post = |body: &str| {
+        format!(
+            "POST /json HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    assert_eq!(asked(port, &post("[1]")).1, "[1]");
+    let (head, body) = asked(port, &post("[1,2,3,4,5,6]"));
+    assert!(head.starts_with("HTTP/1.1 413 "), "{head}");
+    assert_eq!(body, "the body may have at most 10 bytes, got 13");
+    let (head, _) = asked(port, &post("[1"));
+    assert!(head.starts_with("HTTP/1.1 400 "), "{head}");
+    for path in ["/wait", "/work"] {
+        let (head, body) = asked(
+            port,
+            &format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(
+            head.starts_with("HTTP/1.1 504 Gateway Timeout\r\n"),
+            "{head}"
+        );
+        assert_eq!(
+            body,
+            "the request took longer than the 0.2 s its route allows"
+        );
+    }
+    assert_eq!(
+        asked(port, "GET /notes/1 HTTP/1.1\r\nConnection: close\r\n\r\n").1,
+        "1"
+    );
+}
+
+#[test]
+fn a_page_from_an_allowed_origin_may_read_answers_and_errors_and_no_other() {
+    let port = around_server();
+    let from = |method: &str, path: &str, origin: &str, more: &str| {
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nOrigin: {origin}\r\n{more}Connection: close\r\n\r\n"
+        );
+        asked(port, &request).0
+    };
+    for path in ["/notes/7", "/notes/x", "/wrong", "/none"] {
+        let head = from("GET", path, "https://a.example", "");
+        for line in [
+            "access-control-allow-origin: https://a.example\r\n",
+            "access-control-allow-credentials: true\r\n",
+            "access-control-expose-headers: x-total\r\n",
+            "vary: origin\r\n",
+            "x-content-type-options: nosniff\r\n",
+        ] {
+            assert!(head.contains(line), "{path}: {head}");
+        }
+        assert!(!head.contains("referrer-policy"), "{head}");
+    }
+    let head = from("GET", "/notes/7", "https://b.example", "");
+    assert!(
+        head.contains("vary: origin\r\n") && !head.contains("access-control"),
+        "{head}"
+    );
+    let ask = "Access-Control-Request-Method: PUT\r\nAccess-Control-Request-Headers: x-key\r\n";
+    let head = from("OPTIONS", "/notes/7", "https://a.example", ask);
+    assert!(head.starts_with("HTTP/1.1 204 No Content\r\n"), "{head}");
+    assert!(
+        head.contains("access-control-allow-headers: x-key\r\n"),
+        "{head}"
+    );
+    assert!(
+        head.contains("access-control-allow-methods: GET, HEAD, POST, PUT, PATCH, DELETE\r\n"),
+        "{head}"
+    );
+    assert!(head.contains("access-control-max-age: 600\r\n"), "{head}");
+    let head = from("OPTIONS", "/notes/7", "https://b.example", ask);
+    assert!(
+        head.starts_with("HTTP/1.1 204 ") && !head.contains("access-control"),
+        "{head}"
+    );
+}
+
+#[test]
+fn options_for_other_origins_are_checked_before_the_server_starts() {
+    let handler = "fn(request: Request) -> Response { return Response.text(\"hi\") }";
+    for (options, message) in [
+        (
+            "{}",
+            "Http.cors needs the option origins, a list of origins or \"*\"",
+        ),
+        (
+            "{ origins: \"*\", credentials: true }",
+            "Http.cors needs a list of origins to allow credentials, \"*\" is not enough",
+        ),
+        (
+            "{ origins: [\"example.com\"] }",
+            "'origins' should hold origins such as https://example.com, got 'example.com'",
+        ),
+        (
+            "{ origins: [\"https://example.com/\"] }",
+            "'origins' should hold origins such as https://example.com, got 'https://example.com/'",
+        ),
+        (
+            "{ origins: \"*\", age: 1 }",
+            "Http.cors has no option 'age', the options are origins, methods, headers, exposes, credentials, max_age",
+        ),
+        (
+            "{ origins: \"*\", max_age: -1 }",
+            "'max_age' should be a number of seconds from 0 up, got -1",
+        ),
+        (
+            "{ origins: \"*\", methods: \"GET\" }",
+            "'methods' should be a list of strings, got string",
+        ),
+    ] {
+        assert_eq!(
+            error(&format!("Http.cors({handler}, {options})")).message,
+            message
+        );
+    }
+}
+
+const REMOTE: &str = "let tries = channel()
+send(tries, 0)
+fn handle(request: Request) -> Response {
+    let headers = request.headers
+    let cookie = \"\"
+    if keys(headers).contains(\"cookie\") {
+        cookie = headers.cookie
+    }
+    if request.path == \"/login\" {
+        return Cookie.set(Response.redirect(\"me?x=1\"), \"sid\", \"7\", { secure: false })
+    }
+    if request.path == \"/me\" {
+        return Response.text(\"${request.method} ${cookie} ${request.query} ${keys(headers).contains(\"content-type\")}\")
+    }
+    if request.path == \"/away\" {
+        return Response.redirect(\"http://127.0.0.1:${request.query}/secret\")
+    }
+    if request.path == \"/secret\" {
+        return Response.text(\"${keys(headers).contains(\"authorization\")} ${keys(headers).contains(\"x-own\")}\")
+    }
+    if request.path == \"/loop\" {
+        return Response.redirect(\"/loop\")
+    }
+    if request.path == \"/busy\" {
+        let n = (receive(tries) ?? 0) + 1
+        send(tries, n)
+        if n % 3 != 0 {
+            return Response { status: 503, body: \"busy\", headers: { \"retry-after\": \"0\" } }
+        }
+        return Response.text(\"try ${n} ${request.body}\")
+    }
+    if request.path == \"/form\" {
+        let form = request.form_with({ max_file: 5000000 })
+        let file = form.files[0]
+        return Response.text(\"${form.get(\"name\")} ${form.get(\"age\")} ${file.name} ${file.file_name} ${file.type} ${file.size}\")
+    }
+    if request.path == \"/large\" {
+        return Response { status: 200, body: \"x\".repeat(12000000), headers: {} }
+    }
+    return Response.text(\"${request.method} ${request.path} ${request.body}\")
+}";
+
+fn remote() -> u16 {
+    let port = free_port();
+    start_server(port, REMOTE);
+    port
+}
+
+#[test]
+fn a_client_keeps_its_base_headers_and_cookies_between_calls() {
+    let (port, other) = (remote(), remote());
+    let client = format!(
+        "let api = Http.client({{ base: \"http://localhost:{port}/\", headers: {{ authorization: \"Bearer x\", \"x-own\": \"1\" }}, cookies: true }})\n"
+    );
+    for (program, expected) in [
+        ("api.get(\"/notes\").body".to_string(), "GET /notes "),
+        (
+            "api.post(\"notes\", \"hello\").body".to_string(),
+            "POST /notes hello",
+        ),
+        ("api.get(\"\").body".to_string(), "GET / "),
+        (
+            "api.post_json(\"/login\", 1).body".to_string(),
+            "GET sid=7 x=1 false",
+        ),
+        (
+            "api.get(\"/login\").status\nlet reply = api.get(\"/me\")\nreply.body".to_string(),
+            "GET sid=7  false",
+        ),
+        ("api.get(\"/secret\").body".to_string(), "true true"),
+        (format!("api.get(\"/away?{other}\").body"), "false true"),
+        (
+            format!("api.get(\"http://127.0.0.1:{other}/secret\").body"),
+            "false false",
+        ),
+    ] {
+        assert_eq!(string(&format!("{client}{program}")), expected, "{program}");
+    }
+    assert_eq!(
+        error(&format!("{client}api.get(\"/loop\")")).message,
+        format!("cannot reach http://localhost:{port}/loop: more than 10 redirects")
+    );
+    assert_eq!(
+        string(&format!(
+            "Http.client({{}}).get(\"http://localhost:{port}/login\").body"
+        )),
+        "GET  x=1 false"
+    );
+}
+
+#[test]
+fn a_client_tries_again_when_the_server_is_busy() {
+    let port = remote();
+    let ask = |retries: u32| {
+        string(&format!(
+            "let reply = Http.client({{ base: \"http://localhost:{port}\", retries: {retries} }}).post(\"/busy\", \"x\")\n\"${{reply.status}} ${{reply.body}}\""
+        ))
+    };
+    assert_eq!(ask(0), "503 busy");
+    assert_eq!(ask(1), "200 try 3 x");
+    assert_eq!(ask(1), "503 busy");
+    let gone = free_port();
+    let started = std::time::Instant::now();
+    let message = error(&format!(
+        "Http.client({{ retries: 1 }}).get(\"http://localhost:{gone}/\")"
+    ))
+    .message;
+    assert!(
+        message.starts_with(&format!("cannot reach http://localhost:{gone}/: ")),
+        "{message}"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_millis(250));
+}
+
+#[test]
+fn a_client_asks_for_several_pages_at_once_and_gives_them_in_order() {
+    let port = remote();
+    assert_eq!(
+        string(&format!(
+            "let urls: list<string> = []\nfor n in range(20) {{\n    urls.push(\"/${{n}}\")\n}}\nlet bodies: list<string> = []\nfor reply in Http.client({{ base: \"http://localhost:{port}\" }}).get_all(urls) {{\n    bodies.push(reply.body.trim())\n}}\nbodies.join(\",\")"
+        )),
+        (0..20)
+            .map(|n| format!("GET /{n}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let gone = free_port();
+    let message = error(&format!(
+        "Http.client({{}}).get_all([\"http://localhost:{port}/\", \"http://localhost:{gone}/\"])"
+    ))
+    .message;
+    assert!(
+        message.starts_with(&format!("cannot reach http://localhost:{gone}/: ")),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_client_sends_files_and_saves_large_answers_without_holding_them() {
+    let port = remote();
+    let dir = std::env::temp_dir().join(format!("khipu-client-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("photo.png"), vec![9; 3_000_000]).unwrap();
+    let folder = dir.display();
+    let client = format!("let api = Http.client({{ base: \"http://localhost:{port}\" }})\n");
+    assert_eq!(
+        string(&format!(
+            "{client}api.upload(\"/form\", {{ name: \"Ada\", age: 36 }}, {{ photo: \"{folder}/photo.png\" }}).body"
+        )),
+        "Ada 36 photo photo.png image/png 3000000"
+    );
+    assert_eq!(
+        string(&format!(
+            "{client}let reply = api.download(\"/large\", \"{folder}/large\")\n\"${{reply.status}} ${{reply.body.len()}} ${{File.read_bytes(\"{folder}/large\").len()}}\""
+        )),
+        "200 0 12000000"
+    );
+    assert_eq!(
+        string(&format!(
+            "{client}let reply = api.download(\"/busy\", \"{folder}/none\")\n\"${{reply.status}} ${{reply.body}} ${{File.exists(\"{folder}/none\")}}\""
+        )),
+        "503 busy false"
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    assert_eq!(
+        error(&format!(
+            "{client}api.upload(\"/form\", {{}}, {{ photo: \"/nonexistent/x\" }})"
+        ))
+        .message,
+        "cannot read /nonexistent/x: No such file or directory (os error 2)"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn what_is_wrong_with_the_options_of_a_client_is_said() {
+    for (options, message) in [
+        ("{ base: 1 }", "'base' should be a string, got number"),
+        (
+            "{ base: \"example.com\" }",
+            "cannot reach example.com: bad uri: example.com is missing scheme",
+        ),
+        ("{ headers: [] }", "'headers' should be a record, got list"),
+        (
+            "{ timeout: 0 }",
+            "'timeout' should be a number of seconds above 0 and up to 86400, got 0",
+        ),
+        (
+            "{ retries: 1.5 }",
+            "'retries' should be a whole number from 0 to 20, got 1.5",
+        ),
+        ("{ cookies: 1 }", "'cookies' should be a bool, got number"),
+        (
+            "{ retry: 1 }",
+            "Http.client has no option 'retry', the options are base, headers, timeout, retries, cookies",
+        ),
+    ] {
+        assert_eq!(error(&format!("Http.client({options})")).message, message);
+    }
+}
+
 #[test]
 fn a_task_that_sends_to_a_socket_whose_client_left_does_not_stop_the_server() {
     let port = free_port();
@@ -1875,4 +2295,145 @@ fn the_client_asks_again_on_the_connection_it_has() {
     });
     let ask = format!("Http.get(\"http://127.0.0.1:{port}/\").body");
     assert_eq!(string(&format!("{ask} + {ask} + {ask}")), "111");
+}
+
+#[test]
+fn a_request_with_options_says_what_it_sends_and_how_much_it_takes() {
+    let port = remote();
+    let site = format!("http://localhost:{port}");
+    let ask = |method: &str, path: &str, options: &str, show: &str| {
+        string(&format!(
+            "let reply = Http.request_with(\"{method}\", \"{site}{path}\", {options})\n\"{show}\""
+        ))
+    };
+    for (method, path, options, show, expected) in [
+        (
+            "post",
+            "/a",
+            "{ body: \"hi\" }",
+            "${reply.body}",
+            "POST /a hi".to_string(),
+        ),
+        (
+            "PUT",
+            "/a",
+            "{ body: bytes([104]) }",
+            "${reply.body}",
+            "PUT /a h".to_string(),
+        ),
+        (
+            "GET",
+            "/secret",
+            "{ headers: { \"x-own\": \"1\" } }",
+            "${reply.body}",
+            "false true".to_string(),
+        ),
+        (
+            "GET",
+            "/login",
+            "{}",
+            "${reply.status} ${reply.url}",
+            format!("200 {site}/me?x=1"),
+        ),
+        (
+            "GET",
+            "/login",
+            "{ redirects: 0 }",
+            "${reply.status} ${reply.url} ${reply.headers.location}",
+            format!("303 {site}/login me?x=1"),
+        ),
+        (
+            "GET",
+            "/large",
+            "{ max_body: 5, truncate: true }",
+            "${reply.body}",
+            "xxxxx".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ max_body: 11 }",
+            "${reply.body.len()}",
+            "11".to_string(),
+        ),
+        (
+            "GET",
+            "/large",
+            "{ max_body: 12000000 }",
+            "${reply.body.len()}",
+            "12000000".to_string(),
+        ),
+    ] {
+        assert_eq!(
+            ask(method, path, options, show),
+            expected,
+            "{path} {options}"
+        );
+    }
+    assert_eq!(
+        string(&format!("Http.get(\"{site}/login\").url ?? \"\"")),
+        format!("{site}/me?x=1")
+    );
+    for (method, path, options, message) in [
+        (
+            "GET",
+            "/loop",
+            "{ redirects: 2 }",
+            format!("cannot reach {site}/loop: more than 2 redirects"),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ max_body: 10 }",
+            format!("the reply from {site}/me has more than 10 bytes"),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ body: \"x\" }",
+            "'body' needs POST, PUT or PATCH, got GET".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ follow: false }",
+            "Http.request_with has no option 'follow', the options are headers, body, timeout, max_body, truncate, redirects".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ redirects: 21 }",
+            "'redirects' should be a whole number from 0 to 20, got 21".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ truncate: 1 }",
+            "'truncate' should be a bool, got number".to_string(),
+        ),
+    ] {
+        assert_eq!(
+            error(&format!(
+                "Http.request_with(\"{method}\", \"{site}{path}\", {options})"
+            ))
+            .message,
+            message
+        );
+    }
+}
+
+#[test]
+fn a_request_with_a_timeout_does_not_wait_longer() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let started = std::time::Instant::now();
+    let message = error(&format!(
+        "Http.request_with(\"GET\", \"http://127.0.0.1:{port}/\", {{ timeout: 0.3 }})"
+    ))
+    .message;
+    assert!(
+        message.starts_with(&format!("cannot reach http://127.0.0.1:{port}/: timeout")),
+        "{message}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }

@@ -146,7 +146,7 @@ All of it is online at [psychedelicdevx.github.io/khipu](https://psychedelicdevx
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
 | 14. Everyday language | `█░░░░░░░░░` 1 / 9 |
-| 15. A wider library | `██████░░░░` 7 / 12 |
+| 15. A wider library | `███████░░░` 8 / 12 |
 | 16. Tools | `█████░░░░░` 5 / 11 |
 | 17. Khipu at scale | `░░░░░░░░░░` 0 / 7 |
 | 18. Security tools | `░░░░░░░░░░` 0 / 7 |

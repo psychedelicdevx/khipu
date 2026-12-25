@@ -33,6 +33,27 @@ fn an_http_date_is_the_imf_fixdate_of_rfc_9110() {
     assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
     assert_eq!(http_date(951_782_400), "Tue, 29 Feb 2000 00:00:00 GMT");
     assert_eq!(http_date(4_102_444_799), "Thu, 31 Dec 2099 23:59:59 GMT");
+    for secs in [
+        0,
+        59,
+        951_782_400,
+        784_111_777,
+        1_709_164_799,
+        4_102_444_799,
+    ] {
+        assert_eq!(super::from_http_date(&http_date(secs)), Some(secs));
+    }
+    let old = super::from_http_date("Sunday, 06-Nov-94 08:49:37 GMT");
+    assert_eq!(old, Some(784_111_777));
+    for wrong in [
+        "",
+        "soon",
+        "Sun, 06 Nov 1994",
+        "Sun, 32 Nov 1994 08:49:37 GMT",
+        "Sun, x Nov 1994 08:49:37 GMT",
+    ] {
+        assert_eq!(super::from_http_date(wrong), None, "{wrong}");
+    }
 }
 
 #[test]

@@ -182,7 +182,7 @@ use super::body::{Filled, Filling, IN_MEMORY};
 pub use super::client::{events, fetch};
 use super::events::{HEARTBEAT, Listener};
 pub use super::files::files;
-use super::refusal::refused;
+use super::refusal::{refused, until};
 pub(super) use super::request::{
     Parsed, Raw, build_request, parse_request, read_request, take_request,
 };
@@ -431,7 +431,7 @@ impl Asked<'_> {
     }
 
     fn plain(&self, status: u16, body: &str) -> u16 {
-        let _ = self.write(status, body.as_bytes(), &Value::record(Vec::new()));
+        let _ = self.write(status, body.as_bytes(), &super::around::around());
         status
     }
 
@@ -442,10 +442,16 @@ impl Asked<'_> {
 }
 
 fn answer(vm: &mut Vm, handler: &Value, request: Value, asked: Asked, hub: &Hub) -> u16 {
-    let returned = match vm.call(handler.clone(), vec![request]) {
+    super::around::begin();
+    let returned = vm.call(handler.clone(), vec![request]);
+    until(None);
+    let returned = match returned {
         Ok(value) => value,
         Err(error) => {
             if let Some(status) = refused(&error.message) {
+                if status >= 500 {
+                    raised(&error);
+                }
                 return asked.plain(status, &error.message);
             }
             raised(&error);
@@ -1110,6 +1116,7 @@ pub(super) struct Hub {
 }
 
 const LISTENER: u64 = 0;
+const WAITING: libc::c_int = 4096;
 const TICK: Duration = Duration::from_millis(50);
 const PATIENCE: Duration = Duration::from_millis(5);
 const QUIET: Duration = Duration::from_secs(10);
@@ -1441,8 +1448,14 @@ pub fn serve(args: &[Value]) -> Result<Value, String> {
 
 fn bind(port: u16) -> Result<TcpListener, String> {
     crate::allow::serve(port)?;
-    TcpListener::bind(("127.0.0.1", port))
-        .map_err(|error| format!("cannot listen on port {port}: {error}"))
+    let failed = |error| format!("cannot listen on port {port}: {error}");
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(failed)?;
+    // SAFETY: the descriptor belongs to `listener`, which is alive; a second `listen` only
+    // changes how many connections may wait, std asks for 128.
+    if unsafe { libc::listen(listener.as_raw_fd(), WAITING) } != 0 {
+        return Err(failed(std::io::Error::last_os_error()));
+    }
+    Ok(listener)
 }
 
 pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
