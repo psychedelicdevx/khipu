@@ -54,6 +54,42 @@ print(started > 1700000000, Process.now() - started < 5)
 true true
 ```
 
+## cwd
+
+```text
+fn Process.cwd() -> string uses Process
+```
+
+The folder the program was started in, as an absolute path. Relative paths start there.
+
+```js
+print(Path.is_absolute(Process.cwd()))
+```
+
+```output
+true
+```
+
+## pid, hostname, platform
+
+```text
+fn Process.pid() -> number uses Process
+fn Process.hostname() -> string uses Process
+fn Process.platform() -> string uses Process
+```
+
+The number the system knows this program by, the name of the computer, and the system it runs: `"macos"` or `"linux"`.
+
+```js
+print(Process.pid() > 0, Process.hostname() != "")
+print(["macos", "linux"].contains(Process.platform()))
+```
+
+```output
+true true
+true
+```
+
 ## exit
 
 ```text

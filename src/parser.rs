@@ -1842,7 +1842,9 @@ pub fn contract_text(fail: &Expr) -> Option<String> {
 
 const RETURNED: &str = ", but it returned ";
 
-pub const EFFECTS: [&str; 6] = ["File", "Http", "Process", "Database", "Redis", "Time"];
+pub const EFFECTS: [&str; 7] = [
+    "File", "Http", "Process", "Database", "Redis", "Time", "Net",
+];
 
 pub const UNWRITTEN: &str = " has no body yet";
 const UNWRITTEN_RESULT: &str = "result#";

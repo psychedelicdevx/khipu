@@ -1,0 +1,91 @@
+struct Member {
+    id: string,
+    name: string,
+    out: channel,
+}
+
+enum Event {
+    Join(Member),
+    Say(string, string),
+    Leave(string),
+}
+
+let events = channel()
+
+fn tell(members: list<Member>, text: string) {
+    for member in members {
+        send(member.out, text)
+    }
+}
+
+fn joined(members: list<Member>, member: Member) -> list<Member> {
+    if members.any(fn(other: Member) -> bool { return other.name == member.name }) {
+        send(member.out, "* the name ${member.name} is taken")
+        close(member.out)
+        return members
+    }
+    let names = members.map(fn(other: Member) -> string { return other.name })
+    send(member.out, "* here: ${names.join(", ")}")
+    tell(members, "* ${member.name} joined")
+    members.push(member)
+    return members
+}
+
+fn left(members: list<Member>, id: string) -> list<Member> {
+    let rest = members.filter(fn(member: Member) -> bool { return member.id != id })
+    for member in members {
+        if member.id == id {
+            close(member.out)
+            tell(rest, "* ${member.name} left")
+        }
+    }
+    return rest
+}
+
+fn room() {
+    let members: list<Member> = []
+    while true {
+        match receive(events) {
+            Event.Join(member) => { members = joined(members, member) }
+            Event.Say(id, text) => {
+                for member in members {
+                    if member.id == id {
+                        tell(members.filter(fn(other: Member) -> bool { return other.id != id }), "${member.name}: ${text}")
+                    }
+                }
+            }
+            Event.Leave(id) => { members = left(members, id) }
+        }
+    }
+}
+
+fn deliver(connection: Connection, out: channel) uses Net {
+    let text = receive(out)
+    while text != none && connection.write("${text}\n") {
+        text = receive(out)
+    }
+    connection.close()
+}
+
+fn handle(connection: Connection) uses Net {
+    connection.timeout(10)
+    connection.max_line(1000)
+    connection.write("your name?\n")
+    let name = (connection.read_line() ?? "").trim()
+    if name.is_empty() {
+        return
+    }
+    let out = channel()
+    spawn(deliver, connection, out)
+    connection.timeout(600)
+    send(events, Event.Join(Member { id: connection.peer, name: name, out: out }))
+    let line: any = connection.read_line()
+    while line != none {
+        send(events, Event.Say(connection.peer, line))
+        line = connection.read_line()
+    }
+    send(events, Event.Leave(connection.peer))
+}
+
+spawn(room)
+Net.listen(8080).serve(handle)

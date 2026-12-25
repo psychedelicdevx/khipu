@@ -1285,29 +1285,7 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
         Value::Function(_) | Value::Native(_) => {}
         _ => return Err("Http.serve_tls needs a function to handle requests".to_string()),
     }
-    let tls = || {
-        crate::allow::file(&cert_path)?;
-        crate::allow::file(&key_path)?;
-        let certs = {
-            use rustls::pki_types::pem::PemObject;
-            rustls::pki_types::CertificateDer::pem_file_iter(&cert_path)
-                .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?
-        };
-        let key = {
-            use rustls::pki_types::pem::PemObject;
-            rustls::pki_types::PrivateKeyDer::from_pem_file(&key_path)
-                .map_err(|error| format!("cannot read key {key_path}: {error}"))?
-        };
-        let config = rustls::ServerConfig::builder_with_provider(super::tls::crypto())
-            .with_safe_default_protocol_versions()
-            .map_err(|error| format!("cannot build TLS config: {error}"))?
-            .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .map_err(|error| format!("cannot build TLS config: {error}"))?;
-        Ok(Some(Arc::new(config)))
-    };
+    let tls = || super::tls::server_tls(&cert_path, &key_path).map(Some);
     start_pool(tls, handler, Limits::default(), Vec::new(), port, "https")
 }
 
@@ -1319,6 +1297,10 @@ pub fn skip_serving(skip: bool) {
     SKIPPED.set(skip);
 }
 
+pub(crate) fn skipped() -> bool {
+    SKIPPED.get()
+}
+
 const WORKERS_PER_CORE: usize = 2;
 const MIN_WORKERS: usize = 4;
 const MAX_WORKERS: usize = 64;
@@ -1328,7 +1310,7 @@ static SHUTDOWN_ARC: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::Atomi
     std::sync::OnceLock::new();
 pub(super) static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn shutdown_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+pub(crate) fn shutdown_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     SHUTDOWN_ARC
         .get_or_init(|| std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)))
         .clone()
@@ -1339,6 +1321,11 @@ pub fn is_shutdown() -> bool {
     SHUTDOWN_ARC
         .get()
         .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+#[must_use]
+pub fn ends_on_signals() -> bool {
+    SHUTDOWN_ARC.get().is_some()
 }
 
 pub fn forget_shutdown() {
@@ -1400,7 +1387,7 @@ fn start_pool(
     if crate::record::replaying() {
         return replay_pool(&handler, limits, port, scheme);
     }
-    if SKIPPED.get() {
+    if skipped() {
         eprintln!("not serving {scheme} on port {port}: khipu test does not start servers");
         return Ok(Value::None);
     }

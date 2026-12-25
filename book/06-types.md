@@ -129,7 +129,7 @@ print(discount)
 0
 ```
 
-`?.` reads a field only when the value is there, and gives `none` otherwise:
+`?.` reads a field or calls a method only when the value is there, and gives `none` otherwise:
 
 ```js
 fn find_user(id: number) -> record? {
