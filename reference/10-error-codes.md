@@ -1106,7 +1106,7 @@ error[K317]: 'Pair<A, B>' expects 2 types, got 1
  --> main.kp:5
   |
 5 | fn total(p: Pair<number>) -> number {
-  |    ^^^^^
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 Right:

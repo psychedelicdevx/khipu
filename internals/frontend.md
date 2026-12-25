@@ -184,7 +184,7 @@ Because the mentions inside `${...}` carry positions in the file, `khipu rename 
 
 ## Types
 
-`Type` is defined in `src/parser.rs` because the parser makes the first ones. `parse_type` gives `Number`, `List(..)`, `Function(..)` and so on, and for any other name `Named(name)`, since it does not know what the name is. `Checker::resolve` replaces each `Named` with one of three: `Param` if the name is a type parameter of a function being checked, `Struct` or `Enum` if one is declared, and otherwise the error `unknown type`. No `Named` should be left in a type the checker compares.
+`Type` is defined in `src/parser.rs` because the parser makes the first ones. `parse_type` gives `Number`, `List(..)`, `Function(..)` and so on, and for any other name `Named(name, types)` with the types in its angle brackets, since it does not know what the name is. `Checker::resolve` replaces each `Named` with one of three: `Param` if the name is a type parameter of a function, struct or enum being checked, `Struct` or `Enum` if one is declared, and otherwise the error `unknown type`. No `Named` should be left in a type the checker compares.
 
 A few of the variants need a word.
 
@@ -249,13 +249,13 @@ At a call, `check_args` keeps `bindings`, a map from parameter to type, and goes
                 let bound = bound.clone();
                 assignable(actual, &bound)
             } else {
-                bindings.insert(name.clone(), actual.clone());
+                bindings.insert(name.clone(), widen(actual.clone()));
                 true
             }
         }
 ```
 
-The first argument that mentions a parameter decides it, and is never looked at again. Two arguments are not joined into a common type, so `same(none, 1)` with `fn same<T>(a: T, b: T)` fails with `should be none, got number`. `substitute` then puts the bindings into the result type, with `Any` for a parameter nothing bound.
+The first argument that mentions a parameter decides it, and is never looked at again. Two arguments are not joined into a common type, so `same(1, "a")` with `fn same<T>(a: T, b: T)` fails with `should be number, got string`. A `none` decides for `Any`, as it does in a `let`. `substitute` then puts the bindings into the result type, with `Any` for a parameter nothing bound.
 
 A generic function used as a value, not called, has no call to bind its parameters. `erase` replaces each `Param` that is not in force with `Any`, and `expression` does that for every variable and most fields. `call` takes the type of a named callee from `variable` directly, without `erase`, or no generic call would ever bind anything.
 
