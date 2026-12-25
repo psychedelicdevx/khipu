@@ -453,7 +453,7 @@ impl Subscription {
 }
 
 impl Endpoint for Subscription {
-    fn send(&self, _: &Value) -> Result<(), String> {
+    fn send(&self, _: &Value) -> Result<bool, String> {
         Err("a subscription cannot be sent values; publish on the Redis client".to_string())
     }
     fn close(&self, _: u16, _: &str) {

@@ -468,7 +468,7 @@ impl Drop for Socket {
 }
 
 impl crate::task::Endpoint for Socket {
-    fn send(&self, _: &Value) -> Result<(), String> {
+    fn send(&self, _: &Value) -> Result<bool, String> {
         Err("a connection cannot be sent values; use write".to_string())
     }
 

@@ -92,7 +92,7 @@ impl Udp {
 }
 
 impl crate::task::Endpoint for Udp {
-    fn send(&self, _: &Value) -> Result<(), String> {
+    fn send(&self, _: &Value) -> Result<bool, String> {
         Err("a datagram socket cannot be sent values; use send_to".to_string())
     }
 

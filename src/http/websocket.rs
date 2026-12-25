@@ -278,6 +278,7 @@ pub(super) struct Socket {
     writing: Mutex<()>,
     farewell: Mutex<Option<(Vec<u8>, Duration)>>,
     pub(super) closed: AtomicBool,
+    ended: AtomicBool,
     pub(super) channel: Weak<Channel>,
     pub(super) timeout: Duration,
     pub(super) deflate: bool,
@@ -337,7 +338,7 @@ impl Socket {
 }
 
 impl crate::task::Endpoint for Socket {
-    fn send(&self, value: &Value) -> Result<(), String> {
+    fn send(&self, value: &Value) -> Result<bool, String> {
         let (opcode, message) = match value {
             Value::Str(text) => (0x1, text.as_bytes()),
             Value::Bytes(bytes) => (0x2, bytes.as_slice()),
@@ -348,21 +349,29 @@ impl crate::task::Endpoint for Socket {
                 ));
             }
         };
-        let closed = || "cannot send on a closed websocket".to_string();
+        if self.ended.load(Ordering::SeqCst) {
+            return Err("cannot send on a closed websocket".to_string());
+        }
         if self.closed.load(Ordering::SeqCst) {
-            return Err(closed());
+            return Ok(false);
         }
         let sent = if self.deflate && message.len() >= COMPRESS_FROM {
             self.write(opcode | 0x40, &deflate(message), true)
         } else {
             self.write(opcode, message, true)
         };
-        sent.map_err(|_| closed())
+        if sent.is_err() {
+            self.shut(None, false);
+        }
+        Ok(sent.is_ok())
     }
 
     fn close(&self, code: u16, reason: &str) {
         let mut payload = code.to_be_bytes().to_vec();
         payload.extend_from_slice(reason.as_bytes());
+        if !self.closed.load(Ordering::SeqCst) {
+            self.ended.store(true, Ordering::SeqCst);
+        }
         self.shut(Some(&payload), true);
     }
 
@@ -458,7 +467,7 @@ impl Open {
             Ok(()) if self.socket.closed.load(Ordering::SeqCst) => {}
             Ok(()) if crate::task::pending(&self.channel) >= SOCKET_QUEUE => {
                 self.held = true;
-                hub.hold(Entry::Socket(self));
+                let _ = hub.hold(Entry::Socket(self));
             }
             Ok(()) => hub.park(Entry::Socket(self)),
         }
@@ -514,6 +523,7 @@ pub(super) fn websocket(
             fd,
             writing: Mutex::new(()),
             farewell: Mutex::new(None),
+            ended: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             channel,
             timeout: hub.limits.request_timeout,
@@ -713,6 +723,7 @@ pub fn websocket_connect(args: &[Value]) -> Result<Value, String> {
             fd,
             writing: Mutex::new(()),
             farewell: Mutex::new(None),
+            ended: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             channel,
             timeout: REQUEST_TIMEOUT,
@@ -999,6 +1010,7 @@ mod tests {
                 fd,
                 writing: Mutex::new(()),
                 farewell: Mutex::new(None),
+                ended: AtomicBool::new(false),
                 closed: AtomicBool::new(false),
                 channel,
                 timeout: Duration::from_secs(5),
@@ -1169,10 +1181,9 @@ mod tests {
         let mut rest = Vec::new();
         client.read_to_end(&mut rest).unwrap();
         assert_eq!(rest, [] as [u8; 0]);
-        assert_eq!(
-            open.socket.send(&Value::str("late")).unwrap_err(),
-            "cannot send on a closed websocket"
-        );
+        assert_eq!(open.socket.send(&Value::str("late")), Ok(false));
+        open.socket.close(1000, "");
+        assert_eq!(open.socket.send(&Value::str("later")), Ok(false));
         assert_eq!(
             open.socket.send(&Value::Number(1.0)).unwrap_err(),
             "a websocket can only send a string or bytes, got number"
@@ -1191,7 +1202,7 @@ mod tests {
         let mut rest = Vec::new();
         client.read_to_end(&mut rest).unwrap();
         assert_eq!(rest.len(), 9 + SIZE);
-        assert_eq!(sending.join().unwrap(), Ok(()));
+        assert_eq!(sending.join().unwrap(), Ok(true));
     }
 
     #[test]

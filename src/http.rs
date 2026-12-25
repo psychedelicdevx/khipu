@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 14] = [
+pub static NATIVES: [Native; 20] = [
     Native {
         name: "serve#",
         function: serve,
@@ -22,6 +22,18 @@ pub static NATIVES: [Native; 14] = [
     Native {
         name: "fetch#",
         function: fetch,
+    },
+    Native {
+        name: "fetch_events#",
+        function: events,
+    },
+    Native {
+        name: "files#",
+        function: files,
+    },
+    Native {
+        name: "channel_closed#",
+        function: crate::task::closed,
     },
     Native {
         name: "listen#",
@@ -50,6 +62,18 @@ pub static NATIVES: [Native; 14] = [
     Native {
         name: "websocket_protocol#",
         function: websocket_protocol,
+    },
+    Native {
+        name: "form#",
+        function: form,
+    },
+    Native {
+        name: "upload_bytes#",
+        function: upload_bytes,
+    },
+    Native {
+        name: "upload_save#",
+        function: upload_save,
     },
     Native {
         name: "match_path#",
@@ -208,6 +232,10 @@ fn unavailable(_: &[Value]) -> Result<Value, String> {
 #[cfg(target_arch = "wasm32")]
 use unavailable as fetch;
 #[cfg(target_arch = "wasm32")]
+use unavailable as events;
+#[cfg(target_arch = "wasm32")]
+use unavailable as files;
+#[cfg(target_arch = "wasm32")]
 use unavailable as listen;
 #[cfg(target_arch = "wasm32")]
 use unavailable as accept;
@@ -226,10 +254,19 @@ use unavailable as websocket_protocols;
 #[cfg(target_arch = "wasm32")]
 use unavailable as websocket_connect;
 
+#[cfg(target_arch = "wasm32")]
+use unavailable as form;
+#[cfg(target_arch = "wasm32")]
+use unavailable as upload_bytes;
+#[cfg(target_arch = "wasm32")]
+use unavailable as upload_save;
+
+#[cfg(not(target_arch = "wasm32"))]
+use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
-    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, ends_on_signals, fetch,
-    forget_shutdown, is_shutdown, listen, respond, serve, serve_tls, skip_serving,
+    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, ends_on_signals, events, fetch,
+    files, forget_shutdown, is_shutdown, listen, respond, serve, serve_tls, skip_serving,
     websocket_connect, websocket_protocols, websocket_request,
 };
 
@@ -245,7 +282,22 @@ mod testing;
 mod tests;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod body;
+
+#[cfg(not(target_arch = "wasm32"))]
 mod client;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod events;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod files;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod form;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod refusal;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tls;
@@ -259,6 +311,5 @@ mod response;
 #[cfg(not(target_arch = "wasm32"))]
 mod websocket;
 
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg(not(target_arch = "wasm32"))]
 mod server;

@@ -16,12 +16,13 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 89] = [
+pub const TAKEN: [&str; 93] = [
     "accept#",
     "append_file#",
     "args#",
     "auth_hash#",
     "auth_token#",
+    "channel_closed#",
     "copy_file#",
     "copy_folder#",
     "csv_part#",
@@ -38,7 +39,9 @@ pub const TAKEN: [&str; 89] = [
     "emit#",
     "env#",
     "fetch#",
+    "fetch_events#",
     "file_exists#",
+    "files#",
     "file_info#",
     "file_permissions#",
     "find_files#",
@@ -98,6 +101,7 @@ pub const TAKEN: [&str; 89] = [
     "time_steady#",
     "time_wall#",
     "timer#",
+    "upload_save#",
     "uuid_v4#",
     "uuid_v7#",
     "websocket_connect#",
@@ -369,7 +373,10 @@ pub fn call(native: &Native, args: &[Value]) -> Result<Value, String> {
         return run();
     }
     if SHOWN.contains(&native.name) && !outside() {
-        return ordered(native.name, |_| (run(), Json::Null));
+        return ordered(native.name, |detail| {
+            let given = (!detail.is_null()).then(|| outcome(detail));
+            (given.unwrap_or_else(run), Json::Null)
+        });
     }
     if TAKEN.contains(&native.name) {
         let result = taken(native.name, run)?;
@@ -656,8 +663,8 @@ pub fn channel() -> Value {
 struct Replayed;
 
 impl task::Endpoint for Replayed {
-    fn send(&self, _: &Value) -> Result<(), String> {
-        Ok(())
+    fn send(&self, _: &Value) -> Result<bool, String> {
+        Ok(true)
     }
 
     fn close(&self, _: u16, _: &str) {}

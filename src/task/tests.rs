@@ -194,8 +194,8 @@ fn a_test_waits_as_long_as_its_tasks_go_on_ending() {
 fn a_task_listening_to_the_outside_is_not_named_when_the_program_ends() {
     struct Silent;
     impl super::Endpoint for Silent {
-        fn send(&self, _: &crate::value::Value) -> Result<(), String> {
-            Ok(())
+        fn send(&self, _: &crate::value::Value) -> Result<bool, String> {
+            Ok(true)
         }
         fn close(&self, _: u16, _: &str) {}
         fn protocol(&self) -> Option<String> {

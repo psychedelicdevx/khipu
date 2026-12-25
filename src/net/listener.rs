@@ -176,7 +176,7 @@ impl Listener {
 }
 
 impl crate::task::Endpoint for Listener {
-    fn send(&self, _: &Value) -> Result<(), String> {
+    fn send(&self, _: &Value) -> Result<bool, String> {
         Err("a listener cannot be sent values; use accept or serve".to_string())
     }
 

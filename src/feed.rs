@@ -15,7 +15,7 @@ pub struct Source {
 }
 
 impl Endpoint for Source {
-    fn send(&self, _: &crate::value::Value) -> Result<(), String> {
+    fn send(&self, _: &crate::value::Value) -> Result<bool, String> {
         Err(format!("{} cannot be sent values", self.what))
     }
 

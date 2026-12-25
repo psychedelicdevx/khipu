@@ -52,6 +52,8 @@ const FREE: &[&str] = &[
     "key#",
     "websocket_request#",
     "websocket_protocols#",
+    "form#",
+    "upload_bytes#",
     "match_path#",
     "json_parse#",
     "json_stringify#",

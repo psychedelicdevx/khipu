@@ -139,7 +139,7 @@ The woken task does not receive the value it was woken by. It runs `wait_for` ag
 `wait_for` decides first whether this wait counts as blocked:
 
 ```excerpt src/task.rs
-    let counted = channels.iter().all(|channel| channel.port.is_none());
+    let counted = channels.iter().all(|channel| !channel.outside());
 ```
 
 Under the `World` lock, `World::begin` adds the wait to `blocked` before it looks at any channel, and then `take_or_wait` walks them. The count is taken back off by `World::end`, under the same lock, and `over` makes sure that happens once, whoever comes first:

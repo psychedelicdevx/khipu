@@ -53,10 +53,14 @@ resize 2
 ## send
 
 ```text
-fn send(channel: channel, value: any)
+fn send(channel: channel, value: any) -> bool
 ```
 
-Puts a copy of the value at the end of the channel's queue. It never waits. On a websocket it sends a message: a string as text, or `bytes` as binary.
+Puts a copy of the value at the end of the channel's queue and gives `true`. It never waits for a reader. On a websocket it sends a message: a string as text, or `bytes` as binary. On the channel of [`Response.events`](http.md#responseevents) it sends an event. There it gives `true` when the message was handed to the connection, and `false` when the other side has gone, which can happen at any time and is no error:
+
+```text
+while send(socket, receive(outbox)) {}
+```
 
 ```js
 let ch = channel()
@@ -72,8 +76,8 @@ print(receive(ch), numbers)
 
 | Case | Error |
 |---|---|
-| the channel is closed | `cannot send on a closed channel` |
-| the websocket is closed | `cannot send on a closed websocket` |
+| the program closed the channel | `cannot send on a closed channel` |
+| the program closed the websocket | `cannot send on a closed websocket` |
 | anything but a string or bytes on a websocket | `a websocket can only send a string or bytes, got number` |
 | a channel made by `Redis.subscribe` | `a subscription cannot be sent values; publish on the Redis client` |
 
@@ -132,6 +136,27 @@ last none
 | Case | Error |
 |---|---|
 | a code or reason for a channel that is not a websocket | `close on a channel takes no code or reason` |
+
+## is_closed
+
+```text
+fn channel.is_closed(self: channel) -> bool
+```
+
+Whether the channel was closed, by the program or, for a [websocket](http.md#websocket-websocket_with) or a [stream of events](http.md#responseevents), because the other side has gone. A closed channel may still hold values to receive.
+
+```js
+let ch = channel()
+send(ch, 1)
+print(ch.is_closed())
+close(ch)
+print(ch.is_closed(), receive(ch), receive(ch))
+```
+
+```output
+false
+true 1 none
+```
 
 ## protocol
 
