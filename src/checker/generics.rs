@@ -170,7 +170,7 @@ fn a_pattern_gives_its_names_the_types_of_the_matched_value() {
         message(&format!(
             "{OPTION}match Option.Some(1) {{\n  Some(n) => n\n}}"
         )),
-        "match on Option is missing Option.Nothing"
+        "match on Option<number> is missing Option.Nothing"
     );
 }
 

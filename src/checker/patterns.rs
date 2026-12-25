@@ -26,13 +26,17 @@ impl Checker {
             self.line = arm.line;
             let mut scope = HashMap::new();
             let space = self.pattern(&arm.pattern, &left, &subject, true, &mut scope)?;
-            if !Cases::new(&self.enums, &self.structs, &mut steps).reachable(&above, &space) {
-                return self.fail(match &arm.pattern {
-                    Pattern::Bind(name) if name == "else#" => ALWAYS,
-                    _ => {
-                        "this arm can never be reached, the arms above it take every value it matches"
-                    }
-                });
+            let mut cases = Cases::new(&self.enums, &self.structs, &mut steps);
+            if matches!(&arm.pattern, Pattern::Bind(name) if name == "else#")
+                && cases.missing(&above, &subject).is_empty()
+                && !cases.too_many()
+            {
+                return self.fail(ALWAYS);
+            }
+            if !cases.reachable(&above, &space) {
+                return self.fail(
+                    "this arm can never be reached, the arms above it take every value it matches",
+                );
             }
             self.enter(scope);
             if let Some(guard) = &arm.guard {

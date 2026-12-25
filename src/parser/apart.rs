@@ -93,7 +93,7 @@ impl Parser {
         self.apart(&pattern, value, &mut parts);
         let last = parts.pop();
         self.before = parts;
-        last.ok_or_else(|| self.error("expected a pattern".to_string()))
+        Ok(last.expect("a pattern of fields or items has a part"))
     }
 
     pub(super) fn for_apart(&mut self) -> Result<Stmt, Error> {

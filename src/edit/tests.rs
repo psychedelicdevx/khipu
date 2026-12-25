@@ -239,11 +239,11 @@ let { x, y: down } = Point { x: 1, y: 2 }
 fn f(s: Shape) -> number {
     return match s { Circle(r) | Rect(r, _) if r > x => r, _ => x }
 }
-let rows: list<list<number?>> = [[x]]
+let rows = [[[x].first()]]
 for [n, ..] in rows { if let k = n { print(k, down) } }
 ";
     for (wanted, new, from, to) in [
-        ("9:x", "left", "{ x, y: down }", "{ x: left, y: down }"),
+        ("11:x", "left", "{ x, y: down }", "{ x: left, y: down }"),
         ("Point.x", "left", "{ x, y: down }", "{ left: x, y: down }"),
         (
             "11:r",
