@@ -11,11 +11,11 @@ statement = "let" name [ ":" type ] "=" expression
           | target "=" expression
           | "if" expression block [ "else" ( block | "if" ... ) ]
           | "while" expression block
-          | "for" name "in" expression block
+          | "for" name [ "," name ] "in" expression block
           | "break" | "continue"
           | "return" [ expression ]
           | "fn" name function | "struct" ... | "enum" ... | "import" ...
-          | "test" string block | "select" "{" ... "}"
+          | "test" string block | "before" block | "after" block | "select" "{" ... "}"
           | expression ;
 target    = name | postfix "[" expression "]" | postfix "." name ;
 ```
@@ -154,7 +154,8 @@ zero
 
 - A list is evaluated once, then read by position on each pass, so items pushed during the loop are visited, and items removed are not. The loop ends when the position reaches the list's current length.
 - A string is split into its characters when the loop starts; changing the variable that held it does not change the loop.
-- `range(end)` counts from `0` up to `end - 1`, and `range(start, end)` from `start` up to `end - 1`. It is empty when `end` is not greater than `start`. Its arguments must be whole numbers (`range needs whole numbers`), and any other count or kind of arguments is `range expects one or two numbers: range(end) or range(start, end)`. It is a list that holds only its two ends until something changes it.
+- `start..end` counts from `start` up to `end - 1`, `start..=end` up to `end`, and `start..end by step` in steps, down when `step` is negative. [Ranges](03-expressions.md#ranges) has the rules. The ends and the step are evaluated once, before the first pass, and no list is made.
+- `range(end)` is `0..end`, and `range(start, end)` is `start..end`. Any other count or kind of arguments is `range expects one or two numbers: range(end) or range(start, end)`.
 - Assigning to the loop name changes only that name, not the list.
 - The loop name does not exist after the loop. A name of the same spelling outside the loop is untouched.
 - A record is the error `for needs a list or a string, got record, try 'for key in keys(record)'`, and any other value `for needs a list or a string, got <kind>`.
@@ -182,6 +183,38 @@ print(letter, range(2, 5), range(3, 1))
 h
 é
 outer [2, 3, 4] []
+```
+
+`for a, b in value { ... }` gives two names on each pass:
+
+| `value` | `a` | `b` |
+|---|---|---|
+| a list | the position, from 0 | the item |
+| a string | the position, from 0 | the character |
+| a record | the name of the field, a string | its value |
+
+The fields come in the order they were written, with the values they had when the loop started. Anything else is the error `for needs a list, a string or a record, got <kind>`.
+
+```js
+for i, name in ["ana", "ben"] {
+    print(i, name)
+}
+for field, value in { x: 3, y: 4 } {
+    print(field, value)
+}
+for n in 10..=0 by -5 {
+    print(n)
+}
+```
+
+```output
+0 ana
+1 ben
+x 3
+y 4
+10
+5
+0
 ```
 
 Each pass has its own binding of the loop name, so a function made in the loop keeps the value of its own pass:

@@ -53,7 +53,7 @@ print(total)
 
 ## Running tasks
 
-The program's top level runs on its own thread. Spawned tasks run on a pool of worker threads, one per core the system reports (four when it reports none), started at the first `spawn`. A task goes to an idle worker, or waits in a queue until a worker is free. Each worker runs many tasks, taking turns: a task gives up its turn when it waits on a channel, after every 10000 function calls or backward jumps of a loop that the virtual machine runs, and when a loop running as native code has kept another task waiting for some milliseconds. A task that calculates for long therefore holds up neither the tasks that wait beside it nor a new task that runs another function. A new task of the same function waits, as in any queue, until a worker has finished one of them, and so does every new task when each worker already has four that calculate. Of two tasks of one worker that both run long loops with loops or calls inside them, the second may wait until the first has finished its loop. The order in which tasks run, and so the order of their output and of the values they send, is not fixed.
+The program's top level runs on its own thread. Spawned tasks run on a pool of worker threads, one per core the system reports (four when it reports none), started at the first `spawn`. A task goes to an idle worker, or waits in a queue until a worker is free. Each worker runs many tasks, taking turns: a task gives up its turn when it waits on a channel or sleeps, after every 10000 function calls or backward jumps of a loop that the virtual machine runs, and when a loop running as native code has kept another task waiting for some milliseconds. A task that calculates for long therefore holds up neither the tasks that wait beside it nor a new task that runs another function. A new task of the same function waits, as in any queue, until a worker has finished one of them, and so does every new task when each worker already has four that calculate. Of two tasks of one worker that both run long loops with loops or calls inside them, the second may wait until the first has finished its loop. The order in which tasks run, and so the order of their output and of the values they send, is not fixed.
 
 A task's loops are compiled to native code like any other loop (see [the book's chapter on performance](../book/14-performance.md)), each worker compiling its own copy, and give the same results as the virtual machine:
 
@@ -164,7 +164,7 @@ arm    = [ name "=" ] "receive" "(" expression ")" "=>" ( block | statement ) ;
 When it runs, `select` evaluates every arm's channel expression, in order, and then looks at the channels in the order of the arms. The first arm whose channel has a queued value, or is closed, is chosen: it takes the value (`none` from a closed, empty channel), binds it to the arm's name if there is one, and runs the arm's body. If no channel is ready, it waits until one of them gets a value or is closed, and then chooses again in arm order: if several became ready, the earliest arm wins, and if the value that woke it has already been taken by another task, it waits again.
 
 - There is no fairness: when several channels are ready, the earliest arm always wins, so a channel that is always ready can keep later arms from ever running.
-- There is no default arm and no timeout: `select` always waits for a channel.
+- There is no default arm: `select` always waits for a channel. To give up after a while, let one arm receive from [`Time.after`](stdlib/time.md#after), a channel that gets a value when the time is over.
 - The arm's name is bound only inside its body.
 - The same channel may appear in more than one arm; the first of them is the one chosen.
 
@@ -195,6 +195,22 @@ a a2
 b b1
 ```
 
+```js
+let answers = channel()
+spawn(fn() {
+    Time.sleep(5)
+    send(answers, "late")
+})
+select {
+    answer = receive(answers) => print(answer)
+    receive(Time.after(0.1)) => print("gave up")
+}
+```
+
+```output
+gave up
+```
+
 ## Deadlock
 
 When the program's top level waits on a channel, in `receive` or `select`, and every task that has been started and not finished is also waiting on a channel, nothing can ever send again. The program then stops with
@@ -203,7 +219,7 @@ When the program's top level waits on a channel, in `receive` or `select`, and e
 error[K601]: deadlock: every task is waiting on a channel that will never get a value
 ```
 
-pointing at the line where the top level waits. Only the top level reports a deadlock. Tasks waiting forever while the top level is still running are not an error; they are stopped with the program when it ends, with the warning described in [When the program ends](#when-the-program-ends). Waiting on a websocket's channel is not counted as a deadlock, because the other side may still send.
+pointing at the line where the top level waits. Only the top level reports a deadlock. Tasks waiting forever while the top level is still running are not an error; they are stopped with the program when it ends, with the warning described in [When the program ends](#when-the-program-ends). Waiting on a websocket's channel is not counted as a deadlock, because the other side may still send, and neither is waiting for time to pass, with `Time.sleep`, `Time.after` or `Time.every`.
 
 In a server the request handlers take the place of the top level. A handler that waits for a value is told of a deadlock only when the server runs as many handlers as it may, `max_handlers`, and all of them and every task are waiting, since any of them, or the next request, could send it. The error then belongs to that request, which is answered with status 500.
 
@@ -269,4 +285,4 @@ or `2 tasks were` and a list such as `waiter, anonymous`. Before deciding, the p
 warning: the program ended while 1 task was still running: work
 ```
 
-A task waiting on a websocket's channel or a subscription, and the tasks that answer a server's requests, are not reported.
+A task that sleeps, or waits on a timer among other channels, counts as still running. A task waiting on a websocket's channel or a subscription, and the tasks that answer a server's requests, are not reported.

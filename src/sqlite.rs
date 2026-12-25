@@ -16,7 +16,9 @@ const REACHING_OUT: [&[u8]; 3] = [
     b"lock_proxy_file",
 ];
 
-const BUSY: Duration = Duration::from_secs(5);
+pub const ENDED: &str = "the transaction had already ended: a commit or rollback ran inside it, or SQLite rolled it back after an error";
+
+pub const BUSY: Duration = Duration::from_secs(5);
 
 pub fn open(path: &str) -> Result<Connection, String> {
     let mut place = std::borrow::Cow::from(path);

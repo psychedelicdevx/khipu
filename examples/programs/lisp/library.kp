@@ -1,0 +1,128 @@
+import { Scope, Value, show } from "values.kp"
+
+fn numbers_of(args: list<Value>) -> list<number>? {
+    let numbers: list<number> = []
+    for arg in args {
+        match arg {
+            Number(n) => numbers.push(n)
+            _ => {
+                return none
+            }
+        }
+    }
+    return numbers
+}
+
+fn on_numbers(name: string, count: number, work: fn(list<number>) -> Value) -> Value {
+    return Value.Built(name, fn(args: list<Value>) -> Value {
+        let numbers = numbers_of(args)
+        if numbers == none || args.len() < count {
+            return Value.Fault("${name} needs ${count} numbers or more, got ${show(Value.List(args))}")
+        }
+        return work(numbers ?? [])
+    })
+}
+
+fn folded(name: string, step: fn(number, number) -> number) -> Value {
+    return on_numbers(name, 1, fn(numbers: list<number>) -> Value {
+        return Value.Number(numbers[1..].reduce(numbers[0], step))
+    })
+}
+
+fn compared(name: string, holds: fn(number, number) -> bool) -> Value {
+    return on_numbers(name, 2, fn(numbers: list<number>) -> Value {
+        return Value.Bool(range(numbers.len() - 1).all(fn(i: number) -> bool {
+            return holds(numbers[i], numbers[i + 1])
+        }))
+    })
+}
+
+fn on_list(name: string, work: fn(list<Value>) -> Value) -> Value {
+    return Value.Built(name, fn(args: list<Value>) -> Value {
+        if args.len() == 1 {
+            match args[0] {
+                List(items) => {
+                    return work(items)
+                }
+                _ => {}
+            }
+        }
+        return Value.Fault("${name} needs one list, got ${show(Value.List(args))}")
+    })
+}
+
+fn cons(args: list<Value>) -> Value {
+    if args.len() == 2 {
+        match args[1] {
+            List(items) => {
+                return Value.List([args[0]].concat(items))
+            }
+            _ => {}
+        }
+    }
+    return Value.Fault("cons needs a value and a list, got ${show(Value.List(args))}")
+}
+
+fn first(items: list<Value>) -> Value {
+    return items.first() ?? Value.Fault("first of an empty list")
+}
+
+fn joined(args: list<Value>) -> Value {
+    return Value.Text(args.map(fn(arg: Value) -> string {
+        return match arg {
+            Text(text) => text
+            _ => show(arg)
+        }
+    }).join(""))
+}
+
+fn library() -> Scope {
+    let scope = Scope { bindings: [] }
+    let all = [
+        folded("+", fn(a: number, b: number) -> number { return a + b }),
+        folded("-", fn(a: number, b: number) -> number { return a - b }),
+        folded("*", fn(a: number, b: number) -> number { return a * b }),
+        folded("/", fn(a: number, b: number) -> number { return a / b }),
+        folded("%", fn(a: number, b: number) -> number { return a % b }),
+        compared("<", fn(a: number, b: number) -> bool { return a < b }),
+        compared("<=", fn(a: number, b: number) -> bool { return a <= b }),
+        compared(">", fn(a: number, b: number) -> bool { return a > b }),
+        on_list("first", first),
+        on_list("rest", fn(items: list<Value>) -> Value { return Value.List(items[1..]) }),
+        on_list("empty?", fn(items: list<Value>) -> Value { return Value.Bool(items.is_empty()) }),
+        on_list("length", fn(items: list<Value>) -> Value { return Value.Number(items.len()) }),
+        Value.Built("=", fn(args: list<Value>) -> Value { return Value.Bool(args.all(fn(arg: Value) -> bool { return show(arg) == show(args[0]) })) }),
+        Value.Built("list", fn(args: list<Value>) -> Value { return Value.List(args) }),
+        Value.Built("cons", cons),
+        Value.Built("text", joined),
+    ]
+    for value in all {
+        match value {
+            Built(name, _) => scope.define(name, value)
+            _ => {}
+        }
+    }
+    return scope
+}
+
+fn call(name: string, args: list<Value>) -> string {
+    return match library().find(name) ?? Value.Fault("nothing is called ${name}") {
+        Built(_, work) => show(work(args))
+        other => show(other)
+    }
+}
+
+test "numbers" {
+    let args = [Value.Number(20), Value.Number(3), Value.Number(2)]
+    assert_eq(["+", "-", "*", "%"].map(fn(name: string) -> string { return call(name, args) }), ["25", "15", "120", "0"])
+    assert_eq([">", "<", "="].map(fn(name: string) -> string { return call(name, args) }), ["#t", "#f", "#f"])
+    assert_eq(call("+", [Value.Text("a")]), "error: + needs 1 numbers or more, got (\"a\")")
+}
+
+test "lists" {
+    let list = Value.List([Value.Number(1), Value.Number(2)])
+    assert_eq(call("cons", [Value.Number(0), list]), "(0 1 2)")
+    assert_eq(call("rest", [list]), "(2)")
+    assert_eq(call("first", [Value.List([])]), "error: first of an empty list")
+    assert_eq(call("text", [Value.Text("n: "), list]), "\"n: (1 2)\"")
+}

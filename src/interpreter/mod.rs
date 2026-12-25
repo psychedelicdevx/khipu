@@ -119,6 +119,13 @@ impl Interpreter {
         Ok(turns - u64::from(self.vm.turns_left()) + crate::value::charged() - charged)
     }
 
+    pub fn remember(&mut self, value: &Value) {
+        self.checker.name_given("_");
+        let slot = self.globals.slot("_");
+        self.vm.sync_globals(&self.globals.names);
+        self.vm.define(slot, value.clone());
+    }
+
     fn execute(&mut self, program: &Block, promote: bool) -> Result<Option<Value>, Error> {
         self.check(program)?;
         self.globals.follow(&self.vm.globals.borrow().names);
@@ -137,7 +144,12 @@ impl Interpreter {
         let (proto, ends_with_value) = compile_script(program, &mut self.globals, promote)
             .map_err(|error| error.found_by(Stage::Compile))?;
         self.vm.sync_globals(&self.globals.names);
-        let value = self.vm.run(Rc::new(proto))?;
+        let value = self.vm.run(Rc::new(proto)).map_err(|error| {
+            if error.message == crate::task::YIELDED && crate::interrupt::asked() {
+                return self.vm.abandon(crate::interrupt::STOPPED);
+            }
+            error
+        })?;
         Ok(ends_with_value.then_some(value))
     }
 

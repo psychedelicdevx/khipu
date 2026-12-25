@@ -40,8 +40,9 @@
       <context name="Code" attribute="Normal" lineEndContext="#stay">
         <Detect2Chars char="/" char1="/" attribute="Comment" context="Comment"/>
         <DetectChar char="&quot;" attribute="String" context="String"/>
-        <RegExpr String="\b(print|len|push|range|keys|assert|assert_eq|spawn|channel|send|receive|close|bytes|input)\b(?=\s*\()" attribute="Builtin" context="#stay"/>
+        <RegExpr String="\b(print|len|push|range|keys|assert|assert_eq|assert_snapshot|spawn|channel|send|receive|close|bytes|input)\b(?=\s*\()" attribute="Builtin" context="#stay"/>
         <RegExpr String="\btest\b(?=\s*&quot;)" attribute="Control" context="#stay" firstNonSpace="true"/>
+        <RegExpr String="\b(before|after)\b(?=\s*\{)" attribute="Control" context="#stay" firstNonSpace="true"/>
         <RegExpr String="\bfails\b(?=\s*&quot;)" attribute="Control" context="#stay"/>
         <RegExpr String="\b(requires|ensures|costs|example)\b(?!\s*[=.(\[])" attribute="Control" context="#stay" firstNonSpace="true"/>
         <RegExpr String="\bselect\b(?=\s*\{)" attribute="Control" context="#stay"/>

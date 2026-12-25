@@ -451,6 +451,12 @@ pub fn root(near: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+pub fn programs(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    walk(dir, &mut found)?;
+    Ok(found)
+}
+
 fn walk(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     let failed = |error| format!("could not read {}: {error}", shown(dir));
     let mut entries = std::fs::read_dir(dir)

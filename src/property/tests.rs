@@ -5,7 +5,14 @@ fn outcomes(source: &str) -> Vec<(String, Outcome)> {
     let program = Parser::parse(source).unwrap();
     let mut interpreter = Interpreter::new();
     interpreter.run(&program).unwrap();
-    check_contracts(&program, &mut interpreter)
+    let mut found = Vec::new();
+    check_contracts(
+        &program,
+        &mut interpreter,
+        &|_| true,
+        &mut |name, outcome| found.push((name.to_string(), outcome)),
+    );
+    found
 }
 
 fn only(source: &str) -> Outcome {
@@ -275,11 +282,19 @@ fn a_function_without_a_body_is_left_out_and_one_that_calls_it_waits() {
     );
 }
 
+fn costs_of(program: &Block, interpreter: &mut Interpreter) -> Vec<Cost> {
+    let mut found = Vec::new();
+    check_costs(program, interpreter, &|_| true, &mut |cost| {
+        found.push(cost);
+    });
+    found
+}
+
 fn costed(source: &str) -> Vec<String> {
     let program = Parser::parse(source).unwrap();
     let mut interpreter = Interpreter::new();
     interpreter.run(&program).unwrap();
-    check_costs(&program, &mut interpreter)
+    costs_of(&program, &mut interpreter)
         .into_iter()
         .map(|cost| match cost.measured {
             Measured::Kept(_) => format!("{} keeps {}", cost.name, cost.text),
@@ -457,7 +472,7 @@ fn the_costs_of_the_standard_library_hold() {
     let program = crate::lexer::lex_prelude(crate::stdlib::PRELUDE)
         .and_then(|tokens| Parser::new(tokens).parse_program())
         .unwrap();
-    let costs = check_costs(&program, &mut Interpreter::new());
+    let costs = costs_of(&program, &mut Interpreter::new());
     assert!(costs.len() > 20, "{}", costs.len());
     for cost in costs {
         match cost.measured {
@@ -466,4 +481,14 @@ fn the_costs_of_the_standard_library_hold() {
             Measured::Skipped(reason) => panic!("{}: {reason}", cost.name),
         }
     }
+}
+
+#[test]
+fn a_parameter_named_like_a_global_does_not_stop_the_random_calls() {
+    let Outcome::Held(calls) = only(
+        "fn half(size: number) -> number\n    requires size > 0\n    ensures result < size\n{\n    return size / 2\n}\nlet size = Process.args().len()",
+    ) else {
+        panic!("half was not tried");
+    };
+    assert_eq!(calls, 1000);
 }

@@ -86,7 +86,7 @@ The last step of Phase 8: every roadmap item checked against the code and the te
 | `.kp` icon | `editors/vscode/icons` | manual |
 | Errors that point at the problem | `src/error.rs` `underline` | `error::tests` |
 | `khipu fmt` | `src/format.rs` | `format::tests`, fuzz checks formatting is stable, pre-commit checks every `.kp` |
-| `khipu test` | `src/main.rs` `test_files`, `Stmt::Test` | `skips_tests_in_a_normal_run_and_asserts`, `examples/testing.kp` in the hook |
+| `khipu test` | `src/suite.rs`, `Stmt::Test` | `skips_tests_in_a_normal_run_and_asserts`, `examples/testing.kp` in the hook |
 | Language server | `src/lsp.rs` | `lsp::tests` |
 | Web playground | `playground/`, `src/wasm.rs` | opened in a browser during this audit; `scripts/build-playground.sh` |
 | Tree-sitter grammar | `editors/tree-sitter-khipu` | its corpus tests (`npx tree-sitter-cli test`); not rerun in this audit, the grammar did not change in Phase 8 |

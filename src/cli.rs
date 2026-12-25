@@ -34,6 +34,11 @@ const ALLOW: Flag = Flag {
     value: "list",
     about: "reach only what is listed, such as net=example.com,file=data or none",
 };
+const PROGRAM: Flag = Flag {
+    name: "-e",
+    value: "program",
+    about: "run a program written on the command line",
+};
 const RECORD: Flag = Flag {
     name: "--record",
     value: "file",
@@ -60,7 +65,20 @@ const DRY_RUN: Flag = Flag {
     about: "print the change and write nothing",
 };
 
-pub const FLAGS: &[Flag] = &[ALLOW, RECORD, JSON, HELP, VERSION];
+const KINDS: &[Flag] = &[
+    Flag {
+        name: "--server",
+        value: "",
+        about: "a web server with two routes and their tests",
+    },
+    Flag {
+        name: "--package",
+        value: "",
+        about: "code for other projects to import",
+    },
+];
+
+pub const FLAGS: &[Flag] = &[PROGRAM, ALLOW, RECORD, JSON, HELP, VERSION];
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -74,12 +92,39 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "test",
-        takes: "<file.kp>...",
-        about: "run the tests, examples and contracts of files",
-        flags: &[ALLOW],
-        words: (1, ANY),
+        takes: "[--only <text>] [--slowest] [--jobs <number>] [--update] [--record <folder>] [<file.kp> or <folder>]...",
+        about: "run the tests, examples and contracts of the project or of files",
+        flags: &[
+            Flag {
+                name: "--only",
+                value: "text",
+                about: "run only the tests and functions with this in their name",
+            },
+            Flag {
+                name: "--slowest",
+                value: "",
+                about: "list the ten slowest tests at the end",
+            },
+            Flag {
+                name: "--jobs",
+                value: "number",
+                about: "how many files are tested at once",
+            },
+            Flag {
+                name: "--update",
+                value: "",
+                about: "write the snapshots that are new or differ",
+            },
+            Flag {
+                name: "--record",
+                value: "folder",
+                about: "run a failed test again until it fails, and keep a recording of it",
+            },
+            ALLOW,
+        ],
+        words: (0, ANY),
         follows: Follows::Programs,
-        more: "Functions with contracts are also called with random arguments, and what a function says\nit costs is measured.",
+        more: "Without a file it tests every file of the project, several at a time.\nFunctions with contracts are also called with random arguments, and what a function says\nit costs is measured.",
     },
     Command {
         name: "check",
@@ -122,10 +167,19 @@ pub const COMMANDS: &[Command] = &[
         more: "For example: khipu explain K201",
     },
     Command {
+        name: "new",
+        takes: "[--server|--package] <name>",
+        about: "start a project in a folder of its own",
+        flags: KINDS,
+        words: (1, 1),
+        follows: Follows::Nothing,
+        more: "Makes the folder with a khipu.json, a main.kp with a test, and a .gitignore.\nWithout an option it is a program that prints a line.",
+    },
+    Command {
         name: "init",
-        takes: "",
+        takes: "[--server|--package]",
         about: "start a project in this folder",
-        flags: &[],
+        flags: KINDS,
         words: (0, 0),
         follows: Follows::Nothing,
         more: "Writes a khipu.json, a main.kp and a .gitignore, and leaves files that exist alone.",
@@ -192,6 +246,35 @@ pub const COMMANDS: &[Command] = &[
         words: (1, 1),
         follows: Follows::Files,
         more: "A recording is made with: khipu --record run.tape main.kp",
+    },
+    Command {
+        name: "watch",
+        takes: "[--allow <list>] <file.kp, run, test or check> ...",
+        about: "run, test or check again whenever a file changes",
+        flags: &[ALLOW],
+        words: (1, ANY),
+        follows: Follows::Programs,
+        more: "For example: khipu watch main.kp, khipu watch run, khipu watch test main.kp\nIt looks at the files, all they import and what khipu.json lists in files. A server\nfinishes its requests before the new one starts, and goes on when the change has a mistake.",
+    },
+    Command {
+        name: "build",
+        takes: "[file.kp] [-o app] [--target khipu]",
+        about: "make one executable file out of a program",
+        flags: &[
+            Flag {
+                name: "-o",
+                value: "app",
+                about: "the file to write, named after the program when left out",
+            },
+            Flag {
+                name: "--target",
+                value: "khipu",
+                about: "a khipu of another system, to build for that one",
+            },
+        ],
+        words: (0, 1),
+        follows: Follows::Programs,
+        more: "Without a file it builds the project. What the program imports goes in, and the files and\nfolders that khipu.json lists in files. Its arguments all go to the program.",
     },
     Command {
         name: "web",
@@ -273,8 +356,13 @@ impl Command {
         out
     }
 
+    #[must_use]
+    pub fn passes_on(&self) -> bool {
+        matches!(self.name, "run" | "watch")
+    }
+
     pub fn check(&self, words: &[String]) -> Result<(), String> {
-        if self.name == "run" {
+        if self.passes_on() && words.len() >= self.words.0 {
             return Ok(());
         }
         let mut count = 0;
@@ -353,6 +441,7 @@ pub fn overview() -> String {
         "{}
 
 usage: khipu [options] <file.kp> [arguments]   run a program
+       khipu [options] - [arguments]           run one from standard input
        khipu <command> ...                     do one of the things below
        khipu                                   open the prompt
 

@@ -1,0 +1,272 @@
+struct Way {
+    direction: string
+    room: string
+    needs: string?
+    refusal: string?
+}
+
+struct Room {
+    name: string
+    text: string
+    ways: list<Way>
+}
+
+struct Thing {
+    name: string
+    text: string
+    place: string
+}
+
+let rooms = [
+    Room {
+        name: "shore",
+        text: "You stand on a cold shore. A path goes north to a lighthouse. East, a cave opens in the rock.",
+        ways: [
+            Way { direction: "north", room: "hall" },
+            Way { direction: "east", room: "cave", needs: "lamp", refusal: "It is too dark to go in without a light." },
+        ],
+    },
+    Room {
+        name: "hall",
+        text: "The round hall of the lighthouse. Stairs go up. The door south leads to the shore.",
+        ways: [
+            Way { direction: "south", room: "shore" },
+            Way { direction: "up", room: "top", needs: "key", refusal: "The door at the head of the stairs is locked." },
+        ],
+    },
+    Room {
+        name: "cave",
+        text: "Water drips from the roof of the cave. The way out is west.",
+        ways: [Way { direction: "west", room: "shore" }],
+    },
+    Room {
+        name: "top",
+        text: "The top of the tower. The great light is out, and a ship is coming in. Stairs go down.",
+        ways: [Way { direction: "down", room: "hall" }],
+    },
+]
+
+fn things() -> list<Thing> {
+    return [
+        Thing { name: "lamp", text: "An oil lamp, half full. It burns.", place: "hall" },
+        Thing { name: "key", text: "An iron key, green with age.", place: "cave" },
+        Thing { name: "shell", text: "You hear the sea in it. The sea is also in front of you.", place: "shore" },
+    ]
+}
+
+fn room_named(name: string) -> Room
+    requires rooms.any(fn(room: Room) -> bool { return room.name == name })
+{
+    return rooms.find(fn(room: Room) -> bool { return room.name == name }) ?? rooms[0]
+}
+
+test "every way leads to a room, and back" {
+    for room in rooms {
+        for way in room.ways {
+            assert(room_named(way.room).ways.any(fn(back: Way) -> bool { return back.room == room.name }), "no way back to ${room.name}")
+        }
+    }
+}
+
+test "whatever a way needs can be found" {
+    for room in rooms {
+        for way in room.ways {
+            assert(way.needs == none || things().any(fn(thing: Thing) -> bool { return thing.name == way.needs }))
+        }
+    }
+}
+
+enum Command {
+    Look
+    Go(string)
+    Take(string)
+    Drop(string)
+    Examine(string)
+    Use(string)
+    Carry
+    Help
+    Quit
+    Unknown(string)
+}
+
+let short = { n: "north", s: "south", e: "east", w: "west", u: "up", d: "down" }
+let small_words = ["the", "a", "an", "to", "at", "up", "with"]
+
+fn understand(line: string) -> Command
+    example understand("Take the LAMP") == Command.Take("lamp")
+    example understand("n") == Command.Go("north")
+    example understand("go up") == Command.Go("up")
+    example understand("dance") == Command.Unknown("dance")
+{
+    let words = line.lower().words()
+    let verb = words.first() ?? ""
+    let rest = words[1..]
+    if verb == "go" && rest.len() > 0 {
+        verb = rest[0]
+    }
+    if keys(short).contains(verb) {
+        verb = short[verb]
+    }
+    if ["north", "south", "east", "west", "up", "down"].contains(verb) {
+        return Command.Go(verb)
+    }
+    let object = rest.filter(fn(word: string) -> bool { return !small_words.contains(word) }).join(" ")
+    return match verb {
+        "" => Command.Look
+        "look" => match object {
+            "" => Command.Look
+            _ => Command.Examine(object)
+        }
+        "l" => Command.Look
+        "take" => Command.Take(object)
+        "get" => Command.Take(object)
+        "drop" => Command.Drop(object)
+        "examine" => Command.Examine(object)
+        "x" => Command.Examine(object)
+        "use" => Command.Use(object)
+        "light" => Command.Use("lamp")
+        "carry" => Command.Carry
+        "i" => Command.Carry
+        "help" => Command.Help
+        "quit" => Command.Quit
+        _ => Command.Unknown(line.trim())
+    }
+}
+
+struct Game {
+    room: string
+    things: list<Thing>
+    moves: number
+    is_over: bool
+
+    fn here(self) -> list<Thing> {
+        return self.things.filter(fn(thing: Thing) -> bool { return thing.place == self.room })
+    }
+
+    fn carried(self) -> list<Thing> {
+        return self.things.filter(fn(thing: Thing) -> bool { return thing.place == "hands" })
+    }
+
+    fn has(self, name: string) -> bool {
+        return self.carried().any(fn(thing: Thing) -> bool { return thing.name == name })
+    }
+
+    fn look(self) -> string {
+        let seen = self.here().map(fn(thing: Thing) -> string { return "There is a ${thing.name} here." })
+        return [room_named(self.room).text].concat(seen).join("\n")
+    }
+
+    fn go(self, direction: string) -> string {
+        for way in room_named(self.room).ways {
+            if way.direction == direction {
+                if way.needs != none && !self.has(way.needs ?? "") {
+                    return way.refusal ?? "You cannot go there yet."
+                }
+                self.room = way.room
+                return self.look()
+            }
+        }
+        return "There is no way ${direction} from here."
+    }
+
+    fn move_thing(self, name: string, start: string, end: string) -> bool {
+        for thing in self.things {
+            if thing.name == name && thing.place == start {
+                thing.place = end
+                return true
+            }
+        }
+        return false
+    }
+
+    fn examine(self, name: string) -> string {
+        let thing = self.here().concat(self.carried()).find(fn(thing: Thing) -> bool { return thing.name == name })
+        return thing?.text ?? "You see no ${name}."
+    }
+
+    fn use_thing(self, name: string) -> string {
+        if !self.has(name) {
+            return "You have no ${name}."
+        }
+        if name == "lamp" && self.room == "top" {
+            self.is_over = true
+            return "You light the great light with the lamp. Far out, the ship turns away from the rocks. You did it in ${self.moves} moves."
+        }
+        return "Nothing happens."
+    }
+
+    fn answer(self, command: Command) -> string {
+        self.moves = self.moves + 1
+        return match command {
+            Look => self.look()
+            Go(direction) => self.go(direction)
+            Take(name) => match self.move_thing(name, self.room, "hands") {
+                true => "You take the ${name}."
+                false => "There is no ${name} to take."
+            }
+            Drop(name) => match self.move_thing(name, "hands", self.room) {
+                true => "You put the ${name} down."
+                false => "You have no ${name}."
+            }
+            Examine(name) => self.examine(name)
+            Use(name) => self.use_thing(name)
+            Carry => match self.carried().is_empty() {
+                true => "You carry nothing."
+                false => "You carry: ${self.carried().map(fn(thing: Thing) -> string { return thing.name }).join(", ")}."
+            }
+            Help => "Go north, take, drop, examine or use a thing, carry shows what you have, quit ends."
+            Quit => {
+                self.is_over = true
+                return "The ship is still coming in."
+            }
+            Unknown(line) => "You do not know how to ${line}."
+        }
+    }
+}
+
+fn new_game() -> Game {
+    return Game { room: "shore", things: things(), moves: 0, is_over: false }
+}
+
+fn play(lines: list<string>) -> list<string> {
+    let game = new_game()
+    return lines.map(fn(line: string) -> string { return game.answer(understand(line)) })
+}
+
+let way_to_win = ["n", "take lamp", "s", "e", "take the key", "w", "n", "up", "light the light"]
+
+test "the way to win" {
+    let answers = play(way_to_win)
+    assert(answers[8].contains("the ship turns away from the rocks. You did it in 9 moves."))
+}
+
+test "doors stay shut without what they need" {
+    assert_eq(play(["east"]), ["It is too dark to go in without a light."])
+    assert_eq(play(["n", "u"])[1], "The door at the head of the stairs is locked.")
+    assert_eq(play(["n", "take lamp", "drop lamp", "s", "e"])[4], "It is too dark to go in without a light.")
+}
+
+test "nothing is in two places" {
+    let answers = play(["take shell", "take shell", "n", "drop shell", "look", "i"])
+    assert_eq(answers[1], "There is no shell to take.")
+    assert(answers[4].contains("There is a shell here."))
+    assert_eq(answers[5], "You carry nothing.")
+}
+
+let game = new_game()
+print(game.look())
+if Process.args().contains("play") {
+    let line = input("\n> ")
+    while line != none {
+        print(game.answer(understand(line ?? "")))
+        if game.is_over {
+            break
+        }
+        line = input("\n> ")
+    }
+} else {
+    for line in way_to_win {
+        print("\n> ${line}")
+        print(game.answer(understand(line)))
+    }
+}

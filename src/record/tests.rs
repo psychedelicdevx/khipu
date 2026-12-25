@@ -1,7 +1,7 @@
 use super::{OWN, SHOWN, TAKEN, decode, encode};
 use crate::value::Value;
 
-const FREE: [&str; 74] = [
+const FREE: &[&str] = &[
     "len",
     "push",
     "range",
@@ -45,6 +45,11 @@ const FREE: [&str; 74] = [
     "bytes_from#",
     "contract#",
     "show#",
+    "range#",
+    "turns#",
+    "after#",
+    "each#",
+    "key#",
     "websocket_request#",
     "websocket_protocols#",
     "form#",
@@ -76,6 +81,44 @@ const FREE: [&str; 74] = [
     "auth_equal#",
     "auth_bearer#",
     "limit_address#",
+    "time_at#",
+    "whole#",
+    "order#",
+    "trim_start#",
+    "trim_end#",
+    "split_limit#",
+    "words#",
+    "count#",
+    "last_index_of#",
+    "padding#",
+    "title#",
+    "made_of#",
+    "codes#",
+    "from_code#",
+    "graphemes#",
+    "reversed_text#",
+    "natural_key#",
+    "distance#",
+    "wrap#",
+    "dedent#",
+    "slug#",
+    "round_to#",
+    "format_number#",
+    "to_base#",
+    "parse_base#",
+    "seeded#",
+    "merge#",
+    "without#",
+    "big#",
+    "big_of#",
+    "big_parse#",
+    "big_power#",
+    "big_power_mod#",
+    "decimal#",
+    "decimal_of#",
+    "decimal_parse#",
+    "decimal_divide#",
+    "decimal_format#",
 ];
 
 #[test]
@@ -83,6 +126,7 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
     let natives: Vec<&str> = crate::value::NATIVES
         .iter()
         .chain(crate::stdlib::NATIVES.iter())
+        .chain(crate::ranges::NATIVES.iter())
         .chain(crate::http::NATIVES.iter())
         .chain(crate::db::NATIVES.iter())
         .chain(crate::log::NATIVES.iter())
@@ -92,6 +136,13 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::auth::NATIVES.iter())
         .chain(crate::jwt::NATIVES.iter())
         .chain(crate::limit::NATIVES.iter())
+        .chain(crate::time::NATIVES.iter())
+        .chain(crate::lists::NATIVES)
+        .chain(crate::text::NATIVES)
+        .chain(crate::number::NATIVES)
+        .chain(crate::records::NATIVES)
+        .chain(crate::bigint::NATIVES)
+        .chain(crate::decimal::NATIVES)
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

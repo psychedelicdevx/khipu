@@ -1531,6 +1531,10 @@ pub fn is_shutdown() -> bool {
         .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
 }
 
+pub fn forget_shutdown() {
+    shutdown_flag().store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 pub fn begin_shutdown() {
     shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
 }

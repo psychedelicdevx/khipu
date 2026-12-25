@@ -1,0 +1,198 @@
+struct Chance {
+    seed: number
+
+    fn next(self) -> number {
+        self.seed = (self.seed * 48271) % 2147483647
+        return self.seed / 2147483647
+    }
+
+    fn below(self, limit: number) -> number {
+        return (self.next() * limit).floor()
+    }
+}
+
+let width = 7
+let height = 7
+let shapes = [
+    [".###.", "#...#", "#...#", "#...#", ".###."],
+    ["..#..", ".##..", "..#..", "..#..", ".###."],
+    ["###..", "...#.", "..#..", ".#...", "####."],
+    ["###..", "...#.", ".##..", "...#.", "###.."],
+    ["#..#.", "#..#.", "#####", "...#.", "...#."],
+    ["####.", "#....", "###..", "...#.", "###.."],
+    [".##..", "#....", "###..", "#..#.", ".##.."],
+    ["####.", "...#.", "..#..", ".#...", ".#..."],
+    [".##..", "#..#.", ".##..", "#..#.", ".##.."],
+    [".##..", "#..#.", ".###.", "...#.", ".##.."],
+]
+
+fn draw(digit: number, chance: Chance, noise: number) -> list<number>
+    requires digit >= 0 && digit < 10 && digit % 1 == 0
+    requires chance.seed >= 1 && chance.seed < 2147483647 && chance.seed % 1 == 0
+    ensures result.len() == width * height
+{
+    let dots = [0].repeat(width * height)
+    let left = chance.below(3)
+    let top = chance.below(3)
+    for y in 0..5 {
+        for x in 0..5 {
+            if shapes[digit][y][x] == "#" {
+                dots[(y + top) * width + x + left] = 1
+            }
+        }
+    }
+    return dots.map(fn(dot: number) -> number {
+        if chance.next() < noise {
+            return 1 - dot
+        }
+        return dot
+    })
+}
+
+fn show(dots: list<number>) -> string {
+    return dots.chunks(width).map(fn(row: list<number>) -> string {
+        return row.map(fn(dot: number) -> string { return ".#"[dot] }).join("")
+    }).join("\n")
+}
+
+test "a digit without noise is its shape, somewhere" {
+    let dots = draw(1, Chance { seed: 1 }, 0)
+    assert_eq(dots.sum(), 8)
+    assert(show(dots).contains(".##."))
+    assert_eq(draw(7, Chance { seed: 5 }, 0.1), draw(7, Chance { seed: 5 }, 0.1))
+}
+
+struct Layer {
+    weights: list<list<number>>
+    biases: list<number>
+
+    fn random(inputs: number, outputs: number, chance: Chance) -> Layer {
+        return Layer {
+            weights: range(outputs).map(fn(_: number) -> list<number> {
+                return range(inputs).map(fn(_: number) -> number { return (chance.next() - 0.5) * 2 / inputs.sqrt() })
+            }),
+            biases: [0].repeat(outputs),
+        }
+    }
+
+    fn sums(self, inputs: list<number>) -> list<number> {
+        let sums: list<number> = []
+        for row in 0..self.weights.len() {
+            sums.push(self.biases[row] + dot(self.weights[row], inputs))
+        }
+        return sums
+    }
+
+    fn learn(self, inputs: list<number>, errors: list<number>, rate: number) {
+        for row in 0..errors.len() {
+            let change = rate * errors[row]
+            self.biases[row] = self.biases[row] - change
+            add_scaled(self.weights[row], inputs, -change)
+        }
+    }
+}
+
+fn dot(a: list<number>, b: list<number>) -> number
+    requires a.len() == b.len()
+{
+    let total = 0
+    for i in 0..a.len() {
+        total = total + a[i] * b[i]
+    }
+    return total
+}
+
+fn add_scaled(target: list<number>, other: list<number>, factor: number)
+    requires target.len() == other.len()
+{
+    for i in 0..target.len() {
+        target[i] = target[i] + factor * other[i]
+    }
+}
+
+fn chances(sums: list<number>) -> list<number>
+    requires sums.len() > 0 && sums.all(fn(sum: number) -> bool { return sum.abs() < 1000000000 })
+    ensures (result.sum() - 1).abs() < 0.000001
+{
+    let most = sums.max() ?? 0
+    let powers = sums.map(fn(sum: number) -> number { return Math.exp(sum - most) })
+    let total = powers.sum()
+    return powers.map(fn(power: number) -> number { return power / total })
+}
+
+struct Network {
+    first: Layer
+    second: Layer
+
+    fn hidden(self, dots: list<number>) -> list<number> {
+        return self.first.sums(dots).map(fn(sum: number) -> number { return sum.max(0) })
+    }
+
+    fn read(self, dots: list<number>) -> list<number> {
+        return chances(self.second.sums(self.hidden(dots)))
+    }
+
+    fn best(self, dots: list<number>) -> number {
+        let found = self.read(dots)
+        return found.index_of(found.max() ?? 0) ?? 0
+    }
+}
+
+fn new_network(hidden: number, chance: Chance) -> Network {
+    return Network { first: Layer.random(width * height, hidden, chance), second: Layer.random(hidden, 10, chance) }
+}
+
+test "a new network has no idea" {
+    let network = new_network(12, Chance { seed: 3 })
+    let found = network.read(draw(4, Chance { seed: 1 }, 0))
+    assert_eq(found.len(), 10)
+    assert(found.all(fn(chance: number) -> bool { return chance < 0.5 }))
+}
+
+fn teach(network: Network, dots: list<number>, digit: number, rate: number) {
+    let hidden = network.hidden(dots)
+    let errors = chances(network.second.sums(hidden))
+    errors[digit] = errors[digit] - 1
+    let blame = range(hidden.len()).map(fn(i: number) -> number {
+        if hidden[i] == 0 {
+            return 0
+        }
+        return dot(network.second.weights.map(fn(row: list<number>) -> number { return row[i] }), errors)
+    })
+    network.second.learn(hidden, errors, rate)
+    network.first.learn(dots, blame, rate)
+}
+
+fn train(network: Network, rounds: number, chance: Chance, noise: number) {
+    for round in 0..rounds {
+        let digit = round % 10
+        teach(network, draw(digit, chance, noise), digit, 0.05)
+    }
+}
+
+fn score(network: Network, tries: number, chance: Chance, noise: number) -> number {
+    let right = range(tries).count(fn(i: number) -> bool { return network.best(draw(i % 10, chance, noise)) == i % 10 })
+    return right / tries
+}
+
+test "learning helps" {
+    let chance = Chance { seed: 11 }
+    let network = new_network(24, chance)
+    let before = score(network, 100, chance, 0.02)
+    train(network, 2000, chance, 0.02)
+    let after = score(network, 100, chance, 0.02)
+    assert(before < 0.3, "it knew ${before} before")
+    assert(after > 0.6, "it knows ${after} now")
+}
+
+let rounds = (Process.args().first() ?? "3000").to_number() ?? 3000
+let chance = Chance { seed: 2026 }
+let network = new_network(32, chance)
+for part in 1..4 {
+    train(network, (rounds / 3).floor(), chance, 0.03)
+    print("after ${part * (rounds / 3).floor()} drawings it reads ${(score(network, 200, chance, 0.03) * 100).round()} of 100 right")
+}
+let drawing = draw(4, chance, 0.03)
+print(show(drawing))
+let found = network.read(drawing)
+print("this is a ${network.best(drawing)}, says the network, ${((found.max() ?? 0) * 100).round()}% sure")
