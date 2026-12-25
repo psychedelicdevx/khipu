@@ -35,6 +35,7 @@ pub mod cost;
 pub mod csv;
 pub mod db;
 mod decimal;
+mod differ;
 pub mod digest;
 pub mod edit;
 pub mod encoding;
@@ -95,9 +96,12 @@ mod records;
 pub mod redis;
 pub mod regex;
 pub mod session;
+mod snapshot;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 pub mod stdlib;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod suite;
 pub mod task;
 #[cfg(test)]
 mod testing;

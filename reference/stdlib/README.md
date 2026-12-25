@@ -4,7 +4,7 @@ Every function the language comes with, a page for each part of the library. An 
 
 | Page | Holds |
 |---|---|
-| [Built-in functions](builtins.md) | `print`, `len`, `push`, `range`, `assert`, `assert_eq` |
+| [Built-in functions](builtins.md) | `print`, `len`, `push`, `range`, `assert`, `assert_eq`, `assert_snapshot` |
 | [Strings](strings.md) | the methods of `string` |
 | [Lists](lists.md) | the methods of `list` |
 | [Records](records.md) | `keys`, `values`, `entries` and what else works on a record |

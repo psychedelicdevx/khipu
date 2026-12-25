@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 88] = [
+pub const TAKEN: [&str; 89] = [
     "accept#",
     "append_file#",
     "args#",
@@ -91,6 +91,7 @@ pub const TAKEN: [&str; 88] = [
     "session_key#",
     "session_open#",
     "session_seal#",
+    "snapshot#",
     "temporary#",
     "walk_folder#",
     "watch_files#",
@@ -162,7 +163,7 @@ pub fn replaying() -> bool {
     MODE.load(Ordering::Relaxed) == REPLAYING
 }
 
-pub fn start(place: &str, path: &str, source: &str) -> Result<(), String> {
+pub fn start(place: &str, path: &str, source: &str, test: Option<usize>) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("cannot record to {place}: {error}");
     let mut options = File::options();
     options.read(true).write(true).create(true).truncate(false);
@@ -180,9 +181,10 @@ pub fn start(place: &str, path: &str, source: &str) -> Result<(), String> {
     std::io::Seek::rewind(&mut file).map_err(failed)?;
     writeln!(
         file,
-        "{}{FORMAT},\"khipu\":{},\"path\":{},\"source\":{}}}",
+        "{}{FORMAT},\"khipu\":{},\"test\":{},\"path\":{},\"source\":{}}}",
         String::from_utf8_lossy(HEADER),
         json!(env!("CARGO_PKG_VERSION")),
+        json!(test),
         json!(path),
         json!(source)
     )
@@ -194,7 +196,13 @@ pub fn start(place: &str, path: &str, source: &str) -> Result<(), String> {
 
 const HEADER: &[u8; 13] = b"{\"recording\":";
 
-pub fn load(place: &str) -> Result<(String, String), String> {
+pub struct Recorded {
+    pub path: String,
+    pub source: String,
+    pub test: Option<usize>,
+}
+
+pub fn load(place: &str) -> Result<Recorded, String> {
     let text = std::fs::read_to_string(place)
         .map_err(|error| format!("could not read {place}: {error}"))?;
     let broken = || format!("{place} is not a recording made with khipu --record");
@@ -247,10 +255,14 @@ pub fn load(place: &str) -> Result<(String, String), String> {
             detail: line["with"].take(),
         });
     }
-    let program = (path.to_string(), source.to_string());
+    let recorded = Recorded {
+        path: path.to_string(),
+        source: source.to_string(),
+        test: head["test"].as_u64().map(|test| test as usize),
+    };
     *lock(&REEL) = Some(reel);
     MODE.store(REPLAYING, Ordering::SeqCst);
-    Ok(program)
+    Ok(recorded)
 }
 
 fn me() -> u64 {
@@ -450,13 +462,18 @@ pub fn ending(left: Unfinished) -> Unfinished {
     }
 }
 
-pub fn failing(task: u64, worker: usize) -> Result<(), String> {
+pub fn failing(task: u64, worker: usize, goes_on: bool) -> Result<(), String> {
     if replaying() {
         turn_for(task, Some(worker), &["fail"])?;
+        if goes_on {
+            advance();
+        }
     }
     if let Some(mut tape) = hold() {
         put_for(&mut tape, task, "fail", Json::Null);
-        std::mem::forget(tape);
+        if !goes_on {
+            std::mem::forget(tape);
+        }
     }
     Ok(())
 }

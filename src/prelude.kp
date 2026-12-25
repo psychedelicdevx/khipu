@@ -1598,6 +1598,12 @@ struct Path {
     }
 }
 
+fn assert_snapshot(name: string, value: any) uses File
+    example assert_snapshot != none
+{
+    snapshot#(name, value)
+}
+
 struct Number {
     fn max_whole() -> number
         example Number.max_whole() == (2).pow(53) - 1

@@ -9,7 +9,8 @@ use crate::value::{
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
-pub static NATIVES: [Native; 50] = [
+pub static NATIVES: [Native; 51] = [
+    native("snapshot#", crate::snapshot::check),
     native("upper#", upper),
     native("lower#", lower),
     native("trim#", trim),

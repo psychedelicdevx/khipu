@@ -549,12 +549,13 @@ error[K503]: expected "b", got "a"
 ## Tests
 
 ```ebnf
-test = "test" string [ "fails" string ] block ;
+test = "test" string [ "fails" string ] block
+     | ( "before" | "after" ) block ;
 ```
 
 A `test "name" { ... }` statement belongs at the top level of a file. Inside any block, a function, a loop, an `if`, a `match` arm or another test, it is the error `tests can only be written at the top level`. A plain run of the program checks every test and example but runs none.
 
-`khipu test file.kp ...` runs each file in four steps. First it runs every statement of the file that is not a test, in order, except that `Http.serve` and `Http.serve_tls` there do not start a server: each writes `not serving http on port <port>: khipu test does not start servers` to standard error and returns, so a file that ends by serving is tested like any other. A call inside a test starts its server as usual. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. Then it tries the contracts with [random calls](#random-calls), and last it [measures the costs](#measured-costs). A test is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`, followed by `, <n> unimplemented` when the files have [functions without a body](#functions-without-a-body). It exits with status 1 when any test failed. Without any file it prints `usage: khipu test <file.kp>...` and exits with status 2; a file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
+`khipu test file.kp ...` runs each file in a process of its own, in four steps. First it runs every statement of the file that is not a test, in order, except that `Http.serve` and `Http.serve_tls` there do not start a server: each writes `not serving http on port <port>: khipu test does not start servers` to standard error and returns, so a file that ends by serving is tested like any other. A call inside a test starts its server as usual. Then it runs each test and example in the order they appear, each as a function with no parameters, so a test sees the file's globals and its `let`s are its own. Then it tries the contracts with [random calls](#random-calls), and last it [measures the costs](#measured-costs). A test is not a function to the parser, though: `return` in a test is the error `'return' can only be used inside a function`. A plain run checks the bodies of tests and examples with the rest of the file, so a type error in one stops the program before it starts; under `khipu test` it is one failed test. A failing test does not stop the others. For each file it prints the file's path, then `  ✓ <name>` or `  ✗ <name>` for each test on standard output, with the error of each failed test on standard error, and at the end `<passed> passed, <failed> failed`, followed by `, <n> unimplemented` when the files have [functions without a body](#functions-without-a-body). It exits with status 1 when any test failed. A file that cannot be read prints `could not read <path>: <reason>` and exits with status 1 at once. [Choosing what to test](#choosing-what-to-test) has the flags, and what runs when no file is named. If the file does not parse or a statement outside the tests fails, the file counts as one failure and none of its tests run.
 
 ```js
 let base = 10
@@ -609,6 +610,76 @@ error[K105]: tests can only be written at the top level
 2 |     test "inside" {
   |     ^^^^^^^^^^^^^^^
 ```
+
+### Before and after each test
+
+`before { ... }` at the top level of a file runs before each of its `test` blocks, and `after { ... }` after each, also when the test failed. What they share with the tests are the file's globals, so a `before` that gives them new values starts every test from the same place:
+
+```js
+let stock: list<string> = []
+
+before {
+    stock = ["pear", "fig"]
+}
+
+after {
+    print("left:", stock)
+}
+
+test "one is taken" {
+    stock.pop()
+    assert_eq(stock.len(), 1)
+}
+
+test "one is added" {
+    push(stock, "plum")
+    assert_eq(stock.len(), 3)
+}
+```
+
+```output
+main.kp
+left: ["pear"]
+  ✓ one is taken
+left: ["pear", "fig", "plum"]
+  ✓ one is added
+
+2 passed, 0 failed
+```
+
+An error in either fails the test, whatever its `fails` says, and after an error in `before` the test itself does not run, but `after` does. Several of a kind run in the order they are written. Examples and [random calls](#random-calls) have neither. `before` and `after` are ordinary names everywhere else. What needs no tidying up needs neither: a function that returns a new value, called on the first line of each test, does the same and says more.
+
+### Snapshots
+
+`assert_snapshot(name, value)` compares a value with a file that holds what it was, for texts too long to write into a test: a page, a report, a big record. `khipu test --update` writes the files, and the ones that changed, and names each; without it, a value that differs or has no file yet fails the test ([K508](10-error-codes.md#k508-a-snapshot-that-differs)).
+
+```text
+fn page(title: string) -> string {
+    return "<html>\n<h1>${title}</h1>\n</html>"
+}
+
+test "the page" {
+    assert_snapshot("page", page("Khipu"))
+}
+```
+
+The file is `snapshots/<name of the test's file>/<name>.txt` beside the tested file, here `snapshots/main/page.txt`. It belongs with the program's source: a change shows there as a diff like any other. A string is written as it is, with a newline after it. Any other value is written as `print` shows it, except that a record's fields are in the order of the alphabet, bytes are whole, in Base64, and what does not fit in 80 characters has a line for each item. A name is up to 100 letters, digits, spaces, `-`, `_` and `.`, and one name stands for one value in a file. Reading and writing the file is a use of `File`, so `--allow` has to give it.
+
+### Choosing what to test
+
+| Words after `khipu test` | What they do |
+|---|---|
+| files | tests these files; the setup of each runs, with or without tests in it |
+| folders | tests every `.kp` file inside that has a test, an example or a contract |
+| nothing | the same for the whole project: the nearest folder above with a `khipu.json`, or the current folder. Folders whose name starts with a dot, `target` and `node_modules` are passed over |
+| `--only <text>` | runs only the tests, examples and functions whose name has the text in it, capitals included. A file without one does not run at all. With none anywhere, it is an error |
+| `--jobs <number>` | how many files are tested at once, as many as the machine has cores if left out. `--jobs 1` is for files that share a port, a database or a file |
+| `--slowest` | lists the ten slowest tests, with the time each took |
+| `--update` | writes the [snapshots](#snapshots) that are new or differ |
+| `--record <folder>` | runs each failed test again until it fails again, and records that run ([Recording a run](09-errors.md#recording-a-run)) |
+| `--allow <list>` | what the files may reach ([What a program may reach](09-errors.md#what-a-program-may-reach)) |
+
+Files are tested at the same time, each in a process of its own, but what they print comes file after file, in the order they were named or, in a folder, of their paths. Only a file tested alone can read from standard input. A file whose process ends before its last test, by `Process.exit` or a crash, counts as one failure: `error: main.kp: the tests ended early, with status 0`.
 
 ### Tests that must fail
 
