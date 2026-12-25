@@ -341,3 +341,45 @@ let size = match value {
       (match_arm
         (identifier)
         (break_statement)))))
+
+==================
+Maps, their types and a call of from
+==================
+
+let m: map<string, list<number>> = ["a": [1], b: []]
+let empty = [:]
+Map.from(m["a"])
+
+---
+
+(source_file
+  (let_statement
+    (identifier)
+    (generic_type
+      (type_identifier)
+      (type_identifier)
+      (generic_type
+        (type_identifier)
+        (type_identifier)))
+    (map
+      (map_entry
+        (string
+          (string_content))
+        (list
+          (number)))
+      (map_entry
+        (identifier)
+        (list))))
+  (let_statement
+    (identifier)
+    (map))
+  (expression_statement
+    (call_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (arguments
+        (index_expression
+          (identifier)
+          (string
+          (string_content)))))))

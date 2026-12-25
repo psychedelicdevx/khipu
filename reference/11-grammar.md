@@ -87,7 +87,7 @@ plain      = name [ "<" type { "," type } ">" ]
            | "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
 ```
 
-`number`, `bool`, `string`, `any`, `list`, `record`, `bytes` and `channel` are names here, not keywords.
+`number`, `bool`, `string`, `any`, `list`, `map`, `set`, `record`, `bytes` and `channel` are names here, not keywords.
 
 ## Expressions
 
@@ -111,12 +111,15 @@ unary      = { "-" | "!" | "~" } postfix ;
 postfix    = primary { arguments | index | "." name | "?." name } ;
 
 primary    = number | string | "true" | "false" | "none" | "?" | name
-           | list | record | literal | group | match | closure ;
+           | list | map | record | literal | group | match | closure ;
 
 arguments  = "(" items ")" ;
 index      = "[" ( coalesce | slice ) "]" ;
 slice      = [ coalesce ] ( ".." [ coalesce ] | "..=" coalesce ) ;
 list       = "[" items "]" ;
+map        = "[" ":" "]"
+           | "[" lines entry lines { "," lines entry lines } [ "," lines ] "]" ;
+entry      = expression ":" expression ;
 items      = lines [ expression lines { "," lines expression lines } [ "," lines ] ] ;
 group      = "(" expression ")" ;
 
@@ -174,7 +177,7 @@ comment       = "//" { character }                             up to the end of 
               | "#!" { character } ;                           on the first line only
 ```
 
-The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `from`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `test`, `select`, `by`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
+The keywords are `break`, `continue`, `else`, `enum`, `false`, `fn`, `for`, `if`, `import`, `in`, `let`, `match`, `none`, `return`, `struct`, `true` and `while`. Words such as `from`, `test`, `select`, `by`, `requires` and `uses` are names that mean something only where a rule above asks for them. [Lexical structure](01-lexical-structure.md) has the details.
 
 A `string` after `import`, `test` and `fails`, in a pattern and as the name of a field cannot have an `interpolation`.
 
@@ -193,8 +196,8 @@ Some programs that follow the rules are still turned away while they are read:
 - `return` stands only in a function, `break` and `continue` only in a loop, and `test` only at the top level. `costs` and `example` belong to functions at the top level and to methods.
 - A function without a body stands at the top level or is a method.
 - `costs` takes only sums and products of numbers, parameters, `len(...)` and `log(...)`. `uses` takes only the [effects](05-functions-and-contracts.md#uses) there are.
-- A parameter, type parameter, field, method, variant or effect is not listed twice, and neither is `uses` or `costs`.
-- `list` takes one type at most, and the other built-in types take none.
+- A parameter, type parameter, field, method, variant, effect or plain key of a map is not listed twice, and neither is `uses` or `costs`.
+- `list` and `set` take one type or none, `map` two or none, and the other built-in types none.
 - Nesting ends at [200 levels](01-lexical-structure.md#line-numbers).
 
 What a program must fulfil after that, such as names that exist and types that fit, is in [Types](02-types.md).

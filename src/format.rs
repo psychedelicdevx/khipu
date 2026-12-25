@@ -461,6 +461,16 @@ mod tests {
     }
 
     #[test]
+    fn maps_are_spaced_like_records_and_lists() {
+        assert_eq!(
+            format("let m:map<string , list<number>> =  [ \"a\" :[1] ,b:[ ] ]\nlet e=[ : ]\n")
+                .unwrap(),
+            "let m: map<string, list<number>> = [\"a\": [1], b: []]\nlet e = [:]\n"
+        );
+        same("let m = [\n    \"a\": 1,\n    \"b\": 2,\n]\n");
+    }
+
+    #[test]
     fn brackets_opened_on_one_line_indent_once() {
         same(
             "let made = map(xs, fn(x) {\n    return x\n}, 1)\norders.push(Order {\n    lines: [\n        1,\n    ],\n})\ng([{\n    a: 1,\n}, {\n    a: 2,\n}])\nh(\n    k(\n        1,\n    ),\n)\n",

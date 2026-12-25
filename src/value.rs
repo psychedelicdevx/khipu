@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::compiler::Proto;
 use crate::gc::{self, Tracked};
+use crate::map::{Map, Set};
 use crate::parser::Op;
 use crate::places;
 use crate::task::{self, Channel};
@@ -303,6 +304,8 @@ pub enum Value {
     EnumDef(Rc<EnumDef>),
     Enum(Rc<EnumValue>),
     Channel(Arc<Channel>),
+    Map(Rc<RefCell<Map>>),
+    Set(Rc<RefCell<Set>>),
 }
 
 pub struct Native {
@@ -517,6 +520,18 @@ impl Value {
     }
 
     #[must_use]
+    pub fn map(map: Map) -> Value {
+        let map = Rc::new(RefCell::new(map));
+        gc::track(Tracked::Map(Rc::downgrade(&map)));
+        Value::Map(map)
+    }
+
+    #[must_use]
+    pub fn set(set: Set) -> Value {
+        Value::Set(Rc::new(RefCell::new(set)))
+    }
+
+    #[must_use]
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Number(_) => "number",
@@ -533,6 +548,8 @@ impl Value {
             Value::EnumDef(_) => "enum type",
             Value::Enum(_) => "enum",
             Value::Channel(_) => "channel",
+            Value::Map(_) => "map",
+            Value::Set(_) => "set",
         }
     }
 
@@ -614,6 +631,7 @@ fn address_of(value: &Value) -> Option<usize> {
         Value::List(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
         Value::Record(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
         Value::Instance(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
+        Value::Map(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
         _ => return None,
     })
 }
@@ -658,7 +676,12 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let nested = matches!(
             self,
-            Value::List(_) | Value::Record(_) | Value::Instance(_) | Value::Enum(_)
+            Value::List(_)
+                | Value::Record(_)
+                | Value::Instance(_)
+                | Value::Enum(_)
+                | Value::Map(_)
+                | Value::Set(_)
         );
         let guard = Nesting::enter();
         if guard.is_none() && nested {
@@ -694,6 +717,21 @@ impl fmt::Display for Value {
             Value::StructDef(def) => write!(f, "<struct {}>", def.name),
             Value::EnumDef(def) => write!(f, "<enum {}>", def.name),
             Value::Channel(_) => write!(f, "<channel>"),
+            Value::Map(map) if map.borrow().is_empty() => write!(f, "[:]"),
+            Value::Map(map) => {
+                write!(f, "[")?;
+                for (at, (key, value)) in map.borrow().iter().enumerate() {
+                    write!(f, "{}{key:?}: {value:?}", comma(at))?;
+                }
+                write!(f, "]")
+            }
+            Value::Set(set) => {
+                write!(f, "Set.from([")?;
+                for (at, item) in set.borrow().keys().enumerate() {
+                    write!(f, "{}{item:?}", comma(at))?;
+                }
+                write!(f, "])")
+            }
             Value::Instance(instance) => {
                 write!(f, "{} {{ ", instance.def.name)?;
                 let names = instance.def.fields.iter();
@@ -833,6 +871,28 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
             Some(x == y)
         }
         (Value::Channel(x), Value::Channel(y)) => Some(Arc::ptr_eq(x, y)),
+        (Value::Map(x), Value::Map(y)) => {
+            if Rc::ptr_eq(x, y) {
+                return Some(true);
+            }
+            let (x, y) = (x.borrow(), y.borrow());
+            charge(x.len());
+            Some(
+                x.len() == y.len()
+                    && x.iter().all(|(key, a)| {
+                        let b = y.get(key).ok().flatten();
+                        b.is_some_and(|b| equal(a, b).unwrap_or(false))
+                    }),
+            )
+        }
+        (Value::Set(x), Value::Set(y)) => {
+            if Rc::ptr_eq(x, y) {
+                return Some(true);
+            }
+            let (x, y) = (x.borrow(), y.borrow());
+            charge(x.len());
+            Some(x.len() == y.len() && x.keys().all(|key| y.has(key).unwrap_or(false)))
+        }
         (Value::None, other) | (other, Value::None) => Some(matches!(other, Value::None)),
         _ => None,
     }
@@ -1100,8 +1160,10 @@ fn len(args: &[Value]) -> Result<Value, String> {
         [Value::Str(s)] => Ok(Value::Number(places::count(s) as f64)),
         [Value::Bytes(bytes)] => Ok(Value::Number(bytes.len() as f64)),
         [Value::Record(fields)] => Ok(Value::Number(fields.borrow().len() as f64)),
+        [Value::Map(map)] => Ok(Value::Number(map.borrow().len() as f64)),
+        [Value::Set(set)] => Ok(Value::Number(set.borrow().len() as f64)),
         [other] => Err(format!(
-            "len needs a list, a string, bytes or a record, got {}",
+            "len needs a list, a map, a set, a string, bytes or a record, got {}",
             other.type_name()
         )),
     }

@@ -1428,6 +1428,12 @@ impl Vm {
                                     other.type_name()
                                 )),
                             },
+                            Value::Map(map) => {
+                                let stored = map.borrow_mut().insert(index, value);
+                                if let Err(message) = stored {
+                                    fail!(message);
+                                }
+                            }
                             Value::Str(_) => fail!("strings can't be changed in place"),
                             other => fail!(format!("cannot index into {}", other.type_name())),
                         }
@@ -1662,6 +1668,9 @@ impl Vm {
                     Code::IterInit => {
                         let items = match self.stack.pop().expect("iterable") {
                             list @ Value::List(_) => list,
+                            table @ (Value::Map(_) | Value::Set(_)) => {
+                                crate::map::all_keys(&table).expect("a map or a set has keys")
+                            }
                             Value::Str(text) => Value::list(
                                 text.chars().map(|c| Value::text(c.to_string())).collect(),
                             ),
@@ -2176,6 +2185,10 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
                 "record fields are named with strings, got {}",
                 other.type_name()
             )),
+        },
+        Value::Map(map) => match map.borrow().get(index)? {
+            Some(value) => Ok(value.clone()),
+            None => Err(format!("the map has no key {}", shown(index))),
         },
         other => Err(format!("cannot index into {}", other.type_name())),
     }

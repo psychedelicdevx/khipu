@@ -48,6 +48,7 @@ pub mod library;
 pub mod limit;
 pub mod log;
 pub mod lsp;
+pub mod map;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod metrics;

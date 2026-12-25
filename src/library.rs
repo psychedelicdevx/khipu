@@ -12,7 +12,9 @@ use crate::stdlib::PRELUDE;
 use crate::value::{Closure, GlobalStore, Globals, Native, Value};
 use crate::vm::Vm;
 
-const KINDS: [&str; 6] = ["list", "string", "number", "bool", "bytes", "channel"];
+const KINDS: [&str; 8] = [
+    "list", "string", "number", "bool", "bytes", "channel", "map", "set",
+];
 
 struct Item {
     name: &'static str,
@@ -156,6 +158,7 @@ pub fn natives() -> impl Iterator<Item = &'static Native> {
         .iter()
         .chain(&crate::stdlib::NATIVES)
         .chain(&crate::ranges::NATIVES)
+        .chain(&crate::map::NATIVES)
         .chain(&crate::http::NATIVES)
         .chain(&crate::db::NATIVES)
         .chain(&crate::log::NATIVES)
@@ -251,7 +254,10 @@ fn types<'a>(all: impl Iterator<Item = &'a Type>, see: &mut dyn FnMut(&str)) {
                 see(&name.text);
                 types(args.iter(), see);
             }
-            Type::List(inner) | Type::Optional(inner) => types([&**inner].into_iter(), see),
+            Type::List(inner) | Type::Optional(inner) | Type::Set(inner) => {
+                types([&**inner].into_iter(), see);
+            }
+            Type::Map(key, value) => types([&**key, &**value].into_iter(), see),
             Type::Function(params, returns) => {
                 types(params.iter(), see);
                 types([&**returns].into_iter(), see);
@@ -274,7 +280,7 @@ const RECENT: usize = 64;
 
 pub struct Library {
     pub globals: GlobalStore,
-    methods: RefCell<[HashMap<String, Value>; 6]>,
+    methods: RefCell<[HashMap<String, Value>; KINDS.len()]>,
     recent: RefCell<[Recent; RECENT]>,
 }
 
@@ -287,6 +293,8 @@ pub fn kind(target: &Value) -> Option<usize> {
         Value::Bool(_) => 3,
         Value::Bytes(_) => 4,
         Value::Channel(_) => 5,
+        Value::Map(_) => 6,
+        Value::Set(_) => 7,
         _ => return None,
     })
 }

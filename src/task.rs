@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use crate::compiler::{Capture, Code, Forward, PatternTest, Proto, StructInfo};
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
+use crate::map::{Map, Set};
 use crate::value::{
     Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record, Shape,
     StructDef, Value,
@@ -172,6 +173,8 @@ enum Node {
     Instance(usize, Vec<Slot>),
     EnumDef(PortableEnum),
     Enum(usize, usize, Vec<Slot>),
+    Map(Vec<(Slot, Slot)>),
+    Set(Vec<Slot>),
 }
 
 pub struct Graph {
@@ -203,7 +206,12 @@ impl Node {
             Node::List(items)
             | Node::Record(_, items)
             | Node::Instance(_, items)
-            | Node::Enum(_, _, items) => slots(items),
+            | Node::Enum(_, _, items)
+            | Node::Set(items) => slots(items),
+            Node::Map(entries) => {
+                let entries = entries.iter().map(|(key, value)| key.size() + value.size());
+                entries.sum()
+            }
             Node::Range(start, end) => {
                 usize::try_from(end.saturating_sub(*start))
                     .unwrap_or(0)
@@ -669,6 +677,14 @@ impl Packer {
                 let values = value.values.iter().map(|v| packer.slot(v)).collect();
                 Node::Enum(def, value.variant, values)
             }),
+            Value::Map(map) => self.node(address(map), |packer| {
+                let map = map.borrow();
+                let entries = map.iter().map(|(k, v)| (packer.slot(k), packer.slot(v)));
+                Node::Map(entries.collect())
+            }),
+            Value::Set(set) => self.node(address(set), |packer| {
+                Node::Set(set.borrow().keys().map(|key| packer.slot(key)).collect())
+            }),
         };
         Slot::Node(index)
     }
@@ -707,6 +723,8 @@ pub fn unpack(graph: &Graph) -> Vec<Value> {
                 _ => None,
             },
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
+            Node::Map(_) => Some(Made::Value(Value::map(Map::default()))),
+            Node::Set(_) => Some(Made::Value(Value::set(Set::default()))),
             Node::Globals(names, _) => Some(Made::Globals(
                 Globals {
                     values: vec![None; names.len()],
@@ -839,6 +857,17 @@ impl Unpacker<'_> {
             }
             (Node::Instance(_, fields), Some(Made::Value(Value::Instance(instance)))) => {
                 *instance.fields_mut() = self.values(fields);
+            }
+            (Node::Map(entries), Some(Made::Value(Value::Map(map)))) => {
+                for (key, value) in entries {
+                    let (key, value) = (self.value(key), self.value(value));
+                    let _ = map.borrow_mut().insert(key, value);
+                }
+            }
+            (Node::Set(items), Some(Made::Value(Value::Set(set)))) => {
+                for item in items {
+                    let _ = set.borrow_mut().insert(self.value(item), ());
+                }
             }
             _ => {}
         }

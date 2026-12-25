@@ -44,6 +44,10 @@
           "named": true
         },
         {
+          "type": "map",
+          "named": true
+        },
+        {
           "type": "match_expression",
           "named": true
         },
@@ -128,6 +132,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -263,6 +271,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -348,6 +360,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -512,6 +528,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -747,6 +767,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -832,6 +856,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -1025,6 +1053,10 @@
           "named": true
         },
         {
+          "type": "map",
+          "named": true
+        },
+        {
           "type": "match_expression",
           "named": true
         },
@@ -1161,6 +1193,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -1337,6 +1373,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -1733,6 +1773,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -1857,6 +1901,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -1940,6 +1988,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -2028,6 +2080,10 @@
         },
         {
           "type": "list",
+          "named": true
+        },
+        {
+          "type": "map",
           "named": true
         },
         {
@@ -2176,6 +2232,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -2318,6 +2378,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -2403,6 +2467,10 @@
         },
         {
           "type": "list",
+          "named": true
+        },
+        {
+          "type": "map",
           "named": true
         },
         {
@@ -2516,6 +2584,199 @@
     }
   },
   {
+    "type": "map",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "map_entry",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "map_entry",
+    "named": true,
+    "fields": {
+      "key": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "false",
+            "named": true
+          },
+          {
+            "type": "field_expression",
+            "named": true
+          },
+          {
+            "type": "function_expression",
+            "named": true
+          },
+          {
+            "type": "hole",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "index_expression",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "struct_literal",
+            "named": true
+          },
+          {
+            "type": "true",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "false",
+            "named": true
+          },
+          {
+            "type": "field_expression",
+            "named": true
+          },
+          {
+            "type": "function_expression",
+            "named": true
+          },
+          {
+            "type": "hole",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "index_expression",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "struct_literal",
+            "named": true
+          },
+          {
+            "type": "true",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "match_arm",
     "named": true,
     "fields": {
@@ -2569,6 +2830,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -2655,6 +2920,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -2801,6 +3070,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -3073,6 +3346,10 @@
           "named": true
         },
         {
+          "type": "map",
+          "named": true
+        },
+        {
           "type": "match_expression",
           "named": true
         },
@@ -3160,6 +3437,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -3242,6 +3523,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -3321,6 +3606,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -3475,6 +3764,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -3591,6 +3884,10 @@
         },
         {
           "type": "list",
+          "named": true
+        },
+        {
+          "type": "map",
           "named": true
         },
         {
@@ -3803,6 +4100,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -3882,6 +4183,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {
@@ -4226,6 +4531,10 @@
             "named": true
           },
           {
+            "type": "map",
+            "named": true
+          },
+          {
             "type": "match_expression",
             "named": true
           },
@@ -4379,6 +4688,10 @@
           },
           {
             "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
             "named": true
           },
           {

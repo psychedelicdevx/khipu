@@ -18,8 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 KHIPU = ROOT / "target" / "release" / "khipu"
 PAGE = ROOT / "reference" / "11-grammar.md"
-KEYWORDS = set("break continue else enum false fn for from if import in let match none return struct true while".split())
-OPENED = {"arguments", "index", "list", "group", "record", "block", "arm", "receiver"}
+KEYWORDS = set("break continue else enum false fn for if import in let match none return struct true while".split())
+OPENED = {"arguments", "index", "list", "map", "group", "record", "block", "arm", "receiver"}
 SYMBOL = re.compile(r"\.\.=|\.\.|\?\?|\?\.|==|!=|<=|>>=|<<=|>>|<<|>=|&&|\|\||->|=>|[-+*/%&|^]=|[-+*/%&|^~<>!=?()\[\]{},:.]")
 NAME = re.compile(r"[^\W\d]\w*")
 DIGITS = "[0-9](?:_?[0-9])*"
@@ -27,7 +27,7 @@ NUMBER = re.compile(rf"(?:0x[0-9a-fA-F](?:_?[0-9a-fA-F])*|0o[0-7](?:_?[0-7])*|0b
 RULE = re.compile(r'\(\*.*?\*\)|"([^"]+)"|([a-z]+)|([=;|(){}\[\]])', re.S)
 BEYOND = re.compile(
     r"can only be used|can only be written|listed twice|defined twice|start with a capital letter"
-    r"|costs can only add|unknown effect|nested more than|cannot be a type|expects [01] types?,"
+    r"|costs can only add|unknown effect|nested more than|cannot be a type|expects [0-9]+ types?,"
     r"|is missing on one side|taken apart here|nothing fits the range"
 )
 

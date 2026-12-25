@@ -452,6 +452,293 @@ fn list#sort_by<T>(self: list<T>, key: fn(T) -> any) -> list<T>
     return sort_by_keys#(self, keys)
 }
 
+fn list#count_by<T, K>(self: list<T>, key: fn(T) -> K) -> map<K, number>
+    costs len(self)
+    example ["fig", "pear", "nut"].count_by(fn(s) { return s.len() }) == [3: 2, 4: 1]
+{
+    let counts: map<K, number> = [:]
+    for item in self {
+        let found = key(item)
+        counts[found] = map_get_or#(counts, found, 0) + 1
+    }
+    return counts
+}
+
+fn list#group_by<T, K>(self: list<T>, key: fn(T) -> K) -> map<K, list<T>>
+    costs len(self)
+    example [1, 2, 3].group_by(fn(n) { return n % 2 }) == [1: [1, 3], 0: [2]]
+{
+    let groups: map<K, list<T>> = [:]
+    for item in self {
+        let found = key(item)
+        if table_has#(groups, found) {
+            push(groups[found], item)
+        } else {
+            groups[found] = [item]
+        }
+    }
+    return groups
+}
+
+fn list#to_map<T, K, V>(self: list<T>, key: fn(T) -> K, value: fn(T) -> V) -> map<K, V>
+    costs len(self)
+    example ["a", "bc"].to_map(fn(s) { return s }, fn(s) { return s.len() }) == ["a": 1, "bc": 2]
+{
+    let made: map<K, V> = [:]
+    for item in self {
+        made[key(item)] = value(item)
+    }
+    return made
+}
+
+fn list#to_set<T>(self: list<T>) -> set<T>
+    costs len(self)
+    example [2, 1, 2].to_set() == Set.from([1, 2])
+{
+    return set_from#(self)
+}
+
+fn map#len<K, V>(self: map<K, V>) -> number
+    costs 1
+    example ["a": 1].len() == 1
+{
+    return len(self)
+}
+
+fn map#is_empty<K, V>(self: map<K, V>) -> bool
+    costs 1
+    example ["a": 1].is_empty() == false
+{
+    return len(self) == 0
+}
+
+fn map#has<K, V>(self: map<K, V>, key: K) -> bool
+    costs 1
+    example ["a": 1].has("a") == true
+{
+    return table_has#(self, key)
+}
+
+fn map#get<K, V>(self: map<K, V>, key: K) -> V?
+    costs 1
+    example ["a": 1].get("a") == 1
+    example ["a": 1].get("b") == none
+{
+    return map_get#(self, key)
+}
+
+fn map#get_or<K, V>(self: map<K, V>, key: K, default: V) -> V
+    costs 1
+    example ["a": 1].get_or("b", 0) == 0
+{
+    return map_get_or#(self, key, default)
+}
+
+fn map#update<K, V>(self: map<K, V>, key: K, default: V, change: fn(V) -> V)
+    costs 1
+    example ["a": 1].update("a", 0, fn(n) { return n + 1 }) == none
+{
+    self[key] = change(map_get_or#(self, key, default))
+}
+
+test "update starts from the default when the key is new" {
+    let counts = ["a": 1]
+    counts.update("a", 0, fn(n) { return n + 1 })
+    counts.update("b", 0, fn(n) { return n + 1 })
+    assert_eq(counts, ["a": 2, "b": 1])
+}
+
+fn map#remove<K, V>(self: map<K, V>, key: K) -> V?
+    costs 1
+    example ["a": 1].remove("a") == 1
+    example ["a": 1].remove("b") == none
+{
+    return map_remove#(self, key)
+}
+
+fn map#clear<K, V>(self: map<K, V>)
+    costs len(self)
+    example ["a": 1].clear() == none
+{
+    table_clear#(self)
+}
+
+fn map#keys<K, V>(self: map<K, V>) -> list<K>
+    costs len(self)
+    example ["b": 1, "a": 2].keys() == ["b", "a"]
+{
+    return table_keys#(self)
+}
+
+fn map#values<K, V>(self: map<K, V>) -> list<V>
+    costs len(self)
+    example ["b": 1, "a": 2].values() == [1, 2]
+{
+    return map_values#(self)
+}
+
+fn map#entries<K, V>(self: map<K, V>) -> list<list>
+    costs len(self)
+    example ["b": 1, "a": 2].entries() == [["b", 1], ["a", 2]]
+{
+    return map_entries#(self)
+}
+
+fn map#copy<K, V>(self: map<K, V>) -> map<K, V>
+    costs len(self)
+    example ["a": 1].copy() == ["a": 1]
+{
+    return map_from#(self)
+}
+
+fn map#merge<K, V>(self: map<K, V>, other: map<K, V>) -> map<K, V>
+    costs len(self) + len(other)
+    example ["a": 1, "b": 1].merge(["b": 2, "c": 2]) == ["a": 1, "b": 2, "c": 2]
+{
+    let merged: map<K, V> = map_from#(self)
+    for key in other {
+        merged[key] = other[key]
+    }
+    return merged
+}
+
+fn set#len<T>(self: set<T>) -> number
+    costs 1
+    example Set.from([1, 1]).len() == 1
+{
+    return len(self)
+}
+
+fn set#is_empty<T>(self: set<T>) -> bool
+    costs 1
+    example Set.from([1]).is_empty() == false
+{
+    return len(self) == 0
+}
+
+fn set#has<T>(self: set<T>, item: T) -> bool
+    costs 1
+    example Set.from([1, 2]).has(2) == true
+{
+    return table_has#(self, item)
+}
+
+fn set#add<T>(self: set<T>, item: T) -> bool
+    costs 1
+    example Set.from([1]).add(2) == true
+    example Set.from([1]).add(1) == false
+{
+    return set_add#(self, item)
+}
+
+fn set#remove<T>(self: set<T>, item: T) -> bool
+    costs 1
+    example Set.from([1]).remove(1) == true
+    example Set.from([1]).remove(2) == false
+{
+    return set_remove#(self, item)
+}
+
+fn set#clear<T>(self: set<T>)
+    costs len(self)
+    example Set.from([1]).clear() == none
+{
+    table_clear#(self)
+}
+
+fn set#to_list<T>(self: set<T>) -> list<T>
+    costs len(self)
+    example Set.from([2, 1, 2]).to_list() == [2, 1]
+{
+    return table_keys#(self)
+}
+
+fn set#copy<T>(self: set<T>) -> set<T>
+    costs len(self)
+    example Set.from([1]).copy() == Set.from([1])
+{
+    return set_from#(self)
+}
+
+fn set#union<T>(self: set<T>, other: set<T>) -> set<T>
+    costs len(self) + len(other)
+    example Set.from([1, 2]).union(Set.from([2, 3])) == Set.from([1, 2, 3])
+{
+    let both: set<T> = set_from#(self)
+    for item in other {
+        set_add#(both, item)
+    }
+    return both
+}
+
+fn set#intersect<T>(self: set<T>, other: set<T>) -> set<T>
+    costs len(self)
+    example Set.from([1, 2]).intersect(Set.from([2, 3])) == Set.from([2])
+{
+    let shared: set<T> = Set.new()
+    for item in self {
+        if table_has#(other, item) {
+            set_add#(shared, item)
+        }
+    }
+    return shared
+}
+
+fn set#minus<T>(self: set<T>, other: set<T>) -> set<T>
+    costs len(self)
+    example Set.from([1, 2]).minus(Set.from([2, 3])) == Set.from([1])
+{
+    let left: set<T> = Set.new()
+    for item in self {
+        if !table_has#(other, item) {
+            set_add#(left, item)
+        }
+    }
+    return left
+}
+
+fn set#is_subset<T>(self: set<T>, other: set<T>) -> bool
+    costs len(self)
+    example Set.from([1]).is_subset(Set.from([1, 2])) == true
+    example Set.from([1, 3]).is_subset(Set.from([1, 2])) == false
+{
+    for item in self {
+        if !table_has#(other, item) {
+            return false
+        }
+    }
+    return true
+}
+
+struct Map {
+    fn new<K, V>() -> map<K, V>
+        example Map.new() == [:]
+    {
+        return [:]
+    }
+
+    fn from<K, V>(entries: any) -> map<K, V>
+        example Map.from([["a", 1], ["b", 2]]) == ["a": 1, "b": 2]
+        example Map.from({ a: 1 }) == ["a": 1]
+    {
+        return map_from#(entries)
+    }
+}
+
+struct Set {
+    fn new<T>() -> set<T>
+        example Set.new().is_empty()
+    {
+        return set_from#([])
+    }
+
+    fn from<T>(items: list<T>) -> set<T>
+        example Set.from(["a", "b", "a"]).len() == 2
+    {
+        return set_from#(items)
+    }
+}
+
 struct Math {
     fn pi() -> number
         example Math.pi() > 3 && Math.pi() < 4

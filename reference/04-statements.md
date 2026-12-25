@@ -256,12 +256,13 @@ while let [first, ..rest] = left {
 
 ## `for`
 
-`for name in value { ... }` runs the block once for each item of a list or each character of a string, with `name` bound to it in a new scope for each pass.
+`for name in value { ... }` runs the block once for each item of a list or a set, each key of a map or each character of a string, with `name` bound to it in a new scope for each pass.
 
 - A list is evaluated once, then read by position on each pass, so items pushed during the loop are visited, and items removed are not. The loop ends when the position reaches the list's current length.
 - A string is split into its characters when the loop starts; changing the variable that held it does not change the loop.
 - `start..end` counts from `start` up to `end - 1`, `start..=end` up to `end`, and `start..end by step` in steps, down when `step` is negative. [Ranges](03-expressions.md#ranges) has the rules. The ends and the step are evaluated once, before the first pass, and no list is made.
 - `range(end)` is `0..end`, and `range(start, end)` is `start..end`. Any other count or kind of arguments is `range expects one or two numbers: range(end) or range(start, end)`.
+- The keys of a map and the items of a set are taken when the loop starts, in the order they were added. What the body adds is not visited, and what it removes still is.
 - Assigning to the loop name changes only that name, not the list.
 - The loop name does not exist after the loop. A name of the same spelling outside the loop is untouched.
 - A record is the error `for needs a list or a string, got record, try 'for key in keys(record)'`, and any other value `for needs a list or a string, got <kind>`.

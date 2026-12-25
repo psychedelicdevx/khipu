@@ -407,7 +407,7 @@ fn reports_every_error_with_its_line() {
         (
             "fn f(x) {\n    return len(x)\n}\nf(5)",
             2,
-            "len needs a list, a string, bytes or a record, got number",
+            "len needs a list, a map, a set, a string, bytes or a record, got number",
         ),
         (
             "range(\"a\")",
@@ -868,7 +868,7 @@ run()"#;
     assert_eq!(failed.line, 3);
     assert_eq!(
         failed.message,
-        "len needs a list, a string, bytes or a record, got number"
+        "len needs a list, a map, a set, a string, bytes or a record, got number"
     );
     let rebound = "fn f() {\n    let xs = [1, 2]\n    return len(xs)\n}\nlet a = f()\nlen = fn(x) {\n    return 7\n}\na + f()";
     assert_eq!(number(rebound), 9.0);

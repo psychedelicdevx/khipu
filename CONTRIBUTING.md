@@ -145,6 +145,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/jit.rs`, `src/native.rs` | Compiles that IR to machine code with Cranelift, and switches hot functions over to it |
 | `src/wasmgen.rs` | Compiles the same IR to WebAssembly instructions for `khipu web` pages |
 | `src/value.rs` | Runtime values, operators and built-in functions; records are a shape plus values, and field reads cache the shape they saw last |
+| `src/map.rs` | Maps and sets: a hash table that keeps the order keys were added in, and the built-in functions behind them |
 | `src/gc.rs` | The cycle collector: reference counting frees most values, this frees the cycles |
 | `src/interpreter/` | Ties it together in `mod.rs`; the tests live beside the parser, checker, VM, tasks, native tier, HTTP, standard library and interpreter itself, with shared helpers in `src/testing.rs` |
 | `src/lib.rs` | The library the `khipu` command and the playground share |

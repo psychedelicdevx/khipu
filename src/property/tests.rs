@@ -134,6 +134,27 @@ fn bytes_are_made_up_and_shrunk() {
 }
 
 #[test]
+fn maps_and_sets_are_made_up_and_shrunk() {
+    let (call, message) = broken(
+        "fn small(stock: map<string, number>) -> number\n    ensures result < 3\n{\n    return stock.len()\n}",
+    );
+    assert_eq!(message, "small ensures result < 3, but it returned 3");
+    assert!(
+        call.starts_with("small([\"") && call.matches(": 0").count() == 3,
+        "{call}"
+    );
+
+    let (call, message) = broken(
+        "fn none_negative(s: set<number>) -> bool\n    ensures result\n{\n    for n in s {\n        if n < 0 {\n            return false\n        }\n    }\n    return true\n}",
+    );
+    assert_eq!(
+        message,
+        "none_negative ensures result, but it returned false"
+    );
+    assert_eq!(call, "none_negative(Set.from([-0.5]))");
+}
+
+#[test]
 fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
     let held = |source: &str| match only(source) {
         Outcome::Held(calls) => calls,

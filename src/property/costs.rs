@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use super::{DEEPEST, Making, Rng, Target, World, number, variant_of};
+use super::{DEEPEST, Making, Rng, Target, World, number, set_of, variant_of};
 use crate::cost::{Amount, Costs, FEWEST_SIZES, Point, outgrown};
 use crate::error::Error;
 use crate::interpreter::{Interpreter, OUT_OF_TIME};
-use crate::parser::{Block, Expr, Stmt, Type, unwritten_functions};
+use crate::parser::{Block, Expr, Stmt, Type, map_of, unwritten_functions};
 use crate::vm::SLICE;
 
 const SIZES: std::ops::RangeInclusive<u32> = 4..=12;
@@ -180,7 +180,7 @@ impl World<'_> {
                 path: path.to_string(),
                 number: true,
             }),
-            Type::Str | Type::List(_) => found.push(Place {
+            Type::Str | Type::List(_) | Type::Map(..) | Type::Set(_) => found.push(Place {
                 path: path.to_string(),
                 number: false,
             }),
@@ -352,6 +352,7 @@ impl Making<'_> {
                         .map(|rank| self.ranked(inner, rank, size, 0))
                         .collect::<Option<_>>()?,
                 ),
+                Type::Set(_) | Type::Map(..) => self.table(ty, ranks, size, 0)?,
                 _ => return None,
             });
         }
@@ -375,6 +376,24 @@ impl Making<'_> {
         }
     }
 
+    fn table(&mut self, ty: &Type, ranks: Vec<usize>, size: usize, depth: usize) -> Option<Expr> {
+        let mut made = Vec::new();
+        for rank in ranks {
+            match ty {
+                Type::Map(key, held) => {
+                    made.push(self.ranked(key, rank, size, depth)?);
+                    made.push(self.ranked(held, rank, size, depth)?);
+                }
+                Type::Set(item) => made.push(self.ranked(item, rank, size, depth)?),
+                _ => return None,
+            }
+        }
+        Some(match ty {
+            Type::Map(..) => map_of(made),
+            _ => set_of(Expr::List(made)),
+        })
+    }
+
     fn ranked(&mut self, ty: &Type, rank: usize, size: usize, depth: usize) -> Option<Expr> {
         let step = rank * (SPREAD / size);
         Some(match ty {
@@ -389,6 +408,10 @@ impl Making<'_> {
                     .map(|next| self.ranked(inner, (rank + next) % size, size, depth + 1))
                     .collect::<Option<_>>()?,
             ),
+            Type::Set(_) | Type::Map(..) => {
+                let few = (0..3usize.saturating_sub(depth)).map(|next| (rank + next) % size);
+                self.table(ty, few.collect(), size, depth + 1)?
+            }
             Type::Function(params, returns) => {
                 let names: Vec<String> = (0..params.len()).map(|at| format!("p{at}")).collect();
                 let given = params
