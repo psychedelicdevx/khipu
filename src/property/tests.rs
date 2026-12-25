@@ -500,3 +500,13 @@ fn values_of_types_with_parameters_are_made_from_what_the_type_says() {
         "parameter 'b' has the type Box"
     );
 }
+
+#[test]
+fn a_parameter_named_like_a_global_does_not_stop_the_random_calls() {
+    let Outcome::Held(calls) = only(
+        "fn half(size: number) -> number\n    requires size > 0\n    ensures result < size\n{\n    return size / 2\n}\nlet size = Process.args().len()",
+    ) else {
+        panic!("half was not tried");
+    };
+    assert_eq!(calls, 1000);
+}

@@ -1,5 +1,6 @@
 mod cases;
 mod files;
+mod narrow;
 mod patterns;
 mod ranges;
 
@@ -21,6 +22,7 @@ use crate::property::{Node, visit_block};
 use crate::value::expected;
 pub use files::Files;
 use files::Outline;
+use narrow::{Flow, Known, bare};
 
 struct Function {
     name: String,
@@ -165,6 +167,7 @@ pub struct Checker {
     structs: HashMap<Name, StructInfo>,
     enums: HashMap<Name, EnumInfo>,
     later: HashMap<String, usize>,
+    flow: Flow,
     line: usize,
     wanted: Option<Type>,
     given_back: Option<Type>,
@@ -238,6 +241,7 @@ impl Checker {
             structs: HashMap::new(),
             enums: HashMap::new(),
             later: HashMap::new(),
+            flow: Flow::default(),
             line: 1,
             wanted: None,
             given_back: None,
@@ -279,9 +283,11 @@ impl Checker {
         self.holes.clear();
         self.outlines.clear();
         self.missing.clear();
+        self.flow.begin(program);
         if let Err(error) = self.block(program) {
             self.note(error);
         }
+        self.flow.end();
         self.wanted = None;
         self.given_back = None;
         let result = if self.more.is_empty() {
@@ -354,6 +360,8 @@ impl Checker {
                 .collect();
             names.sort_by_key(|(name, _)| *name);
             for (name, ty) in names {
+                let known = self.flow.known.contains(&(depth, name.clone()));
+                let ty = if known { strip(ty) } else { ty };
                 let builtin = depth == 0
                     && matches!(
                         (ty, expected),
@@ -723,7 +731,18 @@ impl Checker {
         }
     }
 
+    fn known(&self, name: &str) -> Result<Type, Error> {
+        let ty = self.variable(name)?;
+        Ok(match ty {
+            Type::Optional(inner) if self.is_known(name) => *inner,
+            ty => ty,
+        })
+    }
+
     fn place(&mut self, name: &str, ty: Type) {
+        self.flow
+            .known
+            .remove(&(self.scopes.len() - 1, name.to_string()));
         self.scopes
             .last_mut()
             .expect("there is always a scope")
@@ -746,8 +765,14 @@ impl Checker {
     fn scoped(&mut self, block: &Block) -> Result<(), Error> {
         self.scopes.push(HashMap::new());
         let result = self.block(block);
-        self.scopes.pop();
+        self.leave();
         result
+    }
+
+    fn leave(&mut self) {
+        self.scopes.pop();
+        let depth = self.scopes.len();
+        self.flow.known.retain(|(at, _)| *at < depth);
     }
 
     fn types(&mut self, block: &Block) -> Result<(), Error> {
@@ -1029,7 +1054,15 @@ impl Checker {
                             _ => expected,
                         }
                     }
-                    None => widen(actual),
+                    None => match bare(expr) {
+                        Expr::Variable(from) if self.is_known(from) => {
+                            let ty = self.variable(from)?;
+                            self.declare(name, ty);
+                            self.know(name);
+                            return Ok(());
+                        }
+                        _ => widen(actual),
+                    },
                 };
                 self.declare(name, ty);
             }
@@ -1046,6 +1079,7 @@ impl Checker {
                 self.expect(&actual, &expected, || {
                     format!("'{name}' should be {expected}, got {actual}")
                 })?;
+                self.changed(name, &actual);
             }
             Stmt::SetIndex(target, index, value) => {
                 let target = self.expression(target)?;
@@ -1083,15 +1117,42 @@ impl Checker {
                 if gives_back(then_block) {
                     self.given_back = self.functions.last().and_then(|f| f.returns.clone());
                 }
+                let before = self.flow.known.clone();
+                self.suppose(condition, true);
                 self.scoped(then_block)?;
                 self.given_back = None;
+                let after = std::mem::replace(&mut self.flow.known, before);
+                self.suppose(condition, false);
                 if let Some(else_block) = else_block {
                     self.scoped(else_block)?;
                 }
+                let only_then = matches!(condition, Expr::Bool(true))
+                    || else_block.as_ref().is_some_and(|block| self.leaves(block));
+                if !self.leaves(then_block) {
+                    if only_then {
+                        self.flow.known = after;
+                    } else {
+                        self.flow.meet(&after);
+                    }
+                }
             }
             Stmt::While(condition, body) => {
-                self.condition(condition, "while")?;
-                self.scoped(body)?;
+                let mut tested = Known::new();
+                let turn = self.turns(body, |checker| {
+                    checker.condition(condition, "while")?;
+                    tested.clone_from(&checker.flow.known);
+                    checker.suppose(condition, true);
+                    checker.scoped(body)
+                })?;
+                self.flow.known = tested;
+                self.suppose(condition, false);
+                match turn.out {
+                    Some(out) if matches!(condition, Expr::Bool(true)) => self.flow.known = out,
+                    Some(out) => self.flow.meet(&out),
+                    None => {}
+                }
+                let depth = self.scopes.len();
+                self.flow.known.retain(|(at, _)| *at < depth);
             }
             Stmt::For(name, iterable, body) => {
                 let item = match self.wanting(iterable, Type::List(Box::new(Type::Any)))? {
@@ -1105,10 +1166,16 @@ impl Checker {
                         return self.fail(format!("for needs a list or a string, got {other}"));
                     }
                 };
-                self.enter(HashMap::from([(name.clone(), item)]));
-                let result = self.block(body);
-                self.scopes.pop();
-                result?;
+                let turn = self.turns(body, |checker| {
+                    checker.enter(HashMap::from([(name.clone(), item.clone())]));
+                    let result = checker.block(body);
+                    checker.leave();
+                    result
+                })?;
+                self.flow.known = turn.start;
+                if let Some(out) = turn.out {
+                    self.flow.meet(&out);
+                }
             }
             Stmt::Return(expr) => {
                 self.wanted = self.functions.last().and_then(|f| f.returns.clone());
@@ -1149,9 +1216,11 @@ impl Checker {
             Stmt::Test(title, _, body) => {
                 self.function(title, &[], &[], &[], &None, None, body, None)?;
             }
-            Stmt::Enum(_) | Stmt::Break | Stmt::Continue => {}
+            Stmt::Break | Stmt::Continue => self.flow.jump(stmt),
+            Stmt::Enum(_) => {}
             Stmt::Expr(expr) => {
                 self.expression(expr)?;
+                self.suppose_asserted(expr);
             }
         }
         Ok(())
@@ -1288,6 +1357,10 @@ impl Checker {
         let returns = self.resolve_option(returns)?;
 
         let earlier = self.holes.len();
+        let outside = self.flow.enter(self.scopes.len(), body);
+        if self_type.is_some() {
+            self.flow.known.clear();
+        }
         self.enter(scope);
         self.functions.push(Function {
             name: label.to_string(),
@@ -1303,6 +1376,7 @@ impl Checker {
             .unwrap_or_default();
         self.account(label, uses, used);
         self.scopes.pop();
+        self.flow.leave(outside);
         result?;
         if self.holes.len() > earlier {
             let contracts = contracts(body);
@@ -1515,6 +1589,7 @@ impl Checker {
                 } else {
                     "'||'"
                 };
+                let mut before = None;
                 for side in [left, right] {
                     match self.wanting(side, Type::Bool)? {
                         Type::Bool | Type::Any | Type::Param(_) => {}
@@ -1522,7 +1597,12 @@ impl Checker {
                             return self.fail(format!("{symbol} needs true or false, got {other}"));
                         }
                     }
+                    if before.is_none() {
+                        before = Some(self.flow.known.clone());
+                        self.suppose(left, matches!(op, Op::And));
+                    }
                 }
+                self.flow.meet(&before.unwrap_or_default());
                 Type::Bool
             }
             Expr::Binary(left, Op::Coalesce, right) => {
@@ -1531,7 +1611,9 @@ impl Checker {
                     Type::Optional(inner) => Some((**inner).clone()),
                     _ => wanted,
                 };
+                let before = self.flow.known.clone();
                 let right = self.expression(right)?;
+                self.flow.meet(&before);
                 match left {
                     Type::Optional(inner) if assignable(&right, &inner) => *inner,
                     Type::None => right,
@@ -1596,7 +1678,7 @@ impl Checker {
                 Type::Record
             }
             Expr::Variable(name) => {
-                let ty = self.variable(name)?;
+                let ty = self.known(name)?;
                 self.mark_global(name);
                 self.erase(&ty)
             }
@@ -1868,7 +1950,7 @@ impl Checker {
         let callee_type = match callee {
             Expr::Variable(name) => {
                 self.mark_global(name);
-                self.variable(name)?
+                self.known(name)?
             }
             _ => self.expression(callee)?,
         };

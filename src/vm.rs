@@ -17,7 +17,7 @@ use crate::places;
 use crate::task;
 use crate::value::{
     Closure, EnumValue, FieldCache, GlobalStore, Globals, Instance, List, Record, Shape, StructDef,
-    Value, append_text, binary, charge, equal, expected, holds, write_number,
+    Value, append_text, binary, brief, charge, equal, expected, holds, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
@@ -2290,16 +2290,10 @@ fn op_code_constant(code: &Code) -> Option<u32> {
 }
 
 fn shown(value: &Value) -> String {
-    const LONGEST: usize = 60;
-    let text = match value {
-        Value::Cell(cell) => format!("{:?}", cell.borrow()),
-        other => format!("{other:?}"),
-    };
-    if text.chars().count() <= LONGEST {
-        return text;
+    match value {
+        Value::Cell(cell) => brief(format_args!("{:?}", cell.borrow())),
+        other => brief(format_args!("{other:?}")),
     }
-    let cut: String = text.chars().take(LONGEST).collect();
-    format!("{cut}...")
 }
 
 #[cfg(test)]

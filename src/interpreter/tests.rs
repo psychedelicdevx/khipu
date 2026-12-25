@@ -327,6 +327,11 @@ fn reports_every_error_with_its_line() {
         ),
         ("let x = 1.2.3", 1, "'1.2.3' is not a valid number"),
         ("let x = 1 @ 2", 1, "unexpected character '@'"),
+        (
+            "let x = 1\nprint('a')",
+            2,
+            "unexpected character ''', a string is written with double quotes",
+        ),
         ("let s = \"\\q\"", 1, "unknown escape '\\q'"),
         (
             "\"a\".repeat(-1)",

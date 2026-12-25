@@ -435,7 +435,7 @@ In both examples the error is reported on line 2, not on the `let`: when the val
 
 ## Optional types
 
-A value of type `T?` must be handled before it is used as a `T`. The checker rejects every direct use:
+A value of type `T?` must be handled before it is used as a `T`. Until [a check](#after-a-check-for-none) has ruled `none` out, the checker rejects every direct use:
 
 | Use of a `T?` | Error |
 |---|---|
@@ -489,6 +489,89 @@ error[K209]: cannot read field 'name' of a value that might be none, use '?.name
   |
 2 | print(user.name)
   |            ^^^^
+```
+
+### After a check for `none`
+
+Where a check has ruled `none` out, a variable of type `T?` has the type `T`. The check is `x != none` or `x == none`, either way round, alone or inside `!`, `&&` and `||`.
+
+| Written | `x` is a `T` |
+|---|---|
+| `if x != none { ... }` | in the block |
+| `if x == none { ... } else { ... }` | in the `else` block |
+| `if x == none { return }` | in the rest of the block the `if` is in |
+| `x != none && ...`, `x == none \|\| ...` | to the right of the operator |
+| `while x != none { ... }` | in the body, until it assigns `x` |
+| `while x == none { ... }` | after the loop, if it is one at every `break` too |
+| `requires x != none` | in the function |
+| `assert(x != none)` | after it |
+| `x = value`, where the value is a `T` | after it |
+
+With `&&`, everything it joins holds in the block of the `if`; with `||`, everything it joins is ruled out in the `else` and after a block that leaves. So `if a == none || b == none { return }` settles both, and `if a == none && b == none { return }` neither.
+
+A block leaves when it has a `return`, `break`, `continue` or `Process.exit(...)` of its own, a `?`, a `while true` without a `break`, or an `if` with an `else` or a `match` of which every branch leaves. When a block does not leave, the variable is a `T` after the `if` only if it is one at the end of both branches, as in `if x == none { x = 1 }`.
+
+```js
+struct User {
+    name: string
+    boss: User?
+}
+
+fn top(user: User?) -> string {
+    if user == none {
+        return "nobody"
+    }
+    let at = user
+    while at.boss != none {
+        let boss = at.boss
+        if boss == none {
+            break
+        }
+        at = boss
+    }
+    return at.name
+}
+
+let ada = User { name: "Ada", boss: none }
+print(top(User { name: "Alan", boss: ada }), top(none))
+```
+
+```output
+Ada nobody
+```
+
+The variable is a `T?` again:
+
+- after an assignment of a value that is a `T?`, `none` or `any`. When a turn of a loop can end that way, it is a `T?` from the start of the loop;
+- in a function written after the check, unless the variable is never assigned after its `let`. The function may run later, when the variable has changed. In the methods of a struct it is always a `T?`.
+
+It stays a `T?` whatever is checked:
+
+- when another function assigns the variable: a function or a task made inside the one that declares it, or, for a variable of the file, any function in the file. Such a function can run between the check and the use;
+- when the check is in a function and the variable is from outside it and is assigned anywhere after its `let`;
+- for a field or an item, such as `at.boss` above, since the same record can be changed through another name.
+
+In all three, put the value in a variable of its own and check that one, as `boss` does above.
+
+```js
+let best: number? = 3
+
+fn reset() {
+    best = none
+}
+
+if best != none {
+    reset()
+    print(best + 1)
+}
+```
+
+```error
+error[K305]: cannot use '+' on number? and number
+ --> main.kp:9
+  |
+9 |     print(best + 1)
+  |                ^
 ```
 
 ## Results

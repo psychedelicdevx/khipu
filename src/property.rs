@@ -471,10 +471,15 @@ impl<'a> World<'a> {
         }
         seen.push(function);
         let bound = bound_in(function);
+        let params = match function {
+            Expr::Function { params, .. } => params.as_slice(),
+            _ => &[],
+        };
         let mut found = None;
         let mut reached: Vec<&'a Expr> = Vec::new();
         visit_expr(function, &mut |node| {
             match node {
+                Node::Expr(Expr::Variable(name)) if params.contains(name) => {}
                 Node::Expr(Expr::Variable(name)) => {
                     let name = name.as_str();
                     if let Some(values) = self.globals.get(name) {
@@ -1037,7 +1042,7 @@ fn changes(function: &Expr) -> HashSet<&str> {
     changed
 }
 
-fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
+pub(crate) fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
     match node {
         Node::Expr(Expr::Function { params, .. }) => {
             bound.extend(params.iter().map(String::as_str));

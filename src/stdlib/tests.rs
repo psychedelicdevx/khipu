@@ -408,3 +408,20 @@ fn text_that_does_not_change_is_not_copied() {
         "bcbd"
     );
 }
+
+#[test]
+fn a_broken_contract_shows_the_start_of_a_long_value() {
+    let numbers = "0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1...";
+    let first =
+        "fn first(xs: list<number>) -> number\n    requires len(xs) < 5\n{\n    return xs[0]\n}\n";
+    assert_eq!(
+        error(&format!("{first}first(range(100000))")).message,
+        format!("first requires len(xs) < 5 (xs = [{numbers})")
+    );
+    let all = "fn all(n: number) -> list<number>\n    ensures len(result) < 5\n{\n    return range(n)\n}\n";
+    let message = error(&format!("{all}all(100000)")).message;
+    assert!(
+        message.ends_with(&format!("but it returned [{numbers}")),
+        "{message}"
+    );
+}

@@ -261,30 +261,21 @@ A generic function used as a value, not called, has no call to bind its paramete
 
 Methods on lists, strings, numbers and the other built-in kinds are ordinary generic functions in the library under names such as `list#push`. `call` finds one by the kind of the value, unifies the first parameter with the value's type, and checks the remaining arguments with what that bound.
 
-### Optional types are not narrowed
+### Optional types after a check
 
-A test does not change the type of a name. `if n != none { ... }` leaves `n` as `number?` inside the block, and only a `match` is finer: after an arm without a condition that takes `none`, the names of later arms have the type without the `?`. The scopes map a name to one type and `condition` returns nothing but success.
+The scopes map a name to its declared type and never change it. What a check has ruled out is kept beside them, in `Flow` of `src/checker/narrow.rs`: `known` is the set of variables, each a scope's depth and a name, that hold no `none` at the statement being checked. `Checker::known` answers with the inner type for these, and an assignment is still checked against the declared one. In a `match`, the names of the arms after one that takes `none` without a condition have the inner type too, and each arm starts with what was known before the `match`.
 
-```js
-fn find() -> number? {
-    return 4
-}
+`suppose` adds to the set what a condition says when it holds or when it fails, and each statement that branches puts the set together again:
 
-let n = find()
-if n != none {
-    print(n + 1)
-}
-```
+- `if` checks each block with its own copy. Afterwards it keeps the copy of the block that does not leave, or what both copies have in common.
+- `while` and `for` go through `turns`. The body also runs after its own end, so what held before the loop must hold there and at every `continue`. The body is checked as if it did; when a variable turns out to be lost, what that pass noted is taken back, and the body is checked again without it. `lost` remembers these for each loop, so a loop inside others is not checked twice as often for each of them. After the loop the set holds what is true both when the condition fails and at every `break`.
+- `&&`, `||` and `??` check the right side with what the left says, and keep nothing that the right side added, since it may not run.
+- `match` starts every arm from the same set, and keeps what all arms that do not leave have in common.
+- A function body starts with the variables of the set that are never assigned again, and what it learns ends with it.
 
-```error
-error[K305]: cannot use '+' on number? and number
- --> main.kp:7
-  |
-7 |     print(n + 1)
-  |             ^
-```
+None of this follows calls. A variable that a call could change must never enter the set, and `Frame` decides that when a function's body is entered. It holds the names assigned anywhere in the body, and those a function inside it assigns without having made them, which it finds with the walk the compiler uses for captured names. The function that declares a variable may narrow it if no function inside assigns it; any other may only if nothing does. Both sets go by name, so two variables of one name in a function can keep each other optional, but never the other way round.
 
-What does handle an optional is `??`, whose result is the inner type when the fallback fits it, and `?.`, whose result is optional again. The library is written around this: `Limit.check` gives `none` or a response, so that `Limit.check(...) ?? answer(request)` is the whole test, as [the audit](../docs/audit.md) notes under "Rate limiting".
+What handles an optional without a check is `??`, whose result is the inner type when the fallback fits it, and `?.`, whose result is optional again. The library is written around these: `Limit.check` gives `none` or a response, so that `Limit.check(...) ?? answer(request)` is the whole test, as [the audit](../docs/audit.md) notes under "Rate limiting". A `match` arm that binds a name gives it the type of the whole value, also after a `none` arm.
 
 ## Checking a block
 

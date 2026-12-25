@@ -1730,7 +1730,7 @@ fn captured_names(block: &Block) -> HashSet<String> {
     names
 }
 
-fn walk_block(block: &Block, inside: bool, names: &mut HashSet<String>) {
+pub(crate) fn walk_block(block: &Block, inside: bool, names: &mut HashSet<String>) {
     let mut free = HashSet::new();
     for (_, stmt) in block.iter().rev() {
         if let (true, Stmt::Let(name, ..)) = (inside, stmt) {
@@ -1793,7 +1793,7 @@ fn walk_stmt(stmt: &Stmt, inside: bool, names: &mut HashSet<String>) {
     }
 }
 
-fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
+pub(crate) fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
     match expr {
         Expr::Variable(name) => {
             if inside {

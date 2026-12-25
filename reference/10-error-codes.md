@@ -10,7 +10,7 @@ The first digit says what kind of error it is: 1 the text of the program, 2 name
 
 ### K101: a character, number or escape that Khipu does not have
 
-The program holds something that is not a token of the language: a sign from another language, a number that is not written as one, such as `1.2.3`, `1__0` or `0b12`, an unknown `\` escape, or [text over several lines](01-lexical-structure.md#text-over-several-lines) whose lines do not start like its last one.
+The program holds something that is not a token of the language: a sign or a quote from another language, a number that is not written as one, such as `1.2.3`, `1__0` or `0b12`, an unknown `\` escape, or [text over several lines](01-lexical-structure.md#text-over-several-lines) whose lines do not start like its last one.
 
 ```js
 let total = 1; print(total)
@@ -512,6 +512,8 @@ fn greet(user: User?) -> string {
     return user?.name ?? "stranger"
 }
 ```
+
+A check that leaves works as well: after `if user == none { return "stranger" }`, `user.name` is fine. [When a check counts](02-types.md#after-a-check-for-none) is in the page on types.
 
 ### K210: reading or setting a field of something without fields
 

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use super::cases::{Cases, Number, Space};
-use super::{Checker, always_returns, comparable, is_hole, joined, strip};
+use super::{Checker, comparable, joined, strip};
 use crate::error::Error;
-use crate::parser::{Arm, ArmBody, Block, Expr, Name, Pattern, PatternField, Stmt, Type};
+use crate::parser::{Arm, ArmBody, Expr, Name, Pattern, PatternField, Type};
 
 const ALWAYS: &str =
     "this pattern takes every value, so there is nothing to test, use a plain 'let'";
@@ -21,9 +21,12 @@ impl Checker {
         let mut left = subject.clone();
         let mut above: Vec<Space> = Vec::new();
         let mut steps = 0;
+        let mut before = self.flow.known.clone();
+        let mut after = before.clone();
 
         for arm in arms {
             self.line = arm.line;
+            self.flow.known.clone_from(&before);
             let mut scope = HashMap::new();
             let space = self.pattern(&arm.pattern, &left, &subject, true, &mut scope)?;
             let mut cases = Cases::new(&self.enums, &self.structs, &mut steps);
@@ -41,6 +44,8 @@ impl Checker {
             self.enter(scope);
             if let Some(guard) = &arm.guard {
                 self.condition(guard, "if")?;
+                before.retain(|place| self.flow.known.contains(place));
+                self.suppose(guard, true);
             } else {
                 if let (Type::Optional(inner), true) = (&left, space.takes_none()) {
                     left = (**inner).clone();
@@ -52,21 +57,19 @@ impl Checker {
                 ArmBody::Expr(expr) => self.expression(expr),
                 ArmBody::Block(block) => self.block(block).map(|()| Type::None),
             };
-            self.scopes.pop();
+            self.leave();
             let arm_type = arm_type?;
-            let gives_nothing = match &arm.body {
-                ArmBody::Expr(expr) => is_hole(expr),
-                ArmBody::Block(block) => leaves(block),
-            };
-            if gives_nothing {
+            if self.arm_leaves(&arm.body) {
                 continue;
             }
+            after.retain(|place| self.flow.known.contains(place));
             result = Some(match result {
                 None => arm_type,
                 Some(seen) => joined(seen, arm_type),
             });
         }
 
+        self.flow.known = after;
         self.line = start_line;
         self.covers(&above, &subject, &mut steps)?;
         Ok(match result {
@@ -332,16 +335,4 @@ impl Checker {
             _ => Some(Name::from(name)),
         }
     }
-}
-
-fn leaves(block: &Block) -> bool {
-    always_returns(block)
-        || match block.last() {
-            Some((_, Stmt::Break | Stmt::Continue)) => true,
-            Some((_, Stmt::If(_, then, Some(otherwise)))) => leaves(then) && leaves(otherwise),
-            Some((_, Stmt::Expr(Expr::Match(_, arms)))) => arms
-                .iter()
-                .all(|arm| matches!(&arm.body, ArmBody::Block(block) if leaves(block))),
-            _ => false,
-        }
 }

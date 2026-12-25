@@ -1,0 +1,118 @@
+import { Value, show } from "values.kp"
+
+fn tokens(text: string) -> list<string>
+    example tokens("(a 12)") == ["(", "a", "12", ")"]
+    example tokens("(say \"a (b)\") ; done") == ["(", "say", "\"a (b)", ")"]
+{
+    let found: list<string> = []
+    let word = ""
+    let quoted = false
+    let remark = false
+    for mark in text + "\n" {
+        if remark {
+            remark = mark != "\n"
+        } else if quoted {
+            if mark == "\"" {
+                found.push(word)
+                word = ""
+                quoted = false
+            } else {
+                word = word + mark
+            }
+        } else if "()'; \n\t\"".contains(mark) {
+            if word != "" {
+                found.push(word)
+                word = ""
+            }
+            if mark == "\"" {
+                quoted = true
+                word = "\""
+            } else if mark == ";" {
+                remark = true
+            } else if "()'".contains(mark) {
+                found.push(mark)
+            }
+        } else {
+            word = word + mark
+        }
+    }
+    if quoted {
+        found.push(word)
+    }
+    return found
+}
+
+struct Reader {
+    tokens: list<string>
+    at: number
+
+    fn is_done(self) -> bool {
+        return self.at >= self.tokens.len()
+    }
+
+    fn next(self) -> Value {
+        if self.is_done() {
+            return Value.Fault("the program ends inside a list")
+        }
+        let token = self.tokens[self.at]
+        self.at = self.at + 1
+        if token == "(" {
+            return self.items()
+        }
+        if token == ")" {
+            return Value.Fault("a ) without its (")
+        }
+        if token == "'" {
+            return Value.List([Value.Word("quote"), self.next()])
+        }
+        if token.starts_with("\"") {
+            return Value.Text(token.slice(1, token.len()))
+        }
+        let number = token.to_number()
+        if number != none {
+            return Value.Number(number ?? 0)
+        }
+        return match token {
+            "#t" => Value.Bool(true)
+            "#f" => Value.Bool(false)
+            _ => Value.Word(token)
+        }
+    }
+
+    fn items(self) -> Value {
+        let items: list<Value> = []
+        while !self.is_done() && self.tokens[self.at] != ")" {
+            let item = self.next()
+            match item {
+                Fault(_) => {
+                    return item
+                }
+                _ => items.push(item)
+            }
+        }
+        if self.is_done() {
+            return Value.Fault("the program ends inside a list")
+        }
+        self.at = self.at + 1
+        return Value.List(items)
+    }
+}
+
+fn read(text: string) -> list<Value> {
+    let reader = Reader { tokens: tokens(text), at: 0 }
+    let values: list<Value> = []
+    while !reader.is_done() {
+        values.push(reader.next())
+    }
+    return values
+}
+
+test "a program is read as lists in lists" {
+    assert_eq(read("(+ 1 (* 2 3)) 'x").map(show), ["(+ 1 (* 2 3))", "(quote x)"])
+    assert_eq(read("(\"two words\" #t -4.5)").map(show), ["(\"two words\" #t -4.5)"])
+}
+
+test "a program that is not finished says so" {
+    assert_eq(read("(+ 1 (* 2"), [Value.Fault("the program ends inside a list")])
+    assert_eq(read(")").map(show), ["error: a ) without its ("])
+}

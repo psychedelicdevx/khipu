@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -27,21 +28,27 @@ impl Resolver for Allowed {
     }
 }
 
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    let mut config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .max_idle_connections(256)
+        .max_idle_connections_per_host(256)
+        .max_idle_age(Duration::from_secs(4));
+    if crate::allow::restricted() {
+        config = config.proxy(None);
+    }
+    ureq::Agent::with_parts(
+        config.build(),
+        DefaultConnector::default(),
+        Allowed(DefaultResolver::default()),
+    )
+});
+
 pub fn fetch(args: &[Value]) -> Result<Value, String> {
     let method = text(&args[0], "Http.request")?.to_uppercase();
     let url = text(&args[1], "Http.request")?;
     let body = text(&args[2], "Http.request")?;
-    let mut config = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)));
-    if crate::allow::restricted() {
-        config = config.proxy(None);
-    }
-    let agent = ureq::Agent::with_parts(
-        config.build(),
-        DefaultConnector::default(),
-        Allowed(DefaultResolver::default()),
-    );
     let failed = |error: ureq::Error| {
         let reason = error.to_string();
         match reason.find(crate::allow::REFUSED) {
@@ -63,12 +70,12 @@ pub fn fetch(args: &[Value]) -> Result<Value, String> {
         request
     };
     let response = match method.as_str() {
-        "GET" => with_headers(agent.get(url)).call(),
-        "DELETE" => with_headers(agent.delete(url)).call(),
-        "HEAD" => with_headers(agent.head(url)).call(),
-        "POST" => with_body_headers(agent.post(url)).send(body.as_bytes()),
-        "PUT" => with_body_headers(agent.put(url)).send(body.as_bytes()),
-        "PATCH" => with_body_headers(agent.patch(url)).send(body.as_bytes()),
+        "GET" => with_headers(AGENT.get(url)).call(),
+        "DELETE" => with_headers(AGENT.delete(url)).call(),
+        "HEAD" => with_headers(AGENT.head(url)).call(),
+        "POST" => with_body_headers(AGENT.post(url)).send(body.as_bytes()),
+        "PUT" => with_body_headers(AGENT.put(url)).send(body.as_bytes()),
+        "PATCH" => with_body_headers(AGENT.patch(url)).send(body.as_bytes()),
         other => return Err(format!("unknown HTTP method '{other}'")),
     };
     let mut response = response.map_err(failed)?;
