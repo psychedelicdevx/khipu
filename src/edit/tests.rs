@@ -242,6 +242,10 @@ fn f(s: Shape) -> number {
 let rows = [[[x].first()]]
 for [n, ..] in rows { if let k = n { print(k, down) } }
 ";
+    let folder = std::env::temp_dir().join(format!("khipu-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("main.kp");
+    std::fs::write(&path, source).unwrap();
     for (wanted, new, from, to) in [
         ("11:x", "left", "{ x, y: down }", "{ x: left, y: down }"),
         ("Point.x", "left", "{ x, y: down }", "{ left: x, y: down }"),
@@ -264,11 +268,13 @@ for [n, ..] in rows { if let k = n { print(k, down) } }
             "let found = n { print(found,",
         ),
     ] {
-        let mut there = project(&[("main.kp", source)]);
-        let id = find(&mut there, &format!("/khipu-edit/main.kp:{wanted}")).unwrap();
+        let mut there = Project::with(HashMap::new());
+        there.open(&path).unwrap();
+        let id = find(&mut there, &format!("{}:{wanted}", path.display())).unwrap();
         let after = rename(&mut there, &id, new).unwrap().changes[0]
             .after
             .clone();
         assert!(after.contains(to) && !after.contains(from), "{after}");
     }
+    std::fs::remove_dir_all(folder).unwrap();
 }
