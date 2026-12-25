@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use ureq::http::{HeaderMap, Response, Uri};
 use ureq::{Body, SendBody};
@@ -14,6 +14,16 @@ use crate::http::{headers, left};
 use crate::value::{Value, expect_text as text};
 
 const OPTIONS: [&str; 5] = ["base", "headers", "timeout", "retries", "cookies"];
+const ONCE: [&str; 6] = [
+    "headers",
+    "body",
+    "timeout",
+    "max_body",
+    "truncate",
+    "redirects",
+];
+const MOST_REDIRECTS: f64 = 20.0;
+const MOST_BODY: u64 = 10 * 1024 * 1024;
 const MOST_RETRIES: f64 = 20.0;
 const LONGEST: f64 = 86400.0;
 const REDIRECTS: usize = 10;
@@ -196,23 +206,8 @@ fn origin(url: &Uri) -> Result<(String, String, u16), String> {
 }
 
 fn next_address(from: &Uri, to: &str) -> Result<Uri, String> {
-    let to = to.split('#').next().unwrap_or("");
-    let scheme = from.scheme_str().unwrap_or("http");
-    let place = from.authority().map_or("", |place| place.as_str());
-    let path = from.path();
-    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let whole = if to.contains("://") {
-        to.to_string()
-    } else if to.starts_with("//") {
-        format!("{scheme}:{to}")
-    } else if to.starts_with('/') {
-        format!("{scheme}://{place}{to}")
-    } else if to.starts_with('?') || to.is_empty() {
-        format!("{scheme}://{place}{path}{to}")
-    } else {
-        format!("{scheme}://{place}{folder}/{to}")
-    };
-    let whole = address(&whole)?;
+    let whole = crate::http::address::joined(&from.to_string(), to)?;
+    let whole = address(whole.split('#').next().unwrap_or(""))?;
     origin(&whole)?;
     Ok(whole)
 }
@@ -256,6 +251,8 @@ struct Order<'a> {
     sent: Sent,
     load: &'a Load,
     slow: bool,
+    redirects: usize,
+    until: Option<Instant>,
 }
 
 impl Client {
@@ -297,6 +294,8 @@ impl Client {
             sent,
             load,
             slow,
+            redirects: REDIRECTS,
+            until: None,
         })
     }
 
@@ -338,7 +337,7 @@ impl Client {
         let mut method = order.method.clone();
         let mut sent = order.sent.clone();
         let mut empty = false;
-        for _ in 0..=REDIRECTS {
+        for _ in 0..=order.redirects {
             let mut lines = sent.clone();
             if let Some(jar) = &self.jar
                 && !lines
@@ -361,7 +360,7 @@ impl Client {
             } else {
                 SendBody::none()
             };
-            let answer = ask(agent, &method, &url.to_string(), body, &lines)?;
+            let answer = ask(agent, &method, &url.to_string(), body, &lines, order.until)?;
             if let Some(jar) = &self.jar {
                 for line in answer.headers().get_all("set-cookie") {
                     if let Ok(line) = line.to_str() {
@@ -370,6 +369,9 @@ impl Client {
                 }
             }
             let status = answer.status().as_u16();
+            if order.redirects == 0 {
+                return Ok(answer);
+            }
             let there = answer.headers().get("location");
             let Some(there) = there.and_then(|there| there.to_str().ok()) else {
                 return Ok(answer);
@@ -389,8 +391,8 @@ impl Client {
             }
         }
         Err(format!(
-            "cannot reach {}: more than {REDIRECTS} redirects",
-            order.url
+            "cannot reach {}: more than {} redirects",
+            order.url, order.redirects
         ))
     }
 }
@@ -402,6 +404,116 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
         .ok()
         .or_else(|| Some(crate::cookie::from_http_date(value)?.saturating_sub(now())))?;
     Some(Duration::from_secs(seconds))
+}
+
+static PLAIN: LazyLock<Client> = LazyLock::new(|| {
+    let agent = agent(|config| config.max_redirects(0).max_redirects_will_error(false));
+    Client {
+        slow: agent.clone(),
+        agent,
+        base: None,
+        headers: Vec::new(),
+        retries: 0,
+        jar: None,
+    }
+});
+
+pub fn request_with(args: &[Value]) -> Result<Value, String> {
+    let method = known(text(&args[0], "Http.request_with")?)?;
+    let url = text(&args[1], "Http.request_with")?;
+    let Value::Record(options) = &args[2] else {
+        return Err(format!(
+            "'options' should be a record, got {}",
+            args[2].type_name()
+        ));
+    };
+    let (mut sent, mut load) = (Vec::new(), Load::default());
+    let (mut timeout, mut most, mut truncate) = (TIMEOUT, MOST_BODY, false);
+    let mut redirects = REDIRECTS;
+    for (name, value) in options.borrow().iter() {
+        match (&**name, value) {
+            ("headers", value @ Value::Record(_)) => sent = headers(value)?,
+            ("headers", value) => {
+                return Err(format!(
+                    "'headers' should be a record, got {}",
+                    value.type_name()
+                ));
+            }
+            ("body", Value::Str(_) | Value::Bytes(_))
+                if !matches!(method.as_str(), "POST" | "PUT" | "PATCH") =>
+            {
+                return Err(format!("'body' needs POST, PUT or PATCH, got {method}"));
+            }
+            ("body", Value::Str(body)) => load.parts = vec![Part::Bytes(body.as_bytes().to_vec())],
+            ("body", Value::Bytes(body)) => load.parts = vec![Part::Bytes(body.to_vec())],
+            ("body", value) => {
+                return Err(format!(
+                    "'body' should be a string or bytes, got {}",
+                    value.type_name()
+                ));
+            }
+            ("timeout", Value::Number(seconds)) if *seconds > 0.0 && *seconds <= LONGEST => {
+                timeout = Duration::from_secs_f64(*seconds);
+            }
+            ("timeout", value) => {
+                return Err(format!(
+                    "'timeout' should be a number of seconds above 0 and up to 86400, got {value:?}"
+                ));
+            }
+            ("max_body", Value::Number(bytes)) if *bytes >= 0.0 && bytes.fract() == 0.0 => {
+                most = *bytes as u64;
+            }
+            ("max_body", value) => {
+                return Err(format!(
+                    "'max_body' should be a whole number from 0 up, got {value:?}"
+                ));
+            }
+            ("truncate", Value::Bool(on)) => truncate = *on,
+            ("truncate", value) => {
+                return Err(format!(
+                    "'truncate' should be a bool, got {}",
+                    value.type_name()
+                ));
+            }
+            ("redirects", Value::Number(n))
+                if n.fract() == 0.0 && (0.0..=MOST_REDIRECTS).contains(n) =>
+            {
+                redirects = *n as usize;
+            }
+            ("redirects", value) => {
+                return Err(format!(
+                    "'redirects' should be a whole number from 0 to 20, got {value:?}"
+                ));
+            }
+            (other, _) => {
+                return Err(format!(
+                    "Http.request_with has no option '{other}', the options are {}",
+                    ONCE.join(", ")
+                ));
+            }
+        }
+    }
+    let mut order = PLAIN.order(&method, url, sent, &load, false)?;
+    order.redirects = redirects;
+    order.until = Some(Instant::now() + timeout);
+    let (parts, body) = PLAIN.send(&order)?.into_parts();
+    let mut found = Vec::new();
+    body.into_with_config()
+        .limit(u64::MAX)
+        .reader()
+        .take(most.saturating_add(u64::from(!truncate)))
+        .read_to_end(&mut found)
+        .map_err(|error| format!("cannot read the reply from {url}: {error}"))?;
+    if found.len() as u64 > most {
+        return Err(format!("the reply from {url} has more than {most} bytes"));
+    }
+    let mut answer = Answer::read(Response::from_parts(parts, nothing()), url)?;
+    answer.body = found;
+    Ok(answer.value())
+}
+
+fn nothing() -> Body {
+    Body::builder().data(Vec::new())
 }
 
 pub fn request(args: &[Value]) -> Result<Value, String> {
@@ -506,7 +618,7 @@ pub fn download(args: &[Value]) -> Result<Value, String> {
         let _ = std::fs::remove_file(&part);
         return Err(message);
     }
-    let empty = Response::from_parts(parts, ureq::Body::builder().data(Vec::new()));
+    let empty = Response::from_parts(parts, nothing());
     Answer::read(empty, &order.url).map(Answer::value)
 }
 

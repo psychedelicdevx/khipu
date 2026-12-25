@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 34] = [
+pub static NATIVES: [Native; 36] = [
     Native {
         name: "serve#",
         function: serve,
@@ -26,6 +26,10 @@ pub static NATIVES: [Native; 34] = [
     Native {
         name: "fetch_events#",
         function: events,
+    },
+    Native {
+        name: "request_with#",
+        function: request_with,
     },
     Native {
         name: "client#",
@@ -142,6 +146,10 @@ pub static NATIVES: [Native; 34] = [
     Native {
         name: "json_stringify#",
         function: json::stringify,
+    },
+    Native {
+        name: "url_join#",
+        function: address::join,
     },
 ];
 
@@ -292,6 +300,8 @@ use unavailable as events;
 #[cfg(target_arch = "wasm32")]
 use unavailable as files;
 #[cfg(target_arch = "wasm32")]
+use unavailable as request_with;
+#[cfg(target_arch = "wasm32")]
 use unavailable as client;
 #[cfg(target_arch = "wasm32")]
 use unavailable as client_request;
@@ -351,7 +361,7 @@ use around::{
     route_limits, secure,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use client::{client, download, get_all, request as client_request, upload};
+use client::{client, download, get_all, request as client_request, request_with, upload};
 #[cfg(not(target_arch = "wasm32"))]
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
@@ -390,6 +400,8 @@ mod files;
 mod form;
 
 mod refusal;
+
+mod address;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tls;

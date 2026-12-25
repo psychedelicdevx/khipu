@@ -439,6 +439,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &[
             "cannot reach *",
             "cannot read the reply from *",
+            "the reply from * has more than *",
             "cannot start TLS *",
             "lost the connection to *",
             "* did not answer with events: *",

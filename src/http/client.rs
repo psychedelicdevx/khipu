@@ -3,13 +3,14 @@ mod session;
 
 use std::rc::Rc;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use ureq::ResponseExt;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 use super::{headers, record, text};
-pub use session::{client, download, get_all, request, upload};
+pub use session::{client, download, get_all, request, request_with, upload};
 
 use crate::value::Value;
 
@@ -75,6 +76,7 @@ fn ask(
     url: &str,
     body: ureq::SendBody<'static>,
     sent: &[(String, String)],
+    until: Option<Instant>,
 ) -> Result<Reply, String> {
     let mut request = ureq::http::Request::builder().method(method).uri(url);
     for (name, value) in sent {
@@ -84,7 +86,8 @@ fn ask(
         .body(body)
         .map_err(ureq::Error::Http)
         .and_then(|request| {
-            let Some(left) = super::left() else {
+            let own = until.map(|until| until.saturating_duration_since(Instant::now()));
+            let Some(left) = super::left().into_iter().chain(own).min() else {
                 return agent.run(request);
             };
             let most = agent.config().timeouts().global.unwrap_or(left);
@@ -120,13 +123,14 @@ fn once(agent: &ureq::Agent, args: &[Value], accept: Option<&str>) -> Result<Rep
     } else {
         ureq::SendBody::none()
     };
-    ask(agent, &method, url, body, &sent)
+    ask(agent, &method, url, body, &sent, None)
 }
 
 struct Answer {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    url: String,
 }
 
 impl Answer {
@@ -137,6 +141,7 @@ impl Answer {
         });
         Ok(Answer {
             status: reply.status().as_u16(),
+            url: reply.get_uri().to_string(),
             headers: headers.collect(),
             body: reply
                 .body_mut()
@@ -152,6 +157,7 @@ impl Answer {
             Value::str(&String::from_utf8_lossy(&self.body)),
             record(headers.map(|(n, v)| (n, Value::str(&v))).collect()),
             Value::Bytes(Rc::new(self.body)),
+            Value::str(&self.url),
         ])
     }
 }

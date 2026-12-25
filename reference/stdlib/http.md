@@ -57,6 +57,79 @@ A connection is kept for the next request to the same server, up to 4 seconds, w
 | a header name or value that HTTP does not allow | `cannot reach http://localhost:8080/: http: invalid HTTP header name` |
 | a value that JSON cannot hold | the errors of [`Json.stringify`](json.md#stringify) |
 
+## request_with
+
+```text
+fn Http.request_with(method: string, url: string, options: record) -> Response uses Http
+```
+
+As `request`, with options for one call. All of them may be left out:
+
+| Option | Meaning | Default |
+|---|---|---|
+| `headers` | a record of headers to send | none |
+| `body` | a string or `bytes`, with `POST`, `PUT` and `PATCH` | empty |
+| `timeout` | seconds until the call is given up, redirects included | 30 |
+| `max_body` | the most bytes the reply may have | 10485760 |
+| `truncate` | `true` takes the first `max_body` bytes of a longer reply instead of an error | `false` |
+| `redirects` | how many redirects are followed, 0 to 20; with 0 the redirect itself is the reply | 10 |
+
+`reply.url` is the address that answered in the end. When a redirect leads to another host, `authorization` and `cookie` are not sent there, and `--allow` asks for each host on the way.
+
+```js
+fn handle(request: Request) -> Response {
+    if request.path == "/old" {
+        return Response.redirect("/new")
+    }
+    return Response.text("a long page")
+}
+
+Http.serve(8080, handle)
+```
+
+```js
+let page = Http.request_with("GET", "http://localhost:8080/old", { timeout: 5, max_body: 6, truncate: true })
+print(page.body, page.url)
+print(Http.request_with("GET", "http://localhost:8080/old", { redirects: 0 }).status)
+```
+
+```output
+a long http://localhost:8080/new
+303
+```
+
+| Case | Error |
+|---|---|
+| a reply longer than `max_body`, without `truncate` | `the reply from http://localhost:8080/new has more than 6 bytes` |
+| more redirects than `redirects` | `cannot reach http://localhost:8080/old: more than 2 redirects` |
+| a body with another method | `'body' needs POST, PUT or PATCH, got GET` |
+| an option that is not in the table | `Http.request_with has no option 'follow', the options are headers, body, timeout, max_body, truncate, redirects` |
+
+## Url.join
+
+```text
+fn Url.join(base: string, link: string) -> string
+```
+
+The address that a link on the page `base` leads to, by the rules of RFC 3986. Space around the link is left out. Nothing is asked over the network, and nothing in the link is encoded or decoded.
+
+```js
+let page = "https://example.com/shop/list?page=2"
+print(Url.join(page, "item/7"))
+print(Url.join(page, "../about#us"))
+print(Url.join(page, "//cdn.example.com/a.js"))
+print(Url.join(page, "?page=3"))
+```
+
+```output
+https://example.com/shop/item/7
+https://example.com/about#us
+https://cdn.example.com/a.js
+https://example.com/shop/list?page=3
+```
+
+A base without a scheme is the error `Url.join needs a base with a scheme such as https://, got '/shop'`.
+
 ## client
 
 ```text
@@ -729,10 +802,11 @@ struct Response {
     body: any,
     headers: record,
     bytes: bytes?,
+    url: string?,
 }
 ```
 
-A reply, made by a handler or given by a client call. A handler's `body` is a string or `bytes`. In a client's reply `body` is the text, with anything that is not UTF-8 replaced, and `bytes` holds it as it came. The names of a client's reply headers are in lower case, and of a header that was sent twice, the name gives the first.
+A reply, made by a handler or given by a client call. A handler's `body` is a string or `bytes`. In a client's reply `body` is the text, with anything that is not UTF-8 replaced, and `bytes` holds it as it came. The names of a client's reply headers are in lower case, and of a header that was sent twice, the name gives the first. `url` is the address that answered in the end, after all redirects.
 
 A header whose value is a list of strings is sent once for each, as `set-cookie` needs. `content-length`, `connection` and `transfer-encoding` are the server's business: a handler that sets them is ignored. Without a `content-type`, `text/plain; charset=utf-8` is sent.
 

@@ -66,6 +66,7 @@ const FREE: &[&str] = &[
     "match_path#",
     "json_parse#",
     "json_stringify#",
+    "url_join#",
     "log_level#",
     "log_requests#",
     "metrics#",

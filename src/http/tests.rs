@@ -2296,3 +2296,144 @@ fn the_client_asks_again_on_the_connection_it_has() {
     let ask = format!("Http.get(\"http://127.0.0.1:{port}/\").body");
     assert_eq!(string(&format!("{ask} + {ask} + {ask}")), "111");
 }
+
+#[test]
+fn a_request_with_options_says_what_it_sends_and_how_much_it_takes() {
+    let port = remote();
+    let site = format!("http://localhost:{port}");
+    let ask = |method: &str, path: &str, options: &str, show: &str| {
+        string(&format!(
+            "let reply = Http.request_with(\"{method}\", \"{site}{path}\", {options})\n\"{show}\""
+        ))
+    };
+    for (method, path, options, show, expected) in [
+        (
+            "post",
+            "/a",
+            "{ body: \"hi\" }",
+            "${reply.body}",
+            "POST /a hi".to_string(),
+        ),
+        (
+            "PUT",
+            "/a",
+            "{ body: bytes([104]) }",
+            "${reply.body}",
+            "PUT /a h".to_string(),
+        ),
+        (
+            "GET",
+            "/secret",
+            "{ headers: { \"x-own\": \"1\" } }",
+            "${reply.body}",
+            "false true".to_string(),
+        ),
+        (
+            "GET",
+            "/login",
+            "{}",
+            "${reply.status} ${reply.url}",
+            format!("200 {site}/me?x=1"),
+        ),
+        (
+            "GET",
+            "/login",
+            "{ redirects: 0 }",
+            "${reply.status} ${reply.url} ${reply.headers.location}",
+            format!("303 {site}/login me?x=1"),
+        ),
+        (
+            "GET",
+            "/large",
+            "{ max_body: 5, truncate: true }",
+            "${reply.body}",
+            "xxxxx".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ max_body: 11 }",
+            "${reply.bytes.len()}",
+            "11".to_string(),
+        ),
+        (
+            "GET",
+            "/large",
+            "{ max_body: 12000000 }",
+            "${reply.body.len()}",
+            "12000000".to_string(),
+        ),
+    ] {
+        assert_eq!(
+            ask(method, path, options, show),
+            expected,
+            "{path} {options}"
+        );
+    }
+    assert_eq!(
+        string(&format!("Http.get(\"{site}/login\").url ?? \"\"")),
+        format!("{site}/me?x=1")
+    );
+    for (method, path, options, message) in [
+        (
+            "GET",
+            "/loop",
+            "{ redirects: 2 }",
+            format!("cannot reach {site}/loop: more than 2 redirects"),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ max_body: 10 }",
+            format!("the reply from {site}/me has more than 10 bytes"),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ body: \"x\" }",
+            "'body' needs POST, PUT or PATCH, got GET".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ follow: false }",
+            "Http.request_with has no option 'follow', the options are headers, body, timeout, max_body, truncate, redirects".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ redirects: 21 }",
+            "'redirects' should be a whole number from 0 to 20, got 21".to_string(),
+        ),
+        (
+            "GET",
+            "/me",
+            "{ truncate: 1 }",
+            "'truncate' should be a bool, got number".to_string(),
+        ),
+    ] {
+        assert_eq!(
+            error(&format!(
+                "Http.request_with(\"{method}\", \"{site}{path}\", {options})"
+            ))
+            .message,
+            message
+        );
+    }
+}
+
+#[test]
+fn a_request_with_a_timeout_does_not_wait_longer() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let started = std::time::Instant::now();
+    let message = error(&format!(
+        "Http.request_with(\"GET\", \"http://127.0.0.1:{port}/\", {{ timeout: 0.3 }})"
+    ))
+    .message;
+    assert!(
+        message.starts_with(&format!("cannot reach http://127.0.0.1:{port}/: timeout")),
+        "{message}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}

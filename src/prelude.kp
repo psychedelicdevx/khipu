@@ -2389,6 +2389,7 @@ struct Response {
     body: any,
     headers: record,
     bytes: bytes?,
+    url: string?,
 
     fn ok(self) -> bool
         example Response.text("hi").ok() == true
@@ -2632,6 +2633,14 @@ struct Route {
     timeout: number?,
 }
 
+struct Url {
+    fn join(base: string, link: string) -> string
+        example Url.join("https://a.example/b/c?d", "../e") == "https://a.example/e"
+    {
+        return url_join#(base, link)
+    }
+}
+
 struct HttpClient {
     id: number,
     owner: channel,
@@ -2640,7 +2649,7 @@ struct HttpClient {
         example Http.client({}).id > 0
     {
         let parts = client_request#(self.id, method, url, body, headers)
-        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
     }
 
     fn get(self, url: string) -> Response uses Http
@@ -2666,7 +2675,7 @@ struct HttpClient {
     {
         let replies: list<Response> = []
         for parts in client_get_all#(self.id, urls) {
-            replies.push(Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] })
+            replies.push(Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] })
         }
         return replies
     }
@@ -2675,14 +2684,14 @@ struct HttpClient {
         example Http.client({}).id > 0
     {
         let parts = client_upload#(self.id, url, fields, files)
-        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
     }
 
     fn download(self, url: string, path: string) -> Response uses Http, File
         example Http.client({}).id > 0
     {
         let parts = client_download#(self.id, url, path)
-        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
     }
 }
 
@@ -2698,7 +2707,14 @@ struct Http {
         example Http.request != none
     {
         let parts = fetch#(method, url, body, headers)
-        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3] }
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
+    }
+
+    fn request_with(method: string, url: string, options: record) -> Response uses Http
+        example Http.request_with != none
+    {
+        let parts = request_with#(method, url, options)
+        return Response { status: parts[0], body: parts[1], headers: parts[2], bytes: parts[3], url: parts[4] }
     }
 
     fn get(url: string) -> Response uses Http

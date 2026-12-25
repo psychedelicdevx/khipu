@@ -1604,12 +1604,18 @@ fn a_program_reaches_only_what_allow_gives() {
         err.starts_with("error[K804]: in a spawned task: the program was not given file=secret"),
         "{err}"
     );
-    let (code, _, err) = run(&here, &format!("Http.get(\"{site}/away\")"));
-    assert_eq!(code, 1);
-    assert!(
-        err.contains(&format!("was not given net=localhost:{port}, ")),
-        "{err}"
-    );
+    for line in [
+        format!("Http.get(\"{site}/away\")"),
+        format!("Http.request_with(\"GET\", \"{site}/away\", {{}})"),
+        format!("Http.client({{ base: \"{site}\", retries: 2 }}).get(\"/away\")"),
+    ] {
+        let (code, _, err) = run(&here, &line);
+        assert_eq!(code, 1, "{line}");
+        assert!(
+            err.contains(&format!("was not given net=localhost:{port}, ")),
+            "{line}: {err}"
+        );
+    }
 
     for (allow, line) in [
         (
