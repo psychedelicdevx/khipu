@@ -27,7 +27,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
 | [Net](net.md) | `Net`, `Connection`, `Listener`, `Udp` |
 | [Mail](mail.md) | `Mail`, `Smtp` |
-| [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite` |
+| [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite`, `Migrate` |
 | [Redis](redis.md) | `Redis` |
 | [Log](log.md) | `Log` |
 | [Metrics](metrics.md) | `Metrics` |

@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 86] = [
+pub const TAKEN: [&str; 88] = [
     "accept#",
     "append_file#",
     "args#",
@@ -30,6 +30,8 @@ pub const TAKEN: [&str; 86] = [
     "db_close#",
     "db_commit#",
     "db_connect#",
+    "db_migrate#",
+    "db_migrations#",
     "db_run#",
     "delete_file#",
     "delete_folder#",

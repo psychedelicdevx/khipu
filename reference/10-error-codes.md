@@ -1848,6 +1848,32 @@ db.transaction(fn(tx: Database) {
 })
 ```
 
+### K925: a migration that cannot be applied
+
+Each file runs in a transaction that `Migrate.run` begins and commits. A file that was applied stays as it is, and what comes next goes into a new file with a higher number.
+
+```js
+File.write("001_users.sql", "create table users (name text); commit")
+let db = Sqlite.connect(":memory:")
+Migrate.run(db, ".")
+```
+
+```error
+error[K925]: migration 001_users.sql: it ended the transaction it runs in; leave out begin, commit and rollback
+ --> main.kp:3
+  |
+3 | Migrate.run(db, ".")
+  | ^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+File.write("001_users.sql", "create table users (name text)")
+let db = Sqlite.connect(":memory:")
+Migrate.run(db, ".")
+```
+
 ### K908: a cookie, session, token or password that is not accepted
 
 The message names the rule: a key that is too short, a token without an expiry, a cookie name with a space.

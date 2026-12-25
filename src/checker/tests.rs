@@ -801,6 +801,7 @@ fn every_library_function_that_reaches_outside_says_so() {
                 "Process",
             ),
             (&["db_run#", "db_begin#", "db_commit#"], "Database"),
+            (&["db_migrate#", "db_migrations#"], "Database, File"),
             (&["redis_run#", "redis_subscribe#"], "Redis"),
             (&["net_"], "Net"),
             (&["time_wall#", "time_steady#", "timer#"], "Time"),

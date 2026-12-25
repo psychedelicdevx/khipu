@@ -372,6 +372,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "K925",
+        ANY,
+        &["migration *", "migrations are still being applied *"],
+    ),
+    (
         "K906",
         ANY,
         &[

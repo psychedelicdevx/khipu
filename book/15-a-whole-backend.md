@@ -35,6 +35,15 @@ let nobody = Auth.hash(Auth.token(16))
 
 `db`, `cache` and `audit` are top-level values, so every handler sees them, and each is a pool shared by all the server's workers. The audit log is a file rather than `":memory:"` because a memory database belongs to one connection, and a pool has several. `nobody` is the hash of a random password; the sign-in route checks against it when the name is unknown, so an unknown name takes as long to refuse as a wrong password, and the time a sign-in takes does not say which names exist.
 
+The tables come from two folders of [migrations](11-standard-library.md#migrate), one for each database. A server that starts applies the files its database has not seen, so a new table or column is a new file there, and nobody has to run it by hand:
+
+```excerpt examples/backend/main.kp
+Migrate.run(db, "examples/backend/migrations")
+Migrate.run(audit, "examples/backend/audit")
+```
+
+The paths start at the folder the program is started from, the top of the repository here.
+
 Four lines then switch on what the server does by itself:
 
 ```excerpt examples/backend/main.kp
