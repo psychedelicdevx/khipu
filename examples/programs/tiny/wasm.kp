@@ -32,7 +32,7 @@ fn signed(value: number) -> list<number>
 }
 
 fn sized(items: list<list<number>>) -> list<number> {
-    return items.reduce(unsigned(items.len()), fn(all: list<number>, item: list<number>) -> list<number> { return all.concat(item) })
+    return unsigned(items.len()).concat(items.flat())
 }
 
 fn section(id: number, content: list<number>) -> list<number> {
@@ -172,7 +172,7 @@ struct Writer {
 }
 
 fn write(function: Function, functions: list<Function>) -> Writer {
-    let writer = Writer { functions: functions, names: function.params.slice(0, function.params.len()), steps: [] }
+    let writer = Writer { functions: functions, names: function.params[0..], steps: [] }
     writer.run(function.body)
     writer.step("i32.const 0", [65, 0])
     return writer
@@ -207,7 +207,7 @@ struct Module {
 fn as_text(function: Function, writer: Writer) -> string {
     let params = function.params.map(fn(name: string) -> string { return " (param $${name} i32)" }).join("")
     let lines = ["  (func $${function.name} (export \"${function.name}\")${params} (result i32)"]
-    for name in writer.names.slice(function.params.len(), writer.names.len()) {
+    for name in writer.names[function.params.len()..] {
         lines.push("    (local $${name} i32)")
     }
     let depth = 2
@@ -248,7 +248,7 @@ fn compile(source: string) -> Module {
     let code = each.map(fn(i: number) -> list<number> { return as_code(functions[i], writers[i]) })
     let parts = [[0, 97, 115, 109, 1, 0, 0, 0], section(1, sized(types)), section(3, sized(each.map(unsigned))), section(7, sized(exports)), section(10, sized(code))]
     let text = each.map(fn(i: number) -> string { return as_text(functions[i], writers[i]) }).join("\n")
-    return Module { text: "(module\n${text})", bytes: bytes(parts.reduce([], fn(all: list, part: list<number>) -> list { return all.concat(part) })) }
+    return Module { text: "(module\n${text})", bytes: bytes(parts.flat()) }
 }
 
 test "a whole module" {

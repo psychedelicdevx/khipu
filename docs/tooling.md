@@ -48,6 +48,41 @@ If you use the Symbols icon theme, run `editors/vscode/patch-symbols.sh` to give
 
 `editors/tree-sitter-khipu` is a tree-sitter grammar with highlight queries, for Zed, Neovim, Helix and anything else built on tree-sitter. It parses every example and benchmark in this repository; run its tests with `npx tree-sitter-cli test` in that folder.
 
+## The prompt
+
+`khipu` without a file opens a prompt. What you enter runs in one session, so names stay defined, and the value of an expression is printed after `= `.
+
+| Key | Does |
+|---|---|
+| Enter | runs the code, or goes on with an indented line while a bracket is open |
+| Alt-Enter | goes on with another line in any case, for a function whose contracts stand before its brace |
+| Tab | completes a name, field, method, command or file, from what the language server knows, or lists what fits |
+| Up, Down | earlier entries; inside one of several lines, its lines |
+| Ctrl-R | searches the earlier entries for what you type; again for the one before; Enter runs it, an arrow key edits it |
+| Ctrl-Left, Ctrl-Right, or Alt-B, Alt-F | a word back or on; Ctrl-A and Ctrl-E go to the ends of the line |
+| Ctrl-W, Alt-D, Ctrl-U, Ctrl-K | take away the word before or after, or the line before or after; Ctrl-Y puts it back |
+| Ctrl-C | gives up what you are typing, or stops the program that is running |
+| Ctrl-D | ends the prompt |
+
+| Command | Does |
+|---|---|
+| `:type <expression>` | its type, without running it |
+| `:doc <name>` | the signature and contracts of a function, a struct or a method: `:doc keys`, `:doc Http.get`, `:doc xs.map` for a variable `xs` |
+| `:time <code>` | runs the code and says how long it took |
+| `:load <file.kp>` | runs a file as if it were typed; its imports are looked for from the folder `khipu` was started in |
+| `:save <file.kp>` | writes everything that ran without an error to a new file, formatted; entries that use `_` are left out, and an existing file is not overwritten |
+| `:all` | the last value in full |
+| `:reset` | forgets everything that was defined |
+| `:help`, `:quit` | the list of commands and keys; the end |
+
+`_` is the last value that was not `none`, with its type. A value of more than 25 lines or 2,000 characters is cut, and `:all` prints it whole.
+
+Ctrl-C stops a loop, a recursion or a `receive` and says on which line; what was defined before stays, and so does what the program had changed. Tasks it had started go on. A request that waits for an answer or a query to a database is not stopped: a second Ctrl-C then ends the prompt. An error in a spawned task is printed after the entry that is running.
+
+Entries are kept in `~/.khipu/history`, which only you can read, or in the file `KHIPU_HISTORY` names; with `KHIPU_HISTORY=` nothing is kept. An entry that starts with a space is never kept.
+
+When the input or the output is not a terminal, as in `echo '1 + 1' | khipu`, there are no keys, colours or commands: each line is read, run and answered after a plain `> `.
+
 ## Output for other programs
 
 `khipu check main.kp` reads, type-checks and compiles a file without running it, so a script that serves or reads input can be checked from another program or a commit hook. It prints every type error, not only the first, and every [hole](../reference/03-expressions.md#holes), a `?` in place of code still to write, with the type that belongs there, the names in scope that fit and the contracts that apply. `--json` before the file's name, as in `khipu check --json main.kp`, `khipu test --json main.kp` or `khipu --json main.kp`, prints every error as one line of JSON: its kind (`syntax`, `type`, `compile`, `runtime`, or `hole` for a hole), [code](../reference/10-error-codes.md), message, file, line, column and the text of the line, and for an error raised inside a function the calls that led to it with each parameter's value, and the local names of the function that failed with theirs. `khipu test --json` prints one line per test, one per function that has contracts but no body yet, one per function called with [random inputs](../reference/05-functions-and-contracts.md#random-calls) with the smallest call that broke its contract, and a last line with the counts. Where the message names its own fix, such as a missing `let`, an `edit` says what to change on the line. The fields are in [Errors](../reference/09-errors.md#as-json).

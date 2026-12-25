@@ -1236,6 +1236,7 @@ mod backend {
             jit::BROKEN_CONTRACT => {
                 unreachable!("a contract is compiled only where nothing was written before it")
             }
+            jit::STOPPED => crate::interrupt::STOPPED.to_string(),
             _ => format!(
                 "too much recursion: more than {} calls deep",
                 jit::MAX_DEPTH

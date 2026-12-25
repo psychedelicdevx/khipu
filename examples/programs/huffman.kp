@@ -11,8 +11,8 @@ struct Weighted {
 fn counts_of(data: bytes) -> list<number>
     ensures result.len() == 256 && result.sum() == data.len()
 {
-    let counts = range(256).map(fn(_: number) -> number { return 0 })
-    for i in range(data.len()) {
+    let counts = [0].repeat(256)
+    for i in 0..data.len() {
         counts[data[i]] = counts[data[i]] + 1
     }
     return counts
@@ -22,12 +22,12 @@ fn grow(counts: list<number>) -> Tree
     requires counts.len() <= 256
 {
     let waiting: list<Weighted> = []
-    for byte in range(counts.len()) {
+    for byte in 0..counts.len() {
         if counts[byte] > 0 {
             waiting.push(Weighted { weight: counts[byte], tree: Tree.Leaf(byte) })
         }
     }
-    waiting = waiting.sort_by(fn(one: Weighted) -> number { return one.weight }).reversed()
+    waiting = waiting.sort_by_desc(fn(one: Weighted) -> number { return one.weight })
     while waiting.len() > 1 {
         let one = waiting.remove(waiting.len() - 1)
         let other = waiting.remove(waiting.len() - 1)
@@ -59,7 +59,7 @@ fn add_codes(tree: Tree, code: string, codes: list<string>) {
 }
 
 fn codes_of(tree: Tree) -> list<string> {
-    let codes = range(256).map(fn(_: number) -> string { return "" })
+    let codes = [""].repeat(256)
     match tree {
         Leaf(byte) => {
             codes[byte] = "0"
@@ -70,7 +70,7 @@ fn codes_of(tree: Tree) -> list<string> {
 }
 
 test "codes grow with rarity, and none begins another" {
-    let codes = codes_of(grow([9, 5, 2, 1])).slice(0, 4)
+    let codes = codes_of(grow([9, 5, 2, 1]))[..4]
     assert_eq(codes, ["1", "01", "001", "000"])
 }
 
@@ -112,14 +112,14 @@ fn pack(data: bytes) -> bytes
     let writer = Writer { bytes: [], byte: 0, bits: 0 }
     writer.write_number(data.len(), 4)
     writer.write_number(counts.count(fn(count: number) -> bool { return count > 0 }), 2)
-    for byte in range(256) {
+    for byte in 0..256 {
         if counts[byte] > 0 {
             writer.write_number(byte, 1)
             writer.write_number(counts[byte], 4)
         }
     }
     let codes = codes_of(grow(counts))
-    for i in range(data.len()) {
+    for i in 0..data.len() {
         writer.write(codes[data[i]])
     }
     while writer.bits > 0 {
@@ -130,9 +130,9 @@ fn pack(data: bytes) -> bytes
 
 fn unpack(packed: bytes) -> bytes {
     let length = read_number(packed, 0, 4)
-    let counts = range(256).map(fn(_: number) -> number { return 0 })
+    let counts = [0].repeat(256)
     let at = 6
-    for _ in range(read_number(packed, 4, 2)) {
+    for _ in 0..read_number(packed, 4, 2) {
         counts[packed[at]] = read_number(packed, at + 1, 4)
         at = at + 5
     }

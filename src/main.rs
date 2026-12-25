@@ -17,6 +17,8 @@ use serde_json::json;
 fn main() {
     let shown = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
+        #[cfg(unix)]
+        khipu::line::restore();
         let reader_gone = panic.payload_as_str().is_some_and(|message| {
             message.starts_with("failed printing to stdout") && message.contains("Broken pipe")
         });
@@ -130,6 +132,13 @@ fn main() {
             },
             Some("-e") => run_source("-e", &args[2], &args[3..], record.as_deref()),
             Some(path) => run_file(path, &args[2..], record.as_deref()),
+            #[cfg(unix)]
+            None if khipu::line::fits() => {
+                if let Err(error) = khipu::prompt::run() {
+                    complain(&format!("could not read the terminal: {error}"));
+                    process::exit(1);
+                }
+            }
             None => repl(),
         })
         .expect("could not start the interpreter thread");

@@ -40,6 +40,7 @@ pub mod format;
 pub mod gc;
 pub mod http;
 pub mod interpreter;
+pub mod interrupt;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jit;
 pub mod jwt;
@@ -49,6 +50,8 @@ pub mod kernel;
 pub mod lexer;
 pub mod library;
 pub mod limit;
+#[cfg(unix)]
+pub mod line;
 mod lists;
 pub mod log;
 pub mod lsp;
@@ -71,6 +74,8 @@ mod places;
 pub mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
+#[cfg(unix)]
+pub mod prompt;
 pub mod property;
 mod ranges;
 pub mod record;

@@ -66,7 +66,7 @@ struct Reader {
             return Value.List([Value.Word("quote"), self.next()])
         }
         if token.starts_with("\"") {
-            return Value.Text(token.slice(1, token.len()))
+            return Value.Text(token[1..])
         }
         let number = token.to_number()
         if number != none {

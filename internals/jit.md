@@ -265,15 +265,16 @@ The generated code reads and writes it by offset: `depth` at 0, `error` at 4, `l
 
 `run` makes a new `Context` on the stack for each call.
 
-## The four faults
+## The five faults
 
-There are four ways a kernel can fail:
+There are five ways a kernel can fail:
 
 ```excerpt src/jit.rs
 pub const TOO_DEEP: u32 = 1;
 pub const NOT_WHOLE: u32 = 2;
 pub const OUT_OF_RANGE: u32 = 3;
 pub const BROKEN_CONTRACT: u32 = 4;
+pub const STOPPED: u32 = 5;
 ```
 
 | Fault | Raised by | Writes |
@@ -282,6 +283,7 @@ pub const BROKEN_CONTRACT: u32 = 4;
 | `NOT_WHOLE` | `Stmt::Whole`, when a range's bound is fractional, infinite or `NaN` | `error`, `line` |
 | `OUT_OF_RANGE` | `in_range`, when an index is not whole, is negative or is past the end | `error`, `line`, `index`, `length` |
 | `BROKEN_CONTRACT` | `Stmt::BrokenContract`, when a `requires` or an `ensures` does not hold | `error` |
+| `STOPPED` | a [check](#the-checks-that-let-a-loop-give-way) at the prompt, after Ctrl-C | `error` |
 
 Everything else that could go wrong is ruled out when the kernel is lowered, or has an answer: a division by zero gives an infinity or `NaN` as it does on the bytecode.
 
@@ -433,7 +435,7 @@ A fault in a task's loop follows the same rules. If the kernel wrote nothing, th
 
 ### The checks that let a loop give way
 
-Code compiled on a worker of the tasks, where `task::wish()` answers, has checks that no other code has. They read the `Wish` of that worker, two words whose address is a constant in the code, since each worker compiles its own copy. The top level and the HTTP handlers run without them. There are three places:
+Code compiled on a worker of the tasks, where `task::wish()` answers, has checks that no other code has. They read the `Wish` of that worker, words whose address is a constant in the code, since each worker compiles its own copy. The top level and the HTTP handlers run without them, except at the prompt in a terminal, whose thread has a `Wish` of its own in `src/interrupt.rs` that Ctrl-C presses. There are three places:
 
 | Where | Reads | When asked |
 |---|---|---|
@@ -448,6 +450,8 @@ The loads are marked volatile. Without that Cranelift would see that nothing in 
 Leaving is an ordinary exit: the loop's variables are written back, and `run_loop` answers `Some(true)` in place of `Some(false)`. A `while` has no other state. A `for` has its position and its end, which the program cannot see, so it stores them in `Turns`; when the loop is entered again `Stmt::Begin` takes them from there instead of working out the range, which would run the program's own expressions a second time. A position beyond 2^53 has no exact number, and such a loop goes on without leaving.
 
 A loop over a list of lists or of structs does not leave, since entering it again would build its table from the whole list. It pauses instead.
+
+After each `khipu_pause` the code reads `wish.stop`, which only Ctrl-C at the prompt sets, and raises `STOPPED` if it is not 0. A kernel that wrote nothing then runs on the bytecode, where `Vm::execute` looks at the same flag every `SLICE` turns; one that wrote ends the program there.
 
 ## Woven loops
 

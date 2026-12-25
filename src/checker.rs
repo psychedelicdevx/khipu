@@ -180,6 +180,7 @@ pub struct Checker {
     line: usize,
     wanted: Option<Type>,
     given_back: Option<Type>,
+    given: Option<Type>,
     requires: HashMap<String, Vec<String>>,
     uses: HashMap<String, Vec<String>>,
     strict: bool,
@@ -255,6 +256,7 @@ impl Checker {
             line: 1,
             wanted: None,
             given_back: None,
+            given: None,
             requires: HashMap::new(),
             uses: HashMap::new(),
             strict: false,
@@ -281,12 +283,7 @@ impl Checker {
     pub fn check(&mut self, program: &Block) -> Result<(), Error> {
         let library = self.loaded.needed(program);
         self.learn(library);
-        let saved = Saved {
-            globals: self.scopes[0].clone(),
-            shapes: self.shapes.clone(),
-            structs: self.structs.clone(),
-            enums: self.enums.clone(),
-        };
+        let saved = self.saved();
         self.strict = says_what_it_uses(program);
         self.names.clear();
         self.owners.clear();
@@ -308,15 +305,54 @@ impl Checker {
         };
         if result.is_err() {
             self.scopes.truncate(1);
-            self.scopes[0] = saved.globals;
-            self.shapes = saved.shapes;
-            self.structs = saved.structs;
-            self.enums = saved.enums;
+            self.restore(saved);
             self.functions.clear();
             self.generics.clear();
         }
         self.later.clear();
         result
+    }
+
+    fn saved(&self) -> Saved {
+        Saved {
+            globals: self.scopes[0].clone(),
+            shapes: self.shapes.clone(),
+            structs: self.structs.clone(),
+            enums: self.enums.clone(),
+        }
+    }
+
+    fn restore(&mut self, saved: Saved) {
+        self.scopes[0] = saved.globals;
+        self.shapes = saved.shapes;
+        self.structs = saved.structs;
+        self.enums = saved.enums;
+    }
+
+    pub fn type_of(&mut self, program: &Block) -> Result<Option<Type>, Error> {
+        let library = self.loaded.needed(program);
+        self.learn(library);
+        let saved = self.saved();
+        let checked = self.check(program);
+        self.restore(saved);
+        let expression = matches!(program.last(), Some((_, Stmt::Expr(_))));
+        checked.map(|()| self.given.take().filter(|_| expression))
+    }
+
+    pub fn name_given(&mut self, name: &str) {
+        if let Some(ty) = self.given.take() {
+            self.scopes[0].insert(name.to_string(), widen(ty));
+        }
+    }
+
+    #[must_use]
+    pub fn with_everything(&self) -> Checker {
+        let mut all = Checker::with_library();
+        let own = self.saved();
+        all.scopes[0].extend(own.globals);
+        all.structs.extend(own.structs);
+        all.enums.extend(own.enums);
+        all
     }
 
     fn owned(&mut self, at: usize, owner: &Type) {
@@ -1291,8 +1327,11 @@ impl Checker {
             Stmt::Break | Stmt::Continue => self.flow.jump(stmt),
             Stmt::Enum(_) => {}
             Stmt::Expr(expr) => {
-                self.expression(expr)?;
+                let given = self.expression(expr)?;
                 self.suppose_asserted(expr);
+                if self.scopes.len() == 1 {
+                    self.given = Some(given);
+                }
             }
         }
         Ok(())
