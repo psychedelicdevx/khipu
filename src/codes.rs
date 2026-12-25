@@ -23,6 +23,16 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ("K505", RUNTIME, &["~ costs *, but *"]),
     ("K506", RUNTIME, &["~ had not ended after *"]),
     ("K507", RUNTIME, &["the test should fail with *"]),
+    (
+        "K508",
+        RUNTIME,
+        &[
+            "there is no snapshot '*' yet; *",
+            "snapshot '*' differs: *",
+            "snapshot '*' is taken twice *",
+            "assert_snapshot needs khipu test, *",
+        ],
+    ),
     ("K504", ANY, &["reached a '?', *", "~ has no body yet"]),
     (
         "K101",
@@ -129,7 +139,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K402",
         RUNTIME,
-        &["Http.serve needs a function *", "spawn needs a function *"],
+        &[
+            "Http.serve needs a function *",
+            "spawn needs a function *",
+            "cannot send * bytes in one datagram: *",
+        ],
     ),
     (
         "K304",
@@ -230,6 +244,19 @@ const CODES: &[(&str, &str, &[&str])] = &[
         "K406",
         ANY,
         &[
+            "invalid CSV: *",
+            "cannot read *: invalid CSV: *",
+            "cannot read *: the row at *",
+            "cannot read *: line * is not UTF-8 text",
+            "* cannot be written as a CSV field*",
+            "Csv needs the same fields *",
+        ],
+    ),
+    ("K406", ANY, &[]),
+    (
+        "K407",
+        ANY,
+        &[
             "wrong pattern*",
             "the pattern has no group '*'",
             "'${' is never closed in the replacement '*'",
@@ -245,6 +272,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "a close * can be *",
             "close on a channel takes *",
             "* cannot be sent values*",
+            "another task is already reading from *",
         ],
     ),
     (
@@ -275,6 +303,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &[
             "cannot read random bytes *",
             "the clock reads before 1970, *",
+            "no time zone '*', this system has none *",
+            "the time zone file of '*' cannot be read",
+            "the environment variable TZ *",
         ],
     ),
     ("K804", ANY, &["the program was not given *"]),
@@ -285,7 +316,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "Http.serve* needs *",
-            "cannot listen on port *",
+            "Net.listen needs a port *",
+            "cannot listen on *: *",
+            "cannot wait for a connection: *",
             "'trusted_proxies' should *",
             "cannot read certificate *",
             "cannot use certificate *",
@@ -347,6 +380,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "this handle was made *",
             "this database handle was not made by connect",
         ],
+    ),
+    (
+        "K925",
+        ANY,
+        &["migration *", "migrations are still being applied *"],
     ),
     (
         "K906",
@@ -417,6 +455,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "lost the connection to *",
             "* closed the connection*",
             "the database at * does not accept TLS*",
+            "the mail server at *",
             "the server *",
             "the server's *",
             "cannot make a random nonce *",
@@ -451,9 +490,18 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "* should be *",
             "can only sort *",
             "select can only receive *",
-            "repeat would make *",
+            "* would make a *",
             "Regex.replace would make *",
             "unknown HTTP method '*'",
+            "cannot tell the way to *",
+            "* has no option '*', *",
+            "'*' cannot be *",
+            "this program was not made by *",
+            "* wrote more than * bytes, *",
+            "no time zone '*', the names are *",
+            "'*' has no meaning in a time pattern, *",
+            "a single quote is never closed in *",
+            "a time cannot be read by *",
         ],
     ),
 ];

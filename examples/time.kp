@@ -1,0 +1,36 @@
+let launch = Time.date(2027, 3, 14).with_time(9, 0, 0).with_zone("America/New_York")
+
+fn show(place: string, zone: string) {
+    print(place, launch.in_zone(zone).format("EEE d MMM, HH:mm z"))
+}
+
+show("New York:", "America/New_York")
+show("Zurich:  ", "Europe/Zurich")
+show("Tokyo:   ", "Asia/Tokyo")
+
+print("reminders:")
+for months in [3, 2, 1] {
+    print(" ", launch.add_months(-months).format("d MMMM yyyy"))
+}
+
+let answers = channel()
+
+fn ask(name: string, seconds: number) {
+    Time.sleep(seconds)
+    send(answers, name)
+}
+
+spawn(ask, "the quick one", 0.05)
+spawn(ask, "the slow one", 60)
+
+let limit = Time.after(0.5)
+let waiting = true
+while waiting {
+    select {
+        name = receive(answers) => print("answered:", name)
+        receive(limit) => {
+            print("the others took too long")
+            waiting = false
+        }
+    }
+}

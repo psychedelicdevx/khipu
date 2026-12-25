@@ -28,9 +28,7 @@ fn is_cell(name: string) -> bool
     example is_cell("SUM") == false
     example is_cell("12") == false
 {
-    return name.len() >= 2 && capitals.contains(name[0]) && name.slice(1, name.len()).chars().all(fn(mark: string) -> bool {
-        return "0123456789".contains(mark)
-    })
+    return name.len() >= 2 && capitals.contains(name[0]) && name[1..].is_digit()
 }
 
 fn cell_name(column: number, row: number) -> string
@@ -46,9 +44,9 @@ fn cells_between(first: string, last: string) -> list<string>
     example cells_between("A1", "B2") == ["A1", "A2", "B1", "B2"]
 {
     let found: list<string> = []
-    let rows = [first, last].map(fn(name: string) -> number { return name.slice(1, name.len()).to_number() ?? 0 })
-    for column in range(capitals.index_of(first[0]) ?? 0, (capitals.index_of(last[0]) ?? 0) + 1) {
-        for row in range(rows[0], rows[1] + 1) {
+    let rows = [first, last].map(fn(name: string) -> number { return name[1..].to_number() ?? 0 })
+    for column in capitals.index_of(first[0]) ?? 0..(capitals.index_of(last[0]) ?? 0) + 1 {
+        for row in rows[0]..rows[1] + 1 {
             found.push(cell_name(column, row))
         }
     }
@@ -223,7 +221,7 @@ struct Sheet {
 
     fn read(self, text: string) -> Result {
         if text.starts_with("=") {
-            return self.work_out(parse(text.slice(1, text.len())))
+            return self.work_out(parse(text[1..]))
         }
         let number = text.to_number()
         if number == none {
@@ -308,8 +306,8 @@ fn call(name: string, args: list<Result>) -> Result {
 
 fn sheet_of(rows: list<list<string>>) -> Sheet {
     let sheet = Sheet { cells: [] }
-    for row in range(rows.len()) {
-        for column in range(rows[row].len()) {
+    for row in 0..rows.len() {
+        for column in 0..rows[row].len() {
             if rows[row][column] != "" {
                 sheet.set(cell_name(column, row + 1), rows[row][column])
             }
@@ -353,7 +351,7 @@ fn pad(text: string, width: number) -> string
     requires width >= 0 && width < 1000 && width % 1 == 0
     ensures result.len() >= width
 {
-    return text + " ".repeat((width - text.len()).max(0))
+    return text.pad_end(width, " ")
 }
 
 fn table(rows: list<list<string>>) -> string {
@@ -363,7 +361,7 @@ fn table(rows: list<list<string>>) -> string {
     })
     let columns = shown.map(fn(row: list<string>) -> number { return row.len() }).max() ?? 0
     let widths = range(columns).map(fn(column: number) -> number {
-        return shown.map(fn(row: list<string>) -> number { return row.slice(column, column + 1).join("").len() }).max() ?? 0
+        return shown.map(fn(row: list<string>) -> number { return row[column..column + 1].join("").len() }).max() ?? 0
     })
     return shown.map(fn(row: list<string>) -> string {
         return range(row.len()).map(fn(column: number) -> string { return pad(row[column], widths[column]) }).join("  ").trim()

@@ -15,7 +15,7 @@ struct Reader {
     at: number
 
     fn peek(self) -> string {
-        return self.marks.slice(self.at, self.at + 1).join("")
+        return self.marks[self.at..self.at + 1].join("")
     }
 
     fn take(self) -> string {
@@ -266,7 +266,7 @@ fn longest_from(program: Program, marks: list<string>, start: number) -> number?
     let ways: list<number> = []
     let end: number? = none
     follow(program, 0, start, marks.len(), ways, seen)
-    for at in range(start, marks.len() + 1) {
+    for at in start..=marks.len() {
         let next: list<number> = []
         for way in ways {
             match program.steps[way] {
@@ -314,7 +314,7 @@ fn spans(pattern: string, text: string) -> list<Span>
 }
 
 fn matches(pattern: string, text: string) -> list<string> {
-    return spans(pattern, text).map(fn(span: Span) -> string { return text.slice(span.start, span.end) })
+    return spans(pattern, text).map(fn(span: Span) -> string { return text[span.start..span.end] })
 }
 
 test "words, numbers and choices" {
@@ -335,10 +335,10 @@ fn mark_matches(pattern: string, line: string) -> string {
     let shown = ""
     let at = 0
     for span in spans(pattern, line) {
-        shown = shown + line.slice(at, span.start) + "→" + line.slice(span.start, span.end) + "←"
+        shown = shown + line[at..span.start] + "→" + line[span.start..span.end] + "←"
         at = span.end
     }
-    return shown + line.slice(at, line.len())
+    return shown + line[at..]
 }
 
 test "matches are marked" {

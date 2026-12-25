@@ -1,7 +1,7 @@
 use super::{OWN, SHOWN, TAKEN, decode, encode};
 use crate::value::Value;
 
-const FREE: [&str; 77] = [
+const FREE: &[&str] = &[
     "len",
     "push",
     "range",
@@ -70,6 +70,26 @@ const FREE: [&str; 77] = [
     "auth_equal#",
     "auth_bearer#",
     "limit_address#",
+    "mail_address#",
+    "mail_server#",
+    "mail_encoded#",
+    "mail_fail#",
+    "base64#",
+    "base64_decode#",
+    "hex#",
+    "hex_decode#",
+    "url_encode#",
+    "url_decode#",
+    "url_parse#",
+    "url_build#",
+    "query_parse#",
+    "uuid_parse#",
+    "hash#",
+    "hash_start#",
+    "hash_add#",
+    "hash_finish#",
+    "csv_parse#",
+    "csv_write#",
     "regex_check#",
     "regex_matches#",
     "regex_find#",
@@ -79,25 +99,57 @@ const FREE: [&str; 77] = [
     "regex_split#",
     "regex_escape#",
     "time_at#",
+    "time_on#",
+    "time_move#",
+    "time_start#",
+    "time_days#",
+    "time_text#",
+    "time_http#",
+    "time_parse#",
+    "duration_text#",
+    "duration_parse#",
+    "whole#",
+    "order#",
+    "trim_start#",
+    "trim_end#",
+    "split_limit#",
+    "words#",
+    "count#",
+    "last_index_of#",
+    "padding#",
+    "title#",
+    "made_of#",
+    "codes#",
+    "from_code#",
+    "graphemes#",
+    "reversed_text#",
+    "natural_key#",
+    "distance#",
+    "wrap#",
+    "dedent#",
+    "slug#",
+    "round_to#",
+    "format_number#",
+    "to_base#",
+    "parse_base#",
+    "seeded#",
+    "merge#",
+    "without#",
+    "big#",
+    "big_of#",
+    "big_parse#",
+    "big_power#",
+    "big_power_mod#",
+    "decimal#",
+    "decimal_of#",
+    "decimal_parse#",
+    "decimal_divide#",
+    "decimal_format#",
 ];
 
 #[test]
 fn every_native_function_is_recorded_or_known_to_need_no_recording() {
-    let natives: Vec<&str> = crate::value::NATIVES
-        .iter()
-        .chain(crate::stdlib::NATIVES.iter())
-        .chain(crate::ranges::NATIVES.iter())
-        .chain(crate::http::NATIVES.iter())
-        .chain(crate::db::NATIVES.iter())
-        .chain(crate::log::NATIVES.iter())
-        .chain(crate::metrics::NATIVES.iter())
-        .chain(crate::cookie::NATIVES.iter())
-        .chain(crate::session::NATIVES.iter())
-        .chain(crate::auth::NATIVES.iter())
-        .chain(crate::jwt::NATIVES.iter())
-        .chain(crate::limit::NATIVES.iter())
-        .chain(crate::regex::NATIVES.iter())
-        .chain(crate::time::NATIVES.iter())
+    let natives: Vec<&str> = crate::library::natives()
         .map(|native| native.name)
         .filter(|name| ![&TAKEN[..], &SHOWN, &OWN].concat().contains(name))
         .collect();

@@ -733,7 +733,7 @@ fn a_function_says_what_it_uses_once_one_in_the_file_does() {
     }
     assert_eq!(
         error("fn a() uses Files {}").message,
-        "unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time or none"
+        "unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time, Net or none"
     );
     assert_eq!(
         error("fn a() uses File, File {}").message,
@@ -762,6 +762,22 @@ fn every_library_function_that_reaches_outside_says_so() {
                     "file_exists#",
                     "delete_file#",
                     "list_dir#",
+                    "make_folder#",
+                    "delete_folder#",
+                    "copy_file#",
+                    "copy_folder#",
+                    "move_file#",
+                    "file_info#",
+                    "file_permissions#",
+                    "walk_folder#",
+                    "find_files#",
+                    "temporary#",
+                    "replace_file#",
+                    "read_piece#",
+                    "follow_file#",
+                    "watch_files#",
+                    "hash_file#",
+                    "csv_part#",
                 ][..],
                 "File",
             ),
@@ -769,9 +785,25 @@ fn every_library_function_that_reaches_outside_says_so() {
                 &["fetch#", "websocket_connect#", " serve#", "serve_tls#"],
                 "Http",
             ),
-            (&["args#", "env#", "now#", " exit#", "input#"], "Process"),
+            (
+                &[
+                    "args#",
+                    "env#",
+                    "now#",
+                    " exit#",
+                    "input#",
+                    "cwd#",
+                    "pid#",
+                    "hostname#",
+                    "platform#",
+                    "uuid_v7#",
+                ],
+                "Process",
+            ),
             (&["db_run#", "db_begin#", "db_commit#"], "Database"),
+            (&["db_migrate#", "db_migrations#"], "Database, File"),
             (&["redis_run#", "redis_subscribe#"], "Redis"),
+            (&["net_"], "Net"),
             (&["time_wall#", "time_steady#", "timer#"], "Time"),
         ] {
             if natives.iter().any(|native| line.contains(native)) {

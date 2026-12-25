@@ -220,7 +220,7 @@ fn errors_say_what_is_wrong() {
     ] {
         let error = error(source);
         assert_eq!(error.message, message);
-        assert_eq!(crate::codes::code(message, "runtime"), Some("K406"));
+        assert_eq!(crate::codes::code(message, "runtime"), Some("K407"));
     }
 }
 

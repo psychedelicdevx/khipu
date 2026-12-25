@@ -231,6 +231,15 @@ impl Connection {
 
     pub fn run(&mut self, sql: &str, params: &[Option<String>]) -> Result<Outcome, String> {
         self.send(&messages::extended(sql, params))?;
+        self.outcome(true)
+    }
+
+    pub fn script(&mut self, sql: &str) -> Result<(), String> {
+        self.send(&messages::query(sql))?;
+        self.outcome(false).map(|_| ())
+    }
+
+    fn outcome(&mut self, extended: bool) -> Result<Outcome, String> {
         let mut outcome = Outcome {
             columns: Vec::new(),
             rows: Vec::new(),
@@ -244,7 +253,13 @@ impl Connection {
             };
             match received {
                 Backend::RowDescription(columns) => outcome.columns = columns,
-                Backend::DataRow(row) => outcome.rows.push(row),
+                Backend::DataRow(row) if extended => outcome.rows.push(row),
+                Backend::CopyIn => {
+                    self.send(&messages::refuse_copy())?;
+                    if extended {
+                        self.send(&messages::sync())?;
+                    }
+                }
                 Backend::CommandComplete(tag) => outcome.tag = tag,
                 Backend::Error(message) => failure = Some(message),
                 Backend::Ready(status) => {

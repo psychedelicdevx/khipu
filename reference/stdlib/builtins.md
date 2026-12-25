@@ -138,3 +138,58 @@ error[K503]: expected 3, got 2
 2 | assert_eq("a,b".split(",").len(), 3)
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
+
+When the two together take more than a line, the message says only where they part first and in how many more places they do:
+
+```js
+let was = { name: "Ada Lovelace", address: { street: "12 St James's Square", city: "London" }, age: 36 }
+let is = { name: "Ada Lovelace", address: { street: "12 St James's Square", city: "Paris" }, age: 37 }
+assert_eq(is, was)
+```
+
+```error
+error[K503]: expected "London", got "Paris" from character 1 at address.city, and 1 more place
+ --> main.kp:3
+  |
+3 | assert_eq(is, was)
+  | ^^^^^^^^^^^^^^^^^^
+```
+
+Two texts of several lines are compared line by line, `-` for what was expected and `+` for what came:
+
+```js
+assert_eq("one\ntwo\nthree", "one\n2\nthree")
+```
+
+```error
+error[K503]: expected "2", got "two" on line 2 of the text
+    one
+  - 2
+  + two
+    three
+ --> main.kp:1
+  |
+1 | assert_eq("one\ntwo\nthree", "one\n2\nthree")
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+## assert_snapshot
+
+```text
+fn assert_snapshot(name: string, value: any) uses File
+```
+
+Fails the test unless the value is what the file `snapshots/<tested file>/<name>.txt` holds. `khipu test --update` writes the file ([Snapshots](../05-functions-and-contracts.md#snapshots)).
+
+```text
+test "a report" {
+    assert_snapshot("report", { total: 12, lines: ["tea 4", "bread 8"] })
+}
+```
+
+| Case | Error |
+|---|---|
+| no file yet | `there is no snapshot '<name>' yet; khipu test --update writes <path>` |
+| another value | `snapshot '<name>' differs: ` and where, as `assert_eq` says it |
+| outside `khipu test` | `assert_snapshot needs khipu test, which knows where snapshots are` |
+| a name with a `/` in it, or another character that is not allowed | `'name' should be up to 100 letters, digits, spaces, '-', '_' and '.', got "<name>"` |

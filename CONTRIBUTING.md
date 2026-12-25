@@ -31,7 +31,7 @@ Each commit then syncs the roadmap progress and runs `cargo fmt --check`, `cargo
 KHIPU_FUZZ=100000 cargo test --release --test fuzz -- --ignored
 ```
 
-Every user-facing error message has a test that checks its wording and the line it points at. `unsafe` appears at 26 sites, each with one comment saying why it holds: seven blocks in `src/jit.rs` (growing a list through the handle the boundary holds borrowed, reaching and freeing the string buffer a loop kernel builds in, reading a literal the kernel leaked, turning a compiled function pointer into the callable we declared, and two test calls), three in `src/native.rs` (calling compiled code, the wasm import declaration and its use), nine system calls in `src/poll.rs` (`kqueue`, `epoll`, `close` and `poll`), and the seven `#[unsafe(no_mangle)]` exports in `src/wasm.rs`. The list handle and the global buffer are described in `experiments/2-typed-aot.md`: the boundary holds the list borrowed mutably for the call and checks the buffer against the types the code was compiled for, so both stay. The JIT and WebAssembly tests compare every compiled function with the interpreter, and the playground build exercises the exports.
+Every user-facing error message has a test that checks its wording and the line it points at. `unsafe` appears at 29 sites, each with one comment saying why it holds: seven blocks in `src/jit.rs` (growing a list through the handle the boundary holds borrowed, reaching and freeing the string buffer a loop kernel builds in, reading a literal the kernel leaked, turning a compiled function pointer into the callable we declared, and two test calls), three in `src/native.rs` (calling compiled code, the wasm import declaration and its use), nine system calls in `src/poll.rs` (`kqueue`, `epoll`, `close` and `poll`), three in `src/line.rs` (reading and setting the terminal's mode and asking for its size), and the seven `#[unsafe(no_mangle)]` exports in `src/wasm.rs`. The list handle and the global buffer are described in `experiments/2-typed-aot.md`: the boundary holds the list borrowed mutably for the call and checks the buffer against the types the code was compiled for, so both stay. The JIT and WebAssembly tests compare every compiled function with the interpreter, and the playground build exercises the exports.
 
 ## Time to commit
 
@@ -70,7 +70,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 |---|---|
 | `serde_json` | JSON parsing and serialising for `Http` and `Json` |
 | `rustls` | TLS for the HTTP server and client, with its default provider, `aws-lc-rs`, for the cryptography and the post-quantum key exchange |
-| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
+| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Hash`, `Uuid`, `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
 | `aws-lc-rs` | RSA encryption of the password when `Mysql` signs in without TLS, which `ring` cannot do; it comes with `rustls`, so naming it adds no crate |
 | `signal-hook` | Graceful shutdown on SIGINT/SIGTERM |
 | `cranelift-codegen` | Native code generation |
@@ -104,6 +104,8 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/lexer.rs` | Turns source text into tokens |
 | `src/error.rs` | Errors that show the line and point at the problem, the calls that led to a run-time error, the stage that found it, and the same error as one line of JSON for `--json` |
 | `src/cost.rs`, `src/property/costs.rs` | What a `costs` clause can say and when work outgrows it; running a function at growing sizes for `khipu test` |
+| `src/suite.rs` | `khipu test`: its words, a process for each file and their output in order, running one file's tests, and recording the ones that failed |
+| `src/snapshot.rs`, `src/differ.rs` | `assert_snapshot` and its files; where two values part, for it and `assert_eq` |
 | `src/property.rs` | The random calls of `khipu test`: which functions are safe to call, making up arguments of a type, and shrinking a failure to the smallest call that still fails |
 | `src/names.rs` | What every name in a project means: the scopes of a file, its imports, and who owns a field, from the positions the parser and checker note down |
 | `src/edit.rs` | `khipu rename`, `move` and `extract`, their diffs, and the check that no name changed its meaning |
@@ -118,11 +120,18 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/checker.rs`, `src/checker/files.rs` | The static type checker, run before anything executes, and the types it reads from imported files |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
-| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |
+| `src/files.rs`, `src/files/` | The natives behind `File` for folders, copies, moves, facts, searches, temporary files, pieces and following, and their tests |
+| `src/changes.rs`, `src/changes/` | Watching files and folders: two pictures of a tree compared, taken again when `poll.rs` gives a notice or a moment has passed, and their tests |
+| `src/process.rs`, `src/process/` | `Process`: facts about this process, and the tests of it and of `Path` |
+| `src/ending.rs` | What happens when the program ends or gets a signal: removing temporary files |
+| `src/feed.rs` | Channels that a thread of ours fills, and bytes cut into lines with a bound on how many wait |
+| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, time zones from the system's files with the rule at their end (`zone.rs`), writing and reading times and durations (`text.rs`), and their tests |
 | `src/timer.rs`, `src/timer/` | The one thread that fills the channels of `Time.sleep`, `Time.after` and `Time.every` when they are due, and its tests |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
+| `src/lists.rs`, `src/text.rs`, `src/number.rs`, `src/records.rs` | The Rust under the newer methods of lists, strings, numbers and records, and the seeded generator behind `Random`; `src/text/graphemes.txt` holds the ranges of Unicode 17 that keep a character in one piece, one letter for each class |
+| `src/bigint.rs`, `src/decimal.rs` | `BigInt` and `Decimal`: limbs of nine decimal digits, so text goes in and out without a conversion, Karatsuba's multiplication and Knuth's division |
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
-| `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
+| `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`), and `Migrate` (`migrate.rs`) |
 | `src/postgres.rs`, `src/postgres/` | Protocol messages (`messages.rs`), the URL, TLS, SCRAM sign-in and queries (`connection.rs`), the type mapping (`types.rs`), and their tests |
 | `src/mysql.rs`, `src/mysql/` | Packets (`messages.rs`), signing in, prepared statements and the state of a transaction (`connection.rs`), `$1` turned into `?` and the type mapping (`types.rs`) for `Mysql`, and their tests, which run against a real server when `KHIPU_MYSQL_URL` or `KHIPU_MARIADB_URL` is set |
 | `src/sqlite.rs`, `src/sqlite/` | Opening a file or memory database, `$1` parameters bound by number, the type mapping and transactions for `Sqlite`, and their tests |
@@ -134,6 +143,13 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/auth.rs`, `src/auth/` | `Auth`: Argon2id password hashes in the PHC format and their check, random tokens, the constant-time comparison, the bearer check that reads the `authorization` header and gives `{}` on any failure, and their tests |
 | `src/limit.rs`, `src/limit/` | `Limit`: the token bucket, the registry of buckets shared by every worker in sharded maps with a bound on how many it keeps, and their tests |
 | `src/jwt.rs`, `src/jwt/` | `Jwt`: the key record that names the one algorithm, HS256 with `ring::hmac` and ES256 with `ring::signature`, P-256 keys read from PKCS#8, SPKI or the raw point without a parser, the claims checked on the way in and out, and their tests |
+| `src/line.rs`, `src/line/` | The line editor: keys, history, search and drawing in a terminal. `Editor::read` gives one entry, and a `Helper` says what is still open, how to colour it and what completes it |
+| `src/prompt.rs`, `src/prompt/` | The prompt in a terminal: the session, its commands, and the `Helper` for Khipu code |
+| `src/interrupt.rs` | Ctrl-C at the prompt: the flag the VM, native code and waiting look at, set by a thread that waits for the signal |
+| `src/digest.rs`, `src/digest/` | `Hash`: SHA-2, SHA-1 and HMAC with `ring`, whole, in pieces and over a file, and the ids of `Uuid`, and their tests |
+| `src/encoding.rs`, `src/encoding/` | `Base64`, `Hex`, `Url` and the reading of an id, and their tests |
+| `src/csv.rs`, `src/csv/` | `Csv`: reading rows from text or a file, writing them, and their tests |
+| `src/pieces.rs` | Reading a file a piece at a time, cut where a row or a line ends, for `Csv` and `Json.each_line` |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/new.rs`, `src/new/` | `khipu new` and `khipu init`, and the programs a project starts with |
 | `src/pack.rs` | What a program is made of, all it imports, as one block of bytes; and answering its imports and file reads from that block |
@@ -150,7 +166,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/lib.rs` | The library the `khipu` command and the playground share |
 | `src/wasm.rs` | Browser entry points: run, check and format |
 | `src/cli.rs` | The table of commands with their options and words, from which help, usage lines, hints and completion scripts are made; a new command is an entry here and an arm in `src/main.rs` |
-| `src/main.rs` | The `khipu` command: run a file, `fmt`, `test`, `lsp`, or open the prompt |
+| `src/main.rs` | The `khipu` command: run a file, `fmt`, `test`, `lsp`, or the plain prompt when input is not a terminal |
 | `benchmarks/` | The same programs in Khipu, Python, JavaScript, C and Rust |
 | `book/` | The Khipu Book, a chapter-by-chapter tutorial whose examples `scripts/check-docs.py` runs |
 | `reference/`, `reference/stdlib/` | The language reference and the standard library reference, checked the same way |

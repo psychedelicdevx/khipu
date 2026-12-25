@@ -22,16 +22,101 @@ fn string#lower(self: string) -> string
     return lower#(self)
 }
 
+fn string#capitalize(self: string) -> string
+    example "two words".capitalize() == "Two words"
+{
+    return upper#(slice#(self, 0, 1)) + slice#(self, 1, len(self))
+}
+
+fn string#title(self: string) -> string
+    example "the old sea-dog".title() == "The Old Sea-Dog"
+{
+    return title#(self)
+}
+
+fn string#equals_ignoring_case(self: string, other: string) -> bool
+    example "Straße".equals_ignoring_case("STRASSE") == true
+    example "a".equals_ignoring_case("b") == false
+{
+    return lower#(upper#(self)) == lower#(upper#(other))
+}
+
+fn string#compare(self: string, other: string) -> number
+    example "a".compare("b") == -1
+    example "b".compare("a") == 1
+    example "a".compare("a") == 0
+{
+    return order#(self, other)
+}
+
+fn string#natural_key(self: string) -> string
+    example "file2".natural_key().compare("file10".natural_key()) == -1
+{
+    return natural_key#(self)
+}
+
+fn string#distance(self: string, other: string) -> number
+    example "kitten".distance("sitting") == 3
+{
+    return distance#(self, other)
+}
+
+fn string#similarity(self: string, other: string) -> number
+    example "abcd".similarity("abce") == 0.75
+    example "".similarity("") == 1
+{
+    let longest = math2#("max", len(self), len(other))
+    if longest == 0 {
+        return 1
+    }
+    return 1 - distance#(self, other) / longest
+}
+
 fn string#trim(self: string) -> string
     example " a ".trim() == "a"
 {
     return trim#(self)
 }
 
+fn string#trim_start(self: string) -> string
+    example " a ".trim_start() == "a "
+{
+    return trim_start#(self)
+}
+
+fn string#trim_end(self: string) -> string
+    example " a ".trim_end() == " a"
+{
+    return trim_end#(self)
+}
+
 fn string#split(self: string, separator: string) -> list<string>
     example "a,b".split(",").len() == 2
 {
     return split#(self, separator)
+}
+
+fn string#split_limit(self: string, separator: string, limit: number) -> list<string>
+    example "a,b,c".split_limit(",", 2) == ["a", "b,c"]
+{
+    return split_limit#(self, separator, whole#("split_limit", limit, 1))
+}
+
+fn string#split_once(self: string, separator: string) -> list<string>?
+    example "key=a=b".split_once("=") == ["key", "a=b"]
+    example "key".split_once("=") == none
+{
+    let pieces = split_limit#(self, separator, 2)
+    if len(pieces) < 2 {
+        return none
+    }
+    return pieces
+}
+
+fn string#words(self: string) -> list<string>
+    example "  two\n words ".words() == ["two", "words"]
+{
+    return words#(self)
 }
 
 fn string#lines(self: string) -> list<string>
@@ -44,6 +129,36 @@ fn string#chars(self: string) -> list<string>
     example "ab".chars().len() == 2
 {
     return chars#(self)
+}
+
+fn string#codes(self: string) -> list<number>
+    example "aé".codes() == [97, 233]
+{
+    return codes#(self)
+}
+
+fn string#code_at(self: string, index: number) -> number
+    example "aé".code_at(1) == 233
+{
+    return codes#(self[index])[0]
+}
+
+fn string#graphemes(self: string) -> list<string>
+    example "né".graphemes() == ["n", "é"]
+{
+    return graphemes#(self)
+}
+
+fn string#reversed(self: string) -> string
+    example "abc".reversed() == "cba"
+{
+    return reversed_text#(self)
+}
+
+fn from_code(code: number) -> string
+    example from_code(233) == "é"
+{
+    return from_code#(code)
 }
 
 fn string#contains(self: string, part: string) -> bool
@@ -66,6 +181,26 @@ fn string#ends_with(self: string, part: string) -> bool
     return ends_with#(self, part)
 }
 
+fn string#strip_prefix(self: string, prefix: string) -> string
+    example "v1.2".strip_prefix("v") == "1.2"
+    example "1.2".strip_prefix("v") == "1.2"
+{
+    if starts_with#(self, prefix) {
+        return slice#(self, len(prefix), len(self))
+    }
+    return self
+}
+
+fn string#strip_suffix(self: string, suffix: string) -> string
+    example "notes.txt".strip_suffix(".txt") == "notes"
+    example "notes".strip_suffix(".txt") == "notes"
+{
+    if ends_with#(self, suffix) {
+        return slice#(self, 0, len(self) - len(suffix))
+    }
+    return self
+}
+
 fn string#replace(self: string, old: string, new: string) -> string
     example "a-b".replace("-", "+") == "a+b"
     example "ab".replace("", "+") == "ab"
@@ -79,6 +214,54 @@ fn string#index_of(self: string, part: string) -> number?
     return index_of#(self, part)
 }
 
+fn string#last_index_of(self: string, part: string) -> number?
+    example "a/b/c".last_index_of("/") == 3
+    example "abc".last_index_of("/") == none
+{
+    return last_index_of#(self, part)
+}
+
+fn string#count(self: string, part: string) -> number
+    example "banana".count("an") == 2
+{
+    return count#(self, part)
+}
+
+fn string#is_digit(self: string) -> bool
+    example "2024".is_digit() == true
+    example "2.5".is_digit() == false
+{
+    return made_of#(self, "is_digit")
+}
+
+fn string#is_letter(self: string) -> bool
+    example "né".is_letter() == true
+    example "a1".is_letter() == false
+{
+    return made_of#(self, "is_letter")
+}
+
+fn string#is_space(self: string) -> bool
+    example " \n".is_space() == true
+    example "".is_space() == false
+{
+    return made_of#(self, "is_space")
+}
+
+fn string#is_upper(self: string) -> bool
+    example "A-1".is_upper() == true
+    example "Ab".is_upper() == false
+{
+    return made_of#(self, "is_upper")
+}
+
+fn string#is_lower(self: string) -> bool
+    example "a-1".is_lower() == true
+    example "1".is_lower() == false
+{
+    return made_of#(self, "is_lower")
+}
+
 fn string#slice(self: string, start: number, end: number) -> string
     example "abcd".slice(1, 3) == "bc"
 {
@@ -89,6 +272,45 @@ fn string#repeat(self: string, count: number) -> string
     example "ab".repeat(2) == "abab"
 {
     return repeat#(self, count)
+}
+
+fn string#pad_start(self: string, width: number, fill: string) -> string
+    example "7".pad_start(3, "0") == "007"
+    example "1234".pad_start(3, "0") == "1234"
+{
+    return padding#("pad_start", fill, whole#("pad_start", width, 0) - len(self)) + self
+}
+
+fn string#pad_end(self: string, width: number, fill: string) -> string
+    example "ab".pad_end(5, ".") == "ab..."
+{
+    return self + padding#("pad_end", fill, whole#("pad_end", width, 0) - len(self))
+}
+
+fn string#center(self: string, width: number, fill: string) -> string
+    example "ab".center(5, "*") == "*ab**"
+{
+    let missing = whole#("center", width, 0) - len(self)
+    let left = math#("floor", missing / 2)
+    return padding#("center", fill, left) + self + padding#("center", fill, missing - left)
+}
+
+fn string#wrap(self: string, width: number) -> list<string>
+    example "one two three".wrap(7) == ["one two", "three"]
+{
+    return wrap#(self, whole#("wrap", width, 1))
+}
+
+fn string#dedent(self: string) -> string
+    example "  a\n    b\n".dedent() == "a\n  b\n"
+{
+    return dedent#(self)
+}
+
+fn string#slug(self: string) -> string
+    example "Crème Brûlée, 2 ways!".slug() == "creme-brulee-2-ways"
+{
+    return slug#(self)
 }
 
 fn string#to_number(self: string) -> number?
@@ -145,6 +367,32 @@ fn number#to_string(self: number) -> string
     return to_string#(self)
 }
 
+fn number#format(self: number, places: number) -> string
+    example (1234.5).format(2) == "1234.50"
+    example (2.5).format(0) == "3"
+{
+    return format_number#(self, { places: places })
+}
+
+fn number#format_with(self: number, options: record) -> string
+    example (1234567.891).format_with({ places: 2, group: "," }) == "1,234,567.89"
+{
+    return format_number#(self, options)
+}
+
+fn number#percent(self: number, places: number) -> string
+    example (0.256).percent(1) == "25.6%"
+{
+    return format_number#(self * 100, { places: places }) + "%"
+}
+
+fn number#to_base(self: number, base: number) -> string
+    example (255).to_base(16) == "ff"
+    example (-5).to_base(2) == "-101"
+{
+    return to_base#(self, base)
+}
+
 fn number#sqrt(self: number) -> number
     example (4.0).sqrt() == 2
 {
@@ -170,11 +418,60 @@ fn number#round(self: number) -> number
     return math#("round", self)
 }
 
+fn number#trunc(self: number) -> number
+    example (2.7).trunc() == 2
+    example (-2.7).trunc() == -2
+{
+    return math#("trunc", self)
+}
+
+fn number#round_to(self: number, places: number) -> number
+    example (3.14159).round_to(2) == 3.14
+    example (1250).round_to(-2) == 1300
+{
+    return round_to#(self, places)
+}
+
 fn number#abs(self: number) -> number
     example (-2.5).abs() == 2.5
     example (2.5).abs() == 2.5
 {
     return math#("abs", self)
+}
+
+fn number#sign(self: number) -> number
+    example (-2.5).sign() == -1
+    example (0).sign() == 0
+    example (7).sign() == 1
+{
+    if self > 0 {
+        return 1
+    }
+    if self < 0 {
+        return -1
+    }
+    return self
+}
+
+fn number#is_whole(self: number) -> bool
+    example (3).is_whole() == true
+    example (3.5).is_whole() == false
+{
+    return self % 1 == 0
+}
+
+fn number#is_finite(self: number) -> bool
+    example (3).is_finite() == true
+    example (1 / 0).is_finite() == false
+{
+    return self - self == 0
+}
+
+fn number#is_nan(self: number) -> bool
+    example (0 / 0).is_nan() == true
+    example (3).is_nan() == false
+{
+    return self != self
 }
 
 fn number#pow(self: number, exponent: number) -> number
@@ -211,6 +508,45 @@ fn bool#to_string(self: bool) -> string
     example true.to_string() == "true"
 {
     return to_string#(self)
+}
+
+fn has(value: record, name: string) -> bool
+    example has({ a: 1 }, "a") == true
+    example has({ a: 1 }, "b") == false
+{
+    return contains#(keys(value), name)
+}
+
+fn values(value: record) -> list<any>
+    example values({ a: 1, b: "x" }) == [1, "x"]
+{
+    let out: list<any> = []
+    for name in keys(value) {
+        push(out, value[name])
+    }
+    return out
+}
+
+fn entries(value: record) -> list<list<any>>
+    example entries({ a: 1, b: "x" }) == [["a", 1], ["b", "x"]]
+{
+    let out: list<list<any>> = []
+    for name in keys(value) {
+        push(out, [name, value[name]])
+    }
+    return out
+}
+
+fn merge(first: record, second: record) -> record
+    example merge({ a: 1, b: 2 }, { b: 3, c: 4 }) == { a: 1, b: 3, c: 4 }
+{
+    return merge#(first, second)
+}
+
+fn without(value: record, names: list<string>) -> record
+    example without({ a: 1, b: 2 }, ["b"]) == { a: 1 }
+{
+    return without#(value, names)
 }
 
 fn list#len<T>(self: list<T>) -> number
@@ -267,6 +603,64 @@ test "remove takes the item out of the list" {
     assert_eq(items.len(), 1)
 }
 
+fn list#swap<T>(self: list<T>, first: number, second: number)
+    costs 1
+    example [1, 2].swap(0, 1) == none
+{
+    let kept = self[first]
+    self[first] = self[second]
+    self[second] = kept
+}
+
+fn list#fill<T>(self: list<T>, item: T)
+    costs len(self)
+    example [1, 2].fill(0) == none
+{
+    for at in range(len(self)) {
+        self[at] = item
+    }
+}
+
+fn list#shuffle<T>(self: list<T>)
+    costs len(self)
+    example [1, 2].shuffle() == none
+{
+    let at = len(self) - 1
+    while at > 0 {
+        let other = math#("floor", random#() * (at + 1))
+        let kept = self[at]
+        self[at] = self[other]
+        self[other] = kept
+        at = at - 1
+    }
+}
+
+fn list#sample<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].sample(2).len() == 2
+{
+    let size = math2#("min", whole#("sample", count, 0), len(self))
+    let out = slice#(self, 0, len(self))
+    for at in range(size) {
+        let other = at + math#("floor", random#() * (len(self) - at))
+        let kept = out[at]
+        out[at] = out[other]
+        out[other] = kept
+    }
+    return slice#(out, 0, size)
+}
+
+fn list#pick<T>(self: list<T>) -> T?
+    costs 1
+    example [7].pick() == 7
+    example [].pick() == none
+{
+    if len(self) == 0 {
+        return none
+    }
+    return self[math#("floor", random#() * len(self))]
+}
+
 fn list#first<T>(self: list<T>) -> T?
     costs 1
     example [1, 2].first() == 1
@@ -296,12 +690,62 @@ fn list#index_of<T>(self: list<T>, item: T) -> number?
     return index_of#(self, item)
 }
 
+fn list#last_index_of<T>(self: list<T>, item: T) -> number?
+    costs len(self)
+    example [1, 2, 1].last_index_of(1) == 2
+    example [1].last_index_of(3) == none
+{
+    let found = index_of#(reversed#(self), item)
+    if found == none {
+        return none
+    }
+    return len(self) - 1 - found
+}
+
 fn list#slice<T>(self: list<T>, start: number, end: number) -> list<T>
     costs len(self)
     example [1, 2, 3].slice(1, 3).len() == 2
     example [1, 2, 3].slice(1, 3)[0] == 2
 {
     return slice#(self, start, end)
+}
+
+fn list#take<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].take(2) == [1, 2]
+{
+    return slice#(self, 0, whole#("take", count, 0))
+}
+
+fn list#drop<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].drop(2) == [3]
+{
+    return slice#(self, whole#("drop", count, 0), len(self))
+}
+
+fn list#chunks<T>(self: list<T>, size: number) -> list<list<T>>
+    example [1, 2, 3].chunks(2) == [[1, 2], [3]]
+{
+    whole#("chunks", size, 1)
+    let out: list<list<T>> = []
+    let at = 0
+    while at < len(self) {
+        push(out, slice#(self, at, at + size))
+        at = at + size
+    }
+    return out
+}
+
+fn list#windows<T>(self: list<T>, size: number) -> list<list<T>>
+    example [1, 2, 3].windows(2) == [[1, 2], [2, 3]]
+{
+    whole#("windows", size, 1)
+    let out: list<list<T>> = []
+    for at in range(0, len(self) - size + 1) {
+        push(out, slice#(self, at, at + size))
+    }
+    return out
 }
 
 fn list#concat<T>(self: list<T>, other: list<T>) -> list<T>
@@ -311,11 +755,70 @@ fn list#concat<T>(self: list<T>, other: list<T>) -> list<T>
     return concat#(self, other)
 }
 
+fn list#flat<T>(self: list<list<T>>) -> list<T>
+    example [[1, 2], [], [3]].flat() == [1, 2, 3]
+{
+    let out: list<T> = []
+    for part in self {
+        for item in part {
+            push(out, item)
+        }
+    }
+    return out
+}
+
+fn list#repeat<T>(self: list<T>, count: number) -> list<T>
+    example [0].repeat(3) == [0, 0, 0]
+    example [1, 2].repeat(2) == [1, 2, 1, 2]
+{
+    return repeat#(self, count)
+}
+
+fn list#intersperse<T>(self: list<T>, between: T) -> list<T>
+    costs len(self)
+    example [1, 2, 3].intersperse(0) == [1, 0, 2, 0, 3]
+{
+    let out: list<T> = []
+    for item in self {
+        if len(out) > 0 {
+            push(out, between)
+        }
+        push(out, item)
+    }
+    return out
+}
+
 fn list#reversed<T>(self: list<T>) -> list<T>
     costs len(self)
     example [1, 2].reversed()[0] == 2
 {
     return reversed#(self)
+}
+
+fn list#rotate<T>(self: list<T>, count: number) -> list<T>
+    costs len(self)
+    example [1, 2, 3].rotate(1) == [2, 3, 1]
+    example [1, 2, 3].rotate(-1) == [3, 1, 2]
+{
+    let size = len(self)
+    if size == 0 {
+        return []
+    }
+    let at = (count % size + size) % size
+    return concat#(slice#(self, at, size), slice#(self, 0, at))
+}
+
+fn list#unique<T>(self: list<T>) -> list<T>
+    costs len(self) * len(self)
+    example [3, 1, 3, 2, 1].unique() == [3, 1, 2]
+{
+    let out: list<T> = []
+    for item in self {
+        if !contains#(out, item) {
+            push(out, item)
+        }
+    }
+    return out
 }
 
 fn list#sorted<T>(self: list<T>) -> list<T>
@@ -324,6 +827,64 @@ fn list#sorted<T>(self: list<T>) -> list<T>
     example [1, 2].sorted()[0] == 1
 {
     return sorted#(self)
+}
+
+fn list#sorted_desc<T>(self: list<T>) -> list<T>
+    costs len(self) * log(len(self))
+    example [1, 3, 2].sorted_desc() == [3, 2, 1]
+{
+    return reversed#(sorted#(self))
+}
+
+fn list#is_sorted<T>(self: list<T>) -> bool
+    costs len(self)
+    example [1, 2, 2].is_sorted() == true
+    example [2, 1].is_sorted() == false
+{
+    for at in range(1, len(self)) {
+        if order#(self[at - 1], self[at]) > 0 {
+            return false
+        }
+    }
+    return true
+}
+
+fn list#binary_search<T>(self: list<T>, item: T) -> number?
+    costs log(len(self))
+    example [1, 3, 3, 7].binary_search(3) == 1
+    example [1, 3].binary_search(2) == none
+{
+    let low = 0
+    let high = len(self)
+    while low < high {
+        let middle = math#("floor", (low + high) / 2)
+        if order#(self[middle], item) < 0 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    if low < len(self) && self[low] == item {
+        return low
+    }
+    return none
+}
+
+fn list#insert_sorted<T>(self: list<T>, item: T)
+    costs len(self)
+    example [1, 3].insert_sorted(2) == none
+{
+    let low = 0
+    let high = len(self)
+    while low < high {
+        let middle = math#("floor", (low + high) / 2)
+        if order#(self[middle], item) > 0 {
+            high = middle
+        } else {
+            low = middle + 1
+        }
+    }
+    insert#(self, low, item)
 }
 
 fn list#join<T>(self: list<T>, separator: string) -> string
@@ -337,6 +898,43 @@ fn list#sum(self: list<number>) -> number
     example [1, 2, 3].sum() == 6
 {
     return sum#(self)
+}
+
+fn list#product(self: list<number>) -> number
+    costs len(self)
+    example [2, 3, 4].product() == 24
+{
+    let total = 1
+    for item in self {
+        total = total * item
+    }
+    return total
+}
+
+fn list#average(self: list<number>) -> number?
+    costs len(self)
+    example [1, 2, 6].average() == 3
+{
+    if len(self) == 0 {
+        return none
+    }
+    return sum#(self) / len(self)
+}
+
+fn list#median(self: list<number>) -> number?
+    costs len(self) * log(len(self))
+    example [9, 1, 2].median() == 2
+    example [4, 1, 2, 9].median() == 3
+{
+    if len(self) == 0 {
+        return none
+    }
+    let ordered = sorted#(self)
+    let middle = math#("floor", len(self) / 2)
+    if len(self) % 2 == 1 {
+        return ordered[middle]
+    }
+    return ordered[middle - 1] / 2 + ordered[middle] / 2
 }
 
 fn list#min(self: list<number>) -> number?
@@ -355,6 +953,55 @@ fn list#max(self: list<number>) -> number?
     return max#(self)
 }
 
+fn list#min_by<T>(self: list<T>, key: fn(T) -> any) -> T?
+    costs len(self)
+    example ["bb", "a", "c"].min_by(fn(v) { return v.len() }) == "a"
+{
+    if len(self) == 0 {
+        return none
+    }
+    let best = self[0]
+    let lowest = key(best)
+    for at in range(1, len(self)) {
+        let found = key(self[at])
+        if order#(found, lowest) < 0 {
+            best = self[at]
+            lowest = found
+        }
+    }
+    return best
+}
+
+fn list#max_by<T>(self: list<T>, key: fn(T) -> any) -> T?
+    costs len(self)
+    example ["a", "bb", "cc"].max_by(fn(v) { return v.len() }) == "bb"
+{
+    if len(self) == 0 {
+        return none
+    }
+    let best = self[0]
+    let highest = key(best)
+    for at in range(1, len(self)) {
+        let found = key(self[at])
+        if order#(found, highest) > 0 {
+            best = self[at]
+            highest = found
+        }
+    }
+    return best
+}
+
+fn list#sum_by<T>(self: list<T>, amount: fn(T) -> number) -> number
+    costs len(self)
+    example ["a", "bb"].sum_by(fn(v) { return v.len() }) == 3
+{
+    let total = 0
+    for item in self {
+        total = total + amount(item)
+    }
+    return total
+}
+
 fn list#map<T, U>(self: list<T>, f: fn(T) -> U) -> list<U>
     costs len(self)
     example [1, 2].map(fn(v) { return v * 2 })[1] == 4
@@ -362,6 +1009,49 @@ fn list#map<T, U>(self: list<T>, f: fn(T) -> U) -> list<U>
     let out: list<U> = []
     for item in self {
         push(out, f(item))
+    }
+    return out
+}
+
+fn list#flat_map<T, U>(self: list<T>, f: fn(T) -> list<U>) -> list<U>
+    example [1, 2].flat_map(fn(v) { return [v, v * 10] }) == [1, 10, 2, 20]
+{
+    let out: list<U> = []
+    for item in self {
+        for made in f(item) {
+            push(out, made)
+        }
+    }
+    return out
+}
+
+fn list#zip<T, U>(self: list<T>, other: list<U>) -> list<list<any>>
+    example [1, 2].zip(["a", "b"]) == [[1, "a"], [2, "b"]]
+{
+    let out: list<list<any>> = []
+    for at in range(math2#("min", len(self), len(other))) {
+        push(out, [self[at], other[at]])
+    }
+    return out
+}
+
+fn list#zip_with<T, U, V>(self: list<T>, other: list<U>, f: fn(T, U) -> V) -> list<V>
+    example [1, 2].zip_with([10, 20], fn(a, b) { return a + b }) == [11, 22]
+{
+    let out: list<V> = []
+    for at in range(math2#("min", len(self), len(other))) {
+        push(out, f(self[at], other[at]))
+    }
+    return out
+}
+
+fn list#enumerate<T>(self: list<T>) -> list<list<any>>
+    costs len(self)
+    example ["a", "b"].enumerate() == [[0, "a"], [1, "b"]]
+{
+    let out: list<list<any>> = []
+    for at in range(len(self)) {
+        push(out, [at, self[at]])
     }
     return out
 }
@@ -379,6 +1069,47 @@ fn list#filter<T>(self: list<T>, keep: fn(T) -> bool) -> list<T>
     return out
 }
 
+fn list#take_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+    costs len(self)
+    example [1, 2, 9, 1].take_while(fn(v) { return v < 5 }) == [1, 2]
+{
+    let out: list<T> = []
+    for item in self {
+        if !test(item) {
+            return out
+        }
+        push(out, item)
+    }
+    return out
+}
+
+fn list#drop_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+    costs len(self)
+    example [1, 2, 9, 1].drop_while(fn(v) { return v < 5 }) == [9, 1]
+{
+    let at = 0
+    while at < len(self) && test(self[at]) {
+        at = at + 1
+    }
+    return slice#(self, at, len(self))
+}
+
+fn list#partition<T>(self: list<T>, test: fn(T) -> bool) -> list<list<T>>
+    costs len(self)
+    example [1, 2, 3].partition(fn(v) { return v > 1 }) == [[2, 3], [1]]
+{
+    let passed: list<T> = []
+    let failed: list<T> = []
+    for item in self {
+        if test(item) {
+            push(passed, item)
+        } else {
+            push(failed, item)
+        }
+    }
+    return [passed, failed]
+}
+
 fn list#reduce<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> A
     costs len(self)
     example [1, 2, 3].reduce(0, fn(total, v) { return total + v }) == 6
@@ -390,6 +1121,28 @@ fn list#reduce<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> A
     return total
 }
 
+fn list#scan<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> list<A>
+    costs len(self)
+    example [1, 2, 3].scan(0, fn(total, v) { return total + v }) == [1, 3, 6]
+{
+    let out: list<A> = []
+    let total = start
+    for item in self {
+        total = f(total, item)
+        push(out, total)
+    }
+    return out
+}
+
+fn list#each<T>(self: list<T>, f: fn(T) -> any)
+    costs len(self)
+    example [1, 2].each(fn(v) { return v }) == none
+{
+    for item in self {
+        f(item)
+    }
+}
+
 fn list#find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
     costs len(self)
     example [1, 2].find(fn(v) { return v > 1 }) == 2
@@ -397,6 +1150,19 @@ fn list#find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
     for item in self {
         if matches(item) {
             return item
+        }
+    }
+    return none
+}
+
+fn list#find_index<T>(self: list<T>, matches: fn(T) -> bool) -> number?
+    costs len(self)
+    example [5, 7].find_index(fn(v) { return v > 5 }) == 1
+    example [5].find_index(fn(v) { return v > 5 }) == none
+{
+    for at in range(len(self)) {
+        if matches(self[at]) {
+            return at
         }
     }
     return none
@@ -428,6 +1194,14 @@ fn list#all<T>(self: list<T>, test: fn(T) -> bool) -> bool
     return true
 }
 
+fn list#none_of<T>(self: list<T>, test: fn(T) -> bool) -> bool
+    costs len(self)
+    example [1, 2].none_of(fn(v) { return v > 2 }) == true
+    example [1, 2].none_of(fn(v) { return v > 1 }) == false
+{
+    return !self.any(test)
+}
+
 fn list#count<T>(self: list<T>, test: fn(T) -> bool) -> number
     costs len(self)
     example [1, 2, 3].count(fn(v) { return v > 1 }) == 2
@@ -452,6 +1226,13 @@ fn list#sort_by<T>(self: list<T>, key: fn(T) -> any) -> list<T>
     return sort_by_keys#(self, keys)
 }
 
+fn list#sort_by_desc<T>(self: list<T>, key: fn(T) -> any) -> list<T>
+    costs len(self) * log(len(self))
+    example ["a", "bb", "c"].sort_by_desc(fn(v) { return v.len() }) == ["bb", "a", "c"]
+{
+    return reversed#(reversed#(self).sort_by(key))
+}
+
 struct Math {
     fn pi() -> number
         example Math.pi() > 3 && Math.pi() < 4
@@ -471,10 +1252,46 @@ struct Math {
         return math#("sqrt", x)
     }
 
+    fn cbrt(x: number) -> number
+        example Math.cbrt(27) == 3
+    {
+        return math#("cbrt", x)
+    }
+
     fn pow(x: number, exponent: number) -> number
         example Math.pow(2, 3) == 8
     {
         return math2#("pow", x, exponent)
+    }
+
+    fn gcd(a: number, b: number) -> number
+        example Math.gcd(12, 18) == 6
+    {
+        let x = whole#("gcd", a.abs(), 0)
+        let y = whole#("gcd", b.abs(), 0)
+        while y != 0 {
+            let rest = x % y
+            x = y
+            y = rest
+        }
+        return x
+    }
+
+    fn lcm(a: number, b: number) -> number
+        example Math.lcm(4, 6) == 12
+    {
+        let x = whole#("lcm", a.abs(), 0)
+        let y = whole#("lcm", b.abs(), 0)
+        if x == 0 || y == 0 {
+            return 0
+        }
+        return x / Math.gcd(x, y) * y
+    }
+
+    fn lerp(from_value: number, to_value: number, share: number) -> number
+        example Math.lerp(10, 20, 0.25) == 12.5
+    {
+        return from_value * (1 - share) + to_value * share
     }
 
     fn abs(x: number) -> number
@@ -501,6 +1318,18 @@ struct Math {
         example Math.round(2.4) == 2
     {
         return math#("round", x)
+    }
+
+    fn trunc(x: number) -> number
+        example Math.trunc(-2.7) == -2
+    {
+        return math#("trunc", x)
+    }
+
+    fn sign(x: number) -> number
+        example Math.sign(-2.5) == -1
+    {
+        return x.sign()
     }
 
     fn min(a: number, b: number) -> number
@@ -533,16 +1362,88 @@ struct Math {
         return math#("tan", x)
     }
 
+    fn asin(x: number) -> number
+        example Math.asin(0) == 0
+    {
+        return math#("asin", x)
+    }
+
+    fn acos(x: number) -> number
+        example Math.acos(1) == 0
+    {
+        return math#("acos", x)
+    }
+
+    fn atan(x: number) -> number
+        example Math.atan(0) == 0
+    {
+        return math#("atan", x)
+    }
+
     fn atan2(y: number, x: number) -> number
         example Math.abs(Math.atan2(0, 1)) < 0.0001
     {
         return math2#("atan2", y, x)
     }
 
+    fn sinh(x: number) -> number
+        example Math.sinh(0) == 0
+    {
+        return math#("sinh", x)
+    }
+
+    fn cosh(x: number) -> number
+        example Math.cosh(0) == 1
+    {
+        return math#("cosh", x)
+    }
+
+    fn tanh(x: number) -> number
+        example Math.tanh(0) == 0
+    {
+        return math#("tanh", x)
+    }
+
+    fn asinh(x: number) -> number
+        example Math.asinh(0) == 0
+    {
+        return math#("asinh", x)
+    }
+
+    fn acosh(x: number) -> number
+        example Math.acosh(1) == 0
+    {
+        return math#("acosh", x)
+    }
+
+    fn atanh(x: number) -> number
+        example Math.atanh(0) == 0
+    {
+        return math#("atanh", x)
+    }
+
+    fn hypot(x: number, y: number) -> number
+        example Math.hypot(3, 4) == 5
+    {
+        return math2#("hypot", x, y)
+    }
+
     fn log(x: number) -> number
         example Math.abs(Math.log(1)) < 0.0001
     {
         return math#("log", x)
+    }
+
+    fn log2(x: number) -> number
+        example Math.log2(8) == 3
+    {
+        return math#("log2", x)
+    }
+
+    fn log10(x: number) -> number
+        example Math.log10(1000) == 3
+    {
+        return math#("log10", x)
     }
 
     fn exp(x: number) -> number
@@ -561,6 +1462,430 @@ struct Math {
         example Math.random_int(2, 2) == 2
     {
         return (random#() * (high - low + 1)).floor() + low
+    }
+}
+
+struct Path {
+    fn join(parts: list<string>) -> string
+        example Path.join(["data", "2026", "july.csv"]) == "data/2026/july.csv"
+        example Path.join(["data/", "", "/etc/hosts"]) == "/etc/hosts"
+    {
+        let joined = ""
+        for part in parts {
+            if joined == "" || part.starts_with("/") {
+                joined = part
+            } else if part != "" {
+                if !joined.ends_with("/") {
+                    joined = joined + "/"
+                }
+                joined = joined + part
+            }
+        }
+        return joined
+    }
+
+    fn names(path: string) -> list<string>
+        example Path.names("/data//july.csv") == ["data", "july.csv"]
+    {
+        return path.split("/").filter(fn(name: string) -> bool { return name != "" })
+    }
+
+    fn is_absolute(path: string) -> bool
+        example Path.is_absolute("/etc/hosts") == true
+        example Path.is_absolute("data/july.csv") == false
+    {
+        return path.starts_with("/")
+    }
+
+    fn parent(path: string) -> string
+        example Path.parent("data/july.csv") == "data"
+        example Path.parent("july.csv") == "."
+        example Path.parent("/etc") == "/"
+    {
+        let names = Path.names(path)
+        names.pop()
+        if Path.is_absolute(path) {
+            return "/" + names.join("/")
+        }
+        if names.is_empty() {
+            return "."
+        }
+        return names.join("/")
+    }
+
+    fn name(path: string) -> string
+        example Path.name("data/july.csv") == "july.csv"
+        example Path.name("data/") == "data"
+    {
+        return Path.names(path).last() ?? ""
+    }
+
+    fn stem(path: string) -> string
+        example Path.stem("data/july.tar.gz") == "july.tar"
+        example Path.stem(".profile") == ".profile"
+    {
+        let name = Path.name(path)
+        let extension = Path.extension(path)
+        if extension == "" {
+            return name
+        }
+        return name.slice(0, name.len() - extension.len() - 1)
+    }
+
+    fn extension(path: string) -> string
+        example Path.extension("data/july.tar.gz") == "gz"
+        example Path.extension(".profile") == ""
+    {
+        let parts = Path.name(path).split(".")
+        let last = parts.pop() ?? ""
+        if parts.join("") == "" {
+            return ""
+        }
+        return last
+    }
+
+    fn normalize(path: string) -> string
+        example Path.normalize("data/./2025/../july.csv") == "data/july.csv"
+        example Path.normalize("../a//b/") == "../a/b"
+        example Path.normalize("/..") == "/"
+        example Path.normalize("") == "."
+    {
+        let kept: list<string> = []
+        for name in Path.names(path) {
+            if name == ".." && (kept.last() ?? "..") != ".." {
+                kept.pop()
+            } else if name != "." && (name != ".." || !Path.is_absolute(path)) {
+                push(kept, name)
+            }
+        }
+        if Path.is_absolute(path) {
+            return "/" + kept.join("/")
+        }
+        if kept.is_empty() {
+            return "."
+        }
+        return kept.join("/")
+    }
+
+    fn absolute(path: string) -> string uses Process
+        example Path.absolute("/data/../etc") == "/etc"
+        example Path.is_absolute(Path.absolute("july.csv")) == true
+    {
+        if Path.is_absolute(path) {
+            return Path.normalize(path)
+        }
+        return Path.normalize(Path.join([cwd#(), path]))
+    }
+
+    fn relative_to(path: string, folder: string) -> string
+        requires Path.is_absolute(path) == Path.is_absolute(folder)
+        example Path.relative_to("/data/2026/july.csv", "/data") == "2026/july.csv"
+        example Path.relative_to("data/july.csv", "logs/old") == "../../data/july.csv"
+        example Path.relative_to("data", "data/") == "."
+    {
+        let to = Path.names(Path.normalize(path)).filter(fn(name: string) -> bool { return name != "." })
+        let base = Path.names(Path.normalize(folder)).filter(fn(name: string) -> bool { return name != "." })
+        let shared = 0
+        while shared < to.len() && shared < base.len() && to[shared] == base[shared] {
+            shared = shared + 1
+        }
+        let up = base.slice(shared, base.len())
+        if up.contains("..") {
+            contract#("cannot tell the way to ${path} from ${folder}, which starts above the folder both are in")
+        }
+        let way = up.map(fn(name: string) -> string { return ".." }).concat(to.slice(shared, to.len()))
+        return Path.normalize(way.join("/"))
+    }
+}
+
+fn assert_snapshot(name: string, value: any) uses File
+    example assert_snapshot != none
+{
+    snapshot#(name, value)
+}
+
+struct Number {
+    fn max_whole() -> number
+        example Number.max_whole() == (2).pow(53) - 1
+    {
+        return 9007199254740991
+    }
+
+    fn parse(text: string, base: number) -> number?
+        example Number.parse("ff", 16) == 255
+        example Number.parse("12", 2) == none
+    {
+        return parse_base#(text, base)
+    }
+}
+
+struct Random {
+    start: number,
+    drawn: number,
+
+    fn seed(seed: number) -> Random
+        example Random.seed(7).number() == Random.seed(7).number()
+    {
+        seeded#(seed, 0)
+        return Random { start: seed, drawn: 0 }
+    }
+
+    fn number(self) -> number
+        example Random.seed(1).number() == 0.5665615751722809
+    {
+        let found = seeded#(self.start, self.drawn)
+        self.drawn = self.drawn + 1
+        return found
+    }
+
+    fn int(self, low: number, high: number) -> number
+        example Random.seed(1).int(1, 6) == 4
+    {
+        whole#("int", low, low)
+        whole#("int", high, low)
+        return low + (self.number() * (high - low + 1)).floor()
+    }
+
+    fn pick<T>(self, items: list<T>) -> T?
+        example Random.seed(1).pick([7]) == 7
+        example Random.seed(1).pick([]) == none
+    {
+        if len(items) == 0 {
+            return none
+        }
+        return items[self.int(0, len(items) - 1)]
+    }
+
+    fn shuffle<T>(self, items: list<T>)
+        example Random.seed(1).shuffle([1, 2]) == none
+    {
+        let at = len(items) - 1
+        while at > 0 {
+            items.swap(at, self.int(0, at))
+            at = at - 1
+        }
+    }
+
+    fn sample<T>(self, items: list<T>, count: number) -> list<T>
+        example Random.seed(1).sample([1, 2, 3], 2).len() == 2
+    {
+        let size = math2#("min", whole#("sample", count, 0), len(items))
+        let out = slice#(items, 0, len(items))
+        for at in range(size) {
+            out.swap(at, self.int(at, len(out) - 1))
+        }
+        return slice#(out, 0, size)
+    }
+
+    fn normal(self, mean: number, deviation: number) -> number
+        example Random.seed(1).normal(5, 0) == 5
+    {
+        let x = 0
+        let size = 0
+        while size == 0 || size >= 1 {
+            x = self.number() * 2 - 1
+            let y = self.number() * 2 - 1
+            size = x * x + y * y
+        }
+        let near = size
+        let halvings = 0
+        while near < 0.75 {
+            near = near * 2
+            halvings = halvings + 1
+        }
+        let ratio = (near - 1) / (near + 1)
+        let square = ratio * ratio
+        let series = 0
+        let odd = 23
+        while odd > 0 {
+            series = series * square + 1 / odd
+            odd = odd - 2
+        }
+        let log = 2 * ratio * series - halvings * 0.6931471805599453
+        return mean + deviation * x * (-2 * log / size).sqrt()
+    }
+}
+
+struct BigInt {
+    digits: string,
+
+    fn of(value: number) -> BigInt
+        example BigInt.of(12).digits == "12"
+    {
+        return BigInt { digits: big_of#(value) }
+    }
+
+    fn parse(text: string) -> BigInt?
+        example BigInt.parse("0012") == BigInt.of(12)
+        example BigInt.parse("1.5") == none
+    {
+        let digits = big_parse#(text)
+        if digits == none {
+            return none
+        }
+        return BigInt { digits: digits }
+    }
+
+    fn add(self, other: BigInt) -> BigInt
+        example BigInt.of(2).add(BigInt.of(3)) == BigInt.of(5)
+    {
+        return BigInt { digits: big#("add", self.digits, other.digits) }
+    }
+
+    fn subtract(self, other: BigInt) -> BigInt
+        example BigInt.of(2).subtract(BigInt.of(3)) == BigInt.of(-1)
+    {
+        return BigInt { digits: big#("subtract", self.digits, other.digits) }
+    }
+
+    fn multiply(self, other: BigInt) -> BigInt
+        example BigInt.of(2).multiply(BigInt.of(-3)) == BigInt.of(-6)
+    {
+        return BigInt { digits: big#("multiply", self.digits, other.digits) }
+    }
+
+    fn divide(self, other: BigInt) -> BigInt
+        example BigInt.of(-7).divide(BigInt.of(2)) == BigInt.of(-3)
+    {
+        return BigInt { digits: big#("divide", self.digits, other.digits) }
+    }
+
+    fn remainder(self, other: BigInt) -> BigInt
+        example BigInt.of(-7).remainder(BigInt.of(2)) == BigInt.of(-1)
+    {
+        return BigInt { digits: big#("remainder", self.digits, other.digits) }
+    }
+
+    fn gcd(self, other: BigInt) -> BigInt
+        example BigInt.of(12).gcd(BigInt.of(18)) == BigInt.of(6)
+    {
+        return BigInt { digits: big#("gcd", self.digits, other.digits) }
+    }
+
+    fn power(self, exponent: number) -> BigInt
+        example BigInt.of(2).power(64).to_string() == "18446744073709551616"
+    {
+        return BigInt { digits: big_power#(self.digits, whole#("power", exponent, 0)) }
+    }
+
+    fn power_mod(self, exponent: BigInt, modulus: BigInt) -> BigInt
+        example BigInt.of(4).power_mod(BigInt.of(13), BigInt.of(497)) == BigInt.of(445)
+    {
+        return BigInt { digits: big_power_mod#(self.digits, exponent.digits, modulus.digits) }
+    }
+
+    fn negate(self) -> BigInt
+        example BigInt.of(2).negate() == BigInt.of(-2)
+    {
+        return BigInt { digits: big#("subtract", "0", self.digits) }
+    }
+
+    fn compare(self, other: BigInt) -> number
+        example BigInt.of(2).compare(BigInt.of(3)) == -1
+        example BigInt.of(2).compare(BigInt.of(2)) == 0
+    {
+        return big#("compare", self.digits, other.digits)
+    }
+
+    fn to_string(self) -> string
+        example BigInt.of(2).to_string() == "2"
+    {
+        return self.digits
+    }
+
+    fn to_number(self) -> number
+        example BigInt.of(-2).to_number() == -2
+    {
+        return to_number#(self.digits) ?? self.compare(BigInt.of(0)) / 0
+    }
+}
+
+struct Decimal {
+    digits: string,
+
+    fn of(value: number) -> Decimal
+        example Decimal.of(12.5).digits == "12.5"
+    {
+        return Decimal { digits: decimal_of#(value) }
+    }
+
+    fn parse(text: string) -> Decimal?
+        example Decimal.parse("12.50") == Decimal.of(12.5)
+        example Decimal.parse("12,50") == none
+    {
+        let digits = decimal_parse#(text)
+        if digits == none {
+            return none
+        }
+        return Decimal { digits: digits }
+    }
+
+    fn add(self, other: Decimal) -> Decimal
+        example Decimal.of(0.1).add(Decimal.of(0.2)) == Decimal.of(0.3)
+    {
+        return Decimal { digits: decimal#("add", self.digits, other.digits) }
+    }
+
+    fn subtract(self, other: Decimal) -> Decimal
+        example Decimal.of(1).subtract(Decimal.of(0.9)) == Decimal.of(0.1)
+    {
+        return Decimal { digits: decimal#("subtract", self.digits, other.digits) }
+    }
+
+    fn multiply(self, other: Decimal) -> Decimal
+        example Decimal.of(1.1).multiply(Decimal.of(1.1)) == Decimal.of(1.21)
+    {
+        return Decimal { digits: decimal#("multiply", self.digits, other.digits) }
+    }
+
+    fn divide(self, other: Decimal, places: number, rounding: string) -> Decimal
+        example Decimal.of(10).divide(Decimal.of(3), 2, "half_up") == Decimal.of(3.33)
+    {
+        return Decimal { digits: decimal_divide#(self.digits, other.digits, places, rounding) }
+    }
+
+    fn round(self, places: number, rounding: string) -> Decimal
+        example Decimal.of(1.005).round(2, "half_up") == Decimal.of(1.01)
+        example Decimal.of(1.005).round(2, "half_even") == Decimal.of(1)
+    {
+        return Decimal { digits: decimal_divide#(self.digits, "1", places, rounding) }
+    }
+
+    fn negate(self) -> Decimal
+        example Decimal.of(1.5).negate() == Decimal.of(-1.5)
+    {
+        return Decimal { digits: decimal#("subtract", "0", self.digits) }
+    }
+
+    fn compare(self, other: Decimal) -> number
+        example Decimal.of(1.5).compare(Decimal.of(1.25)) == 1
+        example Decimal.of(1.5).compare(Decimal.of(2)) == -1
+    {
+        return decimal#("compare", self.digits, other.digits)
+    }
+
+    fn to_string(self) -> string
+        example Decimal.of(1.5).to_string() == "1.5"
+    {
+        return self.digits
+    }
+
+    fn format(self, places: number) -> string
+        example Decimal.of(1234.5).format(2) == "1234.50"
+    {
+        return decimal_format#(self.digits, { places: places })
+    }
+
+    fn format_with(self, options: record) -> string
+        example Decimal.of(1234.5).format_with({ places: 2, group: "," }) == "1,234.50"
+    {
+        return decimal_format#(self.digits, options)
+    }
+
+    fn to_number(self) -> number
+        example Decimal.of(1.5).to_number() == 1.5
+    {
+        return to_number#(self.digits) ?? self.compare(Decimal.of(0)) / 0
     }
 }
 
@@ -618,6 +1943,118 @@ struct File {
     {
         return list_dir#(folder)
     }
+
+    fn walk(folder: string) -> list<string> uses File
+        example File.walk("src").contains("src/prelude.kp") == true
+    {
+        return walk_folder#(folder)
+    }
+
+    fn find(pattern: string) -> list<string> uses File
+        example File.find("src/**/prelude.*") == ["src/prelude.kp"]
+    {
+        return find_files#(pattern)
+    }
+
+    fn info(path: string) -> FileInfo uses File
+        example File.info("src/prelude.kp").kind == "file"
+        example File.info("src").kind == "folder"
+    {
+        let found = file_info#(path)
+        return FileInfo { size: found[0], kind: found[1], changed: found[2], permissions: found[3], link: found[4] }
+    }
+
+    fn set_permissions(path: string, permissions: string) uses File
+        example File.set_permissions != none
+    {
+        file_permissions#(path, permissions)
+    }
+
+    fn make_folder(path: string) uses File
+        example File.make_folder("src") == none
+    {
+        make_folder#(path)
+    }
+
+    fn delete_folder(path: string) uses File
+        example File.delete_folder != none
+    {
+        delete_folder#(path, false)
+    }
+
+    fn delete_folder_and_contents(path: string) uses File
+        example File.delete_folder_and_contents != none
+    {
+        delete_folder#(path, true)
+    }
+
+    fn copy(path: string, to: string) uses File
+        example File.copy != none
+    {
+        copy_file#(path, to)
+    }
+
+    fn copy_folder(path: string, to: string) uses File
+        example File.copy_folder != none
+    {
+        copy_folder#(path, to)
+    }
+
+    fn move(path: string, to: string) uses File
+        example File.move != none
+    {
+        move_file#(path, to)
+    }
+
+    fn replace(path: string, text: string) uses File
+        example File.replace != none
+    {
+        replace_file#(path, text)
+    }
+
+    fn replace_bytes(path: string, data: bytes) uses File
+        example File.replace_bytes != none
+    {
+        replace_file#(path, data)
+    }
+
+    fn temporary() -> string uses File
+        example File.info(File.temporary()).size == 0
+    {
+        return temporary#(false)
+    }
+
+    fn temporary_folder() -> string uses File
+        example File.list(File.temporary_folder()).len() == 0
+    {
+        return temporary#(true)
+    }
+
+    fn read_piece(path: string, start: number, length: number) -> bytes uses File
+        example File.read_piece("src/prelude.kp", 0, 2).to_string() == "fn"
+    {
+        return read_piece#(path, start, length)
+    }
+
+    fn follow(path: string, start: number) -> channel uses File
+        example receive(File.follow("src/prelude.kp", 0)) == File.lines("src/prelude.kp")[0]
+    {
+        return follow_file#(path, start)
+    }
+
+    fn watch(path: string) -> channel uses File
+        example File.watch != none
+    {
+        return watch_files#(path)
+    }
+}
+
+struct FileInfo {
+    size: number,
+    kind: string,
+    changed: number,
+    permissions: string,
+    link: string?,
 }
 
 struct Process {
@@ -639,6 +2076,30 @@ struct Process {
         return now#()
     }
 
+    fn cwd() -> string uses Process
+        example Path.is_absolute(Process.cwd()) == true
+    {
+        return cwd#()
+    }
+
+    fn pid() -> number uses Process
+        example Process.pid() > 0
+    {
+        return pid#()
+    }
+
+    fn hostname() -> string uses Process
+        example Process.hostname().len() > 0
+    {
+        return hostname#()
+    }
+
+    fn platform() -> string uses Process
+        example ["macos", "linux"].contains(Process.platform()) == true
+    {
+        return platform#()
+    }
+
     fn exit(code: number) uses Process
         example Process.exit != none
     {
@@ -652,6 +2113,11 @@ fn input(prompt: string) -> string? uses Process
     return input#(prompt)
 }
 
+fn time#zoned#(unix: number, zone: string) -> Time {
+    let parts = time_at#(unix, zone)
+    return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7], offset: parts[8], zone: parts[9] }
+}
+
 struct Time {
     unix: number,
     year: number,
@@ -661,6 +2127,8 @@ struct Time {
     minute: number,
     second: number,
     millisecond: number,
+    offset: number,
+    zone: string,
 
     fn now() -> Time uses Time
         example Time.now().year > 2025
@@ -672,8 +2140,218 @@ struct Time {
         example Time.at(0).year == 1970
         example Time.at(1798126200.5).hour == 15
     {
-        let parts = time_at#(unix)
-        return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7] }
+        return time#zoned#(unix, "UTC")
+    }
+
+    fn date(year: number, month: number, day: number) -> Time
+        example Time.date(2026, 12, 24).unix == 1798070400
+    {
+        return Time.at(time_on#("Time.date", year, month, day, 0, 0, 0, 0, "UTC"))
+    }
+
+    fn with_time(self, hour: number, minute: number, second: number) -> Time
+        example Time.date(2026, 12, 24).with_time(15, 30, 0).iso() == "2026-12-24T15:30:00Z"
+    {
+        return time#zoned#(time_on#("with_time", self.year, self.month, self.day, hour, minute, second, 0, self.zone), self.zone)
+    }
+
+    fn with_zone(self, zone: string) -> Time uses Time
+        example Time.date(2026, 12, 24).with_zone("+01:00").iso() == "2026-12-24T00:00:00+01:00"
+    {
+        return time#zoned#(time_on#("with_zone", self.year, self.month, self.day, self.hour, self.minute, self.second, self.millisecond, zone), zone)
+    }
+
+    fn in_zone(self, zone: string) -> Time uses Time
+        example Time.at(0).in_zone("+02:00").hour == 2
+    {
+        return time#zoned#(self.unix, zone)
+    }
+
+    fn local(self) -> Time uses Time
+        example Time.at(0).local().unix == 0
+    {
+        return self.in_zone("local")
+    }
+
+    fn utc(self) -> Time
+        example Time.at(0).in_zone("+02:00").utc().hour == 0
+    {
+        return Time.at(self.unix)
+    }
+
+    fn add(self, seconds: number) -> Time
+        example Time.at(0).add(90).minute == 1
+    {
+        return time#zoned#(self.unix + seconds, self.zone)
+    }
+
+    fn add_days(self, days: number) -> Time
+        example Time.date(2026, 12, 24).add_days(8).day == 1
+    {
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_days", days), self.zone)
+    }
+
+    fn add_months(self, months: number) -> Time
+        example Time.date(2026, 1, 31).add_months(1).day == 28
+    {
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_months", months), self.zone)
+    }
+
+    fn add_years(self, years: number) -> Time
+        example Time.date(2024, 2, 29).add_years(1).day == 28
+    {
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_years", years), self.zone)
+    }
+
+    fn start_of_day(self) -> Time
+        example Time.at(1798126200).start_of_day().unix == 1798070400
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "day"), self.zone)
+    }
+
+    fn start_of_week(self) -> Time
+        example Time.date(2026, 12, 24).start_of_week().day == 21
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "week"), self.zone)
+    }
+
+    fn start_of_month(self) -> Time
+        example Time.date(2026, 12, 24).start_of_month().day == 1
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "month"), self.zone)
+    }
+
+    fn start_of_year(self) -> Time
+        example Time.date(2026, 12, 24).start_of_year().month == 1
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "year"), self.zone)
+    }
+
+    fn since(self, other: Time) -> number
+        example Time.at(90.5).since(Time.at(60)) == 30.5
+    {
+        return ((self.unix - other.unix) * 1000).round() / 1000
+    }
+
+    fn days_since(self, other: Time) -> number
+        example Time.date(2026, 12, 24).days_since(Time.date(2026, 1, 1)) == 357
+    {
+        return time_days#(self.year, self.month, self.day) - time_days#(other.year, other.month, other.day)
+    }
+
+    fn is_before(self, other: Time) -> bool
+        example Time.at(0).is_before(Time.at(1)) == true
+    {
+        return self.unix < other.unix
+    }
+
+    fn is_after(self, other: Time) -> bool
+        example Time.at(0).is_after(Time.at(1)) == false
+    {
+        return self.unix > other.unix
+    }
+
+    fn weekday(self) -> number
+        example Time.date(2026, 12, 24).weekday() == 4
+    {
+        let since_monday = time_days#(self.year, self.month, self.day) + 3
+        return since_monday - (since_monday / 7).floor() * 7 + 1
+    }
+
+    fn day_of_year(self) -> number
+        example Time.date(2026, 12, 24).day_of_year() == 358
+    {
+        return time_days#(self.year, self.month, self.day) - time_days#(self.year, 1, 1) + 1
+    }
+
+    fn week(self) -> number
+        example Time.date(2026, 12, 24).week() == 52
+        example Time.date(2027, 1, 1).week() == 53
+    {
+        let thursday = time_days#(self.year, self.month, self.day) - self.weekday() + 4
+        return ((thursday - time_days#(self.week_year(), 1, 1)) / 7).floor() + 1
+    }
+
+    fn week_year(self) -> number
+        example Time.date(2027, 1, 1).week_year() == 2026
+    {
+        let thursday = time_days#(self.year, self.month, self.day) - self.weekday() + 4
+        if thursday < time_days#(self.year, 1, 1) {
+            return self.year - 1
+        }
+        if thursday >= time_days#(self.year + 1, 1, 1) {
+            return self.year + 1
+        }
+        return self.year
+    }
+
+    fn is_leap_year(year: number) -> bool
+        example Time.is_leap_year(2000) == true
+        example Time.is_leap_year(1900) == false
+    {
+        return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    }
+
+    fn days_in_month(year: number, month: number) -> number
+        requires year >= 1 && year <= 9999
+        requires month >= 1 && month <= 12
+        example Time.days_in_month(2024, 2) == 29
+    {
+        return time_days#(year, month + 1, 1) - time_days#(year, month, 1)
+    }
+
+    fn iso(self) -> string
+        example Time.at(1798126200.25).iso() == "2026-12-24T15:30:00.250Z"
+    {
+        return time_text#(self.unix, self.zone, none)
+    }
+
+    fn http(self) -> string
+        example Time.at(1798126200).http() == "Thu, 24 Dec 2026 15:30:00 GMT"
+    {
+        return time_http#(self.unix)
+    }
+
+    fn format(self, pattern: string) -> string
+        example Time.at(1798126200).format("EEE d MMMM yyyy, HH:mm") == "Thu 24 December 2026, 15:30"
+    {
+        return time_text#(self.unix, self.zone, pattern)
+    }
+
+    fn parse(text: string) -> Time?
+        example Time.parse("2026-12-24T16:30:00+01:00")?.unix == 1798126200
+        example Time.parse("Thu, 24 Dec 2026 15:30:00 GMT")?.unix == 1798126200
+        example Time.parse("yesterday") == none
+    {
+        let read = time_parse#(text, none)
+        if read == none {
+            return none
+        }
+        return time#zoned#(read[0], read[1])
+    }
+
+    fn parse_as(text: string, pattern: string) -> Time?
+        example Time.parse_as("24.12.2026", "dd.MM.yyyy")?.month == 12
+    {
+        let read = time_parse#(text, pattern)
+        if read == none {
+            return none
+        }
+        return time#zoned#(read[0], read[1])
+    }
+
+    fn duration(seconds: number) -> string
+        example Time.duration(7500) == "2h 5m"
+        example Time.duration(0.0125) == "12.5ms"
+    {
+        return duration_text#(seconds)
+    }
+
+    fn parse_duration(text: string) -> number?
+        example Time.parse_duration("2h 5m") == 7500
+        example Time.parse_duration("soon") == none
+    {
+        return duration_parse#(text)
     }
 
     fn sleep(seconds: number) uses Time
@@ -720,6 +2398,272 @@ struct Json {
         example Json.stringify([1, 2]) == "[1,2]"
     {
         return json_stringify#(value)
+    }
+}
+
+struct Base64 {
+    fn encode(data: any) -> string
+        example Base64.encode("hi?") == "aGk/"
+        example Base64.encode(bytes([255])) == "/w=="
+    {
+        return base64#(data, none)
+    }
+
+    fn encode_url(data: any) -> string
+        example Base64.encode_url("hi?") == "aGk_"
+        example Base64.encode_url(bytes([255])) == "_w"
+    {
+        return base64#(data, { url: true, padding: false })
+    }
+
+    fn encode_with(data: any, options: record) -> string
+        example Base64.encode_with(bytes([255]), { url: true, padding: true }) == "_w=="
+        example Base64.encode_with(bytes([255]), { padding: false }) == "/w"
+    {
+        return base64#(data, options)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Base64.decode("aGk/") == bytes([104, 105, 63])
+        example Base64.decode("aGk_") == none
+    {
+        return base64_decode#(text, false)
+    }
+
+    fn decode_url(text: string) -> bytes?
+        example Base64.decode_url("aGk_") == bytes([104, 105, 63])
+    {
+        return base64_decode#(text, true)
+    }
+}
+
+struct Hex {
+    fn encode(data: any) -> string
+        example Hex.encode("hi") == "6869"
+    {
+        return hex#(data)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Hex.decode("6869") == bytes([104, 105])
+        example Hex.decode("686") == none
+    {
+        return hex_decode#(text)
+    }
+}
+
+struct Hash {
+    id: number,
+    owner: channel,
+
+    fn sha256(data: any) -> string
+        example Hash.sha256("abc").starts_with("ba7816bf")
+    {
+        return hash#("sha256", none, data)
+    }
+
+    fn sha512(data: any) -> string
+        example Hash.sha512("abc").starts_with("ddaf35a1")
+    {
+        return hash#("sha512", none, data)
+    }
+
+    fn unsafe_sha1(data: any) -> string
+        example Hash.unsafe_sha1("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+    {
+        return hash#("unsafe_sha1", none, data)
+    }
+
+    fn hmac(algorithm: string, key: any, data: any) -> string
+        example Hash.hmac("sha256", "key", "abc").starts_with("9c196e32")
+    {
+        return hash#(algorithm, [key], data)
+    }
+
+    fn file(algorithm: string, path: string) -> string uses File
+        example Hash.file("sha256", "src/prelude.kp").len() == 64
+    {
+        return hash_file#(algorithm, path)
+    }
+
+    fn start(algorithm: string) -> Hash
+        example Hash.start("sha256").finish() == Hash.sha256("")
+    {
+        let started = hash_start#(algorithm, none)
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn start_hmac(algorithm: string, key: any) -> Hash
+        example Hash.start_hmac("sha256", "key").finish() == Hash.hmac("sha256", "key", "")
+    {
+        let started = hash_start#(algorithm, [key])
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn add(self, data: any)
+        example Hash.start("sha256").add("abc") == none
+    {
+        hash_add#(self.id, data)
+    }
+
+    fn finish(self) -> string
+        example Hash.start("sha512").finish() == Hash.sha512("")
+    {
+        return hash_finish#(self.id)
+    }
+}
+
+struct Url {
+    scheme: string,
+    user: string?,
+    password: string?,
+    host: string,
+    port: number?,
+    path: string,
+    query: string?,
+    fragment: string?,
+
+    fn parse(text: string) -> Url?
+        example Url.parse("https://khipu.dev:8080/docs?q=1")?.port == 8080
+        example Url.parse("/docs") == none
+    {
+        let parts = url_parse#(text)
+        if parts == none {
+            return none
+        }
+        return Url { scheme: parts[0], user: parts[1], password: parts[2], host: parts[3], port: parts[4], path: parts[5], query: parts[6], fragment: parts[7] }
+    }
+
+    fn to_string(self) -> string
+        example fn(url: Url) -> string { return url.to_string() } != none
+    {
+        return url_build#(self.scheme, self.user, self.password, self.host, self.port, self.path, self.query, self.fragment)
+    }
+
+    fn encode(text: string) -> string
+        example Url.encode("tea & cake") == "tea%20%26%20cake"
+    {
+        return url_encode#(text)
+    }
+
+    fn decode(text: string) -> string?
+        example Url.decode("tea%20%26%20cake") == "tea & cake"
+        example Url.decode("100%") == none
+    {
+        return url_decode#(text)
+    }
+
+    fn parse_query(query: string) -> list<list<string>>
+        example Url.parse_query("tag=a&tag=b+c")[1][1] == "b c"
+    {
+        return query_parse#(query)
+    }
+
+    fn build_query(pairs: list<list<string>>) -> string
+        example Url.build_query([["tag", "a"], ["tag", "b c"]]) == "tag=a&tag=b%20c"
+    {
+        return pairs.map(fn(pair: list<string>) -> string { return url_encode#(pair[0]) + "=" + url_encode#(pair[1]) }).join("&")
+    }
+}
+
+struct Uuid {
+    fn v4() -> string
+        example Uuid.version(Uuid.v4()) == 4
+    {
+        return uuid_v4#()
+    }
+
+    fn v7() -> string uses Process
+        example Uuid.version(Uuid.v7()) == 7
+    {
+        return uuid_v7#()
+    }
+
+    fn parse(text: string) -> string?
+        example Uuid.parse("{F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6}") == "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+        example Uuid.parse("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[0]
+    }
+
+    fn is_valid(text: string) -> bool
+        example Uuid.is_valid("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == true
+        example Uuid.is_valid("f81d4fae") == false
+    {
+        return uuid_parse#(text) != none
+    }
+
+    fn version(text: string) -> number?
+        example Uuid.version("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == 1
+        example Uuid.version("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[1]
+    }
+}
+
+struct Csv {
+    fn parse(text: string, separator: string) -> list<list<string>>
+        example Csv.parse("a,\"b, c\"", ",")[0][1] == "b, c"
+    {
+        return csv_parse#(text, separator, false)
+    }
+
+    fn parse_records(text: string, separator: string) -> list<record>
+        example Csv.parse_records("name;price\ntea;2", ";")[0].price == "2"
+    {
+        return csv_parse#(text, separator, true)
+    }
+
+    fn each(path: string, separator: string, handle: fn(list<string>)) uses File
+        example Csv.each != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, false, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
+
+    fn each_record(path: string, separator: string, handle: fn(record)) uses File
+        example Csv.each_record != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, true, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
+
+    fn stringify(rows: list<list>, separator: string) -> string
+        example Csv.stringify([["a", "b, c"]], ",").trim() == "a,\"b, c\""
+    {
+        return csv_write#(rows, separator, false)
+    }
+
+    fn stringify_records(records: list, separator: string) -> string
+        example Csv.stringify_records([{ name: "tea", price: 2 }], ",").lines() == ["name,price", "tea,2"]
+    {
+        return csv_write#(records, separator, true)
     }
 }
 
@@ -796,6 +2740,22 @@ struct Sqlite {
     {
         let opened = db_connect#("sqlite", path)
         return Database { pool: opened[0], owner: opened[1] }
+    }
+}
+
+struct Migrate {
+    fn run(db: Database, folder: string) -> list<string> uses Database, File
+        example Migrate.run != none
+    {
+        let files = File.list(folder).filter(fn(name: string) -> bool { return name.ends_with(".sql") }).map(fn(name: string) -> list { return [name, File.read(folder + "/" + name)] })
+        return db_migrate#(db.pool, db.lease, files)
+    }
+
+    fn status(db: Database, folder: string) -> list<record> uses Database, File
+        example Migrate.status != none
+    {
+        let files = File.list(folder).filter(fn(name: string) -> bool { return name.ends_with(".sql") }).map(fn(name: string) -> list { return [name, File.read(folder + "/" + name)] })
+        return db_migrations#(db.pool, db.lease, files)
     }
 }
 
@@ -938,6 +2898,347 @@ struct Redis {
         example fn(r: Redis) { r.close() } != none
     {
         db_close#(self.pool)
+    }
+}
+
+struct Connection {
+    handle: channel,
+    peer: string,
+
+    fn read(self) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read() } != none
+    {
+        return net_read#(self.handle)
+    }
+
+    fn read_exact(self, count: number) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read_exact(4) } != none
+    {
+        return net_read_exact#(self.handle, count)
+    }
+
+    fn read_line(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.read_line() } != none
+    {
+        return net_read_line#(self.handle)
+    }
+
+    fn write(self, data: any) -> bool uses Net
+        example fn(c: Connection) -> bool { return c.write("hello\n") } != none
+    {
+        return net_write#(self.handle, data)
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(c: Connection) { c.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn max_line(self, count: number) uses Net
+        example fn(c: Connection) { c.max_line(1000) } != none
+    {
+        net_max_line#(self.handle, count)
+    }
+
+    fn problem(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.problem() } != none
+    {
+        return net_problem#(self.handle)
+    }
+
+    fn start_tls(self, host: string, options: record) uses Net
+        example fn(c: Connection) { c.start_tls("example.com", {}) } != none
+    {
+        net_start_tls#(self.handle, host, options)
+    }
+
+    fn close(self) uses Net
+        example fn(c: Connection) { c.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Listener {
+    handle: channel,
+    port: number,
+
+    fn accept(self) -> Connection? uses Net
+        example fn(l: Listener) -> Connection? { return l.accept() } != none
+    {
+        let found = net_accept#(self.handle)
+        if found == none {
+            return none
+        }
+        return Connection { handle: found[0], peer: found[1] }
+    }
+
+    fn serve(self, handler: fn(Connection)) uses Net
+        example fn(l: Listener) { l.serve(fn(c: Connection) uses Net { c.write("hello\n") }) } != none
+    {
+        if !net_serves#(self.handle, self.port) {
+            return
+        }
+        let connection: any = self.accept()
+        while connection != none {
+            net_handle#(handler, connection, connection.handle, self.handle)
+            connection = self.accept()
+        }
+        net_finish#(self.handle)
+    }
+
+    fn close(self) uses Net
+        example fn(l: Listener) { l.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Datagram {
+    data: bytes,
+    host: string,
+    port: number,
+}
+
+struct Udp {
+    handle: channel,
+    port: number,
+
+    fn send_to(self, host: string, port: number, data: any) -> bool uses Net
+        example fn(u: Udp) -> bool { return u.send_to("127.0.0.1", 9000, "hello") } != none
+    {
+        return net_send_to#(self.handle, host, port, data)
+    }
+
+    fn receive_from(self) -> Datagram? uses Net
+        example fn(u: Udp) -> Datagram? { return u.receive_from() } != none
+    {
+        let found = net_receive_from#(self.handle)
+        if found == none {
+            return none
+        }
+        return Datagram { data: found[0], host: found[1], port: found[2] }
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(u: Udp) { u.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn close(self) uses Net
+        example fn(u: Udp) { u.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Net {
+    fn connect(host: string, port: number) -> Connection uses Net
+        example Net.connect != none
+    {
+        let made = net_connect#(host, port)
+        return Connection { handle: made[0], peer: made[1] }
+    }
+
+    fn connect_tls(host: string, port: number) -> Connection uses Net
+        example Net.connect_tls != none
+    {
+        return Net.connect_tls_with(host, port, {})
+    }
+
+    fn connect_tls_with(host: string, port: number, options: record) -> Connection uses Net
+        example Net.connect_tls_with != none
+    {
+        let connection = Net.connect(host, port)
+        connection.start_tls(host, options)
+        return connection
+    }
+
+    fn connect_unix(path: string) -> Connection uses Net
+        example Net.connect_unix != none
+    {
+        return Connection { handle: net_connect_unix#(path), peer: path }
+    }
+
+    fn listen(port: number) -> Listener uses Net
+        example Net.listen != none
+    {
+        let made = net_listen#(port)
+        return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_tls(port: number, cert_path: string, key_path: string) -> Listener uses Net
+        example Net.listen_tls != none
+    {
+        let made = net_listen#(port, cert_path, key_path)
+        return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_unix(path: string) -> Listener uses Net
+        example Net.listen_unix != none
+    {
+        return Listener { handle: net_listen_unix#(path), port: 0 }
+    }
+
+    fn udp(port: number) -> Udp uses Net
+        example Net.udp != none
+    {
+        let made = net_udp#(port)
+        return Udp { handle: made[0], port: made[1] }
+    }
+
+    fn resolve(host: string) -> list<string> uses Net
+        example Net.resolve != none
+    {
+        return net_resolve#(host)
+    }
+}
+
+struct Attachment {
+    name: string,
+    data: any,
+    kind: string?,
+}
+
+struct Mail {
+    sender: string,
+    to: list<string>,
+    subject: string,
+    text: string?,
+    html: string?,
+    cc: list<string>?,
+    bcc: list<string>?,
+    reply_to: string?,
+    headers: record?,
+    attachments: list<Attachment>?,
+
+    fn source(self) -> string
+        example (Mail { sender: "ada@example.com", to: ["bob@example.com"], subject: "Hi", text: "Hello" }).source().contains("Subject: Hi")
+    {
+        return mail_source#(self)
+    }
+}
+
+struct Delivery {
+    address: string,
+    accepted: bool,
+    answer: string,
+}
+
+struct Smtp {
+    settings: fn() -> record,
+
+    fn connect(url: string) -> Smtp uses Net
+        example Smtp.connect != none
+    {
+        let settings = mail_server#(url)
+        return Smtp { settings: fn() -> record { return settings } }
+    }
+
+    fn send(self, mail: Mail) -> list<Delivery> uses Net
+        example fn(s: Smtp, m: Mail) -> list<Delivery> { return s.send(m) } != none
+    {
+        let settings = self.settings()
+        let sender = mail_address#(mail.sender, "sender")
+        let to: list<string> = []
+        let add = fn(addresses: list<string>, what: string) {
+            for address in addresses {
+                let place = mail_address#(address, what)
+                if !to.contains(place) {
+                    to.push(place)
+                }
+            }
+        }
+        add(mail.to, "to")
+        add(mail.cc ?? [], "cc")
+        add(mail.bcc ?? [], "bcc")
+        if to.is_empty() {
+            mail_fail#("'to' should name at least one address, got an empty list")
+        }
+        let source = mail.source()
+        let server = "the mail server at ${settings.host}:${settings.port}"
+        let connection = Net.connect(settings.host, settings.port)
+        connection.timeout(120)
+        if settings.tls == "first" {
+            connection.start_tls(settings.host, settings.options)
+        }
+        let listen = fn() -> record uses Net {
+            let lines: list<string> = []
+            let line: any = connection.read_line()
+            while line != none && lines.len() < 100 {
+                lines.push(line.slice(4, line.len()))
+                if line.slice(3, 4) != "-" {
+                    return { code: line.slice(0, 3).to_number() ?? 0, lines: lines, text: "${line.slice(0, 3)} ${lines.join(" ")}" }
+                }
+                line = connection.read_line()
+            }
+            return { code: 0, lines: lines, text: connection.problem() ?? "it closed the connection" }
+        }
+        let end = bytes([13, 10]).to_string()
+        let ask = fn(line: string) -> record uses Net {
+            connection.write("${line}${end}")
+            return listen()
+        }
+        let must = fn(said: record, code: number) -> list<string> {
+            if said.code != code {
+                mail_fail#("${server} refused: ${said.text}")
+            }
+            return said.lines
+        }
+        must(listen(), 220)
+        let offers = must(ask("EHLO localhost"), 250)
+        if settings.tls == "later" {
+            if !offers.any(fn(line: string) -> bool { return line.trim().upper() == "STARTTLS" }) {
+                mail_fail#("${server} does not offer TLS; add ?sslmode=disable to the URL to send without it")
+            }
+            must(ask("STARTTLS"), 220)
+            connection.start_tls(settings.host, settings.options)
+            offers = must(ask("EHLO localhost"), 250)
+        }
+        if settings.user != "" {
+            let ways: list<string> = []
+            for line in offers {
+                if line.upper().starts_with("AUTH ") {
+                    ways = line.trim().upper().split(" ")
+                }
+            }
+            if ways.contains("PLAIN") {
+                let secret = mail_encoded#(["", settings.user, settings.password])
+                must(ask("AUTH PLAIN ${secret}"), 235)
+            } else if ways.contains("LOGIN") {
+                must(ask("AUTH LOGIN"), 334)
+                must(ask(mail_encoded#([settings.user])), 334)
+                must(ask(mail_encoded#([settings.password])), 235)
+            } else {
+                mail_fail#("${server} offers neither PLAIN nor LOGIN to sign in with")
+            }
+        }
+        let begun = ask("MAIL FROM:<${sender}>")
+        let deliveries: list<Delivery> = []
+        for address in to {
+            let said = begun
+            if begun.code == 250 {
+                said = ask("RCPT TO:<${address}>")
+            }
+            deliveries.push(Delivery { address: address, accepted: said.code == 250 || said.code == 251, answer: said.text })
+        }
+        if deliveries.any(fn(one: Delivery) -> bool { return one.accepted }) {
+            let said = ask("DATA")
+            if said.code == 354 {
+                said = ask("${source}.")
+            }
+            for one in deliveries {
+                if one.accepted {
+                    one.accepted = said.code == 250
+                    one.answer = said.text
+                }
+            }
+        }
+        connection.write("QUIT${end}")
+        connection.close()
+        return deliveries
     }
 }
 

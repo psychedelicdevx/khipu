@@ -16,22 +16,35 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 43] = [
+pub const TAKEN: [&str; 89] = [
     "accept#",
     "append_file#",
     "args#",
     "auth_hash#",
     "auth_token#",
+    "copy_file#",
+    "copy_folder#",
+    "csv_part#",
+    "cwd#",
     "db_begin#",
     "db_close#",
     "db_commit#",
     "db_connect#",
+    "db_migrate#",
+    "db_migrations#",
     "db_run#",
     "delete_file#",
+    "delete_folder#",
     "emit#",
     "env#",
     "fetch#",
     "file_exists#",
+    "file_info#",
+    "file_permissions#",
+    "find_files#",
+    "follow_file#",
+    "hash_file#",
+    "hostname#",
     "input#",
     "jwt_keypair#",
     "jwt_sign#",
@@ -40,20 +53,53 @@ pub const TAKEN: [&str; 43] = [
     "limit_shared#",
     "list_dir#",
     "listen#",
+    "mail_source#",
+    "make_folder#",
     "metrics_render#",
+    "move_file#",
+    "net_accept#",
+    "net_close#",
+    "net_connect#",
+    "net_connect_unix#",
+    "net_finish#",
+    "net_listen#",
+    "net_listen_unix#",
+    "net_max_line#",
+    "net_problem#",
+    "net_read#",
+    "net_read_exact#",
+    "net_read_line#",
+    "net_receive_from#",
+    "net_resolve#",
+    "net_send_to#",
+    "net_serves#",
+    "net_start_tls#",
+    "net_timeout#",
+    "net_udp#",
+    "net_write#",
     "now#",
+    "pid#",
+    "platform#",
     "random#",
     "read_bytes#",
     "read_file#",
+    "read_piece#",
     "redis_run#",
     "redis_subscribe#",
+    "replace_file#",
     "respond#",
     "session_key#",
     "session_open#",
     "session_seal#",
+    "snapshot#",
+    "temporary#",
+    "walk_folder#",
+    "watch_files#",
     "time_steady#",
     "time_wall#",
     "timer#",
+    "uuid_v4#",
+    "uuid_v7#",
     "websocket_connect#",
     "websocket_protocol#",
     "write_bytes#",
@@ -62,8 +108,9 @@ pub const TAKEN: [&str; 43] = [
     "send",
 ];
 pub const SHOWN: [&str; 4] = ["print", "log#", "close", "send"];
-pub const OWN: [&str; 6] = [
+pub const OWN: [&str; 7] = [
     "exit#",
+    "net_handle#",
     "receive",
     "select#",
     "serve#",
@@ -116,7 +163,7 @@ pub fn replaying() -> bool {
     MODE.load(Ordering::Relaxed) == REPLAYING
 }
 
-pub fn start(place: &str, path: &str, source: &str) -> Result<(), String> {
+pub fn start(place: &str, path: &str, source: &str, test: Option<usize>) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("cannot record to {place}: {error}");
     let mut options = File::options();
     options.read(true).write(true).create(true).truncate(false);
@@ -134,9 +181,10 @@ pub fn start(place: &str, path: &str, source: &str) -> Result<(), String> {
     std::io::Seek::rewind(&mut file).map_err(failed)?;
     writeln!(
         file,
-        "{}{FORMAT},\"khipu\":{},\"path\":{},\"source\":{}}}",
+        "{}{FORMAT},\"khipu\":{},\"test\":{},\"path\":{},\"source\":{}}}",
         String::from_utf8_lossy(HEADER),
         json!(env!("CARGO_PKG_VERSION")),
+        json!(test),
         json!(path),
         json!(source)
     )
@@ -148,7 +196,13 @@ pub fn start(place: &str, path: &str, source: &str) -> Result<(), String> {
 
 const HEADER: &[u8; 13] = b"{\"recording\":";
 
-pub fn load(place: &str) -> Result<(String, String), String> {
+pub struct Recorded {
+    pub path: String,
+    pub source: String,
+    pub test: Option<usize>,
+}
+
+pub fn load(place: &str) -> Result<Recorded, String> {
     let text = std::fs::read_to_string(place)
         .map_err(|error| format!("could not read {place}: {error}"))?;
     let broken = || format!("{place} is not a recording made with khipu --record");
@@ -201,10 +255,14 @@ pub fn load(place: &str) -> Result<(String, String), String> {
             detail: line["with"].take(),
         });
     }
-    let program = (path.to_string(), source.to_string());
+    let recorded = Recorded {
+        path: path.to_string(),
+        source: source.to_string(),
+        test: head["test"].as_u64().map(|test| test as usize),
+    };
     *lock(&REEL) = Some(reel);
     MODE.store(REPLAYING, Ordering::SeqCst);
-    Ok(program)
+    Ok(recorded)
 }
 
 fn me() -> u64 {
@@ -330,6 +388,9 @@ pub fn taken(name: &str, run: impl FnOnce() -> Result<Value, String>) -> Result<
         return outcome(&detail);
     }
     let result = run();
+    if matches!(&result, Err(message) if message == task::BLOCKED) {
+        return result;
+    }
     if let Some(mut tape) = hold() {
         put(&mut tape, name, written(&result)?);
     }
@@ -401,13 +462,18 @@ pub fn ending(left: Unfinished) -> Unfinished {
     }
 }
 
-pub fn failing(task: u64, worker: usize) -> Result<(), String> {
+pub fn failing(task: u64, worker: usize, goes_on: bool) -> Result<(), String> {
     if replaying() {
         turn_for(task, Some(worker), &["fail"])?;
+        if goes_on {
+            advance();
+        }
     }
     if let Some(mut tape) = hold() {
         put_for(&mut tape, task, "fail", Json::Null);
-        std::mem::forget(tape);
+        if !goes_on {
+            std::mem::forget(tape);
+        }
     }
     Ok(())
 }

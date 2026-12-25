@@ -57,8 +57,22 @@ pub fn extended(sql: &str, params: &[Option<String>]) -> Vec<u8> {
     out.extend(frame(b'B', &bind));
     out.extend(frame(b'D', b"P\0"));
     out.extend(frame(b'E', &[0, 0, 0, 0, 0]));
-    out.extend(frame(b'S', &[]));
+    out.extend(sync());
     out
+}
+
+pub fn query(sql: &str) -> Vec<u8> {
+    let mut body = Vec::new();
+    cstr(&mut body, sql);
+    frame(b'Q', &body)
+}
+
+pub fn refuse_copy() -> Vec<u8> {
+    frame(b'f', b"khipu sends no rows to a copy statement\0")
+}
+
+pub fn sync() -> Vec<u8> {
+    frame(b'S', &[])
 }
 
 pub fn terminate() -> Vec<u8> {
@@ -90,6 +104,7 @@ pub enum Backend {
     RowDescription(Vec<Column>),
     DataRow(Vec<Option<Vec<u8>>>),
     CommandComplete(String),
+    CopyIn,
     Other,
 }
 
@@ -144,6 +159,7 @@ fn decode(kind: u8, body: &[u8]) -> Option<Backend> {
             Backend::DataRow(values)
         }
         b'C' => Backend::CommandComplete(at.cstr()?),
+        b'G' => Backend::CopyIn,
         _ => Backend::Other,
     })
 }

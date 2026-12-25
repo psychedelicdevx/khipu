@@ -37,7 +37,7 @@ let broken = Regex.compile("(\\d+")
 ```
 
 ```error
-error[K406]: wrong pattern at character 1, '(\d+': this '(' is never closed, write \( for the character
+error[K407]: wrong pattern at character 1, '(\d+': this '(' is never closed, write \( for the character
  --> main.kp:1
   |
 1 | let broken = Regex.compile("(\\d+")

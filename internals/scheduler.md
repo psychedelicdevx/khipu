@@ -196,10 +196,11 @@ The top level is not a task: `CURRENT` is empty on its thread, and it has no wor
         while wait.armed.load(Ordering::Acquire)
             && (!counted || world.blocked < world.live)
             && !world.failed()
+            && !crate::interrupt::asked()
         {
 ```
 
-It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
+It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change, or when Ctrl-C at the prompt asks the program to stop. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
 
 ### Detecting a deadlock
 
@@ -298,9 +299,9 @@ A task from `spawn_with` carries a `done` callback. The websocket server starts 
 
 ### Tasks of a test
 
-`khipu test` runs every test of a file in one program, so an error in a task must not end the process there. For each file `test_files` in `src/main.rs` calls `keep_failures` with the next task number. From then on `report` puts the error of a task into `failures` and notifies `wake`, and a top level that waits on a channel stops waiting, since the value may never come. An error of a task with a smaller number, one that an earlier file left running, is dropped.
+`khipu test` runs every test of a file in one program, so an error in a task must not end the process there. Each file has a process of its own, and there `Trial::run` in `src/suite.rs` calls `keep_failures` with the next task number. From then on `report` puts the error of a task into `failures` and notifies `wake`, and a top level that waits on a channel stops waiting, since the value may never come. An error of a task with a smaller number, one that an earlier file left running, is dropped.
 
-After a test's body, `unfinished_since` waits for the tasks numbered from the start of that test, as `unfinished` does below, and leaves out those in `serving`, which never end. It waits for up to a second, which starts again whenever fewer of them run than before, so many tasks on a slow machine are not cut off while they end one by one. When all that are left wait on a channel and a task from before the test still runs, it goes on for up to 50 milliseconds, `FOR_AN_ANSWER`, since that task may be about to answer. `test_files` keeps the names of the functions still running after such a second, and calls it with 50 milliseconds first and with the rest of the second only for a name it does not know. Then `failures` hands over what was kept. A deadlock reported by the body is dropped when a task failed, because it is what the failure caused.
+After a test's body, `unfinished_since` waits for the tasks numbered from the start of that test, as `unfinished` does below, and leaves out those in `serving`, which never end. It waits for up to a second, which starts again whenever fewer of them run than before, so many tasks on a slow machine are not cut off while they end one by one. When all that are left wait on a channel and a task from before the test still runs, it goes on for up to 50 milliseconds, `FOR_AN_ANSWER`, since that task may be about to answer. `Trial::test` keeps the names of the functions still running after such a second, and calls it with 50 milliseconds first and with the rest of the second only for a name it does not know. Then `failures` hands over what was kept. A deadlock reported by the body is dropped when a task failed, because it is what the failure caused.
 
 ## When the program ends
 

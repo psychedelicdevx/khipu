@@ -40,7 +40,8 @@ return     = "return" [ expression ] ;
 import     = "import" ( name | "{" names "}" ) "from" string ;
 names      = lines name lines { "," lines name lines } ;
 
-test       = "test" string [ "fails" string ] block ;
+test       = "test" string [ "fails" string ] block
+           | ( "before" | "after" ) block ;
 
 select     = "select" "{" lines receiver { receiver } "}" ;
 receiver   = [ name "=" ] "receive" "(" expression ")" "=>" ( block | statement )

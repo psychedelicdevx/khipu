@@ -19,6 +19,8 @@ pub struct Outcome {
     pub count: f64,
 }
 
+type Decode = fn(&[Column], &[u8]) -> Result<Value, String>;
+
 struct Statement {
     id: u32,
     order: Vec<usize>,
@@ -278,52 +280,58 @@ impl Connection {
         self.results(types::binary_row)
     }
 
-    fn results(
-        &mut self,
-        decode: fn(&[Column], &[u8]) -> Result<Value, String>,
-    ) -> Result<Outcome, String> {
-        let mut found: Option<Outcome> = None;
+    fn results(&mut self, decode: Decode) -> Result<Outcome, String> {
+        let (first, mut unreadable) = self.result(decode)?;
+        while self.status & wire::MORE_RESULTS != 0 {
+            unreadable = unreadable.or(self.result(decode)?.1);
+        }
+        unreadable.map_or(Ok(first), Err)
+    }
+
+    fn result(&mut self, decode: Decode) -> Result<(Outcome, Option<String>), String> {
+        let answer = self.answer()?;
+        if answer.first() == Some(&0x00) {
+            let outcome = Outcome {
+                rows: Vec::new(),
+                count: self.done(&answer)?.affected as f64,
+            };
+            return Ok((outcome, None));
+        }
+        let columns = self.columns(&answer)?;
+        let mut rows = Vec::new();
         let mut unreadable = None;
         loop {
-            let answer = self.answer()?;
-            let outcome = if answer.first() == Some(&0x00) {
-                Outcome {
-                    rows: Vec::new(),
-                    count: self.done(&answer)?.affected as f64,
+            let body = self.answer()?;
+            if let Some(status) = wire::end_of_rows(&body) {
+                self.told(status);
+                let count = rows.len() as f64;
+                return Ok((Outcome { rows, count }, unreadable));
+            }
+            if unreadable.is_none() {
+                match decode(&columns, &body) {
+                    Ok(row) => rows.push(row),
+                    Err(error) => unreadable = Some(error),
                 }
-            } else {
-                let columns = self.columns(&answer)?;
-                let mut rows = Vec::new();
-                loop {
-                    let body = self.receive()?;
-                    if let Some(status) = wire::end_of_rows(&body) {
-                        self.told(status);
-                        break;
-                    }
-                    if body.first() == Some(&0xff) {
-                        return Err(self.failed(&body));
-                    }
-                    if unreadable.is_none() {
-                        match decode(&columns, &body) {
-                            Ok(row) => rows.push(row),
-                            Err(error) => unreadable = Some(error),
-                        }
-                    }
-                }
-                Outcome {
-                    count: rows.len() as f64,
-                    rows,
-                }
-            };
-            if found.is_none() {
-                found = Some(outcome);
+            }
+        }
+    }
+
+    pub fn script(&mut self, sql: &str) -> Result<(), (usize, String)> {
+        let first = |error| (0, error);
+        self.command(&[wire::OPTION, 0, 0]).map_err(first)?;
+        self.answer().map_err(first)?;
+        let mut body = vec![wire::QUERY];
+        body.extend(sql.as_bytes());
+        self.command(&body).map_err(first)?;
+        let mut ran = 0;
+        loop {
+            match self.result(|_, _| Ok(Value::None)) {
+                Err(error) if error.starts_with(NOTHING_LEFT) => return Ok(()),
+                Err(error) => return Err((ran, error)),
+                Ok(_) => ran += 1,
             }
             if self.status & wire::MORE_RESULTS == 0 {
-                return match (unreadable, found) {
-                    (Some(error), _) => Err(error),
-                    (None, Some(found)) => Ok(found),
-                    (None, None) => Err(self.stray()),
-                };
+                return Ok(());
             }
         }
     }
@@ -397,6 +405,7 @@ impl Connection {
     }
 }
 
+const NOTHING_LEFT: &str = "mysql error 1065:";
 const NOT_PREPARED: &str = "mysql error 1295:";
 const ENDED: &str = "the transaction had already ended: MySQL ends one at some errors, such as a deadlock, and at a statement such as create, alter or drop";
 

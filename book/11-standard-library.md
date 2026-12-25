@@ -1,6 +1,6 @@
 # 11. The standard library tour
 
-Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath. `khipu api` prints all of it without the bodies, each function's signature with its contracts and examples, and `khipu api Json` prints one group. [The Standard Library Reference](../reference/stdlib/README.md) has a page for each group with every function, an example of it, and what it does with a value it cannot use.
+Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Path`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath. `khipu api` prints all of it without the bodies, each function's signature with its contracts and examples, and `khipu api Json` prints one group. [The Standard Library Reference](../reference/stdlib/README.md) has a page for each group with every function, an example of it, and what it does with a value it cannot use.
 
 ## Math
 
@@ -37,6 +37,52 @@ print(r >= 0 && r < 1)
 true
 true
 ```
+
+A program that needs the same random numbers again, for a test or a game that can be replayed, makes its own source with a seed. It gives the same numbers on every machine:
+
+```js
+let random = Random.seed(2024)
+let deck = ["ace", "king", "queen", "jack"]
+random.shuffle(deck)
+let again = ["ace", "king", "queen", "jack"]
+Random.seed(2024).shuffle(again)
+print(deck == again, random.int(1, 6) <= 6)
+```
+
+```text
+true true
+```
+
+## Money and very large numbers
+
+A `number` holds the nearest binary fraction, so `0.1 + 0.2` is not quite 0.3. For money there is `Decimal`, which keeps every digit and rounds only where it is told to, and how:
+
+```js
+let price = Decimal.of(19.99)
+let tax = price.multiply(Decimal.of(0.075)).round(2, "half_up")
+let total = price.add(tax)
+print(tax.to_string(), total.format(2), 0.1 + 0.2)
+print(Decimal.of(100).divide(Decimal.of(3), 2, "down").to_string())
+```
+
+```text
+1.5 21.49 0.30000000000000004
+33.33
+```
+
+`BigInt` holds whole numbers of any size, where a `number` is exact only up to `Number.max_whole()`:
+
+```js
+print(BigInt.of(2).power(100).to_string())
+print(Number.max_whole(), (255).to_base(16), Number.parse("ff", 16))
+```
+
+```text
+1267650600228229401496703205376
+9007199254740991 ff 255
+```
+
+Both are structs with methods in place of operators: `a.add(b)`, `a.multiply(b)`, `a.compare(b)`. To show a plain number to people there is `(1234567.891).format_with({ places: 2, group: "," })`, which gives `1,234,567.89`, and `(0.256).percent(1)`, which gives `25.6%`.
 
 ## Regex
 
@@ -102,6 +148,38 @@ error[K801]: cannot read nope.txt: it does not exist
   | ^^^^^^^^^^^^^^^^^^^^^
 ```
 
+### Folders and paths
+
+`Path` puts paths together and takes them apart, and `File` makes folders, copies, moves and searches. This program gathers the notes of a year into one file:
+
+```js
+File.make_folder("notes/2026")
+File.write("notes/2026/july.md", "Swam in the lake.\n")
+File.write("notes/2026/june.md", "Planted beans.\n")
+File.write("notes/2026/bill.pdf", "")
+
+let year = ""
+for path in File.find("notes/**/*.md") {
+    year = year + "# ${Path.stem(path)}\n" + File.read(path)
+}
+File.replace("notes/year.md", year)
+print(File.read("notes/year.md"))
+print(File.info("notes/year.md").size, "bytes in", Path.parent("notes/year.md"))
+```
+
+```output
+# july
+Swam in the lake.
+# june
+Planted beans.
+
+47 bytes in notes
+```
+
+`File.replace` writes the file in one step, so nobody ever reads half of it. For something you need only while the program runs, `File.temporary()` and `File.temporary_folder()` give a path that is gone when the program ends.
+
+Two functions give a channel, so a task can wait for them as for any other: `File.watch("notes")` says what is created, changed and deleted in a folder, and `File.follow("server.log", 0)` gives the lines of a file and then each new one as it is written. [The reference](../reference/stdlib/file.md) has them all.
+
 ## Process and input
 
 `Process.args()` is the list of command-line arguments after the file name, `Process.env(name)` reads an environment variable (or gives `none`), `Process.now()` gives the time as whole seconds since 1970 in UTC, the Unix time a token's expiry is written in, and `Process.exit(code)` ends the program.
@@ -125,28 +203,92 @@ none
 
 ## Time
 
-`Time.now()` is the present moment, in UTC, with a field for everything a calendar and a clock show, from `year` to `millisecond`, and `unix`, the seconds since 1970. `Time.at(seconds)` makes the same from such a number:
+`Time.now()` is the present moment in UTC, with a field for everything a calendar and a clock show, from `year` to `millisecond`, and `unix`, the seconds since 1970. `Time.date(year, month, day)` is the start of a day, and the methods go on from there:
 
 ```js
-let t = Time.at(1798126200)
-print("${t.day}.${t.month}.${t.year}, ${t.hour}:${t.minute}")
+let party = Time.date(2026, 12, 24).with_time(18, 30, 0)
+print(party.format("EEEE, d MMMM yyyy 'at' HH:mm"))
+print(party.add_days(7).format("d.M.yyyy"), party.start_of_week().format("d.M.yyyy"))
+print(party.days_since(Time.date(2026, 1, 1)), "days into the year, week", party.week())
 ```
 
 ```text
-24.12.2026, 15:30
+Thursday, 24 December 2026 at 18:30
+31.12.2026 21.12.2026
+357 days into the year, week 52
 ```
 
-`Time.sleep(seconds)` waits, `Time.after` and `Time.every` are timers for a `select` (chapter 10), and `Time.measure` says how many seconds a function took:
+The letters of a pattern are in the [reference](../reference/stdlib/time.md#format). Letters that are only text go between single quotes, and a letter without a meaning is an error, so a `YYYY` or `DD` from another language is found at once.
+
+A month after the 31st of January is the last day of February, since there is no 31st. Every method that adds months or years does that, so count from the first date and not from the last result:
+
+```js
+let first = Time.date(2026, 1, 31)
+for n in range(4) {
+    print("rent is due on", first.add_months(n).format("d MMMM"))
+}
+```
+
+```text
+rent is due on 31 January
+rent is due on 28 February
+rent is due on 31 March
+rent is due on 30 April
+```
+
+### Time zones
+
+Keep times in UTC and turn them into somebody's own only to show them. `in_zone` shows the same moment on another clock, `local()` on the one of the computer the program runs on. `with_zone` is for the other direction: it takes what the clock shows as being the time there.
+
+```js
+let call = Time.date(2026, 7, 1).with_time(18, 30, 0).with_zone("Asia/Tokyo")
+print(call.iso())
+print("in Zurich it is", call.in_zone("Europe/Zurich").format("HH:mm z"))
+```
+
+```text
+2026-07-01T18:30:00+09:00
+in Zurich it is 11:30 CEST
+```
+
+`add_days(1)` is the same time tomorrow even when the clocks are changed in between, and `add(24 * 3600)` is exactly 24 hours later. In that night the two differ by an hour.
+
+### Reading times
+
+`Time.parse` reads the forms programs exchange, those that `iso()` and `http()` write, and `Time.parse_as` reads a pattern. What a person types may be wrong, so both give `none` for text that is no time, and `??` says what is meant then, here today:
+
+```js
+let today = Time.date(2026, 12, 20)
+
+fn days_left(text: string) -> number {
+    let due = Time.parse_as(text, "d.M.yyyy") ?? today
+    return due.days_since(today)
+}
+
+print(days_left("24.12.2026"), "days left")
+print(days_left("30.2.2026"), "days left")
+```
+
+```text
+4 days left
+0 days left
+```
+
+### How long something takes
+
+`Time.sleep(seconds)` waits, and `Time.after` and `Time.every` are timers for a `select` (chapter 10). `Time.measure` says how many seconds a function took, and `Time.duration` writes such a number for people:
 
 ```js
 let took = Time.measure(fn() -> number {
     return range(1000000).sum()
 })
 print(took < 5)
+print(Time.duration(7500), Time.duration(0.0125), Time.parse_duration("1h 30m"))
 ```
 
 ```text
 true
+2h 5m 12.5ms 5400
 ```
 
 ## Json
@@ -163,6 +305,48 @@ print(Json.stringify({ n: 1, tags: ["a", "b"], ok: true }))
 Ada 5 none
 {"n":1,"ok":true,"tags":["a","b"]}
 ```
+
+## Hashes, encodings and ids
+
+`Hash.sha256(data)` gives a fingerprint of a string or of bytes as hexadecimal text, and `Hash.file("sha256", path)` that of a file of any size. `Hash.hmac` needs a key as well, so it proves who made it: this is how a payment service signs what it sends you. Compare such a signature with `Auth.equal`, never with `==`.
+
+`Base64` and `Hex` write bytes as plain text and read them back, `Url` takes a web address apart and puts one together, and `Uuid` makes ids. Reading gives `none` when the text is not in the format, so a bad value from outside is an ordinary case and not a crash:
+
+```js
+print(Hash.sha256("tea").slice(0, 12), Hex.encode("tea"), Base64.encode("tea"))
+
+let link = Url.parse("https://khipu.dev/search?q=tea&q=cake")
+print(link?.host, Url.parse_query(link?.query ?? ""))
+print("https://khipu.dev/items/${Url.encode("tea & cake")}")
+print(Uuid.v7().len(), Uuid.parse("not an id"))
+```
+
+```text
+a9f74d1ec36e 746561 dGVh
+khipu.dev [["q", "tea"], ["q", "cake"]]
+https://khipu.dev/items/tea%20%26%20cake
+36 none
+```
+
+`Uuid.v4()` is random; `Uuid.v7()` starts with the time, so ids sort in the order they were made, which a database likes. The reference has the rest: [Hash](../reference/stdlib/hash.md), [Base64 and Hex](../reference/stdlib/encoding.md), [Url](../reference/stdlib/url.md) and [Uuid](../reference/stdlib/uuid.md).
+
+## Csv
+
+A table from a spreadsheet arrives as CSV. `Csv.parse_records(text, ",")` takes the first row as names and gives a record for each row below it; every field is a string until you ask for a number:
+
+```js
+let text = "name,price\ntea,2.50\n\"cake, large\",4\n"
+for item in Csv.parse_records(text, ",") {
+    print(item.name, item.price.to_number())
+}
+```
+
+```text
+tea 2.5
+cake, large 4
+```
+
+`Csv.each_record(path, ",", handle)` does the same with a file and holds only a small piece of it at a time, and `Csv.stringify_records(records, ",")` writes one. A mistake in the text is an error with its line and field. More is in the [reference](../reference/stdlib/csv.md).
 
 ## Http
 
@@ -306,6 +490,67 @@ The client offers `permessage-deflate` and compresses messages of 64 bytes or mo
 
 `Html.escape(text)` turns `&`, `<`, `>`, `"` and `'` into their entities, so that a string from a client can be put into a page with `Response.html` without becoming markup; a name like `<script>` comes out as `&lt;script&gt;` and is shown, not run.
 
+## Net
+
+Not everything speaks HTTP. `Net.connect(host, port)` opens a plain TCP connection, and `Net.listen(port)` waits for them. `serve` calls a function with each connection, in a task of its own:
+
+```js
+fn greet(client: Connection) uses Net {
+    client.write("Who is there?\n")
+    let name = client.read_line()
+    if name != none {
+        client.write("Hello, ${name}!\n")
+    }
+}
+
+let server = Net.listen(0)
+spawn(fn() { server.serve(greet) })
+
+let connection = Net.connect("localhost", server.port)
+print(connection.read_line())
+connection.write("Ada\n")
+print(connection.read_line())
+print(connection.read_line())
+```
+
+```output
+Who is there?
+Hello, Ada!
+none
+```
+
+Port 0 means any free port. When `greet` returns its connection closes, so the third `read_line` gives `none`. It gives `none` as well when nothing comes for 30 seconds, or when a line is longer than 64 KB; `connection.problem()` then says what happened. The other side of a connection can do what it likes, so none of it is an error that stops your program.
+
+`Net.connect_tls` and `Net.listen_tls` are the same with encryption, `Net.connect_unix` and `Net.listen_unix` use a file on the same computer instead of a port, and `Net.udp` sends and receives single messages. The [page on Net](../reference/stdlib/net.md) has them all.
+
+Two programs in the repository are worth reading here. `examples/net/store.kp` keeps values by key: one task owns the record, and the connections ask it over a channel. `examples/net/chat.kp` is a chat: every line a member types goes to all the others. Start it with `khipu examples/net/chat.kp` and join from two other terminals with `nc localhost 8080`.
+
+## Mail
+
+A `Mail` is a message, and `Smtp` a server that sends it:
+
+```js
+let mail = Mail {
+    sender: "Shop <shop@example.com>",
+    to: ["ada@example.com"],
+    subject: "Your order",
+    text: "It is on its way.",
+    html: "<p>It is <b>on its way</b>.</p>",
+    attachments: [Attachment { name: "bill.txt", data: "Total: 12", kind: "text/plain" }],
+}
+
+let url = Process.env("SMTP_URL")
+if url != none {
+    for delivery in Smtp.connect(url ?? "").send(mail) {
+        print(delivery.address, delivery.accepted, delivery.answer)
+    }
+}
+```
+
+The URL looks like `smtp://user:password@smtp.example.com`. The connection is encrypted before the password goes out, and a server that cannot do that is an error. `send` gives one answer for each address, since a server may take the message for one person and refuse another. `mail.source()` gives the message as it is sent, which is what a test can look at.
+
+A line break in a subject or an address stops the program, so nobody can add a recipient by typing one into a form.
+
 ## Postgres
 
 `Postgres.connect(url)` gives a `Database` for a URL like `postgres://user:password@host:5432/name`. A `Database` has four calls: `query(sql, params)` gives a list of rows, each a record keyed by column name; `execute(sql, params)` gives the number of rows the statement touched; `one(sql, params)` gives the single row and stops the program if there are none or several; and `transaction(body)` runs a function inside a transaction. Values go in as `$1`, `$2` and so on, never spliced into the SQL text, so a name with a quote in it is only a name:
@@ -393,6 +638,32 @@ Columns arrive as Khipu values: integers and reals both as numbers, so an intege
 `transaction` works as it does for Postgres: it commits when `body` returns, and rolls back if anything in `body` stops with an error, a failed statement included, with that error carrying on. It begins with `begin immediate`, so the transaction takes the right to write when it starts and two transactions never find out halfway through that one of them has to give way.
 
 A file database has a pool of connections like a Postgres URL, up to 20 per path, shared by every worker of `Http.serve`. Only one connection writes to a file at a time; another that wants to write waits up to five seconds for it and then stops with `sqlite error: database is locked`. A memory database has a single connection, because a second one would be a second, empty database, so handlers take turns with it, and a query on `db` from inside one of its own transactions stops with an error saying the connection is in use; use the `Database` the transaction hands to `body`. `close()` closes the idle connections, which for a memory database ends it: a later call starts on an empty one.
+
+## Migrate
+
+The tables of a program change with the program, and every database it runs on has to follow. `Migrate.run(db, folder)` does that from a folder of numbered files, one for each change:
+
+```text
+migrations/001_users.sql
+migrations/002_notes.sql
+migrations/003_age_of_users.sql
+```
+
+Each file holds SQL, such as `alter table users add column age integer`. Call it when the program starts, before the first query. It applies the files this database has not seen, in order, and gives their names:
+
+```js
+File.write("001_users.sql", "create table users (id integer primary key, name text)")
+let db = Sqlite.connect("app.db")
+for name in Migrate.run(db, ".") {
+    print("applied", name)
+}
+```
+
+```output
+applied 001_users.sql
+```
+
+What was applied is kept in the database, in a table called `khipu_migrations`, so the next start applies nothing, and ten servers starting together apply each file once. A file that was applied must stay as it is: if one is changed or gone, `Migrate.run` stops the program, because the database no longer matches the folder. To change something again, write the next file. `Migrate.status(db, folder)` says of every file whether it is applied, without changing anything.
 
 ## Redis
 

@@ -50,6 +50,27 @@ fn the_library_checks_and_its_signatures_say_its_types() {
 }
 
 #[test]
+fn every_example_of_the_library_holds() {
+    let (tests, setup): (Vec<_>, Vec<_>) = whole()
+        .into_iter()
+        .partition(|(_, stmt)| matches!(stmt, Stmt::Test(..)));
+    let mut interpreter = crate::interpreter::Interpreter::new();
+    interpreter.run(&setup).unwrap();
+    assert!(tests.len() > 200, "{}", tests.len());
+    for (line, stmt) in tests {
+        if let Stmt::Test(test, body) = stmt {
+            let ran = interpreter.run(&body);
+            assert!(
+                ran.is_ok(),
+                "line {line}, {}: {:?}",
+                test.title(),
+                ran.err()
+            );
+        }
+    }
+}
+
+#[test]
 fn every_piece_brings_what_it_names() {
     for (index, item) in ITEMS.list.iter().enumerate() {
         let library = Library::new();
