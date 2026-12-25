@@ -1649,3 +1649,29 @@ fn text_appended_with_a_call_on_the_right_grows_in_place() {
     let work = crate::value::charged() - before;
     assert!(work < 100_000, "{work}");
 }
+
+#[test]
+fn the_forms_that_share_a_sign_work_next_to_each_other() {
+    run(include_str!("tests/signs.kp")).unwrap();
+    for (source, message) in [
+        ("type A = list<number>>\nlet x: A = [1]", "unexpected '>>'"),
+        (
+            "type A = number\nlet x: A<number> = 1",
+            "'A' expects 0 types, got 1",
+        ),
+        (
+            "struct Box<T> { one: T = 1 }",
+            "'Box.one' should be T, got number",
+        ),
+        (
+            "struct Box { by: map<string, number> = [\"a\": 1 | 2] }",
+            "the default of field 'by' has to be written out, like 1, \"a\", [] or {}",
+        ),
+        (
+            "let m: map<string, number?> = [\"a\": 1]\nmatch m[\"a\"] { n if n != none => n + 1, n => n + 1 }",
+            "cannot use '+' on number? and number",
+        ),
+    ] {
+        assert_eq!(error(source).message, message, "{source}");
+    }
+}

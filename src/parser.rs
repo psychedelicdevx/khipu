@@ -405,6 +405,7 @@ pub struct Parser {
     nesting: usize,
     height: usize,
     types: types::Types,
+    half: Option<usize>,
 }
 
 pub const MAX_NESTING: usize = 200;
@@ -437,6 +438,7 @@ impl Parser {
             nesting: 0,
             height: 0,
             types: types::Types::default(),
+            half: None,
         }
     }
 
@@ -1500,7 +1502,11 @@ impl Parser {
         loop {
             found.push(self.parse_type()?);
             if self.peek() == Some(&Token::ShiftRight) {
-                self.tokens[self.pos].0 = Token::Greater;
+                if self.half.take() == Some(self.pos) {
+                    self.pos += 1;
+                } else {
+                    self.half = Some(self.pos);
+                }
                 return Ok(found);
             }
             match self.advance() {

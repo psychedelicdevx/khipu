@@ -76,7 +76,7 @@ impl Parser {
                 }
             }
         }
-        (self.pos, self.line, self.nesting) = (0, 1, 0);
+        (self.pos, self.line, self.nesting, self.half) = (0, 1, 0, None);
         self.index.mentions.clear();
         for name in written.keys() {
             let mut reading = Reading {
