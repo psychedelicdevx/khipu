@@ -125,6 +125,8 @@ fn every_native_function_is_recorded_or_known_to_need_no_recording() {
         .chain(crate::auth::NATIVES.iter())
         .chain(crate::jwt::NATIVES.iter())
         .chain(crate::limit::NATIVES.iter())
+        .chain(crate::process::NATIVES.iter())
+        .chain(crate::files::NATIVES.iter())
         .chain(crate::time::NATIVES.iter())
         .chain(crate::lists::NATIVES)
         .chain(crate::text::NATIVES)

@@ -228,9 +228,9 @@ use unavailable as websocket_connect;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
-    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, fetch, forget_shutdown, is_shutdown,
-    listen, respond, serve, serve_tls, skip_serving, websocket_connect, websocket_protocols,
-    websocket_request,
+    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, ends_on_signals, fetch,
+    forget_shutdown, is_shutdown, listen, respond, serve, serve_tls, skip_serving,
+    websocket_connect, websocket_protocols, websocket_request,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

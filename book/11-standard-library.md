@@ -1,6 +1,6 @@
 # 11. The standard library tour
 
-Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath. `khipu api` prints all of it without the bodies, each function's signature with its contracts and examples, and `khipu api Json` prints one group. [The Standard Library Reference](../reference/stdlib/README.md) has a page for each group with every function, an example of it, and what it does with a value it cannot use.
+Chapter 5 covered the methods on strings, lists and numbers. This chapter covers the named groups of functions: `Math`, `File`, `Path`, `Process`, `input`, `Json` and `Http`. Most of the standard library is written in Khipu itself, in `src/prelude.kp`, with fast Rust underneath. `khipu api` prints all of it without the bodies, each function's signature with its contracts and examples, and `khipu api Json` prints one group. [The Standard Library Reference](../reference/stdlib/README.md) has a page for each group with every function, an example of it, and what it does with a value it cannot use.
 
 ## Math
 
@@ -121,6 +121,38 @@ error[K801]: cannot read nope.txt: it does not exist
 6 | File.read("nope.txt")
   | ^^^^^^^^^^^^^^^^^^^^^
 ```
+
+### Folders and paths
+
+`Path` puts paths together and takes them apart, and `File` makes folders, copies, moves and searches. This program gathers the notes of a year into one file:
+
+```js
+File.make_folder("notes/2026")
+File.write("notes/2026/july.md", "Swam in the lake.\n")
+File.write("notes/2026/june.md", "Planted beans.\n")
+File.write("notes/2026/bill.pdf", "")
+
+let year = ""
+for path in File.find("notes/**/*.md") {
+    year = year + "# ${Path.stem(path)}\n" + File.read(path)
+}
+File.replace("notes/year.md", year)
+print(File.read("notes/year.md"))
+print(File.info("notes/year.md").size, "bytes in", Path.parent("notes/year.md"))
+```
+
+```output
+# july
+Swam in the lake.
+# june
+Planted beans.
+
+48 bytes in notes
+```
+
+`File.replace` writes the file in one step, so nobody ever reads half of it. For something you need only while the program runs, `File.temporary()` and `File.temporary_folder()` give a path that is gone when the program ends.
+
+Two functions give a channel, so a task can wait for them as for any other: `File.watch("notes")` says what is created, changed and deleted in a folder, and `File.follow("server.log", 0)` gives the lines of a file and then each new one as it is written. [The reference](../reference/stdlib/file.md) has them all.
 
 ## Process and input
 

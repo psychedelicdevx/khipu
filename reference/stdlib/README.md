@@ -14,7 +14,8 @@ Every function the language comes with, a page for each part of the library. An 
 | [Random](random.md) | `Random`, random numbers from a seed |
 | [Bytes](bytes.md) | `bytes(values)` and the methods of `bytes` |
 | [Tasks and channels](channels.md) | `spawn`, `channel`, `send`, `receive`, `close` |
-| [Files](file.md) | `File` |
+| [Files](file.md) | `File`, `FileInfo` |
+| [Paths](path.md) | `Path` |
 | [Process](process.md) | `Process` and `input` |
 | [Time](time.md) | `Time` |
 | [Json](json.md) | `Json` |

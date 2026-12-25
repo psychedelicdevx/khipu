@@ -267,7 +267,7 @@ What a program in another language takes for granted and Khipu still lacks.
 - [ ] `Regex`: matching in linear time, groups, replacing and splitting
 - [ ] `Hash`, `Base64`, `Hex`, `Url` and `Uuid`
 - [ ] `Csv` and `Toml`, read and written, with errors that name the line
-- [ ] Folders, paths and what is known about a file; temporary files; watching for changes
+- [x] Folders, paths and what is known about a file; temporary files; watching for changes
 - [ ] Running other programs, with input, output and an exit code
 - [x] `Net`: TCP and UDP, client and server, with TLS
 - [x] `Mail`: a message with attachments, sent over SMTP

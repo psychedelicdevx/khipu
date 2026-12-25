@@ -1323,6 +1323,11 @@ pub fn is_shutdown() -> bool {
         .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
 }
 
+#[must_use]
+pub fn ends_on_signals() -> bool {
+    SHUTDOWN_ARC.get().is_some()
+}
+
 pub fn forget_shutdown() {
     shutdown_flag().store(false, std::sync::atomic::Ordering::SeqCst);
 }

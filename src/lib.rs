@@ -24,6 +24,8 @@ pub mod auth;
 mod bigint;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod build;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod changes;
 pub mod checker;
 pub mod cli;
 pub mod codes;
@@ -34,7 +36,12 @@ pub mod db;
 mod decimal;
 pub mod edit;
 mod encoding;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ending;
 pub mod error;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod feed;
+pub mod files;
 pub mod format;
 pub mod gc;
 pub mod http;
@@ -74,6 +81,7 @@ mod places;
 pub mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod postgres;
+pub mod process;
 #[cfg(unix)]
 pub mod prompt;
 pub mod property;

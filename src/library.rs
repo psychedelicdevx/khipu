@@ -167,6 +167,8 @@ pub fn natives() -> impl Iterator<Item = &'static Native> {
         .chain(&crate::limit::NATIVES)
         .chain(&crate::net::NATIVES)
         .chain(&crate::mail::NATIVES)
+        .chain(crate::process::NATIVES)
+        .chain(crate::files::NATIVES)
         .chain(&crate::time::NATIVES)
         .chain(crate::lists::NATIVES)
         .chain(crate::text::NATIVES)

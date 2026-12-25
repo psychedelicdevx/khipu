@@ -118,6 +118,11 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/checker.rs`, `src/checker/files.rs` | The static type checker, run before anything executes, and the types it reads from imported files |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
+| `src/files.rs`, `src/files/` | The natives behind `File` for folders, copies, moves, facts, searches, temporary files, pieces and following, and their tests |
+| `src/changes.rs`, `src/changes/` | Watching files and folders: two pictures of a tree compared, taken again when `poll.rs` gives a notice or a moment has passed, and their tests |
+| `src/process.rs`, `src/process/` | `Process`: facts about this process, and the tests of it and of `Path` |
+| `src/ending.rs` | What happens when the program ends or gets a signal: removing temporary files |
+| `src/feed.rs` | Channels that a thread of ours fills, and bytes cut into lines with a bound on how many wait |
 | `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |
 | `src/timer.rs`, `src/timer/` | The one thread that fills the channels of `Time.sleep`, `Time.after` and `Time.every` when they are due, and its tests |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
