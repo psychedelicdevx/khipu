@@ -26,6 +26,12 @@ impl Channel {
     }
 
     #[must_use]
+    pub fn port<T: Endpoint>(&self) -> Option<&T> {
+        let port: &dyn std::any::Any = &**self.port.as_ref()?;
+        port.downcast_ref()
+    }
+
+    #[must_use]
     pub fn next(&self) -> Value {
         let queued = lock(&self.state).queue.pop_front();
         queued.map_or(Value::None, |graph| unpack(&graph).remove(0))
@@ -42,7 +48,7 @@ impl Channel {
     }
 }
 
-pub trait Endpoint: Send + Sync {
+pub trait Endpoint: std::any::Any + Send + Sync {
     fn send(&self, value: &Value) -> Result<(), String>;
     fn close(&self, code: u16, reason: &str);
     fn protocol(&self) -> Option<String>;
@@ -960,6 +966,32 @@ pub fn waker() -> impl Fn() + Send + 'static {
     move || {
         drop(lock(&program.world));
         program.wake.notify_all();
+    }
+}
+
+pub struct Parked {
+    worker: usize,
+    task: u64,
+    program: Program,
+}
+
+impl Parked {
+    #[must_use]
+    pub fn begin() -> Option<Parked> {
+        let (worker, task) = running()?;
+        let program = program();
+        lock(&program.world).waiting.insert(task, false);
+        program.wake.notify_all();
+        Some(Parked {
+            worker,
+            task,
+            program,
+        })
+    }
+
+    pub fn wake(self) {
+        lock(&self.program.world).waiting.remove(&self.task);
+        wake(self.worker, self.task);
     }
 }
 

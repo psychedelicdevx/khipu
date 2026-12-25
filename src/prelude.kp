@@ -2127,6 +2127,347 @@ struct Redis {
     }
 }
 
+struct Connection {
+    handle: channel,
+    peer: string,
+
+    fn read(self) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read() } != none
+    {
+        return net_read#(self.handle)
+    }
+
+    fn read_exact(self, count: number) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read_exact(4) } != none
+    {
+        return net_read_exact#(self.handle, count)
+    }
+
+    fn read_line(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.read_line() } != none
+    {
+        return net_read_line#(self.handle)
+    }
+
+    fn write(self, data: any) -> bool uses Net
+        example fn(c: Connection) -> bool { return c.write("hello\n") } != none
+    {
+        return net_write#(self.handle, data)
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(c: Connection) { c.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn max_line(self, count: number) uses Net
+        example fn(c: Connection) { c.max_line(1000) } != none
+    {
+        net_max_line#(self.handle, count)
+    }
+
+    fn problem(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.problem() } != none
+    {
+        return net_problem#(self.handle)
+    }
+
+    fn start_tls(self, host: string, options: record) uses Net
+        example fn(c: Connection) { c.start_tls("example.com", {}) } != none
+    {
+        net_start_tls#(self.handle, host, options)
+    }
+
+    fn close(self) uses Net
+        example fn(c: Connection) { c.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Listener {
+    handle: channel,
+    port: number,
+
+    fn accept(self) -> Connection? uses Net
+        example fn(l: Listener) -> Connection? { return l.accept() } != none
+    {
+        let found = net_accept#(self.handle)
+        if found == none {
+            return none
+        }
+        return Connection { handle: found[0], peer: found[1] }
+    }
+
+    fn serve(self, handler: fn(Connection)) uses Net
+        example fn(l: Listener) { l.serve(fn(c: Connection) uses Net { c.write("hello\n") }) } != none
+    {
+        if !net_serves#(self.handle, self.port) {
+            return
+        }
+        let connection: any = self.accept()
+        while connection != none {
+            net_handle#(handler, connection, connection.handle, self.handle)
+            connection = self.accept()
+        }
+        net_finish#(self.handle)
+    }
+
+    fn close(self) uses Net
+        example fn(l: Listener) { l.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Datagram {
+    data: bytes,
+    host: string,
+    port: number,
+}
+
+struct Udp {
+    handle: channel,
+    port: number,
+
+    fn send_to(self, host: string, port: number, data: any) -> bool uses Net
+        example fn(u: Udp) -> bool { return u.send_to("127.0.0.1", 9000, "hello") } != none
+    {
+        return net_send_to#(self.handle, host, port, data)
+    }
+
+    fn receive_from(self) -> Datagram? uses Net
+        example fn(u: Udp) -> Datagram? { return u.receive_from() } != none
+    {
+        let found = net_receive_from#(self.handle)
+        if found == none {
+            return none
+        }
+        return Datagram { data: found[0], host: found[1], port: found[2] }
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(u: Udp) { u.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn close(self) uses Net
+        example fn(u: Udp) { u.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Net {
+    fn connect(host: string, port: number) -> Connection uses Net
+        example Net.connect != none
+    {
+        let made = net_connect#(host, port)
+        return Connection { handle: made[0], peer: made[1] }
+    }
+
+    fn connect_tls(host: string, port: number) -> Connection uses Net
+        example Net.connect_tls != none
+    {
+        return Net.connect_tls_with(host, port, {})
+    }
+
+    fn connect_tls_with(host: string, port: number, options: record) -> Connection uses Net
+        example Net.connect_tls_with != none
+    {
+        let connection = Net.connect(host, port)
+        connection.start_tls(host, options)
+        return connection
+    }
+
+    fn connect_unix(path: string) -> Connection uses Net
+        example Net.connect_unix != none
+    {
+        return Connection { handle: net_connect_unix#(path), peer: path }
+    }
+
+    fn listen(port: number) -> Listener uses Net
+        example Net.listen != none
+    {
+        let made = net_listen#(port)
+        return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_tls(port: number, cert_path: string, key_path: string) -> Listener uses Net
+        example Net.listen_tls != none
+    {
+        let made = net_listen#(port, cert_path, key_path)
+        return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_unix(path: string) -> Listener uses Net
+        example Net.listen_unix != none
+    {
+        return Listener { handle: net_listen_unix#(path), port: 0 }
+    }
+
+    fn udp(port: number) -> Udp uses Net
+        example Net.udp != none
+    {
+        let made = net_udp#(port)
+        return Udp { handle: made[0], port: made[1] }
+    }
+
+    fn resolve(host: string) -> list<string> uses Net
+        example Net.resolve != none
+    {
+        return net_resolve#(host)
+    }
+}
+
+struct Attachment {
+    name: string,
+    data: any,
+    kind: string?,
+}
+
+struct Mail {
+    sender: string,
+    to: list<string>,
+    subject: string,
+    text: string?,
+    html: string?,
+    cc: list<string>?,
+    bcc: list<string>?,
+    reply_to: string?,
+    headers: record?,
+    attachments: list<Attachment>?,
+
+    fn source(self) -> string
+        example (Mail { sender: "ada@example.com", to: ["bob@example.com"], subject: "Hi", text: "Hello" }).source().contains("Subject: Hi")
+    {
+        return mail_source#(self)
+    }
+}
+
+struct Delivery {
+    address: string,
+    accepted: bool,
+    answer: string,
+}
+
+struct Smtp {
+    settings: fn() -> record,
+
+    fn connect(url: string) -> Smtp uses Net
+        example Smtp.connect != none
+    {
+        let settings = mail_server#(url)
+        return Smtp { settings: fn() -> record { return settings } }
+    }
+
+    fn send(self, mail: Mail) -> list<Delivery> uses Net
+        example fn(s: Smtp, m: Mail) -> list<Delivery> { return s.send(m) } != none
+    {
+        let settings = self.settings()
+        let sender = mail_address#(mail.sender, "sender")
+        let to: list<string> = []
+        let add = fn(addresses: list<string>, what: string) {
+            for address in addresses {
+                let place = mail_address#(address, what)
+                if !to.contains(place) {
+                    to.push(place)
+                }
+            }
+        }
+        add(mail.to, "to")
+        add(mail.cc ?? [], "cc")
+        add(mail.bcc ?? [], "bcc")
+        if to.is_empty() {
+            mail_fail#("'to' should name at least one address, got an empty list")
+        }
+        let source = mail.source()
+        let server = "the mail server at ${settings.host}:${settings.port}"
+        let connection = Net.connect(settings.host, settings.port)
+        connection.timeout(120)
+        if settings.tls == "first" {
+            connection.start_tls(settings.host, settings.options)
+        }
+        let listen = fn() -> record uses Net {
+            let lines: list<string> = []
+            let line: any = connection.read_line()
+            while line != none && lines.len() < 100 {
+                lines.push(line.slice(4, line.len()))
+                if line.slice(3, 4) != "-" {
+                    return { code: line.slice(0, 3).to_number() ?? 0, lines: lines, text: "${line.slice(0, 3)} ${lines.join(" ")}" }
+                }
+                line = connection.read_line()
+            }
+            return { code: 0, lines: lines, text: connection.problem() ?? "it closed the connection" }
+        }
+        let end = bytes([13, 10]).to_string()
+        let ask = fn(line: string) -> record uses Net {
+            connection.write("${line}${end}")
+            return listen()
+        }
+        let must = fn(said: record, code: number) -> list<string> {
+            if said.code != code {
+                mail_fail#("${server} refused: ${said.text}")
+            }
+            return said.lines
+        }
+        must(listen(), 220)
+        let offers = must(ask("EHLO localhost"), 250)
+        if settings.tls == "later" {
+            if !offers.any(fn(line: string) -> bool { return line.trim().upper() == "STARTTLS" }) {
+                mail_fail#("${server} does not offer TLS; add ?sslmode=disable to the URL to send without it")
+            }
+            must(ask("STARTTLS"), 220)
+            connection.start_tls(settings.host, settings.options)
+            offers = must(ask("EHLO localhost"), 250)
+        }
+        if settings.user != "" {
+            let ways: list<string> = []
+            for line in offers {
+                if line.upper().starts_with("AUTH ") {
+                    ways = line.trim().upper().split(" ")
+                }
+            }
+            if ways.contains("PLAIN") {
+                let secret = mail_encoded#(["", settings.user, settings.password])
+                must(ask("AUTH PLAIN ${secret}"), 235)
+            } else if ways.contains("LOGIN") {
+                must(ask("AUTH LOGIN"), 334)
+                must(ask(mail_encoded#([settings.user])), 334)
+                must(ask(mail_encoded#([settings.password])), 235)
+            } else {
+                mail_fail#("${server} offers neither PLAIN nor LOGIN to sign in with")
+            }
+        }
+        let begun = ask("MAIL FROM:<${sender}>")
+        let deliveries: list<Delivery> = []
+        for address in to {
+            let said = begun
+            if begun.code == 250 {
+                said = ask("RCPT TO:<${address}>")
+            }
+            deliveries.push(Delivery { address: address, accepted: said.code == 250 || said.code == 251, answer: said.text })
+        }
+        if deliveries.any(fn(one: Delivery) -> bool { return one.accepted }) {
+            let said = ask("DATA")
+            if said.code == 354 {
+                said = ask("${source}.")
+            }
+            for one in deliveries {
+                if one.accepted {
+                    one.accepted = said.code == 250
+                    one.answer = said.text
+                }
+            }
+        }
+        connection.write("QUIT${end}")
+        connection.close()
+        return deliveries
+    }
+}
+
 struct Log {
     fn debug(message: string, fields: record)
         example Log.debug("not written below info", {}) == none

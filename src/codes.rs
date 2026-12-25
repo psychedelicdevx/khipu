@@ -129,7 +129,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K402",
         RUNTIME,
-        &["Http.serve needs a function *", "spawn needs a function *"],
+        &[
+            "Http.serve needs a function *",
+            "spawn needs a function *",
+            "cannot send * bytes in one datagram: *",
+        ],
     ),
     (
         "K304",
@@ -236,6 +240,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "a close * can be *",
             "close on a channel takes *",
             "* cannot be sent values*",
+            "another task is already reading from *",
         ],
     ),
     (
@@ -276,7 +281,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "Http.serve* needs *",
-            "cannot listen on port *",
+            "Net.listen needs a port *",
+            "cannot listen on *: *",
+            "cannot wait for a connection: *",
             "'trusted_proxies' should *",
             "cannot read certificate *",
             "cannot use certificate *",
@@ -408,6 +415,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "lost the connection to *",
             "* closed the connection*",
             "the database at * does not accept TLS*",
+            "the mail server at *",
             "the server *",
             "the server's *",
             "cannot make a random nonce *",

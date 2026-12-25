@@ -217,9 +217,9 @@ A program may read, write and connect to whatever the person who started it can.
 
 | In the list | Gives |
 |---|---|
-| `net=<host>`, `net=<host>:<port>` | connecting to that host, on any port or on that one: `Http`, websockets, `Postgres` and `Redis` |
-| `file=<path>` | that file, or that folder and everything in it: `File`, `Response.file`, `Sqlite` and the certificates and keys a program names |
-| `serve=<port>` | listening on that port |
+| `net=<host>`, `net=<host>:<port>` | connecting to that host, on any port or on that one: `Http`, websockets, `Postgres`, `Redis`, `Net` and `Smtp`; `Net.resolve` needs the host with any port |
+| `file=<path>` | that file, or that folder and everything in it: `File`, `Response.file`, `Sqlite`, Unix sockets and the certificates and keys a program names |
+| `serve=<port>` | listening on that port, for `Http` and `Net` |
 | `env=<name>` | reading that variable with `Process.env` |
 | `net`, `file`, `serve`, `env` | all of that kind |
 | `none` | nothing; it stands alone |
@@ -241,7 +241,7 @@ A refusal is an error like any other: it stops the program, or the task or reque
 What is recorded, and given back on replay:
 
 - the program's own source and that of every module it imports, so a replay runs the program as it was, whatever the files hold now;
-- what every call to the outside returned, or the error it gave: files, `Process`, `input`, `Http`, databases, Redis, websockets;
+- what every call to the outside returned, or the error it gave: files, `Process`, `input`, `Http`, databases, Redis, websockets, `Net`;
 - the clock and random numbers, wherever the library uses them: `Process.now`, `Time`, `Math.random`, `Auth`, `Jwt`, `Session`, `Limit`, and the times and request numbers in log lines;
 - the order of every `spawn`, `send`, `receive`, `select`, `close`, `print` and `Log` line across all tasks;
 - for a server, each request, which worker answered it, and each websocket message.

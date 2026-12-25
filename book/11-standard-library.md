@@ -326,6 +326,67 @@ The client offers `permessage-deflate` and compresses messages of 64 bytes or mo
 
 `Html.escape(text)` turns `&`, `<`, `>`, `"` and `'` into their entities, so that a string from a client can be put into a page with `Response.html` without becoming markup; a name like `<script>` comes out as `&lt;script&gt;` and is shown, not run.
 
+## Net
+
+Not everything speaks HTTP. `Net.connect(host, port)` opens a plain TCP connection, and `Net.listen(port)` waits for them. `serve` calls a function with each connection, in a task of its own:
+
+```js
+fn greet(client: Connection) uses Net {
+    client.write("Who is there?\n")
+    let name = client.read_line()
+    if name != none {
+        client.write("Hello, ${name}!\n")
+    }
+}
+
+let server = Net.listen(0)
+spawn(fn() { server.serve(greet) })
+
+let connection = Net.connect("localhost", server.port)
+print(connection.read_line())
+connection.write("Ada\n")
+print(connection.read_line())
+print(connection.read_line())
+```
+
+```output
+Who is there?
+Hello, Ada!
+none
+```
+
+Port 0 means any free port. When `greet` returns its connection closes, so the third `read_line` gives `none`. It gives `none` as well when nothing comes for 30 seconds, or when a line is longer than 64 KB; `connection.problem()` then says what happened. The other side of a connection can do what it likes, so none of it is an error that stops your program.
+
+`Net.connect_tls` and `Net.listen_tls` are the same with encryption, `Net.connect_unix` and `Net.listen_unix` use a file on the same computer instead of a port, and `Net.udp` sends and receives single messages. The [page on Net](../reference/stdlib/net.md) has them all.
+
+Two programs in the repository are worth reading here. `examples/net/store.kp` keeps values by key: one task owns the record, and the connections ask it over a channel. `examples/net/chat.kp` is a chat: every line a member types goes to all the others. Start it with `khipu examples/net/chat.kp` and join from two other terminals with `nc localhost 8080`.
+
+## Mail
+
+A `Mail` is a message, and `Smtp` a server that sends it:
+
+```js
+let mail = Mail {
+    sender: "Shop <shop@example.com>",
+    to: ["ada@example.com"],
+    subject: "Your order",
+    text: "It is on its way.",
+    html: "<p>It is <b>on its way</b>.</p>",
+    attachments: [Attachment { name: "bill.txt", data: "Total: 12", kind: "text/plain" }],
+}
+
+let url = Process.env("SMTP_URL")
+if url != none {
+    for delivery in Smtp.connect(url ?? "").send(mail) {
+        print(delivery.address, delivery.accepted, delivery.answer)
+    }
+}
+```
+
+The URL looks like `smtp://user:password@smtp.example.com`. The connection is encrypted before the password goes out, and a server that cannot do that is an error. `send` gives one answer for each address, since a server may take the message for one person and refuse another. `mail.source()` gives the message as it is sent, which is what a test can look at.
+
+A line break in a subject or an address stops the program, so nobody can add a recipient by typing one into a form.
+
 ## Postgres
 
 `Postgres.connect(url)` gives a `Database` for a URL like `postgres://user:password@host:5432/name`. A `Database` has four calls: `query(sql, params)` gives a list of rows, each a record keyed by column name; `execute(sql, params)` gives the number of rows the statement touched; `one(sql, params)` gives the single row and stops the program if there are none or several; and `transaction(body)` runs a function inside a transaction. Values go in as `$1`, `$2` and so on, never spliced into the SQL text, so a name with a quote in it is only a name:

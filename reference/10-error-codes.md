@@ -604,7 +604,7 @@ fn count(path: string) -> number uses File {
 
 ### K213: a `uses` of something that does not exist
 
-The things a function can use are `File`, `Http`, `Process`, `Database`, `Redis` and `Time`; `uses none` says that it uses none of them.
+The things a function can use are `File`, `Http`, `Process`, `Database`, `Redis`, `Time` and `Net`; `uses none` says that it uses none of them.
 
 ```js
 fn load(path: string) -> string uses Files {
@@ -613,7 +613,7 @@ fn load(path: string) -> string uses Files {
 ```
 
 ```error
-error[K213]: unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time or none
+error[K213]: unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time, Net or none
  --> main.kp:1
   |
 1 | fn load(path: string) -> string uses Files {
@@ -1471,7 +1471,7 @@ print(receive(results))
 
 ### K602: a channel that cannot be used this way
 
-The channel is closed, or `close` was given a code or a reason that is not allowed.
+The channel is closed, or `close` was given a code or a reason that is not allowed. A connection of [`Net`](stdlib/net.md) that two tasks read from at once has this code too.
 
 ```js
 let results = channel()
@@ -1646,7 +1646,7 @@ Right: `khipu --allow net=example.com,file=notes.txt main.kp`. [What a program m
 
 ### K901: another computer that did not answer
 
-The address is wrong, nothing listens there, or the connection broke. The message ends with the reason.
+The address is wrong, nothing listens there, or the connection broke. For mail it is also a server that refuses to be used. The message ends with the reason.
 
 ```text
 print(Http.get("http://localhost:1/").body)
@@ -1668,7 +1668,7 @@ print(Http.get("https://example.com/").body)
 
 ### K902: a server that cannot start
 
-The port is not a number from 1 to 65535, another program has it, or the certificate cannot be read.
+The port is not a number from 1 to 65535, another program has it, or the certificate cannot be read. `Net.listen` takes port 0 as well, for any free one.
 
 ```js
 fn handle(request: Request) -> Response {

@@ -2,6 +2,8 @@ use std::io;
 use std::os::fd::RawFd;
 use std::time::Duration;
 
+const MANY_FILES: libc::rlim_t = 10_240;
+
 pub struct Poller(RawFd);
 
 #[must_use]
@@ -16,6 +18,23 @@ pub fn processor_time() -> Duration {
     time(usage.ru_utime) + time(usage.ru_stime)
 }
 
+fn allow_many_files() {
+    let mut most = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the kernel writes one rlimit into the live local.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut most) } != 0 {
+        return;
+    }
+    let wanted = most.rlim_max.min(MANY_FILES);
+    if most.rlim_cur < wanted {
+        most.rlim_cur = wanted;
+        // SAFETY: the kernel reads one rlimit from the live local.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const most) };
+    }
+}
+
 fn check(result: libc::c_int) -> io::Result<libc::c_int> {
     if result < 0 {
         Err(io::Error::last_os_error())
@@ -27,31 +46,36 @@ fn check(result: libc::c_int) -> io::Result<libc::c_int> {
 #[cfg(target_os = "macos")]
 impl Poller {
     pub fn new() -> io::Result<Poller> {
+        allow_many_files();
         // SAFETY: kqueue takes no arguments and returns a new descriptor or -1.
         check(unsafe { libc::kqueue() }).map(Poller)
     }
 
-    pub fn arm(&self, fd: RawFd, token: u64) -> io::Result<()> {
-        let change = libc::kevent {
+    pub fn arm_for(&self, fd: RawFd, token: u64, read: bool, write: bool) -> io::Result<()> {
+        let change = |filter| libc::kevent {
             ident: fd as libc::uintptr_t,
-            filter: libc::EVFILT_READ,
+            filter,
             flags: libc::EV_ADD | libc::EV_ONESHOT,
             fflags: 0,
             data: 0,
             udata: token as *mut libc::c_void,
         };
-        // SAFETY: one change is read from a live local and no events are written.
-        check(unsafe {
-            libc::kevent(
-                self.0,
-                &raw const change,
-                1,
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null(),
-            )
-        })
-        .map(drop)
+        let wanted = [(read, libc::EVFILT_READ), (write, libc::EVFILT_WRITE)];
+        for (_, filter) in wanted.into_iter().filter(|(wanted, _)| *wanted) {
+            let change = change(filter);
+            // SAFETY: one change is read from a live local and no events are written.
+            check(unsafe {
+                libc::kevent(
+                    self.0,
+                    &raw const change,
+                    1,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null(),
+                )
+            })?;
+        }
+        Ok(())
     }
 
     pub fn wait(&self, tokens: &mut Vec<u64>, timeout: Duration) -> io::Result<()> {
@@ -92,13 +116,20 @@ impl Poller {
 #[cfg(target_os = "linux")]
 impl Poller {
     pub fn new() -> io::Result<Poller> {
+        allow_many_files();
         // SAFETY: epoll_create1 takes a flag and returns a new descriptor or -1.
         check(unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) }).map(Poller)
     }
 
-    pub fn arm(&self, fd: RawFd, token: u64) -> io::Result<()> {
+    pub fn arm_for(&self, fd: RawFd, token: u64, read: bool, write: bool) -> io::Result<()> {
+        let reading = if read {
+            libc::EPOLLIN | libc::EPOLLRDHUP
+        } else {
+            0
+        };
+        let writing = if write { libc::EPOLLOUT } else { 0 };
         let mut event = libc::epoll_event {
-            events: (libc::EPOLLIN | libc::EPOLLRDHUP | libc::EPOLLONESHOT) as u32,
+            events: (reading | writing | libc::EPOLLONESHOT) as u32,
             u64: token,
         };
         // SAFETY: the event is a live local that the kernel only reads.
@@ -135,6 +166,12 @@ impl Poller {
     }
 }
 
+impl Poller {
+    pub fn arm(&self, fd: RawFd, token: u64) -> io::Result<()> {
+        self.arm_for(fd, token, true, false)
+    }
+}
+
 impl Drop for Poller {
     fn drop(&mut self) {
         // SAFETY: the descriptor is owned by this poller and closed once.
@@ -144,18 +181,21 @@ impl Drop for Poller {
 
 #[must_use]
 pub fn writable(fd: RawFd, timeout: Duration) -> bool {
-    ready(fd, libc::POLLOUT, timeout)
+    ready(fd, false, true, timeout)
 }
 
 #[must_use]
 pub fn readable(fd: RawFd, timeout: Duration) -> bool {
-    ready(fd, libc::POLLIN, timeout)
+    ready(fd, true, false, timeout)
 }
 
-fn ready(fd: RawFd, events: libc::c_short, timeout: Duration) -> bool {
+#[must_use]
+pub fn ready(fd: RawFd, read: bool, write: bool, timeout: Duration) -> bool {
+    let reading = if read { libc::POLLIN } else { 0 };
+    let writing = if write { libc::POLLOUT } else { 0 };
     let mut wanted = libc::pollfd {
         fd,
-        events,
+        events: reading | writing,
         revents: 0,
     };
     let least = u128::from(!timeout.is_zero());

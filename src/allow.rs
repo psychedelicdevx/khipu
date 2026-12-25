@@ -35,6 +35,10 @@ pub fn net(host: &str, port: u16) -> Result<(), String> {
     GIVEN.get().map_or(Ok(()), |given| given.net(host, port))
 }
 
+pub fn host(host: &str) -> Result<(), String> {
+    GIVEN.get().map_or(Ok(()), |given| given.host(host))
+}
+
 pub fn serve(port: u16) -> Result<(), String> {
     GIVEN.get().map_or(Ok(()), |given| given.serve(port))
 }
@@ -128,6 +132,17 @@ impl Given {
             return Ok(());
         }
         self.refuse(&format!("net={host}:{port}"))
+    }
+
+    fn host(&self, host: &str) -> Result<(), String> {
+        let host = plain(host);
+        let fits = |rule: &Option<(String, Option<u16>)>| {
+            rule.as_ref().is_none_or(|(allowed, _)| *allowed == host)
+        };
+        if self.net.iter().any(fits) {
+            return Ok(());
+        }
+        self.refuse(&format!("net={host}"))
     }
 
     fn serve(&self, port: u16) -> Result<(), String> {

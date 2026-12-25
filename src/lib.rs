@@ -54,6 +54,7 @@ pub mod line;
 mod lists;
 pub mod log;
 pub mod lsp;
+pub mod mail;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod metrics;
@@ -61,6 +62,7 @@ pub mod metrics;
 pub mod mysql;
 pub mod names;
 pub mod native;
+pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod new;
 mod number;
