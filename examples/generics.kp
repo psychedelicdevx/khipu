@@ -1,0 +1,64 @@
+// Structs and enums that hold values of any type, and still know which.
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+
+    fn swap(self) -> Pair<B, A> {
+        return Pair { first: self.second, second: self.first }
+    }
+
+    fn with<C>(self, second: C) -> Pair<A, C> {
+        return Pair { first: self.first, second: second }
+    }
+}
+
+enum Tree<T> {
+    Leaf,
+    Node(Tree<T>, T, Tree<T>),
+}
+
+fn insert(tree: Tree<number>, value: number) -> Tree<number> {
+    return match tree {
+        Leaf => Tree.Node(Tree.Leaf, value, Tree.Leaf),
+        Node(left, here, right) => match value < here {
+            true => Tree.Node(insert(left, value), here, right),
+            false => Tree.Node(left, here, insert(right, value)),
+        },
+    }
+}
+
+fn walk<T>(tree: Tree<T>, visit: fn(T) -> any) {
+    match tree {
+        Leaf => {}
+        Node(left, here, right) => {
+            walk(left, visit)
+            visit(here)
+            walk(right, visit)
+        }
+    }
+}
+
+fn zip<A, B>(left: list<A>, right: list<B>) -> list<Pair<A, B>>
+    example zip([1], ["a"]) == [Pair { first: 1, second: "a" }]
+{
+    let pairs: list<Pair<A, B>> = []
+    for at in range(Math.min(left.len(), right.len())) {
+        push(pairs, Pair { first: left[at], second: right[at] })
+    }
+    return pairs
+}
+
+let tree: Tree<number> = Tree.Leaf
+for value in [5, 2, 8, 1] {
+    tree = insert(tree, value)
+}
+walk(tree, fn(value) {
+    print(value)
+})
+
+let menu = zip(["tea", "cake"], [3, 5])
+for item in menu {
+    print("${item.first} costs ${item.second * 2} for two")
+}
+print(menu[0].swap(), menu[1].with(true))

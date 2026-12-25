@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::error::json as as_json;
-use crate::lexer::{Token, scan};
+use crate::lexer::{Token, scan, scan_all};
 use crate::names::{File, Id, Meaning, Project, declares, plain, root, shown};
-use crate::parser::{Role, Scope, Statement, Type};
+use crate::parser::{Mention, Role, Scope, Statement, Type};
 
 type Edit = (usize, usize, String);
 type Edits = BTreeMap<usize, Vec<Edit>>;
@@ -323,7 +323,9 @@ pub fn find(project: &mut Project, wanted: &str) -> Result<Id, String> {
             let Meaning::Known(id) = meaning else {
                 continue;
             };
-            if mention.name != member.unwrap_or(name) {
+            if mention.name != member.unwrap_or(name)
+                || member.is_none() && field_and_name(&place.mentions, index)
+            {
                 continue;
             }
             let here = if let Some(line) = line {
@@ -376,6 +378,7 @@ pub fn find(project: &mut Project, wanted: &str) -> Result<Id, String> {
 pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String> {
     is_name(new)?;
     let symbol = project.files[id.file].symbols[id.symbol].clone();
+    let parameter = id.member.is_none() && project.files[id.file].is_parameter(&symbol);
     let old = id.member.clone().unwrap_or(symbol.name);
     if let (None, Role::Import(path)) = (&id.member, &symbol.role) {
         return Err(format!(
@@ -392,7 +395,7 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
         return Err(format!("it is called '{new}' already"));
     }
     let near = project.files[id.file].path.clone();
-    if symbol.top || id.member.is_some() {
+    if symbol.top || id.member.is_some() || parameter {
         project.open_with(&root(near.parent().unwrap_or(&near)), &old)?;
     }
     sound(project)?;
@@ -403,14 +406,25 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
     while file < project.files.len() {
         let meanings = project.meanings(file);
         let place = &project.files[file];
-        for (mention, meaning) in place.mentions.iter().zip(&meanings) {
+        for (index, (mention, meaning)) in place.mentions.iter().zip(&meanings).enumerate() {
             if *meaning == Meaning::Known(id.clone()) {
+                let text = if field_and_name(&place.mentions, index) {
+                    format!("{new}: {old}")
+                } else if index > 0 && field_and_name(&place.mentions, index - 1) {
+                    format!("{old}: {new}")
+                } else {
+                    new.to_string()
+                };
                 edits.entry(file).or_default().push((
                     mention.at,
                     mention.at + old.chars().count(),
-                    new.to_string(),
+                    text,
                 ));
-            } else if id.member.is_some() && *meaning == Meaning::Unknown && mention.name == old {
+            } else if (id.member.is_some()
+                || matches!(mention.role, Role::Argument(_)) && parameter)
+                && *meaning == Meaning::Unknown
+                && mention.name == old
+            {
                 unsure.push((place.path.clone(), place.line_of(mention.at), old.clone()));
             }
         }
@@ -445,14 +459,20 @@ pub fn rename(project: &mut Project, id: &Id, new: &str) -> Result<Plan, String>
     Ok(plan)
 }
 
+pub fn field_and_name(mentions: &[Mention], index: usize) -> bool {
+    matches!(mentions[index].role, Role::Member(_))
+        && mentions.get(index + 1).is_some_and(|next| {
+            next.at == mentions[index].at && matches!(next.role, Role::Let | Role::Assign)
+        })
+}
+
 fn with_comments(file: &File, at: usize) -> usize {
+    let comments = scan_all(&file.source).map_or_else(|_| Vec::new(), |scanned| scanned.2);
     let mut start = file.start_of(at);
-    while start > 0 {
-        let above = file.start_of(start - 1);
-        if !file.text[above..].starts_with(&['/', '/']) {
-            break;
+    for &(from, to) in comments.iter().rev() {
+        if to + 1 == start && file.start_of(from) == from {
+            start = from;
         }
-        start = above;
     }
     start
 }
@@ -515,7 +535,7 @@ fn import_edits(project: &Project, at: usize, mut plan: Imports) -> Result<Vec<E
             continue;
         }
         let text: String = file.text[statement.start..statement.end].iter().collect();
-        if text.contains("//") {
+        if text.contains("//") || text.contains("/*") {
             return Err(format!(
                 "the import at {} has a comment inside it, move that first",
                 file.place(statement.start)
@@ -552,9 +572,9 @@ fn import_edits(project: &Project, at: usize, mut plan: Imports) -> Result<Vec<E
             file.statements
                 .iter()
                 .filter(|one| one.block == 0)
-                .map(|one| with_comments(file, one.start))
+                .map(|one| one.start)
                 .min()
-                .unwrap_or(0)
+                .map_or(0, |start| with_comments(file, start))
         });
         if place > 0 && file.text[place - 1] != '\n' {
             text.insert(0, '\n');
@@ -773,7 +793,7 @@ pub fn relocate(project: &mut Project, names: &[String], to: &str) -> Result<Pla
         let Some(symbol) = source.symbol(index).filter(|&at| source.symbols[at].top) else {
             continue;
         };
-        if mention.role == Role::Assign {
+        if matches!(mention.role, Role::Assign | Role::Update) {
             assigned.insert(symbol);
         }
         let here = inside(mention.at);
@@ -1083,10 +1103,17 @@ pub fn relocate(project: &mut Project, names: &[String], to: &str) -> Result<Pla
 
 fn written(ty: &Type) -> Option<String> {
     let known = match ty {
-        Type::Any | Type::None | Type::Param(_) | Type::Named(_) => false,
+        Type::Any | Type::None | Type::Param(_) | Type::Named(..) => false,
         Type::StructDef(_) | Type::EnumDef(_) => false,
-        Type::Struct(name) | Type::Enum(name) => name.home.is_none(),
-        Type::List(inner) => **inner == Type::Any || written(inner).is_some(),
+        Type::Struct(name, args) | Type::Enum(name, args) => {
+            let known = |arg: &Type| *arg == Type::Any || written(arg).is_some();
+            name.home.is_none() && args.iter().all(known)
+        }
+        Type::List(inner) | Type::Set(inner) => **inner == Type::Any || written(inner).is_some(),
+        Type::Map(key, value) => {
+            let any = |ty: &Type| *ty == Type::Any || written(ty).is_some();
+            any(key) && any(value)
+        }
         Type::Optional(inner) => written(inner).is_some(),
         Type::Function(params, returns) => params
             .iter()
@@ -1228,8 +1255,8 @@ pub fn extract(
                 .iter()
                 .any(|(role, at, _)| inside(*at) == within && wanted(role))
         };
-        let uses = |role: &Role| matches!(role, Role::Use);
-        let sets = |role: &Role| *role == Role::Assign;
+        let uses = |role: &Role| matches!(role, Role::Use | Role::Update);
+        let sets = |role: &Role| matches!(role, Role::Assign | Role::Update);
         let declared_here = here(&declares, true);
         let used_here = here(&uses, true) || here(&sets, true);
         if !declared_here && !used_here {
@@ -1299,7 +1326,16 @@ pub fn extract(
     };
     let indent = begin.start - file.start_of(begin.start);
     let mut body = String::new();
-    for line in file.text[from..to].iter().collect::<String>().lines() {
+    let moved: String = file.text[from..to].iter().collect();
+    for (line, &start) in moved.lines().zip(&starts[first - 1..]) {
+        if spans
+            .iter()
+            .any(|&(open, close)| open < start && start < close)
+        {
+            body.push_str(line);
+            body.push('\n');
+            continue;
+        }
         let blank = line
             .chars()
             .take(indent)

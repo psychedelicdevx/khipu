@@ -76,12 +76,13 @@ impl Parser {
     }
 
     fn index_inner(&mut self) -> Result<Expr, Error> {
+        let line = self.next_line();
         let start = match self.peek() {
             Some(Token::DotDot | Token::DotDotEqual) => Expr::Number(0.0),
             _ => self.coalesce()?,
         };
         let Some(counts) = self.range_sign() else {
-            return Ok(start);
+            return self.piped(line, start);
         };
         let end = if !counts && self.peek() == Some(&Token::RightBracket) {
             Expr::Number(END)
@@ -132,19 +133,12 @@ impl Parser {
 }
 
 fn paired(line: usize, key: String, value: String, items: Expr, mut body: Block) -> Stmt {
-    let turn = || name_of("turn#");
-    let from = call(KEY, vec![name_of("items#"), turn()]);
-    let next = joined(turn(), Op::Add, Expr::Number(1.0));
-    let mut turns = vec![
-        (line, Stmt::Let(key, None, from)),
-        (line, Stmt::Assign("turn#".to_string(), next)),
-    ];
-    turns.append(&mut body);
-    let each = call(EACH, vec![name_of("items#")]);
+    let named = Stmt::Let(key, None, call(KEY, vec![name_of("walked#")]));
+    body.insert(0, (line, named));
+    let each = call(EACH, vec![name_of("walked#")]);
     let block = vec![
-        hold(line, "items#", items),
-        hold(line, "turn#", Expr::Number(0.0)),
-        (line, Stmt::For(value, each, turns)),
+        hold(line, "walked#", items),
+        (line, Stmt::For(value, each, body)),
     ];
     Stmt::If(Expr::Bool(true), block, None)
 }

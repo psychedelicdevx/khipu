@@ -1,3 +1,5 @@
+mod patterns;
+
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -6,9 +8,10 @@ use std::sync::Arc;
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
 use crate::native::Tier;
-use crate::parser::{Arm, ArmBody, Block, Expr, Import, Op, Pattern, Stmt, Type};
+use crate::parser::{Arm, ArmBody, Block, Expr, Import, Op, Stmt, Type};
 use crate::property::{Node, visit_expr};
-use crate::value::{EnumDef, FieldCache, Value};
+use crate::shape::Shape;
+use crate::value::{Defaults, EnumDef, FieldCache, Value};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Check {
@@ -57,6 +60,7 @@ pub enum Code {
     Mul,
     Div,
     Rem,
+    Bits(Op),
     Less,
     LessEqual,
     Greater,
@@ -90,6 +94,7 @@ pub enum Code {
     CheckBool(Check),
     JumpIfNotNoneKeep(u32),
     JumpIfNoneKeep(u32),
+    Named(u32),
     Call(u32),
     CallGlobal(u32, u32),
     CallGlobalLocal(u32, u32),
@@ -120,6 +125,7 @@ pub enum Code {
     MatchFail(u32),
     IterInit,
     ForNext(u32, u32),
+    ForKey(u32, u32),
     Import(u32),
     ImportName(u32, u32),
     MoveLocal(u32, u32),
@@ -345,7 +351,7 @@ fn comparison(code: Code) -> Option<Op> {
 pub struct StructInfo {
     pub name: Rc<str>,
     pub fields: Rc<[Rc<str>]>,
-    pub optional: Rc<[Rc<str>]>,
+    pub defaults: Defaults,
     pub methods: Vec<Rc<str>>,
 }
 
@@ -359,6 +365,11 @@ pub enum PatternTest {
         enum_name: Option<Rc<str>>,
         variant: Rc<str>,
         arity: u32,
+    },
+    Shape {
+        slot: u32,
+        names: u32,
+        shape: Arc<Shape>,
     },
 }
 
@@ -840,7 +851,7 @@ impl Compiler<'_> {
         let top_level = self.at_global_level();
         let state = self.current();
         let slot = state.locals.len() as u32;
-        let hidden = name.is_empty() || top_level || slot < state.proto.arity;
+        let hidden = name.is_empty() || name.contains('#') || top_level || slot < state.proto.arity;
         let live = (!hidden).then(|| {
             state.proto.locals.push(LiveLocal {
                 name: name.to_string(),
@@ -1166,11 +1177,16 @@ impl Compiler<'_> {
                         .iter()
                         .map(|(field, _)| Rc::from(field.as_str()))
                         .collect(),
-                    optional: decl
-                        .fields
+                    defaults: decl
+                        .defaults
                         .iter()
-                        .filter(|(_, ty)| matches!(ty, Type::Optional(_)))
-                        .map(|(field, _)| Rc::from(field.as_str()))
+                        .cloned()
+                        .chain(
+                            decl.fields
+                                .iter()
+                                .filter(|(_, ty)| matches!(ty.plain(), Type::Optional(_)))
+                                .map(|(field, _)| (field.clone(), Expr::None)),
+                        )
                         .collect(),
                     methods: decl
                         .methods
@@ -1313,49 +1329,14 @@ impl Compiler<'_> {
             self.line = arm.line as u32;
             let before_arm = self.current().locals.len();
             self.begin_scope();
-            let fail = match &arm.pattern {
-                Pattern::Wildcard => None,
-                Pattern::Bind(name) => {
-                    self.emit(Code::GetLocal(subject));
-                    self.bind(name);
-                    None
+            let fail = self.pattern(&arm.pattern, subject);
+            let held = self.current().locals.len() - before_arm;
+            let refused = match &arm.guard {
+                Some(guard) => {
+                    self.expression(guard)?;
+                    Some(self.jump_unless(Check::If))
                 }
-                Pattern::Literal(literal) => {
-                    let value = match literal {
-                        Expr::Number(n) => Value::Number(*n),
-                        Expr::Str(text) => Value::str(text),
-                        Expr::Bool(b) => Value::Bool(*b),
-                        _ => Value::None,
-                    };
-                    let constant = self.constant(value);
-                    let patterns = &mut self.current().proto.patterns;
-                    patterns.push(PatternTest::Value {
-                        slot: subject,
-                        constant,
-                    });
-                    let index = (patterns.len() - 1) as u32;
-                    Some(self.emit(Code::Test(index, 0)))
-                }
-                Pattern::Variant {
-                    enum_name,
-                    variant,
-                    bindings,
-                    ..
-                } => {
-                    let patterns = &mut self.current().proto.patterns;
-                    patterns.push(PatternTest::Variant {
-                        slot: subject,
-                        enum_name: enum_name.as_deref().map(Rc::from),
-                        variant: Rc::from(variant.as_str()),
-                        arity: bindings.len() as u32,
-                    });
-                    let index = (patterns.len() - 1) as u32;
-                    let fail = self.emit(Code::Test(index, 0));
-                    for binding in bindings {
-                        self.bind(binding);
-                    }
-                    Some(fail)
-                }
+                None => None,
             };
 
             match &arm.body {
@@ -1386,6 +1367,12 @@ impl Compiler<'_> {
                 });
             }
             ends.push(self.emit(Code::Jump(0)));
+            if let Some(refused) = refused {
+                self.patch(refused);
+                if held > 0 {
+                    self.emit(Code::PopN(held as u32));
+                }
+            }
             if let Some(fail) = fail {
                 self.patch(fail);
             }
@@ -1486,6 +1473,20 @@ impl Compiler<'_> {
         }
         self.current().temps -= 1;
         self.pieces(pieces)
+    }
+
+    fn named(&mut self, args: &[Expr]) {
+        let names: Rc<[Rc<str>]> = args
+            .iter()
+            .filter_map(crate::arguments::name)
+            .map(|name| Rc::from(name.as_str()))
+            .collect();
+        if !names.is_empty() {
+            let shapes = &mut self.current().proto.shapes;
+            shapes.push(names);
+            let index = (shapes.len() - 1) as u32;
+            self.emit(Code::Named(index));
+        }
     }
 
     fn operands<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) -> Result<(), Error> {
@@ -1622,6 +1623,12 @@ impl Compiler<'_> {
                     Op::Mul => Code::Mul,
                     Op::Div => Code::Div,
                     Op::Rem => Code::Rem,
+                    Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                    | Op::BitNot
+                    | Op::ShiftLeft
+                    | Op::ShiftRight => Code::Bits(*op),
                     Op::Less => Code::Less,
                     Op::LessEqual => Code::LessEqual,
                     Op::Greater => Code::Greater,
@@ -1635,10 +1642,11 @@ impl Compiler<'_> {
                 name,
                 params,
                 param_types,
+                defaults,
                 returns,
                 body,
                 ..
-            } => self.function(name, params, param_types, returns.as_ref(), body)?,
+            } => self.function(name, params, param_types, defaults, returns.as_ref(), body)?,
             Expr::Match(scrutinee, arms) => {
                 let state = self.current();
                 let held = std::mem::take(&mut state.temps);
@@ -1671,7 +1679,25 @@ impl Compiler<'_> {
                 };
                 self.operands(std::iter::once(&**target).chain(args))?;
                 let name = self.name_constant(method);
+                self.named(args);
                 self.emit(Code::Invoke(name, args.len() as u32));
+            }
+            Expr::Call(callee, args) if matches!(&**callee, Expr::Variable(name) if name == crate::ranges::KEY) =>
+            {
+                let [Expr::Variable(items)] = &args[..] else {
+                    unreachable!("the parser gives the key of a turn its items")
+                };
+                let Var::Local(items) = self.resolve(items)? else {
+                    unreachable!("the items of a loop are never captured")
+                };
+                let state = self.current();
+                let turns = state
+                    .loops
+                    .last()
+                    .expect("a key is read in its loop")
+                    .locals
+                    - 2;
+                self.emit(Code::ForKey(items, turns as u32));
             }
             Expr::Call(callee, args) => {
                 if let Expr::OptionalField(target, method, _) = &**callee {
@@ -1689,12 +1715,15 @@ impl Compiler<'_> {
                     && let Var::Global(slot) = self.resolve(name)?
                 {
                     self.operands(args)?;
+                    self.named(args);
                     self.emit(Code::CallGlobal(slot, args.len() as u32));
                     return Ok(());
                 }
                 self.operands(std::iter::once(&**callee).chain(args))?;
+                self.named(args);
                 self.emit(Code::Call(args.len() as u32));
             }
+            Expr::Named(_, value) => self.expression(value)?,
         }
         Ok(())
     }
@@ -1704,6 +1733,7 @@ impl Compiler<'_> {
         name: &str,
         params: &[String],
         param_types: &[Option<Type>],
+        defaults: &[Option<Expr>],
         returns: Option<&Type>,
         body: &Arc<Block>,
     ) -> Result<(), Error> {
@@ -1727,6 +1757,7 @@ impl Compiler<'_> {
             name: name.to_string(),
             params: params.to_vec(),
             param_types: param_types.to_vec(),
+            defaults: defaults.to_vec(),
             returns: returns.cloned(),
             looping: crate::kernel::has_loop(body),
             body: Arc::clone(body),
@@ -1755,7 +1786,7 @@ fn captured_names(block: &Block) -> HashSet<String> {
     names
 }
 
-fn walk_block(block: &Block, inside: bool, names: &mut HashSet<String>) {
+pub(crate) fn walk_block(block: &Block, inside: bool, names: &mut HashSet<String>) {
     let mut free = HashSet::new();
     for (_, stmt) in block.iter().rev() {
         if let (true, Stmt::Let(name, ..)) = (inside, stmt) {
@@ -1818,7 +1849,7 @@ fn walk_stmt(stmt: &Stmt, inside: bool, names: &mut HashSet<String>) {
     }
 }
 
-fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
+pub(crate) fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
     match expr {
         Expr::Variable(name) => {
             if inside {
@@ -1849,6 +1880,7 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
         | Expr::OptionalField(inner, ..)
         | Expr::Negate(inner)
         | Expr::Not(inner)
+        | Expr::Named(_, inner)
         | Expr::Line(_, inner) => walk_expr(inner, inside, names),
         Expr::Call(callee, args) => {
             walk_expr(callee, inside, names);
@@ -1867,6 +1899,9 @@ fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) {
         Expr::Match(scrutinee, arms) => {
             walk_expr(scrutinee, inside, names);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr(guard, inside, names);
+                }
                 match &arm.body {
                     ArmBody::Expr(expr) => walk_expr(expr, inside, names),
                     ArmBody::Block(block) => walk_block(block, inside, names),

@@ -202,7 +202,8 @@ pub fn listen(args: &[Value]) -> Result<Value, String> {
         Value::Number(n) if n.fract() == 0.0 && (1.0..=65535.0).contains(n) => *n as u16,
         other => {
             return Err(format!(
-                "Http.serve needs a port from 1 to 65535, got {other}"
+                "Http.serve needs a port from 1 to 65535, got {}",
+                crate::value::brief(other)
             ));
         }
     };
@@ -1427,7 +1428,8 @@ pub fn serve(args: &[Value]) -> Result<Value, String> {
         Value::Number(n) if n.fract() == 0.0 && (1.0..=65535.0).contains(n) => *n as u16,
         other => {
             return Err(format!(
-                "Http.serve needs a port from 1 to 65535, got {other}"
+                "Http.serve needs a port from 1 to 65535, got {}",
+                crate::value::brief(other)
             ));
         }
     };
@@ -1461,7 +1463,8 @@ pub fn serve_tls(args: &[Value]) -> Result<Value, String> {
         Value::Number(n) if n.fract() == 0.0 && (1.0..=65535.0).contains(n) => *n as u16,
         other => {
             return Err(format!(
-                "Http.serve_tls needs a port from 1 to 65535, got {other}"
+                "Http.serve_tls needs a port from 1 to 65535, got {}",
+                crate::value::brief(other)
             ));
         }
     };

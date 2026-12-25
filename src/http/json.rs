@@ -329,6 +329,29 @@ impl Writer {
                 self.fields(&record.shape, &record.values)?;
             }
             Value::Instance(instance) => self.fields(&instance.def.fields, &instance.fields())?,
+            Value::Map(map) => {
+                self.out.push(b'{');
+                for (at, (key, value)) in map.borrow().iter().enumerate() {
+                    let Value::Str(key) = key else { return None };
+                    if at > 0 {
+                        self.out.push(b',');
+                    }
+                    self.text(key)?;
+                    self.out.push(b':');
+                    self.value(value)?;
+                }
+                self.out.push(b'}');
+            }
+            Value::Set(set) => {
+                self.out.push(b'[');
+                for (at, item) in set.borrow().keys().enumerate() {
+                    if at > 0 {
+                        self.out.push(b',');
+                    }
+                    self.value(item)?;
+                }
+                self.out.push(b']');
+            }
             _ => return None,
         }
         Some(())

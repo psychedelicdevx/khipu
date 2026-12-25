@@ -116,8 +116,10 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/api.rs` | `khipu api`: the outline of the standard library or a file, signatures with their contracts and examples and without bodies |
 | `src/format.rs` | `khipu fmt`: one canonical layout, comments kept |
 | `src/lsp.rs` | `khipu lsp`: the language server behind editor support |
-| `src/parser.rs` | Turns tokens into a syntax tree |
-| `src/checker.rs`, `src/checker/files.rs` | The static type checker, run before anything executes, and the types it reads from imported files |
+| `src/parser.rs`, `src/parser/patterns.rs`, `src/parser/apart.rs` | Turns tokens into a syntax tree; patterns, and the `let`, `for` and `if let` that use them |
+| `src/checker/patterns.rs`, `src/checker/cases.rs` | The types of patterns, and whether the arms of a `match` cover every value |
+| `src/shape.rs` | Matches a value against a pattern that looks inside it |
+| `src/checker.rs`, `src/checker/files.rs`, `src/checker/narrow.rs` | The static type checker, run before anything executes, the types it reads from imported files, and what a check for `none` rules out |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
 | `src/files.rs`, `src/files/` | The natives behind `File` for folders, copies, moves, facts, searches, temporary files, pieces and following, and their tests |
@@ -161,6 +163,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/jit.rs`, `src/native.rs` | Compiles that IR to machine code with Cranelift, and switches hot functions over to it |
 | `src/wasmgen.rs` | Compiles the same IR to WebAssembly instructions for `khipu web` pages |
 | `src/value.rs` | Runtime values, operators and built-in functions; records are a shape plus values, and field reads cache the shape they saw last |
+| `src/map.rs` | Maps and sets: a hash table that keeps the order keys were added in, and the built-in functions behind them |
 | `src/gc.rs` | The cycle collector: reference counting frees most values, this frees the cycles |
 | `src/interpreter/` | Ties it together in `mod.rs`; the tests live beside the parser, checker, VM, tasks, native tier, HTTP, standard library and interpreter itself, with shared helpers in `src/testing.rs` |
 | `src/lib.rs` | The library the `khipu` command and the playground share |

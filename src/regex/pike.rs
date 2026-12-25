@@ -80,7 +80,7 @@ pub fn run(
     classes: &Classes,
     text: &str,
     start: usize,
-    anchored: bool,
+    first: &str,
 ) -> (Option<Vec<usize>>, usize) {
     let width = program.slots;
     let mut machine = Machine {
@@ -93,11 +93,27 @@ pub fn run(
     let mut work = 0;
     let mut at = start;
     let mut chars = text[start..].chars();
-    let from = if anchored { 0 } else { program.search };
     let kinds = (classes.before(text, at), classes.after(text, at));
     machine.slots[0] = at;
-    machine.add(&mut now, from, at, kinds);
-    while !now.order.is_empty() {
+    machine.add(&mut now, program.search, at, kinds);
+    while let Some(&oldest) = now.order.first() {
+        if !first.is_empty() && now.slots[oldest as usize * width] == at {
+            let Some(ahead) = text[at..].find(first) else {
+                charge(text.len() - at);
+                at = text.len();
+                break;
+            };
+            if ahead > 0 {
+                work += ahead;
+                at += ahead;
+                chars = text[at..].chars();
+                now.clear();
+                machine.slots.fill(NOWHERE);
+                machine.slots[0] = at;
+                let kinds = (classes.before(text, at), classes.after(text, at));
+                machine.add(&mut now, program.search, at, kinds);
+            }
+        }
         let c = chars.next();
         let class = c.map(|c| classes.class(c));
         let end = at + c.map_or(0, char::len_utf8);

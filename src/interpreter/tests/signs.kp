@@ -1,0 +1,76 @@
+type Row = list<number>
+type Maybe = number?
+type Table = map<string, list<Pair<Shape, list<number>>>>
+struct Pair<A, B> {
+    a: A
+    b: B
+    seen: map<string, number> = ["start": 3]
+}
+enum Shape {
+    Dot
+    Line(number, Maybe)
+}
+struct Boxed<T> {
+    items: list<T> = []
+    by: map<string, T> = [:]
+}
+struct Conf {
+    limits: map<string, number> = ["a": 1]
+    row: Row = [1]
+}
+fn kind(n: number) -> string {
+    return match n {
+        0 | 1 | 2 => "small"
+        3..=9 | 100 => "middle"
+        1_000..0xffff if n & 1 == 1 => "odd"
+        _ => "other"
+    }
+}
+fn twice(n: number, by: number = 1 | 2) -> number { return n * by }
+fn count(words: list<string>, into: map<string, number> = [:]) -> map<string, number> {
+    for index, word in words { into[word] = into.get_or(word, 0) + 1 | index & 0 }
+    return into
+}
+fn end(s: Shape) -> number {
+    return match s {
+        Line(from, to) if to != none => from + to
+        Line(from, _) => from
+        Dot => 0
+    }
+}
+assert_eq([kind(2), kind(5), kind(1_001), kind(1_002), kind(0b1100100)], ["small", "middle", "odd", "other", "middle"])
+assert_eq(5 | 2 |> twice, 21)
+assert_eq(1 << 3 |> twice(by: 0x10) |> kind, "other")
+assert_eq(count(["a", "b", "a"]), ["a": 2, "b": 1])
+assert_eq([count(["c"]), count(words: ["d"], into: ["d": 4])], [["c": 1], ["d": 5]])
+let rows: list<Row> = [[1, 2], [3, 4]]
+let seen = []
+for at, row in rows {
+    for [x, y] in [row] {
+        seen.push([at, x, y, row[0..1]])
+    }
+}
+for i in 0..2 {
+    for [x, ..rest] in rows {
+        seen.push([i, x, rest])
+    }
+}
+assert_eq(seen, [[0, 1, 2, [1]], [1, 3, 4, [3]], [0, 1, [2]], [0, 3, [4]], [1, 1, [2]], [1, 3, [4]]])
+let table: Table = ["k": [Pair { a: Shape.Line(1, 2), b: [7, 8, 9] }]]
+let Pair { a, b: [first, ..last] } = table["k"][0]
+assert_eq([end(a), first, last, table["k"][0].seen], [3, 7, [8, 9], ["start": 3]])
+table["k"][0].b[1] += 1
+table["k"][0].b[2] <<= 2
+assert_eq([table["k"][0].b[1..=2], end(Shape.Dot), end(Shape.Line(4, none))], [[9, 36], 0, 4])
+let c = Conf {}
+c.limits["b"] = 2
+assert_eq([c.limits, Conf {}.limits, c.row], [["a": 1, "b": 2], ["a": 1], [1]])
+let boxed: Boxed<number> = Boxed {}
+boxed.items.push(2)
+boxed.by["k"] = 3
+assert_eq([boxed, Boxed {}], [Boxed { items: [2], by: ["k": 3] }, Boxed {}])
+let m: Maybe = [3].first()
+assert_eq(match m { none => 0, n => n + 1 }, 4)
+if m != none {
+    assert_eq(m + 1, 4)
+}

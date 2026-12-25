@@ -138,3 +138,248 @@ print(?, b ?? ?)
         (binary_expression
           (identifier)
           (hole))))))
+
+==================
+Numbers in every form
+==================
+
+n += 1_000.5e-3
+print(0xff_FF, 0b10, 0o17, 1.)
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (number))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (number)
+        (number)
+        (number)
+        (number)))))
+
+==================
+Text over several lines and raw text
+==================
+
+let a = """
+  one "two" ""three""
+  /* text */ ${b + "c"} \u{1f600}
+  """
+let c = r"\d ${" + r"""a "b" \"""
+print("""x""", "", "// /* text")
+
+---
+
+(source_file
+  (let_statement
+    (identifier)
+    (string
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (string_content)
+      (interpolation
+        (binary_expression
+          (identifier)
+          (string
+            (string_content))))
+      (string_content)
+      (escape_sequence)
+      (string_content)))
+  (let_statement
+    (identifier)
+    (binary_expression
+      (string)
+      (string)))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (arguments
+        (string
+          (string_content))
+        (string)
+        (string
+          (string_content))))))
+
+==================
+Block comments
+==================
+
+/* one /* two */ // **/ let a = 1 /* " */ + /***/ 2
+/* a
+b */
+
+---
+
+(source_file
+  (block_comment)
+  (let_statement
+    (identifier)
+    (binary_expression
+      (number)
+      (block_comment)
+      (block_comment)
+      (number)))
+  (block_comment))
+
+==================
+Bit operations and types that close together
+==================
+
+x <<= a | b & ~c >> 1 == 2
+let t: list<list<number>> = 1
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (unary_expression
+              (identifier))
+            (number))))
+      (number)))
+  (let_statement
+    (identifier)
+    (generic_type
+      (type_identifier)
+      (generic_type
+        (type_identifier)
+        (type_identifier)))
+    (number)))
+
+================================================================================
+Patterns that look inside
+================================================================================
+
+let size = match value {
+    Some(Circle(r) | Rect(r, _)) if r > 1 => r,
+    1..=9 | -5..0 => return,
+    Point { x: 0, y } => y
+    { "a b": [first, ..rest], c } => first,
+    [] => { 2 }
+    _ => break
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (match_expression
+      (identifier)
+      (match_arm
+        (variant_pattern
+          (identifier)
+          (bindings
+            (or_pattern
+              (variant_pattern
+                (identifier)
+                (bindings
+                  (identifier)))
+              (variant_pattern
+                (identifier)
+                (bindings
+                  (identifier)
+                  (identifier))))))
+        (binary_expression
+          (identifier)
+          (number))
+        (identifier))
+      (match_arm
+        (or_pattern
+          (range_pattern
+            (number)
+            (number))
+          (range_pattern
+            (negative_number
+              (number))
+            (number)))
+        (return_statement))
+      (match_arm
+        (struct_pattern
+          (identifier)
+          (field_pattern
+            (identifier)
+            (number))
+          (field_pattern
+            (identifier)))
+        (identifier))
+      (match_arm
+        (record_pattern
+          (field_pattern
+            (string
+              (string_content))
+            (list_pattern
+              (identifier)
+              (rest_pattern
+                (identifier))))
+          (field_pattern
+            (identifier)))
+        (identifier))
+      (match_arm
+        (list_pattern)
+        (block
+          (expression_statement
+            (number))))
+      (match_arm
+        (identifier)
+        (break_statement)))))
+
+==================
+Maps, their types and a call of from
+==================
+
+let m: map<string, list<number>> = ["a": [1], b: []]
+let empty = [:]
+Map.from(m["a"])
+
+---
+
+(source_file
+  (let_statement
+    (identifier)
+    (generic_type
+      (type_identifier)
+      (type_identifier)
+      (generic_type
+        (type_identifier)
+        (type_identifier)))
+    (map
+      (map_entry
+        (string
+          (string_content))
+        (list
+          (number)))
+      (map_entry
+        (identifier)
+        (list))))
+  (let_statement
+    (identifier)
+    (map))
+  (expression_statement
+    (call_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (arguments
+        (index_expression
+          (identifier)
+          (string
+          (string_content)))))))

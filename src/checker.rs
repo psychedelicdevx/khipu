@@ -1,4 +1,8 @@
+mod arguments;
+mod cases;
 mod files;
+mod narrow;
+mod patterns;
 mod ranges;
 
 use std::collections::{HashMap, HashSet};
@@ -7,18 +11,21 @@ use std::rc::Rc;
 
 use serde_json::json;
 
+use crate::arguments::name as name_of;
 use crate::compiler::Check;
 use crate::cost::{Amount, Costs};
 use crate::error::{Error, Stage};
 use crate::library::{Loaded, broken};
 use crate::parser::{
-    Arm, ArmBody, Block, EnumDecl, Expr, Import, Name, Op, Pattern, Stmt, StructDecl, Type,
-    contract_text, requirements,
+    ArmBody, Block, EnumDecl, Expr, Import, MAP_OF, Name, Op, Stmt, StructDecl, Type,
+    contract_text, named_type, requirements,
 };
 use crate::property::{Node, visit_block};
 use crate::value::expected;
+use arguments::Shape;
 pub use files::Files;
-use files::{Outline, renamed_variants};
+use files::Outline;
+use narrow::{Flow, Known, bare};
 
 struct Function {
     name: String,
@@ -31,30 +38,57 @@ struct Function {
 struct Method {
     has_self: bool,
     params: Vec<Type>,
+    shape: Shape,
     returns: Type,
+}
+
+type Bindings = HashMap<String, Type>;
+
+#[derive(Clone, Default, PartialEq)]
+struct EnumInfo {
+    params: Vec<String>,
+    variants: Vec<(String, Vec<Type>)>,
+}
+
+impl EnumInfo {
+    fn renamed(&self, name: &dyn Fn(&Name) -> Option<Name>) -> Self {
+        let renamed = |(variant, payload): &(String, Vec<Type>)| {
+            let payload = payload.iter().map(|ty| ty.renamed(name)).collect();
+            (variant.clone(), payload)
+        };
+        EnumInfo {
+            params: self.params.clone(),
+            variants: self.variants.iter().map(renamed).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Default, PartialEq)]
 struct StructInfo {
+    params: Vec<String>,
     fields: Vec<(String, Type)>,
+    defaults: HashSet<String>,
     methods: HashMap<String, Method>,
 }
 
 impl StructInfo {
-    fn renamed(&self, name: &impl Fn(&Name) -> Option<Name>) -> Self {
+    fn renamed(&self, name: &dyn Fn(&Name) -> Option<Name>) -> Self {
         let fields = self.fields.iter();
         let methods = self.methods.iter().map(|(method, found)| {
             let found = Method {
                 has_self: found.has_self,
                 params: found.params.iter().map(|ty| ty.renamed(name)).collect(),
+                shape: found.shape.clone(),
                 returns: found.returns.renamed(name),
             };
             (method.clone(), found)
         });
         StructInfo {
+            params: self.params.clone(),
             fields: fields
                 .map(|(field, ty)| (field.clone(), ty.renamed(name)))
                 .collect(),
+            defaults: self.defaults.clone(),
             methods: methods.collect(),
         }
     }
@@ -63,8 +97,9 @@ impl StructInfo {
 #[derive(Clone)]
 struct Saved {
     globals: HashMap<String, Type>,
+    shapes: Vec<HashMap<String, Shape>>,
     structs: HashMap<Name, StructInfo>,
-    enums: HashMap<Name, Vec<(String, Vec<Type>)>>,
+    enums: HashMap<Name, EnumInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -135,11 +170,13 @@ impl Hole {
 
 pub struct Checker {
     scopes: Vec<HashMap<String, Type>>,
+    shapes: Vec<HashMap<String, Shape>>,
     functions: Vec<Function>,
     generics: Vec<Vec<String>>,
     structs: HashMap<Name, StructInfo>,
-    enums: HashMap<Name, Vec<(String, Vec<Type>)>>,
+    enums: HashMap<Name, EnumInfo>,
     later: HashMap<String, usize>,
+    flow: Flow,
     line: usize,
     wanted: Option<Type>,
     given_back: Option<Type>,
@@ -209,11 +246,13 @@ impl Checker {
         }
         Checker {
             scopes: vec![globals],
+            shapes: Vec::new(),
             functions: Vec::new(),
             generics: Vec::new(),
             structs: HashMap::new(),
             enums: HashMap::new(),
             later: HashMap::new(),
+            flow: Flow::default(),
             line: 1,
             wanted: None,
             given_back: None,
@@ -252,9 +291,11 @@ impl Checker {
         self.holes.clear();
         self.outlines.clear();
         self.missing.clear();
+        self.flow.begin(program);
         if let Err(error) = self.block(program) {
             self.note(error);
         }
+        self.flow.end();
         self.wanted = None;
         self.given_back = None;
         let result = if self.more.is_empty() {
@@ -275,6 +316,7 @@ impl Checker {
     fn saved(&self) -> Saved {
         Saved {
             globals: self.scopes[0].clone(),
+            shapes: self.shapes.clone(),
             structs: self.structs.clone(),
             enums: self.enums.clone(),
         }
@@ -282,6 +324,7 @@ impl Checker {
 
     fn restore(&mut self, saved: Saved) {
         self.scopes[0] = saved.globals;
+        self.shapes = saved.shapes;
         self.structs = saved.structs;
         self.enums = saved.enums;
     }
@@ -365,6 +408,11 @@ impl Checker {
                 .collect();
             names.sort_by_key(|(name, _)| *name);
             for (name, ty) in names {
+                let known = self.flow.known.contains(&(depth, name.clone()));
+                let ty = if known { strip(ty) } else { ty };
+                if matches!(ty, Type::Alias(own, _) if *own.text == **name) {
+                    continue;
+                }
                 let builtin = depth == 0
                     && matches!(
                         (ty, expected),
@@ -377,15 +425,16 @@ impl Checker {
                 if !builtin && assignable(ty, expected) {
                     found.push((name.clone(), ty.clone()));
                 }
-                if let Type::Struct(owner) = ty
+                if let Type::Struct(owner, args) = ty
                     && *expected != Type::Any
                     && let Some(info) = self.structs.get(owner)
                 {
                     found.extend(
                         info.fields
                             .iter()
+                            .map(|(field, ty)| (field, ty.filled(&info.params, args)))
                             .filter(|(_, ty)| assignable(ty, expected))
-                            .map(|(field, ty)| (format!("{name}.{field}"), ty.clone())),
+                            .map(|(field, ty)| (format!("{name}.{field}"), ty)),
                     );
                 }
             }
@@ -417,6 +466,7 @@ impl Checker {
         for (name, ty) in &scope {
             self.names.push((self.line, name.clone(), ty.clone()));
         }
+        self.shapes.truncate(self.scopes.len());
         self.scopes.push(scope);
     }
 
@@ -446,38 +496,49 @@ impl Checker {
 
     #[must_use]
     pub fn members(&self, ty: &Type) -> Vec<(String, Type)> {
-        let method = |method: &Method| {
+        let method = |method: &Method, args: &[Type], params: &[String]| {
             Type::Function(method.params.clone(), Box::new(method.returns.clone()))
+                .filled(params, args)
         };
         let mut found: Vec<(String, Type)> = match ty {
-            Type::Struct(name) => self.structs.get(name).map_or(Vec::new(), |info| {
+            Type::Struct(name, args) => self.structs.get(name).map_or(Vec::new(), |info| {
+                let fields = info.fields.iter();
                 let methods = info.methods.iter().filter(|(_, m)| m.has_self);
-                info.fields
-                    .iter()
-                    .cloned()
-                    .chain(methods.map(|(name, m)| (name.clone(), method(m))))
+                fields
+                    .map(|(field, ty)| (field.clone(), ty.filled(&info.params, args)))
+                    .chain(methods.map(|(name, m)| (name.clone(), method(m, args, &info.params))))
                     .collect()
             }),
             Type::StructDef(name) => self.structs.get(name).map_or(Vec::new(), |info| {
                 let statics = info.methods.iter().filter(|(_, m)| !m.has_self);
-                statics.map(|(name, m)| (name.clone(), method(m))).collect()
+                statics
+                    .map(|(name, m)| (name.clone(), method(m, &[], &[])))
+                    .collect()
             }),
-            Type::EnumDef(name) => self.enums.get(name).map_or(Vec::new(), |variants| {
-                variants
+            Type::EnumDef(name) => self.enums.get(name).map_or(Vec::new(), |info| {
+                let whole = self.whole(ty);
+                info.variants
                     .iter()
-                    .map(|(variant, fields)| {
-                        let ty = if fields.is_empty() {
-                            Type::Enum(name.clone())
+                    .map(|(variant, payload)| {
+                        let ty = if payload.is_empty() {
+                            whole.clone()
                         } else {
-                            Type::Function(fields.clone(), Box::new(Type::Enum(name.clone())))
+                            Type::Function(payload.clone(), Box::new(whole.clone()))
                         };
                         (variant.clone(), ty)
                     })
                     .collect()
             }),
-            Type::List(_) | Type::Str | Type::Number | Type::Bool => {
+            Type::List(_)
+            | Type::Map(..)
+            | Type::Set(_)
+            | Type::Str
+            | Type::Number
+            | Type::Bool => {
                 let prefix = match ty {
                     Type::List(_) => "list#",
+                    Type::Map(..) => "map#",
+                    Type::Set(_) => "set#",
                     Type::Str => "string#",
                     Type::Number => "number#",
                     _ => "bool#",
@@ -502,12 +563,43 @@ impl Checker {
         found
     }
 
+    #[must_use]
+    pub fn whole(&self, def: &Type) -> Type {
+        let args = self.params_of(def).iter().cloned().map(Type::Param);
+        match def {
+            Type::StructDef(name) => Type::Struct(name.clone(), args.collect()),
+            Type::EnumDef(name) => Type::Enum(name.clone(), args.collect()),
+            other => other.clone(),
+        }
+    }
+
+    fn params_of(&self, def: &Type) -> &[String] {
+        match def {
+            Type::StructDef(name) | Type::Struct(name, _) => {
+                self.structs.get(name).map_or(&[], |info| &info.params)
+            }
+            Type::EnumDef(name) | Type::Enum(name, _) => {
+                self.enums.get(name).map_or(&[], |info| &info.params)
+            }
+            _ => &[],
+        }
+    }
+
     fn declare(&mut self, name: &str, ty: Type) {
         self.names.push((self.line, name.to_string(), ty.clone()));
         self.place(name, ty);
     }
 
     fn variable(&self, name: &str) -> Result<Type, Error> {
+        match self.found(name)? {
+            Type::Alias(own, _) if *own.text == *name => {
+                self.fail(format!("'{name}' is a type, not a value"))
+            }
+            found => Ok(found),
+        }
+    }
+
+    fn found(&self, name: &str) -> Result<Type, Error> {
         let local = self.scopes[1..]
             .iter()
             .rev()
@@ -527,32 +619,76 @@ impl Checker {
 
     fn resolve(&self, ty: &Type) -> Result<Type, Error> {
         Ok(match ty {
-            Type::Named(name) => {
+            Type::Named(name, args) => {
+                let args = self.resolve_all(args)?;
                 if self.generics.iter().any(|params| params.contains(name)) {
+                    if !args.is_empty() {
+                        return self.fail(format!("'{name}' expects 0 types, got {}", args.len()));
+                    }
                     Type::Param(name.clone())
                 } else if let Some(found) = self.named(name) {
-                    match found {
-                        Type::StructDef(name) => Type::Struct(name),
-                        Type::EnumDef(name) => Type::Enum(name),
-                        other => other,
-                    }
+                    self.applied(&found, args)?
                 } else if let Some(problem) = self.missing_type(name) {
                     return Err(problem.clone());
                 } else {
                     return self.fail(format!("unknown type '{name}'"));
                 }
             }
-            Type::List(inner) => Type::List(Box::new(self.resolve(inner)?)),
-            Type::Optional(inner) => Type::Optional(Box::new(self.resolve(inner)?)),
-            Type::Function(params, returns) => Type::Function(
-                params
+            Type::Alias(name, _)
+                if self
+                    .generics
                     .iter()
-                    .map(|p| self.resolve(p))
-                    .collect::<Result<_, _>>()?,
-                Box::new(self.resolve(returns)?),
-            ),
+                    .any(|all| all.iter().any(|one| **one == *name.text)) =>
+            {
+                Type::Param(name.text.to_string())
+            }
+            Type::Alias(name, inner) => Type::Alias(name.clone(), Box::new(self.resolve(inner)?)),
+            Type::List(inner) => Type::List(Box::new(self.resolve(inner)?)),
+            Type::Set(inner) => self.keyed(Type::Set(Box::new(self.resolve(inner)?)))?,
+            Type::Map(key, value) => self.keyed(Type::Map(
+                Box::new(self.resolve(key)?),
+                Box::new(self.resolve(value)?),
+            ))?,
+            Type::Optional(inner) => self.resolve(inner)?.optional(),
+            Type::Function(params, returns) => {
+                Type::Function(self.resolve_all(params)?, Box::new(self.resolve(returns)?))
+            }
             other => other.clone(),
         })
+    }
+
+    fn resolve_all(&self, types: &[Type]) -> Result<Vec<Type>, Error> {
+        types.iter().map(|ty| self.resolve(ty)).collect()
+    }
+
+    fn applied(&self, def: &Type, mut args: Vec<Type>) -> Result<Type, Error> {
+        let params = self.params_of(def);
+        if args.is_empty() {
+            args = vec![Type::Any; params.len()];
+        }
+        if args.len() != params.len() {
+            return self.fail(format!(
+                "'{}' expects {} type{}, got {}",
+                self.whole(def),
+                params.len(),
+                if params.len() == 1 { "" } else { "s" },
+                args.len()
+            ));
+        }
+        Ok(match def {
+            Type::StructDef(name) => Type::Struct(name.clone(), args),
+            Type::EnumDef(name) => Type::Enum(name.clone(), args),
+            other => other.clone(),
+        })
+    }
+
+    fn keyed(&self, ty: Type) -> Result<Type, Error> {
+        match no_key(&ty) {
+            Some(key) => self.fail(format!(
+                "a key must be a number, a string, a bool or an enum variant, got {key}"
+            )),
+            None => Ok(ty),
+        }
     }
 
     fn named(&self, name: &str) -> Option<Type> {
@@ -561,11 +697,9 @@ impl Checker {
             .iter()
             .rev()
             .find_map(|scope| match scope.get(name) {
-                Some(ty @ (Type::StructDef(found) | Type::EnumDef(found)))
-                    if *found.text == *name =>
-                {
-                    Some(ty.clone())
-                }
+                Some(
+                    ty @ (Type::StructDef(found) | Type::EnumDef(found) | Type::Alias(found, _)),
+                ) if *found.text == *name => Some(ty.clone()),
                 _ => None,
             })
             .or_else(|| {
@@ -637,13 +771,13 @@ impl Checker {
         let enums: Vec<_> = outline
             .enums
             .iter()
-            .map(|(name, variants)| (self.at_home(name), renamed_variants(variants, &here)))
+            .map(|(name, info)| (self.at_home(name), info.renamed(&here)))
             .collect();
         for (name, info) in structs {
             self.structs.entry(name).or_insert(info);
         }
-        for (name, variants) in enums {
-            self.enums.entry(name).or_insert(variants);
+        for (name, info) in enums {
+            self.enums.entry(name).or_insert(info);
         }
     }
 
@@ -665,7 +799,22 @@ impl Checker {
         }
     }
 
+    fn known(&self, name: &str) -> Result<Type, Error> {
+        let ty = self.variable(name)?;
+        Ok(if self.is_known(name) {
+            strip(&ty).clone()
+        } else {
+            ty
+        })
+    }
+
     fn place(&mut self, name: &str, ty: Type) {
+        self.flow
+            .known
+            .remove(&(self.scopes.len() - 1, name.to_string()));
+        if let Some(shapes) = self.shapes.get_mut(self.scopes.len() - 1) {
+            shapes.remove(name);
+        }
         self.scopes
             .last_mut()
             .expect("there is always a scope")
@@ -673,18 +822,12 @@ impl Checker {
     }
 
     fn erase(&self, ty: &Type) -> Type {
-        match ty {
+        ty.mapped(&|ty| match ty {
             Type::Param(name) if !self.generics.iter().any(|params| params.contains(name)) => {
-                Type::Any
+                Some(Type::Any)
             }
-            Type::List(inner) => Type::List(Box::new(self.erase(inner))),
-            Type::Optional(inner) => Type::Optional(Box::new(self.erase(inner))),
-            Type::Function(params, returns) => Type::Function(
-                params.iter().map(|p| self.erase(p)).collect(),
-                Box::new(self.erase(returns)),
-            ),
-            other => other.clone(),
-        }
+            _ => None,
+        })
     }
 
     fn resolve_option(&self, ty: &Option<Type>) -> Result<Option<Type>, Error> {
@@ -692,10 +835,17 @@ impl Checker {
     }
 
     fn scoped(&mut self, block: &Block) -> Result<(), Error> {
+        self.shapes.truncate(self.scopes.len());
         self.scopes.push(HashMap::new());
         let result = self.block(block);
-        self.scopes.pop();
+        self.leave();
         result
+    }
+
+    fn leave(&mut self) {
+        self.scopes.pop();
+        let depth = self.scopes.len();
+        self.flow.known.retain(|(at, _)| *at < depth);
     }
 
     fn types(&mut self, block: &Block) -> Result<(), Error> {
@@ -705,12 +855,20 @@ impl Checker {
                 Stmt::Struct(decl) => {
                     let name = Name::from(&*decl.name);
                     self.place(&decl.name, Type::StructDef(name.clone()));
-                    self.structs.insert(name, StructInfo::default());
+                    let info = StructInfo {
+                        params: decl.type_params.clone(),
+                        ..StructInfo::default()
+                    };
+                    self.structs.insert(name, info);
                 }
                 Stmt::Enum(decl) => {
                     let name = Name::from(&*decl.name);
                     self.place(&decl.name, Type::EnumDef(name.clone()));
-                    self.enums.insert(name, Vec::new());
+                    let info = EnumInfo {
+                        params: decl.type_params.clone(),
+                        variants: Vec::new(),
+                    };
+                    self.enums.insert(name, info);
                 }
                 _ => {}
             }
@@ -724,13 +882,30 @@ impl Checker {
         }
         for (line, stmt) in block {
             self.line = *line;
+            self.name_type(stmt)?;
+        }
+        for (line, stmt) in block {
+            self.line = *line;
             match stmt {
-                Stmt::Struct(decl) => self.register_struct(decl)?,
-                Stmt::Enum(decl) => self.register_enum(decl)?,
+                Stmt::Struct(decl) => {
+                    self.with_params(&decl.type_params, |checker| checker.register_struct(decl))?;
+                }
+                Stmt::Enum(decl) => {
+                    self.with_params(&decl.type_params, |checker| checker.register_enum(decl))?;
+                }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    fn name_type(&mut self, stmt: &Stmt) -> Result<bool, Error> {
+        let Some((name, ty)) = named_type(stmt) else {
+            return Ok(false);
+        };
+        let ty = Type::Alias(name.clone(), Box::new(self.resolve(ty)?));
+        self.declare(&name.text, ty);
+        Ok(true)
     }
 
     fn signatures(&mut self, library: &Block) -> Result<(), Error> {
@@ -823,16 +998,36 @@ impl Checker {
         Ok(Type::Function(params, Box::new(returns)))
     }
 
+    fn with_params<T>(
+        &mut self,
+        params: &[String],
+        read: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.generics.push(params.to_vec());
+        let result = read(self);
+        self.generics.pop();
+        result
+    }
+
     fn register_struct(&mut self, decl: &StructDecl) -> Result<(), Error> {
-        let mut info = StructInfo::default();
+        let mut info = StructInfo {
+            params: decl.type_params.clone(),
+            ..StructInfo::default()
+        };
         for (field, ty) in &decl.fields {
             info.fields.push((field.clone(), self.resolve(ty)?));
         }
+        info.defaults = decl
+            .defaults
+            .iter()
+            .map(|(field, _)| field.clone())
+            .collect();
         for (method, function) in &decl.methods {
             let Expr::Function {
                 type_params,
                 params,
                 param_types,
+                defaults,
                 returns,
                 uses,
                 body,
@@ -856,6 +1051,8 @@ impl Checker {
             let has_self = params.first().is_some_and(|p| p == "self");
             self.generics.push(type_params.clone());
             let signature = self.signature(&param_types[usize::from(has_self)..], returns);
+            let own = usize::from(has_self);
+            let shape = Shape::of(&params[own..], &defaults[own..]);
             self.generics.pop();
             let Type::Function(params, returns) = signature? else {
                 continue;
@@ -865,6 +1062,7 @@ impl Checker {
                 Method {
                     has_self,
                     params,
+                    shape,
                     returns: *returns,
                 },
             );
@@ -877,13 +1075,13 @@ impl Checker {
     fn register_enum(&mut self, decl: &EnumDecl) -> Result<(), Error> {
         let mut variants = Vec::new();
         for (variant, payload) in &decl.variants {
-            let payload = payload
-                .iter()
-                .map(|ty| self.resolve(ty))
-                .collect::<Result<Vec<_>, _>>()?;
-            variants.push((variant.clone(), payload));
+            variants.push((variant.clone(), self.resolve_all(payload)?));
         }
-        self.enums.insert(Name::from(&*decl.name), variants);
+        let info = EnumInfo {
+            params: decl.type_params.clone(),
+            variants,
+        };
+        self.enums.insert(Name::from(&*decl.name), info);
         self.declare(&decl.name, Type::EnumDef(Name::from(&*decl.name)));
         Ok(())
     }
@@ -911,20 +1109,29 @@ impl Checker {
             let signature = self.signature(param_types, returns);
             self.generics.pop();
             self.declare(name, signature?);
+            if let Stmt::Let(_, _, function) = stmt {
+                self.describe(name, function);
+            }
         }
         Ok(())
     }
 
     fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
+        if self.name_type(stmt)? {
+            return Ok(());
+        }
         match stmt {
             Stmt::Let(name, None, function @ Expr::Function { .. }) if self.scopes.len() > 1 => {
                 self.given_back = None;
                 self.predeclare(stmt)?;
                 let actual = self.expression(function)?;
                 self.declare(name, widen(actual));
+                self.describe(name, function);
             }
             Stmt::Let(name, annotation, expr) => {
+                let apart = name.contains('#');
                 self.wanted = match annotation {
+                    Some(_) if apart => None,
                     Some(ty) => self.resolve(ty).ok(),
                     None => self.given_back.take(),
                 };
@@ -933,17 +1140,40 @@ impl Checker {
                     Some(expected) => {
                         let expected = self.resolve(expected)?;
                         self.expect(&actual, &expected, || {
+                            if apart {
+                                return format!(
+                                    "the value taken apart should be {expected}, got {actual}"
+                                );
+                            }
                             format!("'{name}' should be {expected}, got {actual}")
                         })?;
-                        expected
+                        match (&actual, &expected) {
+                            (Type::Struct(given, _), Type::Struct(named, _))
+                                if apart && given == named =>
+                            {
+                                actual
+                            }
+                            _ => expected,
+                        }
                     }
-                    None => widen(actual),
+                    None => match bare(expr) {
+                        Expr::Variable(from) if self.is_known(from) => {
+                            let ty = self.variable(from)?;
+                            self.declare(name, ty);
+                            self.know(name);
+                            return Ok(());
+                        }
+                        _ => widen(actual),
+                    },
                 };
                 self.declare(name, ty);
+                if annotation.is_none() {
+                    self.describe(name, expr);
+                }
             }
             Stmt::Assign(name, expr) => {
                 let expected = match self.variable(name) {
-                    Err(_) if !self.later.contains_key(name) => {
+                    Err(_) if !self.later.contains_key(name) && self.found(name).is_err() => {
                         return self.fail(format!(
                             "'{name}' is not defined, use 'let {name} = ...' first"
                         ));
@@ -954,16 +1184,18 @@ impl Checker {
                 self.expect(&actual, &expected, || {
                     format!("'{name}' should be {expected}, got {actual}")
                 })?;
+                self.changed(name, &actual);
             }
             Stmt::SetIndex(target, index, value) => {
                 let target = self.expression(target)?;
-                self.wanting(index, index_type(&target))?;
+                let index = self.wanting(index, index_type(&target))?;
+                self.key_fits(&target, &index)?;
                 self.wanted = match &target {
-                    Type::List(item) => Some((**item).clone()),
+                    Type::List(item) | Type::Map(_, item) => Some((**item).clone()),
                     _ => None,
                 };
                 let value = self.expression(value)?;
-                if let Type::List(item) = &target {
+                if let Type::List(item) | Type::Map(_, item) = &target {
                     self.expect(&value, item, || format!("cannot put {value} into {target}"))?;
                 }
             }
@@ -971,20 +1203,17 @@ impl Checker {
                 let target = self.expression(target)?;
                 self.owned(*at, &target);
                 self.wanted = match &target {
-                    Type::Struct(name) => self.field_type(name, field),
+                    Type::Struct(name, args) => self.field_type(name, args, field),
                     _ => None,
                 };
                 let value = self.expression(value)?;
-                if let Type::Struct(name) = &target {
-                    let info = self.structs.get(name).cloned().unwrap_or_default();
-                    match info.fields.iter().find(|(f, _)| f == field) {
-                        Some((_, expected)) => {
-                            self.expect(&value, expected, || {
-                                format!("'{name}.{field}' should be {expected}, got {value}")
-                            })?;
-                        }
-                        None => return self.fail(format!("{name} has no field '{field}'")),
-                    }
+                if let Type::Struct(name, args) = &target {
+                    let Some(expected) = self.field_type(name, args, field) else {
+                        return self.fail(format!("{name} has no field '{field}'"));
+                    };
+                    self.expect(&value, &expected, || {
+                        format!("'{name}.{field}' should be {expected}, got {value}")
+                    })?;
                 }
             }
             Stmt::If(condition, then_block, else_block) => {
@@ -993,19 +1222,46 @@ impl Checker {
                 if gives_back(then_block) {
                     self.given_back = self.functions.last().and_then(|f| f.returns.clone());
                 }
+                let before = self.flow.known.clone();
+                self.suppose(condition, true);
                 self.scoped(then_block)?;
                 self.given_back = None;
+                let after = std::mem::replace(&mut self.flow.known, before);
+                self.suppose(condition, false);
                 if let Some(else_block) = else_block {
                     self.scoped(else_block)?;
                 }
+                let only_then = matches!(condition, Expr::Bool(true))
+                    || else_block.as_ref().is_some_and(|block| self.leaves(block));
+                if !self.leaves(then_block) {
+                    if only_then {
+                        self.flow.known = after;
+                    } else {
+                        self.flow.meet(&after);
+                    }
+                }
             }
             Stmt::While(condition, body) => {
-                self.condition(condition, "while")?;
-                self.scoped(body)?;
+                let mut tested = Known::new();
+                let turn = self.turns(body, |checker| {
+                    checker.condition(condition, "while")?;
+                    tested.clone_from(&checker.flow.known);
+                    checker.suppose(condition, true);
+                    checker.scoped(body)
+                })?;
+                self.flow.known = tested;
+                self.suppose(condition, false);
+                match turn.out {
+                    Some(out) if matches!(condition, Expr::Bool(true)) => self.flow.known = out,
+                    Some(out) => self.flow.meet(&out),
+                    None => {}
+                }
+                let depth = self.scopes.len();
+                self.flow.known.retain(|(at, _)| *at < depth);
             }
             Stmt::For(name, iterable, body) => {
                 let item = match self.wanting(iterable, Type::List(Box::new(Type::Any)))? {
-                    Type::List(item) => *item,
+                    Type::List(item) | Type::Set(item) | Type::Map(item, _) => *item,
                     Type::Any | Type::Param(_) => Type::Any,
                     Type::Str => Type::Str,
                     Type::Record => {
@@ -1015,10 +1271,16 @@ impl Checker {
                         return self.fail(format!("for needs a list or a string, got {other}"));
                     }
                 };
-                self.enter(HashMap::from([(name.clone(), item)]));
-                let result = self.block(body);
-                self.scopes.pop();
-                result?;
+                let turn = self.turns(body, |checker| {
+                    checker.enter(HashMap::from([(name.clone(), item.clone())]));
+                    let result = checker.block(body);
+                    checker.leave();
+                    result
+                })?;
+                self.flow.known = turn.start;
+                if let Some(out) = turn.out {
+                    self.flow.meet(&out);
+                }
             }
             Stmt::Return(expr) => {
                 self.wanted = self.functions.last().and_then(|f| f.returns.clone());
@@ -1054,51 +1316,62 @@ impl Checker {
                 }
             }
             Stmt::Struct(decl) => {
-                let name = Name::from(&*decl.name);
-                let self_type = Type::Struct(name.clone());
-                for (method, function) in &decl.methods {
-                    if let Expr::Function {
-                        type_params,
-                        params,
-                        param_types,
-                        returns,
-                        uses,
-                        costs,
-                        body,
-                        ..
-                    } = function
-                    {
-                        let label = format!("{}.{method}", decl.name);
-                        let checked = self.function(
-                            &label,
-                            type_params,
-                            params,
-                            param_types,
-                            returns,
-                            Some(uses.as_deref().unwrap_or_default()),
-                            body,
-                            Some(&self_type),
-                        )?;
-                        self.costs(costs.as_ref(), params, &checked)?;
-                        if let Type::Function(_, inferred) = checked
-                            && let Some(found) = self
-                                .structs
-                                .get_mut(&name)
-                                .and_then(|info| info.methods.get_mut(method))
-                        {
-                            found.returns = *inferred;
-                        }
-                    }
-                }
+                self.with_params(&decl.type_params, |checker| {
+                    checker.field_defaults(decl)?;
+                    checker.methods(decl)
+                })?;
             }
             Stmt::Test(test, body) => {
                 self.function(test.title(), &[], &[], &[], &None, None, body, None)?;
             }
-            Stmt::Enum(_) | Stmt::Break | Stmt::Continue => {}
+            Stmt::Break | Stmt::Continue => self.flow.jump(stmt),
+            Stmt::Enum(_) => {}
             Stmt::Expr(expr) => {
                 let given = self.expression(expr)?;
+                self.suppose_asserted(expr);
                 if self.scopes.len() == 1 {
                     self.given = Some(given);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn methods(&mut self, decl: &StructDecl) -> Result<(), Error> {
+        let name = Name::from(&*decl.name);
+        let self_type = self.whole(&Type::StructDef(name.clone()));
+        for (method, function) in &decl.methods {
+            if let Expr::Function {
+                type_params,
+                params,
+                param_types,
+                returns,
+                uses,
+                costs,
+                body,
+                ..
+            } = function
+            {
+                let label = format!("{}.{method}", decl.name);
+                self.defaults(function)?;
+                let checked = self.function(
+                    &label,
+                    type_params,
+                    params,
+                    param_types,
+                    returns,
+                    Some(uses.as_deref().unwrap_or_default()),
+                    body,
+                    Some(&self_type),
+                )?;
+                self.costs(costs.as_deref(), params, &checked)?;
+                if let Type::Function(_, inferred) = checked
+                    && let Some(found) = self
+                        .structs
+                        .get_mut(&name)
+                        .and_then(|info| info.methods.get_mut(method))
+                {
+                    found.returns = *inferred;
                 }
             }
         }
@@ -1114,14 +1387,17 @@ impl Checker {
         if assignable(actual, expected) {
             return Ok(());
         }
-        let mut message = message();
+        self.fail(message() + &self.why(actual, expected))
+    }
+
+    fn why(&self, actual: &Type, expected: &Type) -> String {
+        let mut why = String::new();
         if let Type::Optional(inner) = actual
             && assignable(inner, expected)
         {
-            message.push_str(" (it might be none, use ?? to give a fallback)");
+            why.push_str(" (it might be none, use ?? to give a fallback)");
         }
-        message.push_str(&self.apart(actual, expected));
-        self.fail(message)
+        why + &self.apart(actual, expected)
     }
 
     fn apart(&self, left: &Type, right: &Type) -> String {
@@ -1193,6 +1469,10 @@ impl Checker {
         let returns = self.resolve_option(returns)?;
 
         let earlier = self.holes.len();
+        let outside = self.flow.enter(self.scopes.len(), body);
+        if self_type.is_some() {
+            self.flow.known.clear();
+        }
         self.enter(scope);
         self.functions.push(Function {
             name: label.to_string(),
@@ -1208,6 +1488,7 @@ impl Checker {
             .unwrap_or_default();
         self.account(label, uses, used);
         self.scopes.pop();
+        self.flow.leave(outside);
         result?;
         if self.holes.len() > earlier {
             let contracts = contracts(body);
@@ -1217,7 +1498,7 @@ impl Checker {
         }
 
         if let Some(expected) = &returns
-            && !matches!(expected, Type::Any | Type::None | Type::Optional(_))
+            && !matches!(expected.plain(), Type::Any | Type::None | Type::Optional(_))
             && !always_returns(body)
         {
             return self.fail(format!(
@@ -1265,7 +1546,8 @@ impl Checker {
             match (&ty, length) {
                 (Type::Any, _)
                 | (Type::Number, false)
-                | (Type::List(_) | Type::Str | Type::Bytes, true) => {}
+                | (Type::List(_) | Type::Map(..) | Type::Set(_) | Type::Str | Type::Bytes, true) => {
+                }
                 (_, false) => return self.fail(format!("costs needs a number, got {ty}")),
                 (_, true) => {
                     return self.fail(format!("costs needs a list or a string in len, got {ty}"));
@@ -1326,21 +1608,26 @@ impl Checker {
     }
 
     fn expression(&mut self, expr: &Expr) -> Result<Type, Error> {
-        let wanted = self.wanted.take();
+        let wanted = self.wanted.take().map(plainly);
         match expr {
-            Expr::Index(..) | Expr::Field(..) | Expr::OptionalField(..) => self.member(expr),
+            Expr::Index(..) | Expr::Field(..) | Expr::OptionalField(..) => {
+                self.member(expr, wanted.as_ref())
+            }
             Expr::Negate(_) | Expr::Not(_) | Expr::Binary(..) => self.operation(expr, wanted),
-            Expr::Call(callee, args) => self.call(callee, args),
+            Expr::Call(callee, args) if is_map(callee) => self.map_literal(args, wanted),
+            Expr::Call(callee, args) => self.call(callee, args, wanted.as_ref()),
             _ => self.other(expr, wanted),
         }
+        .map(plainly)
     }
 
     #[inline(never)]
-    fn member(&mut self, expr: &Expr) -> Result<Type, Error> {
+    fn member(&mut self, expr: &Expr, wanted: Option<&Type>) -> Result<Type, Error> {
         Ok(match expr {
             Expr::Index(target, index) => {
                 let target = self.expression(target)?;
                 let index = self.wanting(index, index_type(&target))?;
+                self.key_fits(&target, &index)?;
                 let index_ok = matches!(index, Type::Number | Type::Any | Type::Param(_));
                 match &target {
                     Type::List(item) if index_ok => (**item).clone(),
@@ -1352,6 +1639,7 @@ impl Checker {
                     Type::Record if index == Type::Number => {
                         return self.fail("record fields are named with strings, got number");
                     }
+                    Type::Map(_, value) => (**value).clone(),
                     Type::Record | Type::Any | Type::Param(_) => Type::Any,
                     Type::Optional(_) => {
                         return self.fail("cannot index into a value that might be none");
@@ -1368,7 +1656,14 @@ impl Checker {
                 {
                     self.mark(&format!("{owner}.{name}"));
                 }
-                self.erase(&found)
+                match (&target, &found, wanted.map(strip)) {
+                    (Type::EnumDef(owner), _, Some(wanted @ Type::Enum(same, _)))
+                        if owner == same =>
+                    {
+                        wanted.clone()
+                    }
+                    _ => self.erase(&found),
+                }
             }
             Expr::OptionalField(target, name, at) => {
                 let target = self.expression(target)?;
@@ -1407,6 +1702,7 @@ impl Checker {
                 } else {
                     "'||'"
                 };
+                let mut before = None;
                 for side in [left, right] {
                     match self.wanting(side, Type::Bool)? {
                         Type::Bool | Type::Any | Type::Param(_) => {}
@@ -1414,7 +1710,12 @@ impl Checker {
                             return self.fail(format!("{symbol} needs true or false, got {other}"));
                         }
                     }
+                    if before.is_none() {
+                        before = Some(self.flow.known.clone());
+                        self.suppose(left, matches!(op, Op::And));
+                    }
                 }
+                self.flow.meet(&before.unwrap_or_default());
                 Type::Bool
             }
             Expr::Binary(left, Op::Coalesce, right) => {
@@ -1423,7 +1724,9 @@ impl Checker {
                     Type::Optional(inner) => Some((**inner).clone()),
                     _ => wanted,
                 };
+                let before = self.flow.known.clone();
                 let right = self.expression(right)?;
+                self.flow.meet(&before);
                 match left {
                     Type::Optional(inner) if assignable(&right, &inner) => *inner,
                     Type::None => right,
@@ -1476,8 +1779,7 @@ impl Checker {
                     }
                     element = match element {
                         None => Some(ty),
-                        Some(seen) if seen == ty => Some(seen),
-                        Some(_) => Some(Type::Any),
+                        Some(seen) => Some(joined(seen, ty)),
                     };
                 }
                 Type::List(Box::new(widen(element.unwrap_or(Type::Any))))
@@ -1489,9 +1791,13 @@ impl Checker {
                 Type::Record
             }
             Expr::Variable(name) => {
-                let ty = self.variable(name)?;
+                let ty = self.known(name)?;
                 self.mark_global(name);
                 self.erase(&ty)
+            }
+            Expr::Named(_, value) => {
+                self.wanted = wanted;
+                self.expression(value)?
             }
             Expr::Line(line, inner) => {
                 let outer = std::mem::replace(&mut self.line, *line);
@@ -1509,7 +1815,9 @@ impl Checker {
                 uses,
                 costs,
                 body,
+                ..
             } => {
+                self.defaults(expr)?;
                 let label = if name.is_empty() {
                     "this function"
                 } else {
@@ -1527,10 +1835,10 @@ impl Checker {
                     body,
                     None,
                 )?;
-                self.costs(costs.as_ref(), params, &function)?;
+                self.costs(costs.as_deref(), params, &function)?;
                 function
             }
-            Expr::StructLit(name, fields) => self.struct_literal(name, fields)?,
+            Expr::StructLit(name, fields) => self.struct_literal(name, fields, wanted.as_ref())?,
             Expr::Match(scrutinee, arms) => self.match_expr(scrutinee, arms, wanted.as_ref())?,
             _ => unreachable!("handled in expression"),
         })
@@ -1539,11 +1847,14 @@ impl Checker {
     fn field(&self, target: &Type, name: &str) -> Result<Type, Error> {
         Ok(match target {
             Type::Record | Type::Any | Type::Param(_) => Type::Any,
-            Type::Struct(owner) => {
-                let info = self.structs.get(owner).cloned().unwrap_or_default();
-                if let Some((_, ty)) = info.fields.iter().find(|(field, _)| field == name) {
-                    ty.clone()
-                } else if info.methods.contains_key(name) {
+            Type::Struct(owner, args) => {
+                if let Some(ty) = self.field_type(owner, args, name) {
+                    ty
+                } else if self
+                    .structs
+                    .get(owner)
+                    .is_some_and(|info| info.methods.contains_key(name))
+                {
                     return self.fail(format!(
                         "'{name}' is a method of {owner}, call it like value.{name}(...)"
                     ));
@@ -1566,7 +1877,7 @@ impl Checker {
                 }
             }
             Type::EnumDef(owner) => match self.variant(owner, name)? {
-                payload if payload.is_empty() => Type::Enum(owner.clone()),
+                payload if payload.is_empty() => self.applied(target, Vec::new())?,
                 payload => {
                     return self.fail(format!(
                         "{owner}.{name} holds {} value{}, write {owner}.{name}(...)",
@@ -1589,20 +1900,56 @@ impl Checker {
         })
     }
 
-    fn field_type(&self, owner: &Name, name: &str) -> Option<Type> {
+    fn field_type(&self, owner: &Name, args: &[Type], name: &str) -> Option<Type> {
         let info = self.structs.get(owner)?;
         let (_, ty) = info.fields.iter().find(|(field, _)| field == name)?;
-        Some(ty.clone())
+        Some(ty.filled(&info.params, args))
     }
 
     fn variant(&self, owner: &Name, name: &str) -> Result<Vec<Type>, Error> {
-        match self
-            .enums
-            .get(owner)
-            .and_then(|variants| variants.iter().find(|(variant, _)| variant == name))
-        {
+        let variants = self.enums.get(owner).map(|info| info.variants.iter());
+        match variants.and_then(|mut variants| variants.find(|(variant, _)| variant == name)) {
             Some((_, payload)) => Ok(payload.clone()),
             None => self.fail(format!("{owner} has no variant '{name}'")),
+        }
+    }
+
+    fn map_literal(&mut self, entries: &[Expr], wanted: Option<Type>) -> Result<Type, Error> {
+        let known = |ty: &Type| (*ty != Type::Any).then(|| ty.clone());
+        let mut wanted = match wanted.as_ref().map(strip) {
+            Some(Type::Map(key, value)) => [known(key), known(value)],
+            _ => [None, None],
+        };
+        let mut seen: [Option<Type>; 2] = [None, None];
+        for (at, entry) in entries.iter().enumerate() {
+            let side = at % 2;
+            self.wanted = wanted[side].clone().or_else(|| seen[side].clone());
+            let ty = self.expression(entry)?;
+            if is_hole(entry) {
+                continue;
+            }
+            if wanted[side].as_ref().is_some_and(|w| !assignable(&ty, w)) {
+                wanted[side] = None;
+            }
+            seen[side] = Some(match seen[side].take() {
+                Some(known) if known != ty => Type::Any,
+                _ => ty,
+            });
+        }
+        let [key, value] = [0, 1].map(|side| {
+            let found = || widen(seen[side].clone().unwrap_or(Type::Any));
+            Box::new(wanted[side].clone().unwrap_or_else(found))
+        });
+        self.keyed(Type::Map(key, value))
+    }
+
+    fn key_fits(&self, target: &Type, index: &Type) -> Result<(), Error> {
+        match target {
+            Type::Map(key, _) if !assignable(index, key) => self.fail(format!(
+                "a key of this map must be {key}, got {index}{}",
+                self.apart(index, key)
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -1612,6 +1959,7 @@ impl Checker {
         method: &str,
         at: usize,
         args: &[Expr],
+        wanted: Option<&Type>,
     ) -> Result<Type, Error> {
         let (target, optional) = match self.expression(target)? {
             Type::Optional(inner) => (*inner, true),
@@ -1621,28 +1969,27 @@ impl Checker {
         self.scopes
             .push(HashMap::from([("#target".to_string(), target)]));
         let target = Box::new(Expr::Variable("#target".to_string()));
-        let returned = self.call(&Expr::Field(target, method.to_string(), at), args);
-        self.scopes.pop();
-        Ok(match returned? {
-            Type::Any => Type::Any,
-            Type::None => Type::None,
-            Type::Optional(inner) => Type::Optional(inner),
-            other if optional => Type::Optional(Box::new(other)),
-            other => other,
+        let returned = self.call(&Expr::Field(target, method.to_string(), at), args, wanted);
+        self.leave();
+        let returned = returned?;
+        Ok(if optional {
+            returned.optional()
+        } else {
+            returned
         })
     }
 
     #[inline(never)]
-    fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Type, Error> {
+    fn call(&mut self, callee: &Expr, args: &[Expr], wanted: Option<&Type>) -> Result<Type, Error> {
         if let Expr::OptionalField(target, method, at) = callee {
-            return self.optional_call(target, method, *at, args);
+            return self.optional_call(target, method, *at, args, wanted);
         }
         if let Expr::Field(target, method, at) = callee {
             let target_type = self.expression(target)?;
             self.owned(*at, &target_type);
             let label = label(callee);
             match &target_type {
-                Type::Struct(owner) => {
+                Type::Struct(owner, given) => {
                     let info = self.structs.get(owner).cloned().unwrap_or_default();
                     if let Some(found) = info.methods.get(method) {
                         if !found.has_self {
@@ -1650,8 +1997,15 @@ impl Checker {
                                 "{owner}.{method} has no 'self', call it as {owner}.{method}(...)"
                             ));
                         }
-                        let returned =
-                            self.check_args(&label, &found.params, &found.returns, args)?;
+                        let bound = info.params.iter().cloned().zip(given.iter().cloned());
+                        let returned = self.check_args(
+                            &label,
+                            (&found.params, &found.returns),
+                            args,
+                            Some(&found.shape),
+                            bound.collect(),
+                            wanted,
+                        )?;
                         if owner.home.is_none() {
                             self.mark(&format!("{owner}.{method}"));
                             self.hold(args, &format!("{owner}.{method}"));
@@ -1659,14 +2013,22 @@ impl Checker {
                         return Ok(returned);
                     }
                     let field = self.field(&target_type, method)?;
-                    return self.call_value(&label, field, args);
+                    return self.call_value(&label, field, args, None, wanted);
                 }
                 Type::EnumDef(owner) => {
                     let payload = self.variant(owner, method)?;
-                    self.check_args(&format!("{owner}.{method}"), &payload, &Type::None, args)?;
-                    return Ok(Type::Enum(owner.clone()));
+                    return self.check_args(
+                        &format!("{owner}.{method}"),
+                        (&payload, &self.whole(&target_type)),
+                        args,
+                        None,
+                        self.outer(&target_type),
+                        wanted,
+                    );
                 }
                 Type::List(_)
+                | Type::Map(..)
+                | Type::Set(_)
                 | Type::Str
                 | Type::Number
                 | Type::Bool
@@ -1674,6 +2036,8 @@ impl Checker {
                 | Type::Channel => {
                     let kind = match &target_type {
                         Type::List(_) => "list",
+                        Type::Map(..) => "map",
+                        Type::Set(_) => "set",
                         Type::Str => "string",
                         Type::Number => "number",
                         Type::Bool => "bool",
@@ -1685,7 +2049,7 @@ impl Checker {
                     else {
                         return self.fail(format!("{kind} has no method '{method}'"));
                     };
-                    let mut bindings = HashMap::new();
+                    let mut bindings = Bindings::new();
                     if let Some(receiver) = params.first()
                         && !unify(receiver, &target_type, &mut bindings)
                     {
@@ -1698,17 +2062,34 @@ impl Checker {
                         .map(|param| substitute(param, &bindings))
                         .collect();
                     let returns = substitute(&returns, &bindings);
-                    return self.check_args(&format!("{kind}.{method}"), &params, &returns, args);
+                    let shape = self.shape(&format!("{kind}#{method}"));
+                    let shape = shape.map(Shape::called_on_a_value);
+                    return self.check_args(
+                        &format!("{kind}.{method}"),
+                        (&params, &returns),
+                        args,
+                        shape.as_ref(),
+                        Bindings::new(),
+                        wanted,
+                    );
                 }
                 _ => {
                     let field = self.field(&target_type, method)?;
-                    let returned = self.call_value(&label, field, args)?;
+                    let shape = match &target_type {
+                        Type::StructDef(owner) => self
+                            .structs
+                            .get(owner)
+                            .and_then(|info| info.methods.get(method))
+                            .map(|method| method.shape.clone()),
+                        _ => None,
+                    };
+                    let returned = self.call_value(&label, field, args, shape.as_ref(), wanted)?;
                     if let Type::StructDef(owner) = &target_type
                         && owner.home.is_none()
                     {
                         if let ("Regex", "compile", [Expr::Str(pattern)]) =
                             (&*owner.text, method.as_str(), args)
-                            && returned == Type::Struct(owner.clone())
+                            && returned == Type::Struct(owner.clone(), Vec::new())
                             && let Err(message) = crate::regex::check(pattern)
                         {
                             return self.fail(message);
@@ -1726,10 +2107,18 @@ impl Checker {
         {
             return Ok(found);
         }
+        if matches!(callee, Expr::Variable(name) if name == "items#") {
+            return match self.expression(&args[0])? {
+                Type::Any | Type::Param(_) => Ok(Type::List(Box::new(Type::Any))),
+                Type::List(item) => Ok(Type::List(item)),
+                other => self.fail(format!("cannot take {other} apart as a list")),
+            };
+        }
+
         let callee_type = match callee {
             Expr::Variable(name) => {
                 self.mark_global(name);
-                self.variable(name)?
+                self.known(name)?
             }
             _ => self.expression(callee)?,
         };
@@ -1751,7 +2140,18 @@ impl Checker {
                 };
                 let name = label(function);
                 if let Type::Function(params, returns) = self.expression(function)? {
-                    self.check_args(&name, &params, &returns, rest)?;
+                    let shape = match function {
+                        Expr::Variable(function) => self.shape(function),
+                        _ => None,
+                    };
+                    self.check_args(
+                        &name,
+                        (&params, &returns),
+                        rest,
+                        shape.as_ref(),
+                        Bindings::new(),
+                        None,
+                    )?;
                 } else {
                     for arg in rest {
                         self.expression(arg)?;
@@ -1764,7 +2164,7 @@ impl Checker {
                 return Ok(Type::None);
             }
             if builtin == "assert_eq" {
-                return self.call_value(&name, callee_type, args);
+                return self.call_value(&name, callee_type, args, None, None);
             }
             let mut arg_types = Vec::new();
             for arg in args {
@@ -1793,7 +2193,11 @@ impl Checker {
             }
             return Ok(Type::None);
         }
-        let returned = self.call_value(&name, callee_type, args)?;
+        let shape = match callee {
+            Expr::Variable(name) => self.shape(name),
+            _ => None,
+        };
+        let returned = self.call_value(&name, callee_type, args, shape.as_ref(), wanted)?;
         if self.scopes[1..]
             .iter()
             .all(|scope| !scope.contains_key(&name))
@@ -1803,9 +2207,23 @@ impl Checker {
         Ok(returned)
     }
 
-    fn call_value(&mut self, name: &str, callee: Type, args: &[Expr]) -> Result<Type, Error> {
-        match callee {
-            Type::Function(params, returns) => self.check_args(name, &params, &returns, args),
+    fn call_value(
+        &mut self,
+        name: &str,
+        callee: Type,
+        args: &[Expr],
+        shape: Option<&Shape>,
+        wanted: Option<&Type>,
+    ) -> Result<Type, Error> {
+        match plainly(callee) {
+            Type::Function(params, returns) => self.check_args(
+                name,
+                (&params, &returns),
+                args,
+                shape,
+                Bindings::new(),
+                wanted,
+            ),
             Type::Any | Type::Param(_) => {
                 for arg in args {
                     self.expression(arg)?;
@@ -1819,40 +2237,100 @@ impl Checker {
     fn check_args(
         &mut self,
         name: &str,
-        params: &[Type],
-        returns: &Type,
+        (params, returns): (&[Type], &Type),
         args: &[Expr],
+        shape: Option<&Shape>,
+        bound: Bindings,
+        wanted: Option<&Type>,
     ) -> Result<Type, Error> {
-        if params.len() != args.len() {
-            return self.fail(format!(
-                "{name} expects {} argument{}, got {}",
-                params.len(),
-                if params.len() == 1 { "" } else { "s" },
-                args.len()
-            ));
-        }
-        let mut bindings = HashMap::new();
-        for (index, (arg, param)) in args.iter().zip(params).enumerate() {
-            let actual = self.wanting(arg, substitute(param, &bindings))?;
-            if !unify(param, &actual, &mut bindings) {
-                let expected = substitute(param, &bindings);
-                let mut message = format!(
-                    "argument {} of '{name}' should be {expected}, got {actual}",
-                    index + 1
-                );
-                if let Type::Optional(inner) = &actual
-                    && assignable(inner, &expected)
-                {
-                    message.push_str(" (it might be none, use ?? to give a fallback)");
+        let given = args.iter().take_while(|arg| name_of(arg).is_none()).count();
+        let arranged = self.arranged(name, params.len(), args, shape)?;
+        let parts: Vec<_> = arranged
+            .iter()
+            .map(|(index, arg)| (&params[*index], *arg))
+            .collect();
+        self.fit(
+            &parts,
+            returns,
+            bound,
+            wanted,
+            false,
+            &|at, expected, actual| {
+                let index = arranged[at].0;
+                match shape {
+                    Some(shape) if index >= given => format!(
+                        "argument '{}' of '{name}' should be {expected}, got {actual}",
+                        shape.params[index]
+                    ),
+                    _ => format!(
+                        "argument {} of '{name}' should be {expected}, got {actual}",
+                        index + 1
+                    ),
                 }
-                message.push_str(&self.apart(&actual, &expected));
-                return self.fail(message).map_err(|error| placed(arg, error));
-            }
-        }
-        Ok(substitute(returns, &bindings))
+            },
+        )
     }
 
-    fn struct_literal(&mut self, name: &str, fields: &[(String, Expr)]) -> Result<Type, Error> {
+    fn outer(&self, def: &Type) -> Bindings {
+        let own = self.params_of(def);
+        let around = self.generics.iter().flatten();
+        around
+            .filter(|name| !own.contains(name))
+            .map(|name| (name.clone(), Type::Param(name.clone())))
+            .collect()
+    }
+
+    fn fit(
+        &mut self,
+        parts: &[(&Type, &Expr)],
+        returns: &Type,
+        mut found: Bindings,
+        wanted: Option<&Type>,
+        exact: bool,
+        wrong: &dyn Fn(usize, &Type, &Type) -> String,
+    ) -> Result<Type, Error> {
+        let mut hinted = found.clone();
+        let mut fits = wanted.is_some_and(|wanted| unify(returns, strip(wanted), &mut hinted));
+        let mut failed = None;
+        for (index, (expected, value)) in parts.iter().enumerate() {
+            let hint = substitute(expected, if fits { &hinted } else { &found });
+            let actual = self.wanting(value, hint)?;
+            let goes = |bindings: &mut Bindings| {
+                unify(expected, &actual, bindings)
+                    && (!exact || assignable(&actual, &substitute(expected, bindings)))
+            };
+            fits = fits && goes(&mut hinted);
+            if failed.is_none() && !goes(&mut found) {
+                let expected = substitute(expected, &found);
+                let mut message = wrong(index, &expected, &actual);
+                message.push_str(&self.why(&actual, &expected));
+                failed = Some(placed(value, Error::new(self.line, message)));
+            }
+        }
+        match failed {
+            Some(error) if !fits => return Err(error),
+            Some(_) => {}
+            None => {
+                if fits {
+                    for (name, ty) in &hinted {
+                        found.entry(name.clone()).or_insert_with(|| ty.clone());
+                    }
+                }
+                let made = substitute(returns, &found);
+                if !fits || wanted.is_none_or(|wanted| assignable(&made, wanted)) {
+                    return self.keyed(made);
+                }
+            }
+        }
+        self.keyed(substitute(returns, &hinted))
+    }
+
+    fn struct_literal(
+        &mut self,
+        name: &str,
+        fields: &[(String, Expr)],
+        wanted: Option<&Type>,
+    ) -> Result<Type, Error> {
         let found = match self.variable(name)? {
             Type::StructDef(found) if *found.text == *name => Some(found),
             Type::Any => None,
@@ -1867,20 +2345,10 @@ impl Checker {
             }
             return Ok(Type::Any);
         };
+        let mut parts = Vec::new();
         for (field, value) in fields {
-            self.wanted = info
-                .fields
-                .iter()
-                .find(|(f, _)| f == field)
-                .map(|(_, ty)| ty.clone());
-            let actual = self.expression(value)?;
-            match info.fields.iter().find(|(f, _)| f == field) {
-                Some((_, expected)) => {
-                    self.expect(&actual, expected, || {
-                        format!("'{name}.{field}' should be {expected}, got {actual}")
-                    })
-                    .map_err(|error| placed(value, error))?;
-                }
+            match info.fields.iter().find(|(known, _)| known == field) {
+                Some((_, expected)) => parts.push((expected, value)),
                 None => {
                     return self
                         .fail(format!("{name} has no field '{field}'"))
@@ -1888,176 +2356,36 @@ impl Checker {
                 }
             }
         }
+        let def = Type::StructDef(found);
+        let made = self.fit(
+            &parts,
+            &self.whole(&def),
+            self.outer(&def),
+            wanted,
+            true,
+            &|index, expected, actual| {
+                format!(
+                    "'{name}.{}' should be {expected}, got {actual}",
+                    fields[index].0
+                )
+            },
+        )?;
         for (field, ty) in &info.fields {
-            if !matches!(ty, Type::Optional(_)) && !fields.iter().any(|(given, _)| given == field) {
+            if !matches!(ty.plain(), Type::Optional(_))
+                && !info.defaults.contains(field)
+                && !fields.iter().any(|(given, _)| given == field)
+            {
                 return self.fail(format!("{name} is missing field '{field}'"));
             }
         }
-        Ok(Type::Struct(found))
-    }
-
-    fn match_expr(
-        &mut self,
-        scrutinee: &Expr,
-        arms: &[Arm],
-        wanted: Option<&Type>,
-    ) -> Result<Type, Error> {
-        let subject = self.expression(scrutinee)?;
-        let start_line = self.line;
-        let mut result: Option<Type> = None;
-        let mut covered: HashSet<String> = HashSet::new();
-        let mut catch_all = false;
-
-        for arm in arms {
-            self.line = arm.line;
-            let mut scope = HashMap::new();
-            match &arm.pattern {
-                Pattern::Wildcard => catch_all = true,
-                Pattern::Bind(name) => {
-                    catch_all = true;
-                    scope.insert(name.clone(), subject.clone());
-                }
-                Pattern::Literal(literal) => {
-                    let literal_type = self.expression(literal)?;
-                    if !comparable(&subject, &literal_type) {
-                        return self.fail(format!(
-                            "this match is on {subject}, but the pattern is a {literal_type}"
-                        ));
-                    }
-                    if let Expr::Bool(value) = literal {
-                        covered.insert(value.to_string());
-                    }
-                }
-                Pattern::Variant {
-                    enum_name,
-                    variant,
-                    bindings,
-                    at,
-                } => {
-                    self.owned(*at, &subject);
-                    let named = enum_name
-                        .as_deref()
-                        .and_then(|name| self.pattern_enum(name));
-                    let owner = match (&subject, enum_name) {
-                        (Type::Enum(subject_enum), Some(text))
-                            if named
-                                .as_ref()
-                                .map_or(*subject_enum.text != **text, |named| {
-                                    named != subject_enum
-                                }) =>
-                        {
-                            let apart = named.map_or(String::new(), |named| {
-                                self.apart(&Type::Enum(named), &subject)
-                            });
-                            return self.fail(format!(
-                                "this match is on {subject_enum}, but the pattern is {text}.{variant}{apart}"
-                            ));
-                        }
-                        (Type::Enum(subject_enum), _) => Some(subject_enum.clone()),
-                        (Type::Any | Type::Param(_), Some(_)) => named,
-                        (Type::Any | Type::Param(_), None) => None,
-                        (other, _) => {
-                            return self.fail(format!(
-                                "this match is on {other}, which has no variants like {variant}"
-                            ));
-                        }
-                    };
-                    match owner {
-                        Some(owner) => {
-                            let payload = self.variant(&owner, variant)?;
-                            if payload.len() != bindings.len() {
-                                return self.fail(format!(
-                                    "{owner}.{variant} holds {} value{}, but the pattern names {}",
-                                    payload.len(),
-                                    if payload.len() == 1 { "" } else { "s" },
-                                    bindings.len()
-                                ));
-                            }
-                            for (binding, ty) in bindings.iter().zip(payload) {
-                                scope.insert(binding.clone(), ty);
-                            }
-                            covered.insert(variant.clone());
-                        }
-                        None => {
-                            for binding in bindings {
-                                scope.insert(binding.clone(), Type::Any);
-                            }
-                        }
-                    }
-                }
-            }
-
-            self.enter(scope);
-            self.wanted = wanted.cloned().or_else(|| result.clone());
-            let arm_type = match &arm.body {
-                ArmBody::Expr(expr) => self.expression(expr),
-                ArmBody::Block(block) => self.block(block).map(|()| Type::None),
-            };
-            self.scopes.pop();
-            let arm_type = arm_type?;
-            if matches!(&arm.body, ArmBody::Expr(expr) if is_hole(expr)) {
-                continue;
-            }
-            result = Some(match result {
-                None => arm_type,
-                Some(seen) if seen == arm_type => seen,
-                Some(_) => Type::Any,
-            });
-        }
-
-        self.line = start_line;
-        if !catch_all {
-            match &subject {
-                Type::Enum(owner) => {
-                    let missing: Vec<String> = self
-                        .enums
-                        .get(owner)
-                        .map(|variants| {
-                            variants
-                                .iter()
-                                .filter(|(variant, _)| !covered.contains(variant))
-                                .map(|(variant, _)| format!("{owner}.{variant}"))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !missing.is_empty() {
-                        return self.fail(format!(
-                            "match on {owner} is missing {}",
-                            missing.join(", ")
-                        ));
-                    }
-                }
-                Type::Bool => {
-                    if !(covered.contains("true") && covered.contains("false")) {
-                        return self.fail("match on bool needs both true and false, or a '_' arm");
-                    }
-                }
-                Type::Any | Type::Param(_) => {}
-                other => {
-                    return self.fail(format!(
-                        "match on {other} needs a '_' arm for the other values"
-                    ));
-                }
-            }
-        }
-        Ok(match result {
-            None if !arms.is_empty() => Type::Any,
-            result => result.unwrap_or(Type::None),
-        })
-    }
-
-    fn pattern_enum(&self, name: &str) -> Option<Name> {
-        match (self.named(name), self.variable(name)) {
-            (Some(Type::EnumDef(found) | Type::StructDef(found)), _) => Some(found),
-            (_, Ok(Type::Any)) => None,
-            _ => Some(Name::from(name)),
-        }
+        Ok(made)
     }
 
     fn binary(&self, op: Op, left: &Type, right: &Type) -> Result<Type, Error> {
         use Type::{Any, Bool, Number, Str};
         let symbol = crate::value::symbol(op);
         let mismatch = || match (left, right) {
+            (known, _) if op == Op::BitNot => format!("cannot use '~' on {known}"),
             (Any, known) | (known, Any) => format!("cannot use '{symbol}' on {known}"),
             _ => format!(
                 "cannot use '{symbol}' on {left} and {right}{}",
@@ -2077,7 +2405,16 @@ impl Checker {
                 }
                 _ => return self.fail(mismatch()),
             },
-            Op::Sub | Op::Mul | Op::Div | Op::Rem => match (left, right) {
+            Op::Sub
+            | Op::Mul
+            | Op::Div
+            | Op::Rem
+            | Op::BitAnd
+            | Op::BitOr
+            | Op::BitXor
+            | Op::BitNot
+            | Op::ShiftLeft
+            | Op::ShiftRight => match (left, right) {
                 (Number | Any, Number | Any) => Number,
                 _ => return self.fail(mismatch()),
             },
@@ -2104,10 +2441,13 @@ impl Checker {
 
 fn homes(ty: &Type) -> Vec<Option<&PathBuf>> {
     match ty {
-        Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
-            vec![name.home.as_deref()]
+        Type::StructDef(name) | Type::EnumDef(name) => vec![name.home.as_deref()],
+        Type::Struct(name, args) | Type::Enum(name, args) => {
+            let own = [name.home.as_deref()].into_iter();
+            own.chain(args.iter().flat_map(homes)).collect()
         }
-        Type::List(inner) | Type::Optional(inner) => homes(inner),
+        Type::List(inner) | Type::Optional(inner) | Type::Set(inner) => homes(inner),
+        Type::Map(key, value) => [&**key, &**value].into_iter().flat_map(homes).collect(),
         Type::Function(params, returns) => {
             params.iter().chain([&**returns]).flat_map(homes).collect()
         }
@@ -2125,7 +2465,7 @@ fn imports(block: &Block) -> impl Iterator<Item = &str> {
 fn hole_at(expr: &Expr) -> Option<(usize, Option<(usize, usize)>)> {
     match expr {
         Expr::Hole(line, column) => Some((*line, *column)),
-        Expr::Line(_, inner) => hole_at(inner),
+        Expr::Line(_, inner) | Expr::Named(_, inner) => hole_at(inner),
         _ => None,
     }
 }
@@ -2134,11 +2474,31 @@ fn is_hole(expr: &Expr) -> bool {
     hole_at(expr).is_some()
 }
 
+fn is_map(callee: &Expr) -> bool {
+    matches!(callee, Expr::Variable(name) if name == MAP_OF)
+}
+
 fn index_type(target: &Type) -> Type {
     match target {
         Type::List(_) | Type::Str | Type::Bytes => Type::Number,
         Type::Record => Type::Str,
+        Type::Map(key, _) => (**key).clone(),
         _ => Type::Any,
+    }
+}
+
+fn no_key(ty: &Type) -> Option<&Type> {
+    match ty.plain() {
+        Type::Set(key) | Type::Map(key, _)
+            if !matches!(
+                key.plain(),
+                Type::Number | Type::Str | Type::Bool | Type::Enum(..) | Type::Any | Type::Param(_)
+            ) =>
+        {
+            Some(key)
+        }
+        Type::List(inner) | Type::Optional(inner) | Type::Map(_, inner) => no_key(inner),
+        _ => None,
     }
 }
 
@@ -2175,6 +2535,13 @@ fn contracts(body: &Block) -> Vec<String> {
     found
 }
 
+fn plainly(ty: Type) -> Type {
+    match ty {
+        Type::Alias(_, inner) => plainly(*inner),
+        other => other,
+    }
+}
+
 fn widen(ty: Type) -> Type {
     match ty {
         Type::None => Type::Any,
@@ -2190,33 +2557,77 @@ fn loosen(ty: Type) -> Type {
 }
 
 fn strip(ty: &Type) -> &Type {
-    match ty {
+    match ty.plain() {
         Type::Optional(inner) => inner,
-        other => other,
+        _ => ty,
     }
 }
 
 fn comparable(left: &Type, right: &Type) -> bool {
-    let loose = |ty: &Type| matches!(ty, Type::Any | Type::None | Type::Param(_));
+    let loose = |ty: &Type| matches!(ty.plain(), Type::Any | Type::None | Type::Param(_));
     if loose(left) || loose(right) {
         return true;
     }
-    match (strip(left), strip(right)) {
+    match (strip(left).plain(), strip(right).plain()) {
         (Type::Function(..), Type::Function(..)) => false,
-        (Type::List(_), Type::List(_)) => true,
+        (Type::List(_), Type::List(_))
+        | (Type::Map(..), Type::Map(..))
+        | (Type::Set(_), Type::Set(_)) => true,
+        (Type::Struct(left, args), Type::Struct(right, others))
+        | (Type::Enum(left, args), Type::Enum(right, others)) => {
+            left == right && pairwise(args, others, comparable)
+        }
         (left, right) => left == right,
+    }
+}
+
+fn pairwise(left: &[Type], right: &[Type], fits: impl Fn(&Type, &Type) -> bool) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| fits(left, right))
+}
+
+fn joined(left: Type, right: Type) -> Type {
+    let both = |left: Vec<Type>, right: Vec<Type>| {
+        let pairs = left.into_iter().zip(right);
+        pairs.map(|(left, right)| joined(left, right)).collect()
+    };
+    if left == right {
+        return left;
+    }
+    match (plainly(left), plainly(right)) {
+        (left, right) if left == right => left,
+        (Type::Struct(name, args), Type::Struct(same, others)) if name == same => {
+            Type::Struct(name, both(args, others))
+        }
+        (Type::Enum(name, args), Type::Enum(same, others)) if name == same => {
+            Type::Enum(name, both(args, others))
+        }
+        _ => Type::Any,
     }
 }
 
 #[must_use]
 pub fn assignable(actual: &Type, expected: &Type) -> bool {
-    match (actual, expected) {
+    match (actual.plain(), expected.plain()) {
         (Type::Any, _) | (_, Type::Any) => true,
         (Type::None, Type::Optional(_)) => true,
         (Type::Optional(actual), Type::Optional(expected)) => assignable(actual, expected),
         (actual, Type::Optional(expected)) => assignable(actual, expected),
         (Type::List(actual), Type::List(expected)) => {
             assignable(actual, expected) && assignable(expected, actual)
+        }
+        (Type::Set(actual), Type::Set(expected)) => {
+            assignable(actual, expected) && assignable(expected, actual)
+        }
+        (Type::Map(actual_key, actual), Type::Map(key, value)) => {
+            [(actual_key, key), (actual, value)]
+                .into_iter()
+                .all(|(actual, expected)| {
+                    assignable(actual, expected) && assignable(expected, actual)
+                })
         }
         (Type::Function(actual_params, actual_returns), Type::Function(params, returns)) => {
             actual_params.len() == params.len()
@@ -2226,22 +2637,36 @@ pub fn assignable(actual: &Type, expected: &Type) -> bool {
                     .all(|(actual, expected)| assignable(expected, actual))
                 && assignable(actual_returns, returns)
         }
+        (Type::Struct(name, args), Type::Struct(same, others)) => {
+            name == same
+                && pairwise(args, others, |actual, expected| {
+                    assignable(actual, expected) && assignable(expected, actual)
+                })
+        }
+        (Type::Enum(name, args), Type::Enum(same, others)) => {
+            name == same && pairwise(args, others, assignable)
+        }
         (actual, expected) => actual == expected,
     }
 }
 
-fn unify(param: &Type, actual: &Type, bindings: &mut HashMap<String, Type>) -> bool {
-    match (param, actual) {
+fn unify(param: &Type, actual: &Type, bindings: &mut Bindings) -> bool {
+    match (param.plain(), actual.plain()) {
         (Type::Param(name), actual) => {
             if let Some(bound) = bindings.get(name) {
                 let bound = bound.clone();
                 assignable(actual, &bound)
             } else {
-                bindings.insert(name.clone(), actual.clone());
+                bindings.insert(name.clone(), widen(actual.clone()));
                 true
             }
         }
-        (Type::List(param), Type::List(actual)) => unify(param, actual, bindings),
+        (Type::List(param), Type::List(actual)) | (Type::Set(param), Type::Set(actual)) => {
+            unify(param, actual, bindings)
+        }
+        (Type::Map(key, value), Type::Map(actual_key, actual)) => {
+            unify(key, actual_key, bindings) && unify(value, actual, bindings)
+        }
         (Type::Optional(_), Type::None) => true,
         (Type::Optional(param), Type::Optional(actual)) => unify(param, actual, bindings),
         (Type::Optional(param), actual) => unify(param, actual, bindings),
@@ -2253,21 +2678,29 @@ fn unify(param: &Type, actual: &Type, bindings: &mut HashMap<String, Type>) -> b
                     .all(|(param, actual)| unify(param, actual, bindings))
                 && unify(returns, actual_returns, bindings)
         }
+        (Type::Struct(name, params), Type::Struct(same, args)) => {
+            name == same
+                && params.iter().zip(args).all(|(param, actual)| {
+                    unify(param, actual, bindings)
+                        && assignable(&substitute(param, bindings), actual)
+                })
+        }
+        (Type::Enum(name, params), Type::Enum(same, args)) => {
+            name == same
+                && params
+                    .iter()
+                    .zip(args)
+                    .all(|(param, actual)| unify(param, actual, bindings))
+        }
         (param, actual) => assignable(actual, param),
     }
 }
 
-fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
-    match ty {
-        Type::Param(name) => bindings.get(name).cloned().unwrap_or(Type::Any),
-        Type::List(inner) => Type::List(Box::new(substitute(inner, bindings))),
-        Type::Optional(inner) => Type::Optional(Box::new(substitute(inner, bindings))),
-        Type::Function(params, returns) => Type::Function(
-            params.iter().map(|p| substitute(p, bindings)).collect(),
-            Box::new(substitute(returns, bindings)),
-        ),
-        other => other.clone(),
-    }
+fn substitute(ty: &Type, bindings: &Bindings) -> Type {
+    ty.mapped(&|ty| match ty {
+        Type::Param(name) => Some(bindings.get(name).cloned().unwrap_or(Type::Any)),
+        _ => None,
+    })
 }
 
 fn placed(expr: &Expr, mut error: Error) -> Error {
@@ -2330,5 +2763,7 @@ fn always_returns(block: &Block) -> bool {
     }
 }
 
+#[cfg(test)]
+mod generics;
 #[cfg(test)]
 mod tests;

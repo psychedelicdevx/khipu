@@ -4,7 +4,7 @@ use crate::compiler::Check;
 use crate::error::Error;
 use crate::interpreter::Interpreter;
 use crate::parser::{
-    Arm, ArmBody, Block, EnumDecl, Expr, Pattern, Stmt, StructDecl, Type, clause,
+    Arm, ArmBody, Block, EnumDecl, Expr, MAP_OF, Pattern, Stmt, StructDecl, Type, clause, map_of,
     unwritten_functions,
 };
 use crate::value::write_number;
@@ -24,7 +24,10 @@ const LARGEST_CONSTANT: f64 = 1e6;
 const LONGEST_CONSTANT: usize = 40;
 const LARGEST_PART: usize = 200;
 
-const PURE: [&str; 9] = [
+const PURE: [&str; 12] = [
+    "Map",
+    "Set",
+    MAP_OF,
     "len",
     "push",
     "range",
@@ -35,6 +38,8 @@ const PURE: [&str; 9] = [
     "Math",
     "Json",
 ];
+
+const SET_FROM: &str = "set_from#";
 
 mod costs;
 
@@ -82,7 +87,7 @@ struct Target<'a> {
     name: String,
     owner: Option<&'a str>,
     function: &'a Expr,
-    type_params: &'a [String],
+    type_params: Vec<String>,
     params: &'a [String],
     types: Vec<Option<Type>>,
     body: &'a Block,
@@ -139,7 +144,7 @@ impl<'a> World<'a> {
                     for (method, function) in &decl.methods {
                         world.methods.entry(method).or_default().push(function);
                         let name = format!("{}.{method}", decl.name);
-                        world.target(name, Some(&decl.name), function);
+                        world.target(name, Some(decl), function);
                     }
                 }
                 Stmt::Enum(decl) => {
@@ -168,7 +173,7 @@ impl<'a> World<'a> {
         world
     }
 
-    fn target(&mut self, name: String, owner: Option<&'a str>, function: &'a Expr) {
+    fn target(&mut self, name: String, owner: Option<&'a StructDecl>, function: &'a Expr) {
         let Expr::Function {
             type_params,
             params,
@@ -183,13 +188,14 @@ impl<'a> World<'a> {
         if let (Some(owner), Some(first), Some(None)) = (owner, params.first(), types.first())
             && first == "self"
         {
-            types[0] = Some(Type::Named(owner.to_string()));
+            types[0] = Some(owner.whole());
         }
+        let shared = owner.map_or(&[][..], |owner| &owner.type_params);
         self.targets.push(Target {
             name,
-            owner,
+            owner: owner.map(|owner| owner.name.as_str()),
             function,
-            type_params,
+            type_params: [shared, type_params].concat(),
             params,
             types,
             body,
@@ -210,12 +216,12 @@ impl<'a> World<'a> {
         }
     }
 
-    fn making<'t>(&'t self, target: &Target<'t>) -> Making<'t> {
+    fn making<'t>(&'t self, target: &'t Target<'t>) -> Making<'t> {
         let mut reached = Vec::new();
         self.effect(target.function, &mut reached);
         let mut making = Making {
             world: self,
-            type_params: target.type_params,
+            type_params: &target.type_params,
             rng: Rng::seeded(&target.name),
             numbers: Vec::new(),
             bounds: Vec::new(),
@@ -397,7 +403,7 @@ impl<'a> World<'a> {
 
     fn simpler(&self, ty: &Type, value: &Expr) -> Vec<Expr> {
         let again = |ty: &Type, value: &Expr| self.simpler(ty, value);
-        match (ty, value) {
+        match (ty.plain(), value) {
             (Type::Optional(_), Expr::None) => Vec::new(),
             (Type::Optional(inner), _) => {
                 let mut found = vec![Expr::None];
@@ -424,13 +430,34 @@ impl<'a> World<'a> {
                     .map(|values| Expr::Call(bytes.clone(), vec![values]))
                     .collect()
             }
-            (Type::Named(name), Expr::StructLit(_, fields)) => {
+            (Type::Set(item), Expr::Call(set, items)) => {
+                again(&Type::List(item.clone()), &items[0])
+                    .into_iter()
+                    .map(|items| Expr::Call(set.clone(), vec![items]))
+                    .collect()
+            }
+            (Type::Map(key, held), Expr::Call(_, entries)) => {
+                let pairs: Vec<&[Expr]> = entries.chunks(2).collect();
+                let mut found: Vec<Expr> = shorter(&pairs)
+                    .into_iter()
+                    .map(|pairs| map_of(pairs.concat()))
+                    .collect();
+                for (index, entry) in entries.iter().enumerate() {
+                    for simpler in again(if index % 2 == 0 { key } else { held }, entry) {
+                        let mut entries = entries.clone();
+                        entries[index] = simpler;
+                        found.extend(distinct(entries));
+                    }
+                }
+                found
+            }
+            (Type::Named(name, args), Expr::StructLit(_, fields)) => {
                 let Some(decl) = self.structs.get(name.as_str()) else {
                     return Vec::new();
                 };
                 let mut found = Vec::new();
                 for (index, (_, ty)) in decl.fields.iter().enumerate() {
-                    for simpler in again(ty, &fields[index].1) {
+                    for simpler in again(&ty.filled(&decl.type_params, args), &fields[index].1) {
                         let mut fields = fields.clone();
                         fields[index].1 = simpler;
                         found.push(Expr::StructLit(name.clone(), fields));
@@ -438,7 +465,7 @@ impl<'a> World<'a> {
                 }
                 found
             }
-            (Type::Named(name), Expr::Call(variant, payload)) => {
+            (Type::Named(name, args), Expr::Call(variant, payload)) => {
                 let (Some(decl), Expr::Field(_, chosen, _)) =
                     (self.enums.get(name.as_str()), &**variant)
                 else {
@@ -452,7 +479,7 @@ impl<'a> World<'a> {
                     .collect();
                 let types = decl.variants.iter().find(|(name, _)| name == chosen);
                 for (index, ty) in types.iter().flat_map(|(_, types)| types).enumerate() {
-                    for simpler in again(ty, &payload[index]) {
+                    for simpler in again(&ty.filled(&decl.type_params, args), &payload[index]) {
                         let mut payload = payload.clone();
                         payload[index] = simpler;
                         found.push(Expr::Call(variant.clone(), payload));
@@ -491,7 +518,7 @@ impl<'a> World<'a> {
                     } else if !(self.structs.contains_key(name)
                         || self.enums.contains_key(name)
                         || PURE.contains(&name)
-                        || matches!(name, "contract#" | "show#" | "result#")
+                        || matches!(name, "contract#" | "show#" | "items#" | "result#" | "key#")
                         || crate::ranges::NATIVES
                             .iter()
                             .any(|native| native.name == name)
@@ -631,6 +658,10 @@ impl Making<'_> {
         visit_expr(function, &mut |node| {
             let node = match node {
                 Node::Pattern(Pattern::Literal(value)) => Node::Expr(value),
+                Node::Pattern(Pattern::Range(from, to, _)) => {
+                    self.numbers.extend([*from, *to]);
+                    return false;
+                }
                 node => node,
             };
             match node {
@@ -667,7 +698,7 @@ impl Making<'_> {
     }
 
     fn value(&mut self, ty: &Type, depth: usize) -> Option<Expr> {
-        Some(match ty {
+        Some(match ty.plain() {
             Type::Number => self.number(),
             Type::Bool => Expr::Bool(self.rng.below(2) == 0),
             Type::Str => Expr::Str(self.string()),
@@ -703,8 +734,28 @@ impl Making<'_> {
                         .collect(),
                 )
             }
-            Type::Named(name) if self.type_params.contains(name) => self.number(),
-            Type::Named(name) => {
+            Type::Set(item) => {
+                let items = self.value(&Type::List(item.clone()), depth)?;
+                set_of(items)
+            }
+            Type::Map(key, held) => {
+                let Expr::List(keys) = self.value(&Type::List(key.clone()), depth)? else {
+                    return None;
+                };
+                let mut entries: Vec<Expr> = Vec::new();
+                for key in keys {
+                    let known = entries
+                        .iter()
+                        .step_by(2)
+                        .any(|known| source(known) == source(&key));
+                    if !known {
+                        entries.extend([key, self.value(held, depth + 1)?]);
+                    }
+                }
+                map_of(entries)
+            }
+            Type::Named(name, _) if self.type_params.contains(name) => self.number(),
+            Type::Named(name, args) => {
                 if depth > DEEPEST {
                     return None;
                 }
@@ -713,7 +764,10 @@ impl Making<'_> {
                     let fields = decl
                         .fields
                         .iter()
-                        .map(|(field, ty)| Some((field.clone(), self.value(ty, depth + 1)?)))
+                        .map(|(field, ty)| {
+                            let ty = ty.filled(&decl.type_params, args);
+                            Some((field.clone(), self.value(&ty, depth + 1)?))
+                        })
                         .collect::<Option<_>>()?;
                     Expr::StructLit(name.clone(), fields)
                 } else {
@@ -728,7 +782,7 @@ impl Making<'_> {
                         }
                         let payload = payload
                             .iter()
-                            .map(|ty| self.value(ty, depth + 1))
+                            .map(|ty| self.value(&ty.filled(&decl.type_params, args), depth + 1))
                             .collect::<Option<_>>()?;
                         Some(Expr::Call(Box::new(made), payload))
                     })?
@@ -739,7 +793,7 @@ impl Making<'_> {
     }
 
     fn keep(&mut self, ty: &Type, value: &Expr) {
-        match (ty, value) {
+        match (ty.plain(), value) {
             (Type::Optional(inner), _) => self.keep(inner, value),
             (Type::List(inner), Expr::List(items)) => {
                 for item in items {
@@ -748,11 +802,18 @@ impl Making<'_> {
                     }
                 }
             }
-            (Type::Named(name), Expr::StructLit(_, fields)) => {
+            (Type::Set(item), Expr::Call(_, items)) => {
+                self.keep(&Type::List(item.clone()), &items[0]);
+            }
+            (Type::Map(key, _), Expr::Call(_, entries)) => {
+                let keys = entries.iter().step_by(2).cloned().collect();
+                self.keep(&Type::List(key.clone()), &Expr::List(keys));
+            }
+            (Type::Named(name, args), Expr::StructLit(_, fields)) => {
                 let world = self.world;
                 if let Some(decl) = world.structs.get(name.as_str()) {
                     for ((_, ty), (_, value)) in decl.fields.iter().zip(fields) {
-                        self.keep(ty, value);
+                        self.keep(&ty.filled(&decl.type_params, args), value);
                     }
                 }
             }
@@ -916,6 +977,15 @@ fn shorter<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
     found
 }
 
+fn set_of(items: Expr) -> Expr {
+    Expr::Call(Box::new(Expr::Variable(SET_FROM.to_string())), vec![items])
+}
+
+fn distinct(entries: Vec<Expr>) -> Option<Expr> {
+    let keys: HashSet<String> = entries.iter().step_by(2).map(source).collect();
+    (keys.len() * 2 == entries.len()).then(|| map_of(entries))
+}
+
 fn source(value: &Expr) -> String {
     let list = |items: &[Expr]| items.iter().map(source).collect::<Vec<_>>().join(", ");
     match value {
@@ -946,7 +1016,16 @@ fn source(value: &Expr) -> String {
         }
         Expr::Variable(name) => name.clone(),
         Expr::Field(target, name, _) => format!("{}.{name}", source(target)),
-        Expr::Call(callee, args) => format!("{}({})", source(callee), list(args)),
+        Expr::Call(callee, args) => match &**callee {
+            Expr::Variable(name) if name == MAP_OF && args.is_empty() => "[:]".to_string(),
+            Expr::Variable(name) if name == MAP_OF => {
+                let entry = |[key, held]: &[Expr; 2]| format!("{}: {}", source(key), source(held));
+                let entries: Vec<String> = args.as_chunks().0.iter().map(entry).collect();
+                format!("[{}]", entries.join(", "))
+            }
+            Expr::Variable(name) if name == SET_FROM => format!("Set.from({})", list(args)),
+            callee => format!("{}({})", source(callee), list(args)),
+        },
         _ => "none".to_string(),
     }
 }
@@ -989,7 +1068,7 @@ fn changes(function: &Expr) -> HashSet<&str> {
     changed
 }
 
-fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
+pub(crate) fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
     match node {
         Node::Expr(Expr::Function { params, .. }) => {
             bound.extend(params.iter().map(String::as_str));
@@ -997,9 +1076,6 @@ fn bind<'a>(node: Node<'a>, bound: &mut HashSet<&'a str>) {
         Node::Stmt(Stmt::Let(name, ..) | Stmt::For(name, ..))
         | Node::Pattern(Pattern::Bind(name)) => {
             bound.insert(name);
-        }
-        Node::Pattern(Pattern::Variant { bindings, .. }) => {
-            bound.extend(bindings.iter().map(String::as_str));
         }
         _ => {}
     }
@@ -1053,6 +1129,14 @@ fn visit_stmt<'a>(stmt: &'a Stmt, see: &mut dyn FnMut(Node<'a>) -> bool) {
     }
 }
 
+fn visit_pattern<'a>(pattern: &'a Pattern, see: &mut dyn FnMut(Node<'a>) -> bool) {
+    if see(Node::Pattern(pattern)) {
+        for part in pattern.parts() {
+            visit_pattern(part, see);
+        }
+    }
+}
+
 pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bool) {
     if !see(Node::Expr(expr)) {
         return;
@@ -1076,6 +1160,7 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bo
         | Expr::OptionalField(inner, ..)
         | Expr::Negate(inner)
         | Expr::Not(inner)
+        | Expr::Named(_, inner)
         | Expr::Line(_, inner) => visit_expr(inner, see),
         Expr::Function { body, .. } => visit_block(body, see),
         Expr::Call(callee, args) => {
@@ -1086,8 +1171,17 @@ pub(crate) fn visit_expr<'a>(expr: &'a Expr, see: &mut dyn FnMut(Node<'a>) -> bo
         }
         Expr::Match(value, arms) => {
             visit_expr(value, see);
-            for Arm { pattern, body, .. } in arms {
-                see(Node::Pattern(pattern));
+            for Arm {
+                pattern,
+                guard,
+                body,
+                ..
+            } in arms
+            {
+                visit_pattern(pattern, see);
+                if let Some(guard) = guard {
+                    visit_expr(guard, see);
+                }
                 match body {
                     ArmBody::Expr(value) => visit_expr(value, see),
                     ArmBody::Block(body) => visit_block(body, see),

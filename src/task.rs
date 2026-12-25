@@ -9,9 +9,10 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use crate::compiler::{Capture, Code, Forward, PatternTest, Proto, StructInfo};
 use crate::error::Error;
 use crate::kernel::{Kind, LoopSource, Place, Source};
+use crate::map::{Map, Set};
 use crate::value::{
-    Cell, Closure, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native, Record, Shape,
-    StructDef, Value,
+    Cell, Closure, Defaults, EnumDef, EnumValue, GlobalStore, Globals, Instance, List, Native,
+    Record, Shape, StructDef, Value,
 };
 
 pub struct Channel {
@@ -187,10 +188,12 @@ enum Node {
     Cell(Slot),
     Globals(Arc<Vec<String>>, Vec<(u32, Slot)>),
     Function(Arc<PortableProto>, Vec<usize>, usize),
-    StructDef(String, Vec<String>, Vec<String>, Vec<(String, Slot)>),
+    StructDef(String, Vec<String>, Defaults, Vec<(String, Slot)>),
     Instance(usize, Vec<Slot>),
     EnumDef(PortableEnum),
     Enum(usize, usize, Vec<Slot>),
+    Map(Vec<(Slot, Slot)>),
+    Set(Vec<Slot>),
 }
 
 pub struct Graph {
@@ -222,7 +225,12 @@ impl Node {
             Node::List(items)
             | Node::Record(_, items)
             | Node::Instance(_, items)
-            | Node::Enum(_, _, items) => slots(items),
+            | Node::Enum(_, _, items)
+            | Node::Set(items) => slots(items),
+            Node::Map(entries) => {
+                let entries = entries.iter().map(|(key, value)| key.size() + value.size());
+                entries.sum()
+            }
             Node::Range(start, end) => {
                 usize::try_from(end.saturating_sub(*start))
                     .unwrap_or(0)
@@ -235,9 +243,9 @@ impl Node {
             Node::Cell(slot) => slot.size(),
             Node::Globals(_, values) => values.iter().map(|(_, slot)| slot.size()).sum(),
             Node::Function(_, captured, _) => 16 * captured.len(),
-            Node::StructDef(name, fields, types, methods) => {
+            Node::StructDef(name, fields, defaults, methods) => {
                 let methods = methods.iter().map(|(name, slot)| name.len() + slot.size());
-                name.len() + names(fields) + names(types) + methods.sum::<usize>()
+                name.len() + names(fields) + 48 * defaults.len() + methods.sum::<usize>()
             }
             Node::EnumDef(def) => {
                 let variants = def.variants.iter().map(|(name, _)| 48 + name.len());
@@ -265,9 +273,10 @@ pub struct PortableEnum {
 enum PortablePattern {
     Value(u32, u32),
     Variant(u32, Option<String>, String, u32),
+    Shape(u32, u32, Arc<crate::shape::Shape>),
 }
 
-type PortableStruct = (String, Vec<String>, Vec<String>, Vec<String>);
+type PortableStruct = (String, Vec<String>, Vec<String>, Defaults);
 
 struct PortableLoop {
     owner: String,
@@ -395,7 +404,7 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
                     info.name.to_string(),
                     strings(&info.fields),
                     strings(&info.methods),
-                    strings(&info.optional),
+                    Arc::clone(&info.defaults),
                 )
             })
             .collect(),
@@ -416,6 +425,9 @@ fn pack_proto(proto: &Rc<Proto>) -> Arc<PortableProto> {
                     variant.to_string(),
                     *arity,
                 ),
+                PatternTest::Shape { slot, names, shape } => {
+                    PortablePattern::Shape(*slot, *names, Arc::clone(shape))
+                }
             })
             .collect(),
     });
@@ -479,10 +491,10 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
         structs: packed
             .structs
             .iter()
-            .map(|(name, fields, methods, optional)| StructInfo {
+            .map(|(name, fields, methods, defaults)| StructInfo {
                 name: Rc::from(name.as_str()),
                 fields: names(fields),
-                optional: names(optional),
+                defaults: Arc::clone(defaults),
                 methods: methods.iter().map(|m| Rc::from(m.as_str())).collect(),
             })
             .collect(),
@@ -504,6 +516,11 @@ fn unpack_proto(packed: &Arc<PortableProto>) -> Rc<Proto> {
                     enum_name: enum_name.as_deref().map(Rc::from),
                     variant: Rc::from(variant.as_str()),
                     arity: *arity,
+                },
+                PortablePattern::Shape(slot, names, shape) => PatternTest::Shape {
+                    slot: *slot,
+                    names: *names,
+                    shape: Arc::clone(shape),
                 },
             })
             .collect(),
@@ -659,7 +676,7 @@ impl Packer {
                 Node::StructDef(
                     def.name.to_string(),
                     strings(&def.fields),
-                    strings(&def.optional),
+                    Arc::clone(&def.defaults),
                     methods,
                 )
             }),
@@ -678,6 +695,14 @@ impl Packer {
                 };
                 let values = value.values.iter().map(|v| packer.slot(v)).collect();
                 Node::Enum(def, value.variant, values)
+            }),
+            Value::Map(map) => self.node(address(map), |packer| {
+                let map = map.borrow();
+                let entries = map.iter().map(|(k, v)| (packer.slot(k), packer.slot(v)));
+                Node::Map(entries.collect())
+            }),
+            Value::Set(set) => self.node(address(set), |packer| {
+                Node::Set(set.borrow().keys().map(|key| packer.slot(key)).collect())
             }),
         };
         Slot::Node(index)
@@ -717,6 +742,8 @@ pub fn unpack(graph: &Graph) -> Vec<Value> {
                 _ => None,
             },
             Node::Cell(_) => Some(Made::Value(Value::Cell(Value::cell(Value::None)))),
+            Node::Map(_) => Some(Made::Value(Value::map(Map::default()))),
+            Node::Set(_) => Some(Made::Value(Value::set(Set::default()))),
             Node::Globals(names, _) => Some(Made::Globals(
                 Globals {
                     values: vec![None; names.len()],
@@ -794,7 +821,7 @@ impl Unpacker<'_> {
                     globals,
                 })
             }
-            Node::StructDef(name, fields, optional, methods) => {
+            Node::StructDef(name, fields, defaults, methods) => {
                 let methods = methods
                     .iter()
                     .map(|(name, method)| (Rc::from(name.as_str()), self.value(method)))
@@ -802,7 +829,7 @@ impl Unpacker<'_> {
                 Value::struct_def(StructDef {
                     name: Rc::from(name.as_str()),
                     fields: names(fields),
-                    optional: names(optional),
+                    defaults: Arc::clone(defaults),
                     methods,
                 })
             }
@@ -849,6 +876,17 @@ impl Unpacker<'_> {
             }
             (Node::Instance(_, fields), Some(Made::Value(Value::Instance(instance)))) => {
                 *instance.fields_mut() = self.values(fields);
+            }
+            (Node::Map(entries), Some(Made::Value(Value::Map(map)))) => {
+                for (key, value) in entries {
+                    let (key, value) = (self.value(key), self.value(value));
+                    let _ = map.borrow_mut().insert(key, value);
+                }
+            }
+            (Node::Set(items), Some(Made::Value(Value::Set(set)))) => {
+                for item in items {
+                    let _ = set.borrow_mut().insert(self.value(item), ());
+                }
             }
             _ => {}
         }

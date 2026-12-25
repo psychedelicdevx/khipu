@@ -25,10 +25,10 @@ It accepts every value and never fails.
 ## len
 
 ```text
-fn len(value: string | list | record | bytes) -> number
+fn len(value: string | list | map | set | record | bytes) -> number
 ```
 
-The number of characters in a string, items in a list, fields in a record or bytes in `bytes`. A character is a Unicode code point, so an accented letter counts once and an emoji made of several code points counts for each.
+The number of characters in a string, items in a list or a set, keys in a map, fields in a record or bytes in `bytes`. A character is a Unicode code point, so an accented letter counts once and an emoji made of several code points counts for each.
 
 ```js
 print(len("héllo"), len([1, 2, 3]), len({ a: 1 }), len("héllo".to_bytes()))
@@ -40,7 +40,7 @@ print(len("héllo"), len([1, 2, 3]), len({ a: 1 }), len("héllo".to_bytes()))
 
 | Case | Error |
 |---|---|
-| any other value | `len needs a list, a string, bytes or a record, got number` |
+| any other value | `len needs a list, a map, a set, a string, bytes or a record, got number` |
 
 ## push
 

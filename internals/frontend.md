@@ -24,7 +24,7 @@ This chapter describes how Khipu turns the text of a file into a syntax tree the
 
 These structures carry the state.
 
-- `Tokens` is a `Vec<(Token, usize)>`, each token with the line it starts on. Beside it, `scan` returns one `Span` per token, its start and end in the file.
+- `Tokens` is a `Vec<(Token, usize)>`, each token with the line it starts on. Beside it, `scan` returns one `Span` per token, its start and end in the file, and `scan_all` the spans of the comments too, which no token shows.
 - `Block` is a `Vec<(usize, Stmt)>`. A statement has a line. An expression has none, with the exceptions listed in [Lines in the tree](#lines-in-the-tree).
 - `Type` is one enum for what is written after a `:` and what the checker works out.
 - `Checker` holds the scopes, the declared structs and enums, the functions it is inside of, and what it found: `more`, the errors; `holes`; `names`, every name with its type; and `owners`, the type in front of each `.name`.
@@ -38,7 +38,7 @@ The library is read with `lex_prelude`, the one difference being that a name may
 
 ## The lexer
 
-`scan_tokens` walks the text as a `Vec<char>` with one loop: comments first, then two-character signs, then single ones, then strings, numbers and words. Two-character signs are tried first so that `==` is not two `=`. A line feed is a token, `Newline`, since it ends a statement; spaces, tabs and carriage returns are skipped.
+`scan_tokens` walks the text as a `Vec<char>` with one loop: comments first, then two-character signs, then single ones, then strings, numbers and words. Two-character signs are tried first so that `==` is not two `=`. `<<` and `>>` are such signs, so `parse_type` splits a `>>` where it needs only one `>`, as at the end of `list<list<number>>`. A number takes every letter, digit, dot and underscore that follows, and `read_number` then says what is wrong with the whole of it. A line feed is a token, `Newline`, since it ends a statement; spaces, tabs and carriage returns are skipped.
 
 ### Positions
 
@@ -55,11 +55,11 @@ If the turn that just ended pushed a token, there is one span too few, and the t
 
 `Parser::prepare` turns each span into a column and a width with the list of line starts, and keeps them in `Parser::columns`. They are used for errors and for holes. The spans themselves are kept only by `Parser::indexed`, described in [The index](#the-index). A parser made with `Parser::new` from tokens alone, as for the library, has neither, and its errors have a line and no column.
 
-`src/format.rs` calls `scan` too, on one line of the file at a time, and takes what follows the last span on the line for the comment. That works because no token crosses a line feed.
+`src/format.rs` calls `scan_all` and writes the tokens up to each `Newline` as one line, with the comments put back between them by their positions. Text and comments that hold line feeds stay whole: the lines of a text move to one level deeper than the line it starts on, together with its closing quotes, so that the text stays the same, and those of a comment move as far as its start did.
 
 ### Strings and interpolation
 
-`lex_string` reads a string and gives a `Str`, or a `Template` when it met a `${`. A template is a list of `StringPart`s, `Text` with its escapes already replaced and `Code` with the characters between `${` and `}` untouched. To find the matching `}` the lexer counts braces, and when it meets a `"` it calls itself to skip the string inside, whose own token it throws away. So the lexer knows where an embedded expression ends, and nothing else about it.
+`lex_string` reads a string in any of its forms and gives a `Str`, or a `Template` when it met a `${`. For text over several lines it notes where each line starts in the file and in the parts; when the closing quotes are found and with them the margin, `remove_margin` checks every line and takes the margin off. A template is a list of `StringPart`s, `Text` with its escapes already replaced and `Code` with the characters between `${` and `}` untouched, how far from the start of the string they begin and on which of its lines. To find the matching `}` the lexer counts braces, and when it meets a `"` it calls itself to skip the string inside, whose own token it throws away. So the lexer knows where an embedded expression ends, and nothing else about it.
 
 The parser does the rest. `Parser::template` hands each `Code` to `embedded`, which scans it again and gives the tokens to a parser of their own:
 
@@ -79,7 +79,7 @@ Several things follow from this being a second parser.
 - It starts at the nesting level and the block depth of the outer parser, so the limit of 200 counts through `${...}`. Its loop and function depth and `no_struct` start afresh. `lex_string` has the same limit for strings inside strings, since it calls itself before the parser sees anything.
 - The expression, its height, the index's mentions and the `examples` are taken from it.
 
-When positions are wanted, `template` also walks the original text beside the parts, stepping two characters over each `\`, to learn where each `${` began. The text part cannot be used for that, because its escapes have been replaced and its length has changed. `embedded` adds that base to the spans of the inner tokens, and that is how a name inside a string can be renamed.
+`embedded` adds the place where the code begins to the spans of the inner tokens, and that is how a name inside a string can be renamed. An expression on a later line than its string is wrapped in `Expr::Line`, so that an error in it names that line.
 
 ## The parser
 
@@ -90,7 +90,7 @@ The parser is written by hand, one function for each rule, with `pos` as the ind
 Each level of precedence is a function that reads the next tighter level, then loops while it sees one of its own signs:
 
 ```text
-expression -> coalesce -> or -> and -> equality -> comparison -> term -> factor -> unary -> call -> primary
+expression -> coalesce -> or -> and -> equality -> comparison -> bits -> term -> factor -> unary -> call -> primary
 ```
 
 ```excerpt src/parser.rs
@@ -105,7 +105,7 @@ expression -> coalesce -> or -> and -> equality -> comparison -> term -> factor 
     }
 ```
 
-The loop makes every binary operator group to the left: what has been read becomes the left side of the next one. `operand` reads the right side and counts the operator towards the height described under [Nesting](#nesting). `unary` collects the signs first and wraps them around the operand from the last to the first, so it groups to the right. A new operator goes into the function of its level, and a new level is one more function in the chain. The table the user sees is in [Grammar and precedence](../reference/03-expressions.md#grammar-and-precedence).
+The loop makes every binary operator group to the left: what has been read becomes the left side of the next one. `operand` reads the right side and counts the operator towards the height described under [Nesting](#nesting). `unary` collects the signs first and wraps them around the operand from the last to the first, so it groups to the right. `bits` reads the four levels of `|`, `^`, `&` and the shifts in one function, which is told the loosest one it may take, so that an expression without them costs one call and not four. A new operator goes into the function of its level, and a new level is one more function in the chain. The table the user sees is in [Grammar and precedence](../reference/03-expressions.md#grammar-and-precedence).
 
 None of these functions skips a `Newline`, and that is the whole of the rule that an expression ends with its line. The places where a line may be broken are the ones that call `skip_newlines`: `items`, `record`, `struct_literal`, the lists of a declaration, and the clauses of a function.
 
@@ -122,7 +122,7 @@ A statement's line is the line of its first token, taken in `statements_inner`. 
 - `Expr::Line(line, inner)` wraps an argument, an item or a field's value that starts on another line than the bracket that opened the list. `element` adds it, and only then. It leaves out functions and `match`, whose statements and arms have lines already.
 - `Arm` has the line its pattern starts on.
 - `Expr::Hole` has its line and column, since each hole is reported at its exact place.
-- `Field`, `OptionalField`, `SetField` and `Pattern::Variant` have the position of the member's name, which is 0 unless the tree was made for editing.
+- `Field`, `OptionalField`, `SetField`, `Pattern::Variant` and `PatternField` have the position of the member's name, which is 0 unless the tree was made for editing.
 
 A pass that looks at the shape of an expression has to see through `Expr::Line`. In the checker, `hole_at` and `label` do, and `placed` uses it to put a wrong argument's error on the argument's own line.
 
@@ -130,7 +130,11 @@ A pass that looks at the shape of an expression has to see through `Expr::Line`.
 
 Several forms have no node of their own. The parser turns them into the ones that exist, so the later stages need no case for them.
 
+- A `let` that takes a value apart becomes one `let` for the whole value, under a name containing `#`, and one for each name in the pattern, which reads a field, an item or a `slice` of it. For a list the first `let` goes through the native `items#`, which checks the length. The parser hands the extra statements to the block through `before`. A `for` with a pattern has the same `let`s at the start of its body. This is in `src/parser/apart.rs`.
+- `if let` becomes a `match` of two arms, and `while let` a `while true` around one, whose second arm is a `break`. For a name alone the first arm is `none`.
 - `select { ... }` becomes a block, written as `if true { ... }`, that calls `select#` with a list of the channels, keeps the answer under a name containing `#`, and picks the arm with a chain of `if`s on its first item.
+- `x += e` becomes `x = x + e`, and so do the other updates. Where working out the target twice could be seen, as in `xs[next()] += 1`, `updated` first puts its parts into names that contain `#`, inside `if true { ... }`. `s += a + "x"` becomes `s + a + "x"`, grouped to the left, so that the compiler finds the way that appends to `s` in place.
+- `~x` becomes a binary `BitNot` of `x` and `-1`, so that the later stages see one kind of bit operation.
 - `requires c` becomes `if c { } else { contract#(message) }` at the start of the body. The message is a template with the text of the clause and each parameter's value.
 - `ensures c` replaces each `return e` with a block, again `if true { ... }`, that binds `result`, tests every clause and returns `result`. `with_ensures` and `expr_with_ensures` find the `return`s, including those in the arms of a `match` that is part of an expression. They do not go into a nested function, whose `return` is its own.
 - `example e` becomes a `Stmt::Test` placed after the statement it belongs to, with `assert_eq` when the clause is a comparison with `==` and `assert` otherwise. The parser collects them in `examples` until it is back outside every function.
@@ -180,7 +184,7 @@ Because the mentions inside `${...}` carry positions in the file, `khipu rename 
 
 ## Types
 
-`Type` is defined in `src/parser.rs` because the parser makes the first ones. `parse_type` gives `Number`, `List(..)`, `Function(..)` and so on, and for any other name `Named(name)`, since it does not know what the name is. `Checker::resolve` replaces each `Named` with one of three: `Param` if the name is a type parameter of a function being checked, `Struct` or `Enum` if one is declared, and otherwise the error `unknown type`. No `Named` should be left in a type the checker compares.
+`Type` is defined in `src/parser.rs` because the parser makes the first ones. `parse_type` gives `Number`, `List(..)`, `Function(..)` and so on, and for any other name `Named(name, types)` with the types in its angle brackets, since it does not know what the name is. `Checker::resolve` replaces each `Named` with one of three: `Param` if the name is a type parameter of a function, struct or enum being checked, `Struct` or `Enum` if one is declared, and otherwise the error `unknown type`. No `Named` should be left in a type the checker compares.
 
 A few of the variants need a word.
 
@@ -245,42 +249,33 @@ At a call, `check_args` keeps `bindings`, a map from parameter to type, and goes
                 let bound = bound.clone();
                 assignable(actual, &bound)
             } else {
-                bindings.insert(name.clone(), actual.clone());
+                bindings.insert(name.clone(), widen(actual.clone()));
                 true
             }
         }
 ```
 
-The first argument that mentions a parameter decides it, and is never looked at again. Two arguments are not joined into a common type, so `same(none, 1)` with `fn same<T>(a: T, b: T)` fails with `should be none, got number`. `substitute` then puts the bindings into the result type, with `Any` for a parameter nothing bound.
+The first argument that mentions a parameter decides it, and is never looked at again. Two arguments are not joined into a common type, so `same(1, "a")` with `fn same<T>(a: T, b: T)` fails with `should be number, got string`. A `none` decides for `Any`, as it does in a `let`. `substitute` then puts the bindings into the result type, with `Any` for a parameter nothing bound.
 
 A generic function used as a value, not called, has no call to bind its parameters. `erase` replaces each `Param` that is not in force with `Any`, and `expression` does that for every variable and most fields. `call` takes the type of a named callee from `variable` directly, without `erase`, or no generic call would ever bind anything.
 
 Methods on lists, strings, numbers and the other built-in kinds are ordinary generic functions in the library under names such as `list#push`. `call` finds one by the kind of the value, unifies the first parameter with the value's type, and checks the remaining arguments with what that bound.
 
-### Optional types are not narrowed
+### Optional types after a check
 
-A test does not change the type of a name. `if n != none { ... }` leaves `n` as `number?` inside the block, and a `match` arm that binds a name gives it the type of the whole value, also after a `none` arm. The scopes map a name to one type and `condition` returns nothing but success.
+The scopes map a name to its declared type and never change it. What a check has ruled out is kept beside them, in `Flow` of `src/checker/narrow.rs`: `known` is the set of variables, each a scope's depth and a name, that hold no `none` at the statement being checked. `Checker::known` answers with the inner type for these, and an assignment is still checked against the declared one. In a `match`, the names of the arms after one that takes `none` without a condition have the inner type too, and each arm starts with what was known before the `match`.
 
-```js
-fn find() -> number? {
-    return 4
-}
+`suppose` adds to the set what a condition says when it holds or when it fails, and each statement that branches puts the set together again:
 
-let n = find()
-if n != none {
-    print(n + 1)
-}
-```
+- `if` checks each block with its own copy. Afterwards it keeps the copy of the block that does not leave, or what both copies have in common.
+- `while` and `for` go through `turns`. The body also runs after its own end, so what held before the loop must hold there and at every `continue`. The body is checked as if it did; when a variable turns out to be lost, what that pass noted is taken back, and the body is checked again without it. `lost` remembers these for each loop, so a loop inside others is not checked twice as often for each of them. After the loop the set holds what is true both when the condition fails and at every `break`.
+- `&&`, `||` and `??` check the right side with what the left says, and keep nothing that the right side added, since it may not run.
+- `match` starts every arm from the same set, and keeps what all arms that do not leave have in common.
+- A function body starts with the variables of the set that are never assigned again, and what it learns ends with it.
 
-```error
-error[K305]: cannot use '+' on number? and number
- --> main.kp:7
-  |
-7 |     print(n + 1)
-  |             ^
-```
+None of this follows calls. A variable that a call could change must never enter the set, and `Frame` decides that when a function's body is entered. It holds the names assigned anywhere in the body, and those a function inside it assigns without having made them, which it finds with the walk the compiler uses for captured names. The function that declares a variable may narrow it if no function inside assigns it; any other may only if nothing does. Both sets go by name, so two variables of one name in a function can keep each other optional, but never the other way round.
 
-What does handle an optional is `??`, whose result is the inner type when the fallback fits it, and `?.`, whose result is optional again. The library is written around this: `Limit.check` gives `none` or a response, so that `Limit.check(...) ?? answer(request)` is the whole test, as [the audit](../docs/audit.md) notes under "Rate limiting".
+What handles an optional without a check is `??`, whose result is the inner type when the fallback fits it, and `?.`, whose result is optional again. The library is written around these: `Limit.check` gives `none` or a response, so that `Limit.check(...) ?? answer(request)` is the whole test, as [the audit](../docs/audit.md) notes under "Rate limiting". A `match` arm that binds a name gives it the type of the whole value, also after a `none` arm.
 
 ## Checking a block
 
@@ -293,6 +288,14 @@ What does handle an optional is `??`, whose result is the inner type when the fa
 5. It checks each statement, taking its names out of `later` as it reaches them.
 
 `later` is what makes a name used too early an error in top-level code and not in a function. `variable` looks in the local scopes first. For a global still in `later`, it fails with `is not defined until line N` when `functions` is empty; inside a function it answers with the signature if there is one and `Any` if not, since the function may be called after the line has run.
+
+### Whether a `match` covers everything
+
+`src/checker/cases.rs` answers two questions about the arms of a `match`: whether an arm can still be reached after those above it, and which values no arm takes. Each pattern becomes a `Space`, and the arms a table with one row for each and one column for each value still to look at. `escapes` looks for a value that no row takes. It splits the first column by the forms the value can have (`Head`): the variants of an enum, `true` and `false`, the lengths of a list up to the longest one a pattern names, or the pieces between the ends of the ranges. For each form it keeps the rows that allow it, puts the inner values in new columns, and goes on.
+
+For the first question the types are taken as unknown, so an arm is an error only if the arms above it take its values whatever the type is; a last `_` that is not needed is allowed.
+
+The table can grow exponentially, and the checker runs on programs of strangers. Every row is counted with its length before it is made, in one counter for all arms of the `match`, and past `LIMIT` the checker gives up: it asks for a `_` arm, or takes the arm for reachable.
 
 ### Going on after a mistake
 
@@ -426,7 +429,7 @@ The audit gives the reason for the table under "Error codes": several hundred pl
 
 ## Reviewing a change to the front end
 
-- **A token does not cross a line.** `src/format.rs` scans each line alone. A token that spans lines, a string for instance, needs the formatter changed first.
+- **Only strings cross a line.** Every other token starts and ends on one line, and its line number is the one it starts on. `columns` cuts the mark under an error off at the end of the first line.
 - **One turn of the lexer's loop pushes at most one token.** A second one in the same turn would shift every span after it, and with them the columns, the holes and the edits.
 - **Positions are characters.** Counting bytes anywhere is right until the first letter outside ASCII.
 - **A parser message that means a token contains its `Display` text.** Without it the error has no column. A message from the checker is underlined at its first quoted word, so that word should be the one at fault.

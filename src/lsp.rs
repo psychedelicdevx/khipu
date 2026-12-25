@@ -140,7 +140,27 @@ impl Document {
 
     fn members_of(&self, receiver: &str, line: usize) -> Vec<(String, Type)> {
         self.type_of(receiver, line)
-            .map_or(Vec::new(), |ty| self.checker().members(&ty))
+            .map_or(Vec::new(), |ty| self.checker().members(ty.plain()))
+    }
+
+    fn header(&self, owner: Option<&Type>, name: &str) -> Option<String> {
+        let owner = match owner.map(Type::plain) {
+            Some(Type::Struct(owner, _) | Type::StructDef(owner)) => Some(&*owner.text),
+            Some(_) => return None,
+            None => None,
+        };
+        let item = crate::api::outline(&self.text)
+            .into_iter()
+            .find(|item| item.name == owner.unwrap_or(name))?;
+        let starts = |line: &str| {
+            let rest = line
+                .trim_start()
+                .strip_prefix("fn ")
+                .and_then(|line| line.strip_prefix(name));
+            rest.is_some_and(|rest| rest.starts_with(['(', '<']))
+        };
+        let line = item.text.lines().find(|line| starts(line))?;
+        Some(line.trim_start().to_string())
     }
 
     fn hover(&self, line: usize, column: usize) -> Option<String> {
@@ -156,25 +176,25 @@ impl Document {
                 .map(|(_, ty)| ty)?,
             None => self.type_of(&word, line)?,
         };
+        let owner = receiver.and_then(|receiver| self.type_of(&receiver, line));
         let body = match &ty {
-            Type::StructDef(name) | Type::EnumDef(name) => {
-                let kind = if matches!(ty, Type::StructDef(_)) {
-                    Type::Struct(name.clone())
-                } else {
-                    ty.clone()
-                };
-                let keyword = if matches!(ty, Type::StructDef(_)) {
-                    "struct"
-                } else {
-                    "enum"
+            Type::Function(..) => self
+                .header(owner.as_ref(), &word)
+                .unwrap_or_else(|| format!("{word}: {ty}")),
+            Type::Alias(name, inner) if *name.text == *word => format!("type {word} = {inner}"),
+            Type::StructDef(_) | Type::EnumDef(_) => {
+                let whole = self.checker().whole(&ty);
+                let (keyword, kind) = match &ty {
+                    Type::StructDef(_) => ("struct", &whole),
+                    _ => ("enum", &ty),
                 };
                 let members: Vec<String> = self
                     .checker()
-                    .members(&kind)
+                    .members(kind)
                     .into_iter()
                     .map(|(name, ty)| format!("    {name}: {ty}"))
                     .collect();
-                format!("{keyword} {name} {{\n{}\n}}", members.join("\n"))
+                format!("{keyword} {whole} {{\n{}\n}}", members.join("\n"))
             }
             _ => format!("{word}: {ty}"),
         };
@@ -231,6 +251,7 @@ impl Document {
                     Type::Any if checker.global(name).is_some() => 3,
                     Type::StructDef(_) => 22,
                     Type::EnumDef(_) => 13,
+                    Type::Alias(own, _) if *own.text == *name => 22,
                     _ => 6,
                 };
                 json!({ "label": name, "kind": kind, "detail": ty.to_string() })
@@ -389,6 +410,7 @@ fn named_at(
             && (mention.at..=mention.at + mention.name.chars().count()).contains(&at)
             && mention.role != Role::Result
     })?;
+    let mention = mention + usize::from(crate::edit::field_and_name(&place.mentions, mention));
     match project.meaning(file, mention) {
         Meaning::Known(id) => Some((project, id)),
         _ => None,
@@ -646,6 +668,72 @@ mod tests {
     }
 
     #[test]
+    fn a_type_with_parameters_is_shown_with_them() {
+        let source = "enum Option<T> {\n    Some(T)\n    Nothing\n}\n\nstruct Pair<A, B> {\n    a: A\n    b: B\n\n    fn swap(self) -> Pair<B, A> {\n        return Pair { a: self.b, b: self.a }\n    }\n}\n\nlet p = Pair { a: 1, b: Option.Some(\"x\") }\nprint(p.b)\n";
+        let document = Document::new(source.to_string(), Files::default());
+        let shown = |line, column| document.hover(line, column).unwrap();
+        assert_eq!(
+            shown(0, 6),
+            "```khipu\nenum Option<T> {\n    Nothing: Option<T>\n    Some: fn(T) -> Option<T>\n}\n```"
+        );
+        assert_eq!(
+            shown(5, 8),
+            "```khipu\nstruct Pair<A, B> {\n    a: A\n    b: B\n    swap: fn() -> Pair<B, A>\n}\n```"
+        );
+        assert_eq!(
+            shown(14, 4),
+            "```khipu\np: Pair<number, Option<string>>\n```"
+        );
+        assert_eq!(shown(15, 8), "```khipu\nb: Option<string>\n```");
+    }
+
+    #[test]
+    fn hovers_defaults_and_names_of_types() {
+        let source = "type Handler = fn(string) -> number
+struct Server {
+    port: number = 80
+
+    fn on(self, path: string, handler: Handler, times: number = 1) -> Server {
+        return self
+    }
+}
+fn connect(host: string, port: number = 5432) -> number { return port }
+let server = Server { }
+server.on(\"/\", fn(path: string) -> number { return 1 })
+print(connect(\"db\", port: 1))
+fn both(first: Handler) { }
+";
+        let document = Document::new(source.to_string(), Files::default());
+        assert_eq!(document.diagnostics(), json!([]));
+        for (line, column, shown) in [
+            (0, 6, "type Handler = fn(string) -> number"),
+            (12, 16, "type Handler = fn(string) -> number"),
+            (
+                11,
+                8,
+                "fn connect(host: string, port: number = 5432) -> number",
+            ),
+            (
+                10,
+                8,
+                "fn on(self, path: string, handler: Handler, times: number = 1) -> Server",
+            ),
+            (12, 9, "first: Handler"),
+        ] {
+            assert_eq!(
+                document.hover(line, column).unwrap(),
+                format!("```khipu\n{shown}\n```")
+            );
+        }
+        let everything = document.completions(12, 0);
+        assert!(
+            everything
+                .iter()
+                .any(|item| item["label"] == "Handler" && item["kind"] == 22)
+        );
+    }
+
+    #[test]
     fn completes_members_even_while_the_line_is_broken() {
         let mut document = Document::new(SOURCE.to_string(), Files::default());
         document.update(format!("{SOURCE}p.\n"), Files::default());
@@ -681,6 +769,19 @@ mod tests {
                 .iter()
                 .any(|item| item["label"].as_str().unwrap().contains('#'))
         );
+    }
+
+    #[test]
+    fn knows_what_a_map_holds() {
+        let source = "let ages = [\"ann\": 31]\nlet seen = Set.from([1])\nages.get\nseen.add\n";
+        let document = Document::new(source.to_string(), Files::default());
+        let shown = |line, column| document.hover(line, column).unwrap();
+        assert_eq!(shown(0, 5), "```khipu\nages: map<string, number>\n```");
+        assert_eq!(shown(1, 5), "```khipu\nseen: set<number>\n```");
+        assert_eq!(shown(2, 6), "```khipu\nget: fn(K) -> V?\n```");
+        assert_eq!(shown(3, 6), "```khipu\nadd: fn(T) -> bool\n```");
+        let items = document.completions(2, 5);
+        assert!(items.iter().any(|item| item["label"] == "get_or"));
     }
 
     #[test]

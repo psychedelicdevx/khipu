@@ -7,16 +7,17 @@ A program is a sequence of statements, run top to bottom. This chapter covers th
 ```ebnf
 program   = { statement newline } ;
 block     = "{" { statement newline } "}" ;
-statement = "let" name [ ":" type ] "=" expression
-          | target "=" expression
-          | "if" expression block [ "else" ( block | "if" ... ) ]
-          | "while" expression block
-          | "for" name [ "," name ] "in" expression block
+statement = "let" ( name [ ":" type ] | pattern ) "=" expression
+          | target ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression
+          | "if" test block [ "else" ( block | "if" ... ) ]
+          | "while" test block
+          | "for" ( name [ "," name ] | pattern ) "in" expression block
           | "break" | "continue"
           | "return" [ expression ]
           | "fn" name function | "struct" ... | "enum" ... | "import" ...
           | "test" string block | "before" block | "after" block | "select" "{" ... "}"
           | expression ;
+test      = expression | "let" pattern "=" expression ;
 target    = name | postfix "[" expression "]" | postfix "." name ;
 ```
 
@@ -39,6 +40,31 @@ print(a)
 ```output
 now a string
 ```
+
+### Taking a value apart
+
+A `let` with a [pattern](03-expressions.md#match) of fields or items binds each name in it to that part of the value:
+
+```js
+struct Point {
+    x: number
+    y: number
+}
+let { name, at: { x } } = { name: "home", at: Point { x: 3, y: 4 } }
+let Point { x: left, y } = Point { x: 1, y: 2 }
+let [first, _, ..rest] = [1, 2, 3, 4]
+print(name, x, left, y, first, rest)
+```
+
+```output
+home 3 1 2 1 [3, 4]
+```
+
+- `{ name }` is short for `{ name: name }`. A field that is missing is the same error as reading it with `.name`.
+- `[a, b]` needs a list of exactly two items and `[a, ..]` one of at least one, checked when the `let` runs: `the pattern takes 2 items apart, but the list has 3`. Anything else than a list is `cannot take <kind> apart as a list`.
+- With a struct's name the checker requires a value of that struct.
+- `rest` is a new list; changing it does not change the list it came from.
+- Only names, `_`, fields and items may stand in the pattern. For one that may not fit, such as `Some(x)` or `{ kind: "a" }`, there is `if let` or `match`.
 
 ## Assignment
 
@@ -123,7 +149,44 @@ error[K107]: only a name, a list item or a field can be assigned to
   | ^^^^^^^^^
 ```
 
-There are no compound assignments such as `+=` and no `++`; write `n = n + 1`.
+### Updating in place
+
+`target += value` gives the target what `target + value` is, and `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=` do the same with their operator. The targets are those of `=`, and the value on the right is worked out whole before the operator is applied: `n *= 2 + 3` is `n = n * (2 + 3)`. `+=` also joins text.
+
+The target is evaluated once, before the value. `items[next()] += 1` calls `next` once, and `make().count += 1` calls `make` once.
+
+```js
+let total = 10
+total += 5
+total %= 4
+let names = "ana"
+names += ", bea"
+let stock = { apples: 3, prices: [2, 4] }
+stock.apples -= 1
+stock.prices[1] *= 10
+print(total, names, stock)
+```
+
+```output
+3 ana, bea {apples: 2, prices: [2, 40]}
+```
+
+What the operator refuses, the update refuses with the same words:
+
+```js
+let count = 1
+count += "2"
+```
+
+```error
+error[K305]: cannot use '+' on number and string, use "${...}" to put values inside a string
+ --> main.kp:2
+  |
+2 | count += "2"
+  |       ^
+```
+
+There is no `++` and no `--`; write `n += 1`.
 
 ## `if`
 
@@ -144,18 +207,62 @@ if n > 0 {
 zero
 ```
 
+### `if let`
+
+`if let pattern = value { ... }` runs the block when the value matches the [pattern](03-expressions.md#match), with the names it binds. A name alone fits every value but `none`, and has the type without the `?` in the block. `else` runs when the pattern does not fit, and both kinds of `if` may stand in one chain.
+
+```js
+enum Reply {
+    Text(string)
+    Empty
+}
+
+fn show(reply: Reply, name: string?) -> string {
+    if let Text(words) = reply {
+        return words
+    } else if let known = name {
+        return "nothing from ${known}"
+    }
+    return "nothing"
+}
+print(show(Reply.Text("hi"), none), show(Reply.Empty, "Ana"), show(Reply.Empty, none))
+```
+
+```output
+hi nothing from Ana nothing
+```
+
+A pattern that fits every value of the type is the error `this pattern takes every value, so there is nothing to test, use a plain 'let'`.
+
 ## `while`
 
 `while condition { ... }` tests the condition, runs the block if it is `true`, and repeats. The condition must be a bool, with the message `while needs true or false, got <kind>`.
 
+`while let pattern = value { ... }` evaluates the value before each pass and runs the block as long as it fits, as `if let` does:
+
+```js
+let left = [1, 2, 3]
+while let [first, ..rest] = left {
+    print(first, rest)
+    left = rest
+}
+```
+
+```output
+1 [2, 3]
+2 [3]
+3 []
+```
+
 ## `for`
 
-`for name in value { ... }` runs the block once for each item of a list or each character of a string, with `name` bound to it in a new scope for each pass.
+`for name in value { ... }` runs the block once for each item of a list or a set, each key of a map or each character of a string, with `name` bound to it in a new scope for each pass.
 
 - A list is evaluated once, then read by position on each pass, so items pushed during the loop are visited, and items removed are not. The loop ends when the position reaches the list's current length.
 - A string is split into its characters when the loop starts; changing the variable that held it does not change the loop.
 - `start..end` counts from `start` up to `end - 1`, `start..=end` up to `end`, and `start..end by step` in steps, down when `step` is negative. [Ranges](03-expressions.md#ranges) has the rules. The ends and the step are evaluated once, before the first pass, and no list is made.
 - `range(end)` is `0..end`, and `range(start, end)` is `start..end`. Any other count or kind of arguments is `range expects one or two numbers: range(end) or range(start, end)`.
+- The keys of a map and the items of a set are taken when the loop starts, in the order they were added. What the body adds is not visited, and what it removes still is.
 - Assigning to the loop name changes only that name, not the list.
 - The loop name does not exist after the loop. A name of the same spelling outside the loop is untouched.
 - A record is the error `for needs a list or a string, got record, try 'for key in keys(record)'`, and any other value `for needs a list or a string, got <kind>`.
@@ -215,6 +322,19 @@ y 4
 10
 5
 0
+```
+
+In place of the name there may be a pattern of fields or items, which takes each item apart as [`let`](#taking-a-value-apart) does:
+
+```js
+for { name, sizes: [first, ..] } in [{ name: "a", sizes: [1, 2] }, { name: "b", sizes: [3] }] {
+    print(name, first)
+}
+```
+
+```output
+a 1
+b 3
 ```
 
 Each pass has its own binding of the loop name, so a function made in the loop keeps the value of its own pass:

@@ -150,6 +150,9 @@ impl Dice {
                 "a", "b", "a", "b", "é", ".", "[ab]", "[^a]", "\\w", "(?i:A)", "\\n",
             ])
         };
+        if depth == 4 && self.roll(3) == 0 {
+            return self.pick(&["a", "ab", "aé", "(a)b"]) + &self.pattern(3);
+        }
         if depth == 0 {
             return atom(self);
         }

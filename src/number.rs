@@ -1,4 +1,4 @@
-use crate::value::{Native, Value, expect_number as number, expect_text as text};
+use crate::value::{Native, Value, brief, expect_number as number, expect_text as text};
 
 pub static NATIVES: &[Native] = &[
     native("round_to#", round_to),
@@ -74,7 +74,8 @@ impl Shape {
                 }
                 ("places", other) => {
                     return Err(format!(
-                        "'places' should be a whole number from 0 to 100, got {other:?}"
+                        "'places' should be a whole number from 0 to 100, got {}",
+                        brief(format_args!("{other:?}"))
                     ));
                 }
                 ("group", Value::Str(text)) => shape.group = text.to_string(),

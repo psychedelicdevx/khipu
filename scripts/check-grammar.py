@@ -18,15 +18,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 KHIPU = ROOT / "target" / "release" / "khipu"
 PAGE = ROOT / "reference" / "11-grammar.md"
-KEYWORDS = set("break continue else enum false fn for from if import in let match none return struct true while".split())
-OPENED = {"arguments", "index", "list", "group", "record", "block", "arm", "receiver"}
-SYMBOL = re.compile(r"\.\.=|\.\.|\?\?|\?\.|==|!=|<=|>=|&&|\|\||->|=>|[-+*/%<>!=?()\[\]{},:.]")
+KEYWORDS = set("break continue else enum false fn for if import in let match none return struct true while".split())
+OPENED = {"arguments", "index", "list", "map", "group", "record", "block", "arm", "receiver"}
+SYMBOL = re.compile(r"\.\.=|\.\.|\|>|\?\?|\?\.|==|!=|<=|>>=|<<=|>>|<<|>=|&&|\|\||->|=>|[-+*/%&|^]=|[-+*/%&|^~<>!=?()\[\]{},:.]")
 NAME = re.compile(r"[^\W\d]\w*")
-NUMBER = re.compile(r"[0-9](?:[0-9]|\.(?!\.))*")
+DIGITS = "[0-9](?:_?[0-9])*"
+NUMBER = re.compile(rf"(?:0x[0-9a-fA-F](?:_?[0-9a-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|{DIGITS}(?:\.(?!\.)(?:{DIGITS})?)?(?:[eE][-+]?{DIGITS})?)(?!\w|\.(?!\.))")
 RULE = re.compile(r'\(\*.*?\*\)|"([^"]+)"|([a-z]+)|([=;|(){}\[\]])', re.S)
 BEYOND = re.compile(
     r"can only be used|can only be written|listed twice|defined twice|start with a capital letter"
-    r"|costs can only add|unknown effect|nested more than|cannot be a type"
+    r"|costs can only add|unknown effect|nested more than|cannot be a type|expects [0-9]+ types?,"
+    r"|is missing on one side|taken apart here|nothing fits the range"
 )
 
 
@@ -59,6 +61,7 @@ def rules(text):
     while at < len(words):
         name = words[at][1]
         at += 2
+        assert name not in found, f"the rule {name} is written twice"
         found[name] = choice(";")
     return found
 
@@ -67,31 +70,57 @@ class Broken(Exception):
     pass
 
 
+STRING = re.compile(r'r?("""|")')
+ESCAPE = re.compile(r'\\(?:[nrt0"\\$]|u\{[0-9a-fA-F]+\})')
+
+
 def string(text, at):
-    codes, end = [], at + 1
+    opened = STRING.match(text, at)
+    raw, quotes = text[at] == "r", opened[1]
+    codes, start = [], opened.end()
+    rows = len(quotes) == 3 and re.compile(r"[ \t]*\r?\n").match(text, start)
+    end = start
     while True:
-        if end >= len(text) or text[end] == "\n":
+        if end >= len(text) or text[end] == "\n" and not rows:
             raise Broken
-        if text[end] == '"':
-            return codes, end + 1
-        if text[end] == "\\":
-            if text[end + 1 : end + 2] not in list('nt"\\$'):
+        if text.startswith(quotes, end):
+            if rows:
+                *lines, margin = re.split(r"\r?\n", text[rows.end() - 1 : end])[1:]
+                if margin.strip(" \t") or any(line.strip(" \t") and not line.startswith(margin) for line in lines):
+                    raise Broken
+            return codes, end + len(quotes)
+        if text[end] == "\\" and not raw:
+            escape = ESCAPE.match(text, end)
+            if not escape:
                 raise Broken
-            end += 2
-        elif text.startswith("${", end):
+            end = escape.end()
+        elif text.startswith("${", end) and not raw:
             start, depth = end + 2, 1
             end = start
             while depth:
                 if end >= len(text) or text[end] == "\n":
                     raise Broken
                 if text[end] == '"':
-                    end = string(text, end)[1]
+                    raw = text[end - 1] == "r" and not re.match(r"\w", text[end - 2])
+                    closed = string(text, end - raw)[1]
+                    if "\n" in text[end:closed]:
+                        raise Broken
+                    end, raw = closed, False
                     continue
                 depth += {"{": 1, "}": -1}.get(text[end], 0)
                 end += 1
             codes.append(text[start : end - 1])
         else:
             end += 1
+
+
+def comment(text, at):
+    depth = 0
+    for mark in re.compile(r"/\*|\*/").finditer(text, at):
+        depth += 1 if mark[0] == "/*" else -1
+        if depth == 0:
+            return mark.end()
+    raise Broken
 
 
 def tokens(text):
@@ -104,7 +133,9 @@ def tokens(text):
             at += 1
         elif text.startswith("//", at) or at == 0 and text.startswith("#!"):
             at = text.find("\n", at) if "\n" in text[at:] else len(text)
-        elif text[at] == '"':
+        elif text.startswith("/*", at):
+            at = comment(text, at)
+        elif STRING.match(text, at):
             codes, end = string(text, at)
             if not all(fits(tokens(code), "expression") for code in codes):
                 raise Broken
@@ -117,9 +148,9 @@ def tokens(text):
             else:
                 raise Broken
             word = match.group()
-            if kind == "number" and word.count(".") > 1:
-                raise Broken
             found.append(("sign" if word in KEYWORDS else kind, word))
+            if word == ">>":
+                found.append(("half", ""))
             at = match.end()
     return found
 
@@ -132,6 +163,8 @@ def fits(words, start):
 
     def match(rule, at, bare):
         kind, what = rule
+        if kind == "text" and at < len(words) and (words[at][1] == ">>" or words[at][0] == "half"):
+            return {at + 1} if what == ">" else {at + 2} if what == words[at][1] else set()
         if kind == "text":
             return {at + 1} if at < len(words) and words[at][1] == what and words[at][0] in ("sign", "name") else set()
         if kind == "rule":
@@ -169,7 +202,9 @@ def fits(words, start):
             return {at + 1} if at < len(words) and words[at][0] == rule else set()
         if rule == "string":
             return {at + 1} if at < len(words) and words[at][0] == "string" else set()
-        if rule == "literal" and (bare or at >= len(words) or not words[at][1][0].isupper()):
+        if rule == "shape" and (at >= len(words) or not words[at][1][:1].isupper()):
+            return set()
+        if rule == "literal" and (bare or at >= len(words) or not words[at][1][:1].isupper()):
             return set()
         if rule == "primary" and at < len(words) and words[at][0] == "template":
             return {at + 1}

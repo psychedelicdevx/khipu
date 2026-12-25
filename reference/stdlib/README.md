@@ -7,6 +7,8 @@ Every function the language comes with, a page for each part of the library. An 
 | [Built-in functions](builtins.md) | `print`, `len`, `push`, `range`, `assert`, `assert_eq`, `assert_snapshot` |
 | [Strings](strings.md) | the methods of `string` |
 | [Lists](lists.md) | the methods of `list` |
+| [Maps](maps.md) | `Map` and the methods of `map` |
+| [Sets](sets.md) | `Set` and the methods of `set` |
 | [Records](records.md) | `keys`, `values`, `entries` and what else works on a record |
 | [Numbers](numbers.md) | the methods of `number` and `bool`, `Math` and `Number` |
 | [Decimal](decimal.md) | `Decimal`, exact amounts for money |
