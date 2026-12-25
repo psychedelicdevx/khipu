@@ -8,9 +8,9 @@ fn is_address(text: string) -> bool
     example is_address("https://a b") == false
 {
     let rest = match text.starts_with("https://") {
-        true => text.slice(8, text.len())
+        true => text[8..]
         false => match text.starts_with("http://") {
-            true => text.slice(7, text.len())
+            true => text[7..]
             false => ""
         }
     }
@@ -23,7 +23,7 @@ fn shorten(address: string) -> string uses Database
     requires is_address(address)
     ensures result.len() == 6
 {
-    db.execute("insert into links (name, address) values ($1, $2) on conflict (address) do nothing", [Auth.token(16).slice(0, 6), address])
+    db.execute("insert into links (name, address) values ($1, $2) on conflict (address) do nothing", [Auth.token(16)[..6], address])
     return db.one("select name from links where address = $1", [address]).name
 }
 
@@ -43,7 +43,7 @@ test "the same address gets the same name" {
 fn field(request: Request, name: string) -> string {
     for pair in request.body.split("&") {
         if pair.starts_with(name + "=") {
-            return decoded(pair.slice(name.len() + 1, pair.len()))
+            return decoded(pair[name.len() + 1..])
         }
     }
     return ""
@@ -58,9 +58,9 @@ fn decoded(text: string) -> string
     let found: list<number> = []
     let at = 0
     while at < raw.len() {
-        let pair = raw.slice(at + 1, (at + 3).min(raw.len()).max(at + 1)).to_string() ?? ""
-        let high = digits.index_of(pair.lower().slice(0, 1)) ?? -1
-        let low = digits.index_of(pair.lower().slice(1, 2)) ?? -1
+        let pair = raw[at + 1..(at + 3).min(raw.len()).max(at + 1)].to_string() ?? ""
+        let high = digits.index_of(pair.lower()[..1]) ?? -1
+        let low = digits.index_of(pair.lower()[1..2]) ?? -1
         if raw[at] == 37 && pair.len() == 2 && high >= 0 && low >= 0 {
             found.push(high * 16 + low)
             at = at + 3
@@ -98,7 +98,7 @@ fn handle(request: Request) -> Response uses Database {
         }
         return page("/${shorten(address)} leads to ${address}")
     }
-    let address = visit(request.path.slice(1, request.path.len()))
+    let address = visit(request.path[1..])
     if address == none {
         return Response.error(404, "no such link")
     }

@@ -343,6 +343,20 @@ impl Parser {
         Self::prepare(source)?.0.parse_program()
     }
 
+    pub fn parse_after(source: &str, lines: usize) -> Result<Block, Error> {
+        let mut parser = match Self::prepare(source) {
+            Ok((parser, _)) => parser,
+            Err(mut error) => {
+                error.line += lines;
+                return Err(error);
+            }
+        };
+        for (_, line) in &mut parser.tokens {
+            *line += lines;
+        }
+        parser.parse_program()
+    }
+
     pub fn indexed(source: &str) -> Result<(Block, Index), Error> {
         let (mut parser, spans) = Self::prepare(source)?;
         parser.text = source.chars().collect();

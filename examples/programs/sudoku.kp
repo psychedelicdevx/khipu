@@ -9,8 +9,7 @@ fn read_grid(text: string) -> list<number>
 
 fn show(grid: list<number>) -> string {
     let lines: list<string> = []
-    for row in range(size) {
-        let cells = grid.slice(row * size, row * size + size)
+    for cells in grid.chunks(size) {
         lines.push(cells.map(fn(cell: number) -> string {
             return match cell {
                 0 => "."
@@ -25,7 +24,7 @@ let easy = "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....41
 
 test "a puzzle is read row by row" {
     let grid = read_grid(easy)
-    assert_eq(grid.slice(0, 9), [5, 3, 0, 0, 7, 0, 0, 0, 0])
+    assert_eq(grid[..9], [5, 3, 0, 0, 7, 0, 0, 0, 0])
     assert_eq(grid.count(fn(cell: number) -> bool { return cell > 0 }), 30)
     assert(show(grid).starts_with("5 3 . . 7"))
 }
@@ -48,12 +47,12 @@ fn peers_of(cell: number) -> list<number>
 let peers = range(81).map(peers_of)
 
 test "a cell sees its row, its column and its box" {
-    assert_eq(peers[0].slice(0, 9), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    assert_eq(peers[0][..9], [1, 2, 3, 4, 5, 6, 7, 8, 9])
     assert(peers[40].contains(30) && peers[40].contains(50) && !peers[40].contains(0))
 }
 
 fn choices(grid: list<number>, cell: number) -> list<number> {
-    let taken = range(10).map(fn(_: number) -> bool { return false })
+    let taken = [false].repeat(10)
     for peer in peers[cell] {
         taken[grid[peer]] = true
     }
@@ -74,7 +73,7 @@ fn is_solved(grid: list<number>) -> bool {
 fn fill(grid: list<number>) -> bool {
     let best = -1
     let options: list<number> = []
-    for cell in range(81) {
+    for cell in 0..81 {
         if grid[cell] == 0 {
             let found = choices(grid, cell)
             if best == -1 || found.len() < options.len() {
@@ -104,7 +103,7 @@ fn solve(puzzle: string) -> list<number>?
     ensures result == none || is_solved(result ?? [])
 {
     let grid = read_grid(puzzle)
-    for cell in range(81) {
+    for cell in 0..81 {
         if grid[cell] > 0 && peers[cell].any(fn(peer: number) -> bool { return grid[peer] == grid[cell] }) {
             return none
         }
@@ -116,7 +115,7 @@ fn solve(puzzle: string) -> list<number>?
 }
 
 test "an easy puzzle" {
-    assert_eq((solve(easy) ?? []).slice(0, 9), [5, 3, 4, 6, 7, 8, 9, 1, 2])
+    assert_eq((solve(easy) ?? [])[..9], [5, 3, 4, 6, 7, 8, 9, 1, 2])
 }
 
 test "a puzzle that breaks the rules has no solution" {

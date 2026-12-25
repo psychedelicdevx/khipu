@@ -955,6 +955,14 @@ impl Drop for Idle {
     }
 }
 
+pub fn waker() -> impl Fn() + Send + 'static {
+    let program = program();
+    move || {
+        drop(lock(&program.world));
+        program.wake.notify_all();
+    }
+}
+
 pub fn keep_failures(first: u64) {
     lock(&program().world).failures = Some((first, Vec::new()));
 }
@@ -1069,6 +1077,7 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         while wait.armed.load(Ordering::Acquire)
             && (!counted || world.blocked < world.live)
             && !world.failed()
+            && !crate::interrupt::asked()
         {
             world = program
                 .wake
@@ -1078,6 +1087,9 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         world.end(&wait);
         if wait.armed.swap(false, Ordering::AcqRel) {
             drop(world);
+            if crate::interrupt::asked() {
+                return Err(crate::interrupt::STOPPED.to_string());
+            }
             let deadlock =
                 "deadlock: every task is waiting on a channel that will never get a value";
             return crate::record::received(
@@ -1344,14 +1356,35 @@ impl Worker {
 pub struct Wish {
     pub leave: AtomicU32,
     pub limit: AtomicU32,
+    pub stop: AtomicU32,
 }
 
 impl Default for Wish {
     fn default() -> Self {
+        Wish::new()
+    }
+}
+
+impl Wish {
+    #[must_use]
+    pub const fn new() -> Self {
         Wish {
             leave: AtomicU32::new(0),
             limit: AtomicU32::new(crate::native::MAX_DEPTH),
+            stop: AtomicU32::new(0),
         }
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(1, Ordering::SeqCst);
+        self.limit.store(0, Ordering::SeqCst);
+        self.leave.store(1, Ordering::SeqCst);
+    }
+
+    pub fn go_on(&self) {
+        self.leave.store(0, Ordering::SeqCst);
+        self.limit.store(crate::native::MAX_DEPTH, Ordering::SeqCst);
+        self.stop.store(0, Ordering::SeqCst);
     }
 }
 
@@ -1910,7 +1943,9 @@ fn run_clock() {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn wish() -> Option<&'static Wish> {
-    let (index, _) = CURRENT.get()?;
+    let Some((index, _)) = CURRENT.get() else {
+        return crate::interrupt::wish();
+    };
     Some(&WORKERS.get()?[index].wish)
 }
 
