@@ -64,7 +64,7 @@ Waits that many seconds, which may be a fraction, and goes on. A task that sleep
 let done = channel()
 for n in [3, 1, 2] {
     spawn(fn() {
-        Time.sleep(n / 10)
+        Time.sleep(n / 2)
         send(done, n)
     })
 }
