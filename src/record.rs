@@ -16,13 +16,17 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 56] = [
+pub const TAKEN: [&str; 99] = [
     "accept#",
     "append_file#",
     "args#",
     "auth_hash#",
     "auth_token#",
     "channel_closed#",
+    "copy_file#",
+    "copy_folder#",
+    "csv_part#",
+    "cwd#",
     "db_begin#",
     "db_close#",
     "db_commit#",
@@ -31,6 +35,7 @@ pub const TAKEN: [&str; 56] = [
     "db_migrations#",
     "db_run#",
     "delete_file#",
+    "delete_folder#",
     "emit#",
     "env#",
     "fetch#",
@@ -43,6 +48,12 @@ pub const TAKEN: [&str; 56] = [
     "client_download#",
     "file_exists#",
     "files#",
+    "file_info#",
+    "file_permissions#",
+    "find_files#",
+    "follow_file#",
+    "hash_file#",
+    "hostname#",
     "input#",
     "jwt_keypair#",
     "jwt_sign#",
@@ -51,22 +62,54 @@ pub const TAKEN: [&str; 56] = [
     "limit_shared#",
     "list_dir#",
     "listen#",
+    "mail_source#",
+    "make_folder#",
     "metrics_render#",
+    "move_file#",
+    "net_accept#",
+    "net_close#",
+    "net_connect#",
+    "net_connect_unix#",
+    "net_finish#",
+    "net_listen#",
+    "net_listen_unix#",
+    "net_max_line#",
+    "net_problem#",
+    "net_read#",
+    "net_read_exact#",
+    "net_read_line#",
+    "net_receive_from#",
+    "net_resolve#",
+    "net_send_to#",
+    "net_serves#",
+    "net_start_tls#",
+    "net_timeout#",
+    "net_udp#",
+    "net_write#",
     "now#",
+    "pid#",
+    "platform#",
     "random#",
     "read_bytes#",
     "read_file#",
+    "read_piece#",
     "redis_run#",
     "redis_subscribe#",
+    "replace_file#",
     "respond#",
     "session_key#",
     "session_open#",
     "session_seal#",
     "snapshot#",
+    "temporary#",
+    "walk_folder#",
+    "watch_files#",
     "time_steady#",
     "time_wall#",
     "timer#",
     "upload_save#",
+    "uuid_v4#",
+    "uuid_v7#",
     "websocket_connect#",
     "websocket_protocol#",
     "write_bytes#",
@@ -75,8 +118,9 @@ pub const TAKEN: [&str; 56] = [
     "send",
 ];
 pub const SHOWN: [&str; 4] = ["print", "log#", "close", "send"];
-pub const OWN: [&str; 6] = [
+pub const OWN: [&str; 7] = [
     "exit#",
+    "net_handle#",
     "receive",
     "select#",
     "serve#",
@@ -357,6 +401,9 @@ pub fn taken(name: &str, run: impl FnOnce() -> Result<Value, String>) -> Result<
         return outcome(&detail);
     }
     let result = run();
+    if matches!(&result, Err(message) if message == task::BLOCKED) {
+        return result;
+    }
     if let Some(mut tape) = hold() {
         put(&mut tape, name, written(&result)?);
     }

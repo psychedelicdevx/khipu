@@ -366,12 +366,15 @@ use client::{client, download, get_all, request as client_request, request_with,
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
-    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, events, fetch, files,
-    forget_shutdown, is_shutdown, listen, respond, serve, serve_tls, skip_serving,
+    accept, begin_shutdown, drain, drain_for_exit, emit_chunk, ends_on_signals, events, fetch,
+    files, forget_shutdown, is_shutdown, listen, respond, serve, serve_tls, skip_serving,
     websocket_connect, websocket_protocols, websocket_request,
 };
 
 pub use refusal::{late, left};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use server::{shutdown_flag, skipped};
 
 pub(crate) mod json;
 

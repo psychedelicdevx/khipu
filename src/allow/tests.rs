@@ -118,6 +118,29 @@ fn a_path_cannot_leave_its_folder() {
     }
     assert!(some.file("").is_err());
 
+    for path in [
+        "data/link",
+        "data/link/",
+        "data/dangling",
+        "data/new",
+        "data/deep/.",
+    ] {
+        assert!(some.entry(&at(path)).is_ok(), "{path}");
+    }
+    for path in [
+        "secret",
+        "data/up/secret",
+        "data/up/data2",
+        "data/..",
+        "database/..",
+    ] {
+        assert!(some.entry(&at(path)).is_err(), "{path}");
+    }
+    std::os::unix::fs::symlink(base.join("data"), base.join("outside")).unwrap();
+    assert!(some.file(&at("outside")).is_ok());
+    assert!(some.entry(&at("outside")).is_err());
+    assert!(some.entry(&at("outside/in")).is_ok());
+
     std::os::unix::fs::symlink(".", base.join("data/self")).unwrap();
     let many = "self/".repeat(100);
     std::fs::create_dir_all(base.join("data/locked/deep")).unwrap();

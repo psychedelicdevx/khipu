@@ -1820,6 +1820,54 @@ impl Drop for Recorded {
 }
 
 #[test]
+fn the_local_zone_is_the_one_tz_names() {
+    let dir = std::env::temp_dir().join(format!("khipu-zone-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.kp"),
+        "let t = Time.date(2026, 7, 1).local()\nprint(t.zone, t.add_days(1).iso(), t.format(\"z\"))",
+    )
+    .unwrap();
+    let local = |tz: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .args(["--allow", "none", "main.kp"])
+            .env("TZ", tz)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
+    };
+    assert_eq!(local(""), "UTC 2026-07-02T00:00:00Z UTC\n");
+    assert_eq!(
+        local("AAA3BBB,M3.2.0,M11.1.0"),
+        "local 2026-07-01T22:00:00-02:00 BBB\n"
+    );
+    assert!(
+        local("Nowhere/Town").starts_with(
+            "error[K803]: the environment variable TZ names no time zone, it is 'Nowhere/Town'\n --> main.kp:1"
+        ),
+        "{}",
+        local("Nowhere/Town")
+    );
+    if std::path::Path::new("/usr/share/zoneinfo/Asia/Tokyo").exists() {
+        let tokyo = "Asia/Tokyo 2026-07-02T09:00:00+09:00 JST\n";
+        assert_eq!(local("Asia/Tokyo"), tokyo);
+        assert_eq!(local(":/usr/share/zoneinfo/Asia/Tokyo"), tokyo);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_replay_knows_the_zones_the_program_looked_up() {
+    let tape = Recorded::new("zones");
+    let (code, out, err) = tape.twice(
+        "let t = Time.date(2026, 7, 1)\nprint(t.local().iso())\nprint(t.in_zone(\"Europe/Zurich\").format(\"HH z\"))\nprint(t.in_zone(\"Nowhere\"))",
+    );
+    assert_eq!(code, 1);
+    assert!(err.contains("no time zone 'Nowhere'"), "{out}{err}");
+}
+
+#[test]
 fn a_replay_waits_for_no_clock_and_tells_the_same_time() {
     let tape = Recorded::new("time");
     let started = std::time::Instant::now();

@@ -1477,6 +1477,139 @@ fn assert_snapshot(name: string, value: any) uses File
     snapshot#(name, value)
 }
 
+struct Path {
+    fn join(parts: list<string>) -> string
+        example Path.join(["data", "2026", "july.csv"]) == "data/2026/july.csv"
+        example Path.join(["data/", "", "/etc/hosts"]) == "/etc/hosts"
+    {
+        let joined = ""
+        for part in parts {
+            if joined == "" || part.starts_with("/") {
+                joined = part
+            } else if part != "" {
+                if !joined.ends_with("/") {
+                    joined = joined + "/"
+                }
+                joined = joined + part
+            }
+        }
+        return joined
+    }
+
+    fn names(path: string) -> list<string>
+        example Path.names("/data//july.csv") == ["data", "july.csv"]
+    {
+        return path.split("/").filter(fn(name: string) -> bool { return name != "" })
+    }
+
+    fn is_absolute(path: string) -> bool
+        example Path.is_absolute("/etc/hosts") == true
+        example Path.is_absolute("data/july.csv") == false
+    {
+        return path.starts_with("/")
+    }
+
+    fn parent(path: string) -> string
+        example Path.parent("data/july.csv") == "data"
+        example Path.parent("july.csv") == "."
+        example Path.parent("/etc") == "/"
+    {
+        let names = Path.names(path)
+        names.pop()
+        if Path.is_absolute(path) {
+            return "/" + names.join("/")
+        }
+        if names.is_empty() {
+            return "."
+        }
+        return names.join("/")
+    }
+
+    fn name(path: string) -> string
+        example Path.name("data/july.csv") == "july.csv"
+        example Path.name("data/") == "data"
+    {
+        return Path.names(path).last() ?? ""
+    }
+
+    fn stem(path: string) -> string
+        example Path.stem("data/july.tar.gz") == "july.tar"
+        example Path.stem(".profile") == ".profile"
+    {
+        let name = Path.name(path)
+        let extension = Path.extension(path)
+        if extension == "" {
+            return name
+        }
+        return name.slice(0, name.len() - extension.len() - 1)
+    }
+
+    fn extension(path: string) -> string
+        example Path.extension("data/july.tar.gz") == "gz"
+        example Path.extension(".profile") == ""
+    {
+        let parts = Path.name(path).split(".")
+        let last = parts.pop() ?? ""
+        if parts.join("") == "" {
+            return ""
+        }
+        return last
+    }
+
+    fn normalize(path: string) -> string
+        example Path.normalize("data/./2025/../july.csv") == "data/july.csv"
+        example Path.normalize("../a//b/") == "../a/b"
+        example Path.normalize("/..") == "/"
+        example Path.normalize("") == "."
+    {
+        let kept: list<string> = []
+        for name in Path.names(path) {
+            if name == ".." && (kept.last() ?? "..") != ".." {
+                kept.pop()
+            } else if name != "." && (name != ".." || !Path.is_absolute(path)) {
+                push(kept, name)
+            }
+        }
+        if Path.is_absolute(path) {
+            return "/" + kept.join("/")
+        }
+        if kept.is_empty() {
+            return "."
+        }
+        return kept.join("/")
+    }
+
+    fn absolute(path: string) -> string uses Process
+        example Path.absolute("/data/../etc") == "/etc"
+        example Path.is_absolute(Path.absolute("july.csv")) == true
+    {
+        if Path.is_absolute(path) {
+            return Path.normalize(path)
+        }
+        return Path.normalize(Path.join([cwd#(), path]))
+    }
+
+    fn relative_to(path: string, folder: string) -> string
+        requires Path.is_absolute(path) == Path.is_absolute(folder)
+        example Path.relative_to("/data/2026/july.csv", "/data") == "2026/july.csv"
+        example Path.relative_to("data/july.csv", "logs/old") == "../../data/july.csv"
+        example Path.relative_to("data", "data/") == "."
+    {
+        let to = Path.names(Path.normalize(path)).filter(fn(name: string) -> bool { return name != "." })
+        let base = Path.names(Path.normalize(folder)).filter(fn(name: string) -> bool { return name != "." })
+        let shared = 0
+        while shared < to.len() && shared < base.len() && to[shared] == base[shared] {
+            shared = shared + 1
+        }
+        let up = base.slice(shared, base.len())
+        if up.contains("..") {
+            contract#("cannot tell the way to ${path} from ${folder}, which starts above the folder both are in")
+        }
+        let way = up.map(fn(name: string) -> string { return ".." }).concat(to.slice(shared, to.len()))
+        return Path.normalize(way.join("/"))
+    }
+}
+
 struct Number {
     fn max_whole() -> number
         example Number.max_whole() == (2).pow(53) - 1
@@ -1816,6 +1949,118 @@ struct File {
     {
         return list_dir#(folder)
     }
+
+    fn walk(folder: string) -> list<string> uses File
+        example File.walk("src").contains("src/prelude.kp") == true
+    {
+        return walk_folder#(folder)
+    }
+
+    fn find(pattern: string) -> list<string> uses File
+        example File.find("src/**/prelude.*") == ["src/prelude.kp"]
+    {
+        return find_files#(pattern)
+    }
+
+    fn info(path: string) -> FileInfo uses File
+        example File.info("src/prelude.kp").kind == "file"
+        example File.info("src").kind == "folder"
+    {
+        let found = file_info#(path)
+        return FileInfo { size: found[0], kind: found[1], changed: found[2], permissions: found[3], link: found[4] }
+    }
+
+    fn set_permissions(path: string, permissions: string) uses File
+        example File.set_permissions != none
+    {
+        file_permissions#(path, permissions)
+    }
+
+    fn make_folder(path: string) uses File
+        example File.make_folder("src") == none
+    {
+        make_folder#(path)
+    }
+
+    fn delete_folder(path: string) uses File
+        example File.delete_folder != none
+    {
+        delete_folder#(path, false)
+    }
+
+    fn delete_folder_and_contents(path: string) uses File
+        example File.delete_folder_and_contents != none
+    {
+        delete_folder#(path, true)
+    }
+
+    fn copy(path: string, to: string) uses File
+        example File.copy != none
+    {
+        copy_file#(path, to)
+    }
+
+    fn copy_folder(path: string, to: string) uses File
+        example File.copy_folder != none
+    {
+        copy_folder#(path, to)
+    }
+
+    fn move(path: string, to: string) uses File
+        example File.move != none
+    {
+        move_file#(path, to)
+    }
+
+    fn replace(path: string, text: string) uses File
+        example File.replace != none
+    {
+        replace_file#(path, text)
+    }
+
+    fn replace_bytes(path: string, data: bytes) uses File
+        example File.replace_bytes != none
+    {
+        replace_file#(path, data)
+    }
+
+    fn temporary() -> string uses File
+        example File.info(File.temporary()).size == 0
+    {
+        return temporary#(false)
+    }
+
+    fn temporary_folder() -> string uses File
+        example File.list(File.temporary_folder()).len() == 0
+    {
+        return temporary#(true)
+    }
+
+    fn read_piece(path: string, start: number, length: number) -> bytes uses File
+        example File.read_piece("src/prelude.kp", 0, 2).to_string() == "fn"
+    {
+        return read_piece#(path, start, length)
+    }
+
+    fn follow(path: string, start: number) -> channel uses File
+        example receive(File.follow("src/prelude.kp", 0)) == File.lines("src/prelude.kp")[0]
+    {
+        return follow_file#(path, start)
+    }
+
+    fn watch(path: string) -> channel uses File
+        example File.watch != none
+    {
+        return watch_files#(path)
+    }
+}
+
+struct FileInfo {
+    size: number,
+    kind: string,
+    changed: number,
+    permissions: string,
+    link: string?,
 }
 
 struct Process {
@@ -1837,6 +2082,30 @@ struct Process {
         return now#()
     }
 
+    fn cwd() -> string uses Process
+        example Path.is_absolute(Process.cwd()) == true
+    {
+        return cwd#()
+    }
+
+    fn pid() -> number uses Process
+        example Process.pid() > 0
+    {
+        return pid#()
+    }
+
+    fn hostname() -> string uses Process
+        example Process.hostname().len() > 0
+    {
+        return hostname#()
+    }
+
+    fn platform() -> string uses Process
+        example ["macos", "linux"].contains(Process.platform()) == true
+    {
+        return platform#()
+    }
+
     fn exit(code: number) uses Process
         example Process.exit != none
     {
@@ -1850,6 +2119,11 @@ fn input(prompt: string) -> string? uses Process
     return input#(prompt)
 }
 
+fn time#zoned#(unix: number, zone: string) -> Time {
+    let parts = time_at#(unix, zone)
+    return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7], offset: parts[8], zone: parts[9] }
+}
+
 struct Time {
     unix: number,
     year: number,
@@ -1859,6 +2133,8 @@ struct Time {
     minute: number,
     second: number,
     millisecond: number,
+    offset: number,
+    zone: string,
 
     fn now() -> Time uses Time
         example Time.now().year > 2025
@@ -1870,8 +2146,218 @@ struct Time {
         example Time.at(0).year == 1970
         example Time.at(1798126200.5).hour == 15
     {
-        let parts = time_at#(unix)
-        return Time { unix: parts[0], year: parts[1], month: parts[2], day: parts[3], hour: parts[4], minute: parts[5], second: parts[6], millisecond: parts[7] }
+        return time#zoned#(unix, "UTC")
+    }
+
+    fn date(year: number, month: number, day: number) -> Time
+        example Time.date(2026, 12, 24).unix == 1798070400
+    {
+        return Time.at(time_on#("Time.date", year, month, day, 0, 0, 0, 0, "UTC"))
+    }
+
+    fn with_time(self, hour: number, minute: number, second: number) -> Time
+        example Time.date(2026, 12, 24).with_time(15, 30, 0).iso() == "2026-12-24T15:30:00Z"
+    {
+        return time#zoned#(time_on#("with_time", self.year, self.month, self.day, hour, minute, second, 0, self.zone), self.zone)
+    }
+
+    fn with_zone(self, zone: string) -> Time uses Time
+        example Time.date(2026, 12, 24).with_zone("+01:00").iso() == "2026-12-24T00:00:00+01:00"
+    {
+        return time#zoned#(time_on#("with_zone", self.year, self.month, self.day, self.hour, self.minute, self.second, self.millisecond, zone), zone)
+    }
+
+    fn in_zone(self, zone: string) -> Time uses Time
+        example Time.at(0).in_zone("+02:00").hour == 2
+    {
+        return time#zoned#(self.unix, zone)
+    }
+
+    fn local(self) -> Time uses Time
+        example Time.at(0).local().unix == 0
+    {
+        return self.in_zone("local")
+    }
+
+    fn utc(self) -> Time
+        example Time.at(0).in_zone("+02:00").utc().hour == 0
+    {
+        return Time.at(self.unix)
+    }
+
+    fn add(self, seconds: number) -> Time
+        example Time.at(0).add(90).minute == 1
+    {
+        return time#zoned#(self.unix + seconds, self.zone)
+    }
+
+    fn add_days(self, days: number) -> Time
+        example Time.date(2026, 12, 24).add_days(8).day == 1
+    {
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_days", days), self.zone)
+    }
+
+    fn add_months(self, months: number) -> Time
+        example Time.date(2026, 1, 31).add_months(1).day == 28
+    {
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_months", months), self.zone)
+    }
+
+    fn add_years(self, years: number) -> Time
+        example Time.date(2024, 2, 29).add_years(1).day == 28
+    {
+        return time#zoned#(time_move#(self.unix, self.offset, self.zone, "add_years", years), self.zone)
+    }
+
+    fn start_of_day(self) -> Time
+        example Time.at(1798126200).start_of_day().unix == 1798070400
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "day"), self.zone)
+    }
+
+    fn start_of_week(self) -> Time
+        example Time.date(2026, 12, 24).start_of_week().day == 21
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "week"), self.zone)
+    }
+
+    fn start_of_month(self) -> Time
+        example Time.date(2026, 12, 24).start_of_month().day == 1
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "month"), self.zone)
+    }
+
+    fn start_of_year(self) -> Time
+        example Time.date(2026, 12, 24).start_of_year().month == 1
+    {
+        return time#zoned#(time_start#(self.unix, self.zone, "year"), self.zone)
+    }
+
+    fn since(self, other: Time) -> number
+        example Time.at(90.5).since(Time.at(60)) == 30.5
+    {
+        return ((self.unix - other.unix) * 1000).round() / 1000
+    }
+
+    fn days_since(self, other: Time) -> number
+        example Time.date(2026, 12, 24).days_since(Time.date(2026, 1, 1)) == 357
+    {
+        return time_days#(self.year, self.month, self.day) - time_days#(other.year, other.month, other.day)
+    }
+
+    fn is_before(self, other: Time) -> bool
+        example Time.at(0).is_before(Time.at(1)) == true
+    {
+        return self.unix < other.unix
+    }
+
+    fn is_after(self, other: Time) -> bool
+        example Time.at(0).is_after(Time.at(1)) == false
+    {
+        return self.unix > other.unix
+    }
+
+    fn weekday(self) -> number
+        example Time.date(2026, 12, 24).weekday() == 4
+    {
+        let since_monday = time_days#(self.year, self.month, self.day) + 3
+        return since_monday - (since_monday / 7).floor() * 7 + 1
+    }
+
+    fn day_of_year(self) -> number
+        example Time.date(2026, 12, 24).day_of_year() == 358
+    {
+        return time_days#(self.year, self.month, self.day) - time_days#(self.year, 1, 1) + 1
+    }
+
+    fn week(self) -> number
+        example Time.date(2026, 12, 24).week() == 52
+        example Time.date(2027, 1, 1).week() == 53
+    {
+        let thursday = time_days#(self.year, self.month, self.day) - self.weekday() + 4
+        return ((thursday - time_days#(self.week_year(), 1, 1)) / 7).floor() + 1
+    }
+
+    fn week_year(self) -> number
+        example Time.date(2027, 1, 1).week_year() == 2026
+    {
+        let thursday = time_days#(self.year, self.month, self.day) - self.weekday() + 4
+        if thursday < time_days#(self.year, 1, 1) {
+            return self.year - 1
+        }
+        if thursday >= time_days#(self.year + 1, 1, 1) {
+            return self.year + 1
+        }
+        return self.year
+    }
+
+    fn is_leap_year(year: number) -> bool
+        example Time.is_leap_year(2000) == true
+        example Time.is_leap_year(1900) == false
+    {
+        return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    }
+
+    fn days_in_month(year: number, month: number) -> number
+        requires year >= 1 && year <= 9999
+        requires month >= 1 && month <= 12
+        example Time.days_in_month(2024, 2) == 29
+    {
+        return time_days#(year, month + 1, 1) - time_days#(year, month, 1)
+    }
+
+    fn iso(self) -> string
+        example Time.at(1798126200.25).iso() == "2026-12-24T15:30:00.250Z"
+    {
+        return time_text#(self.unix, self.zone, none)
+    }
+
+    fn http(self) -> string
+        example Time.at(1798126200).http() == "Thu, 24 Dec 2026 15:30:00 GMT"
+    {
+        return time_http#(self.unix)
+    }
+
+    fn format(self, pattern: string) -> string
+        example Time.at(1798126200).format("EEE d MMMM yyyy, HH:mm") == "Thu 24 December 2026, 15:30"
+    {
+        return time_text#(self.unix, self.zone, pattern)
+    }
+
+    fn parse(text: string) -> Time?
+        example Time.parse("2026-12-24T16:30:00+01:00")?.unix == 1798126200
+        example Time.parse("Thu, 24 Dec 2026 15:30:00 GMT")?.unix == 1798126200
+        example Time.parse("yesterday") == none
+    {
+        let read = time_parse#(text, none)
+        if read == none {
+            return none
+        }
+        return time#zoned#(read[0], read[1])
+    }
+
+    fn parse_as(text: string, pattern: string) -> Time?
+        example Time.parse_as("24.12.2026", "dd.MM.yyyy")?.month == 12
+    {
+        let read = time_parse#(text, pattern)
+        if read == none {
+            return none
+        }
+        return time#zoned#(read[0], read[1])
+    }
+
+    fn duration(seconds: number) -> string
+        example Time.duration(7500) == "2h 5m"
+        example Time.duration(0.0125) == "12.5ms"
+    {
+        return duration_text#(seconds)
+    }
+
+    fn parse_duration(text: string) -> number?
+        example Time.parse_duration("2h 5m") == 7500
+        example Time.parse_duration("soon") == none
+    {
+        return duration_parse#(text)
     }
 
     fn sleep(seconds: number) uses Time
@@ -1918,6 +2404,278 @@ struct Json {
         example Json.stringify([1, 2]) == "[1,2]"
     {
         return json_stringify#(value)
+    }
+}
+
+struct Base64 {
+    fn encode(data: any) -> string
+        example Base64.encode("hi?") == "aGk/"
+        example Base64.encode(bytes([255])) == "/w=="
+    {
+        return base64#(data, none)
+    }
+
+    fn encode_url(data: any) -> string
+        example Base64.encode_url("hi?") == "aGk_"
+        example Base64.encode_url(bytes([255])) == "_w"
+    {
+        return base64#(data, { url: true, padding: false })
+    }
+
+    fn encode_with(data: any, options: record) -> string
+        example Base64.encode_with(bytes([255]), { url: true, padding: true }) == "_w=="
+        example Base64.encode_with(bytes([255]), { padding: false }) == "/w"
+    {
+        return base64#(data, options)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Base64.decode("aGk/") == bytes([104, 105, 63])
+        example Base64.decode("aGk_") == none
+    {
+        return base64_decode#(text, false)
+    }
+
+    fn decode_url(text: string) -> bytes?
+        example Base64.decode_url("aGk_") == bytes([104, 105, 63])
+    {
+        return base64_decode#(text, true)
+    }
+}
+
+struct Hex {
+    fn encode(data: any) -> string
+        example Hex.encode("hi") == "6869"
+    {
+        return hex#(data)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Hex.decode("6869") == bytes([104, 105])
+        example Hex.decode("686") == none
+    {
+        return hex_decode#(text)
+    }
+}
+
+struct Hash {
+    id: number,
+    owner: channel,
+
+    fn sha256(data: any) -> string
+        example Hash.sha256("abc").starts_with("ba7816bf")
+    {
+        return hash#("sha256", none, data)
+    }
+
+    fn sha512(data: any) -> string
+        example Hash.sha512("abc").starts_with("ddaf35a1")
+    {
+        return hash#("sha512", none, data)
+    }
+
+    fn unsafe_sha1(data: any) -> string
+        example Hash.unsafe_sha1("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+    {
+        return hash#("unsafe_sha1", none, data)
+    }
+
+    fn hmac(algorithm: string, key: any, data: any) -> string
+        example Hash.hmac("sha256", "key", "abc").starts_with("9c196e32")
+    {
+        return hash#(algorithm, [key], data)
+    }
+
+    fn file(algorithm: string, path: string) -> string uses File
+        example Hash.file("sha256", "src/prelude.kp").len() == 64
+    {
+        return hash_file#(algorithm, path)
+    }
+
+    fn start(algorithm: string) -> Hash
+        example Hash.start("sha256").finish() == Hash.sha256("")
+    {
+        let started = hash_start#(algorithm, none)
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn start_hmac(algorithm: string, key: any) -> Hash
+        example Hash.start_hmac("sha256", "key").finish() == Hash.hmac("sha256", "key", "")
+    {
+        let started = hash_start#(algorithm, [key])
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn add(self, data: any)
+        example Hash.start("sha256").add("abc") == none
+    {
+        hash_add#(self.id, data)
+    }
+
+    fn finish(self) -> string
+        example Hash.start("sha512").finish() == Hash.sha512("")
+    {
+        return hash_finish#(self.id)
+    }
+}
+
+struct Url {
+    scheme: string,
+    user: string?,
+    password: string?,
+    host: string,
+    port: number?,
+    path: string,
+    query: string?,
+    fragment: string?,
+
+    fn join(base: string, link: string) -> string
+        example Url.join("https://a.example/b/c?d", "../e") == "https://a.example/e"
+    {
+        return url_join#(base, link)
+    }
+
+    fn parse(text: string) -> Url?
+        example Url.parse("https://khipu.dev:8080/docs?q=1")?.port == 8080
+        example Url.parse("/docs") == none
+    {
+        let parts = url_parse#(text)
+        if parts == none {
+            return none
+        }
+        return Url { scheme: parts[0], user: parts[1], password: parts[2], host: parts[3], port: parts[4], path: parts[5], query: parts[6], fragment: parts[7] }
+    }
+
+    fn to_string(self) -> string
+        example fn(url: Url) -> string { return url.to_string() } != none
+    {
+        return url_build#(self.scheme, self.user, self.password, self.host, self.port, self.path, self.query, self.fragment)
+    }
+
+    fn encode(text: string) -> string
+        example Url.encode("tea & cake") == "tea%20%26%20cake"
+    {
+        return url_encode#(text)
+    }
+
+    fn decode(text: string) -> string?
+        example Url.decode("tea%20%26%20cake") == "tea & cake"
+        example Url.decode("100%") == none
+    {
+        return url_decode#(text)
+    }
+
+    fn parse_query(query: string) -> list<list<string>>
+        example Url.parse_query("tag=a&tag=b+c")[1][1] == "b c"
+    {
+        return query_parse#(query)
+    }
+
+    fn build_query(pairs: list<list<string>>) -> string
+        example Url.build_query([["tag", "a"], ["tag", "b c"]]) == "tag=a&tag=b%20c"
+    {
+        return pairs.map(fn(pair: list<string>) -> string { return url_encode#(pair[0]) + "=" + url_encode#(pair[1]) }).join("&")
+    }
+}
+
+struct Uuid {
+    fn v4() -> string
+        example Uuid.version(Uuid.v4()) == 4
+    {
+        return uuid_v4#()
+    }
+
+    fn v7() -> string uses Process
+        example Uuid.version(Uuid.v7()) == 7
+    {
+        return uuid_v7#()
+    }
+
+    fn parse(text: string) -> string?
+        example Uuid.parse("{F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6}") == "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+        example Uuid.parse("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[0]
+    }
+
+    fn is_valid(text: string) -> bool
+        example Uuid.is_valid("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == true
+        example Uuid.is_valid("f81d4fae") == false
+    {
+        return uuid_parse#(text) != none
+    }
+
+    fn version(text: string) -> number?
+        example Uuid.version("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == 1
+        example Uuid.version("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[1]
+    }
+}
+
+struct Csv {
+    fn parse(text: string, separator: string) -> list<list<string>>
+        example Csv.parse("a,\"b, c\"", ",")[0][1] == "b, c"
+    {
+        return csv_parse#(text, separator, false)
+    }
+
+    fn parse_records(text: string, separator: string) -> list<record>
+        example Csv.parse_records("name;price\ntea;2", ";")[0].price == "2"
+    {
+        return csv_parse#(text, separator, true)
+    }
+
+    fn each(path: string, separator: string, handle: fn(list<string>)) uses File
+        example Csv.each != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, false, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
+
+    fn each_record(path: string, separator: string, handle: fn(record)) uses File
+        example Csv.each_record != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, true, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
+
+    fn stringify(rows: list<list>, separator: string) -> string
+        example Csv.stringify([["a", "b, c"]], ",").trim() == "a,\"b, c\""
+    {
+        return csv_write#(rows, separator, false)
+    }
+
+    fn stringify_records(records: list, separator: string) -> string
+        example Csv.stringify_records([{ name: "tea", price: 2 }], ",").lines() == ["name,price", "tea,2"]
+    {
+        return csv_write#(records, separator, true)
     }
 }
 
@@ -2155,6 +2913,347 @@ struct Redis {
     }
 }
 
+struct Connection {
+    handle: channel,
+    peer: string,
+
+    fn read(self) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read() } != none
+    {
+        return net_read#(self.handle)
+    }
+
+    fn read_exact(self, count: number) -> bytes? uses Net
+        example fn(c: Connection) -> bytes? { return c.read_exact(4) } != none
+    {
+        return net_read_exact#(self.handle, count)
+    }
+
+    fn read_line(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.read_line() } != none
+    {
+        return net_read_line#(self.handle)
+    }
+
+    fn write(self, data: any) -> bool uses Net
+        example fn(c: Connection) -> bool { return c.write("hello\n") } != none
+    {
+        return net_write#(self.handle, data)
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(c: Connection) { c.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn max_line(self, count: number) uses Net
+        example fn(c: Connection) { c.max_line(1000) } != none
+    {
+        net_max_line#(self.handle, count)
+    }
+
+    fn problem(self) -> string? uses Net
+        example fn(c: Connection) -> string? { return c.problem() } != none
+    {
+        return net_problem#(self.handle)
+    }
+
+    fn start_tls(self, host: string, options: record) uses Net
+        example fn(c: Connection) { c.start_tls("example.com", {}) } != none
+    {
+        net_start_tls#(self.handle, host, options)
+    }
+
+    fn close(self) uses Net
+        example fn(c: Connection) { c.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Listener {
+    handle: channel,
+    port: number,
+
+    fn accept(self) -> Connection? uses Net
+        example fn(l: Listener) -> Connection? { return l.accept() } != none
+    {
+        let found = net_accept#(self.handle)
+        if found == none {
+            return none
+        }
+        return Connection { handle: found[0], peer: found[1] }
+    }
+
+    fn serve(self, handler: fn(Connection)) uses Net
+        example fn(l: Listener) { l.serve(fn(c: Connection) uses Net { c.write("hello\n") }) } != none
+    {
+        if !net_serves#(self.handle, self.port) {
+            return
+        }
+        let connection: any = self.accept()
+        while connection != none {
+            net_handle#(handler, connection, connection.handle, self.handle)
+            connection = self.accept()
+        }
+        net_finish#(self.handle)
+    }
+
+    fn close(self) uses Net
+        example fn(l: Listener) { l.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Datagram {
+    data: bytes,
+    host: string,
+    port: number,
+}
+
+struct Udp {
+    handle: channel,
+    port: number,
+
+    fn send_to(self, host: string, port: number, data: any) -> bool uses Net
+        example fn(u: Udp) -> bool { return u.send_to("127.0.0.1", 9000, "hello") } != none
+    {
+        return net_send_to#(self.handle, host, port, data)
+    }
+
+    fn receive_from(self) -> Datagram? uses Net
+        example fn(u: Udp) -> Datagram? { return u.receive_from() } != none
+    {
+        let found = net_receive_from#(self.handle)
+        if found == none {
+            return none
+        }
+        return Datagram { data: found[0], host: found[1], port: found[2] }
+    }
+
+    fn timeout(self, seconds: number?) uses Net
+        example fn(u: Udp) { u.timeout(5) } != none
+    {
+        net_timeout#(self.handle, seconds)
+    }
+
+    fn close(self) uses Net
+        example fn(u: Udp) { u.close() } != none
+    {
+        net_close#(self.handle)
+    }
+}
+
+struct Net {
+    fn connect(host: string, port: number) -> Connection uses Net
+        example Net.connect != none
+    {
+        let made = net_connect#(host, port)
+        return Connection { handle: made[0], peer: made[1] }
+    }
+
+    fn connect_tls(host: string, port: number) -> Connection uses Net
+        example Net.connect_tls != none
+    {
+        return Net.connect_tls_with(host, port, {})
+    }
+
+    fn connect_tls_with(host: string, port: number, options: record) -> Connection uses Net
+        example Net.connect_tls_with != none
+    {
+        let connection = Net.connect(host, port)
+        connection.start_tls(host, options)
+        return connection
+    }
+
+    fn connect_unix(path: string) -> Connection uses Net
+        example Net.connect_unix != none
+    {
+        return Connection { handle: net_connect_unix#(path), peer: path }
+    }
+
+    fn listen(port: number) -> Listener uses Net
+        example Net.listen != none
+    {
+        let made = net_listen#(port)
+        return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_tls(port: number, cert_path: string, key_path: string) -> Listener uses Net
+        example Net.listen_tls != none
+    {
+        let made = net_listen#(port, cert_path, key_path)
+        return Listener { handle: made[0], port: made[1] }
+    }
+
+    fn listen_unix(path: string) -> Listener uses Net
+        example Net.listen_unix != none
+    {
+        return Listener { handle: net_listen_unix#(path), port: 0 }
+    }
+
+    fn udp(port: number) -> Udp uses Net
+        example Net.udp != none
+    {
+        let made = net_udp#(port)
+        return Udp { handle: made[0], port: made[1] }
+    }
+
+    fn resolve(host: string) -> list<string> uses Net
+        example Net.resolve != none
+    {
+        return net_resolve#(host)
+    }
+}
+
+struct Attachment {
+    name: string,
+    data: any,
+    kind: string?,
+}
+
+struct Mail {
+    sender: string,
+    to: list<string>,
+    subject: string,
+    text: string?,
+    html: string?,
+    cc: list<string>?,
+    bcc: list<string>?,
+    reply_to: string?,
+    headers: record?,
+    attachments: list<Attachment>?,
+
+    fn source(self) -> string
+        example (Mail { sender: "ada@example.com", to: ["bob@example.com"], subject: "Hi", text: "Hello" }).source().contains("Subject: Hi")
+    {
+        return mail_source#(self)
+    }
+}
+
+struct Delivery {
+    address: string,
+    accepted: bool,
+    answer: string,
+}
+
+struct Smtp {
+    settings: fn() -> record,
+
+    fn connect(url: string) -> Smtp uses Net
+        example Smtp.connect != none
+    {
+        let settings = mail_server#(url)
+        return Smtp { settings: fn() -> record { return settings } }
+    }
+
+    fn send(self, mail: Mail) -> list<Delivery> uses Net
+        example fn(s: Smtp, m: Mail) -> list<Delivery> { return s.send(m) } != none
+    {
+        let settings = self.settings()
+        let sender = mail_address#(mail.sender, "sender")
+        let to: list<string> = []
+        let add = fn(addresses: list<string>, what: string) {
+            for address in addresses {
+                let place = mail_address#(address, what)
+                if !to.contains(place) {
+                    to.push(place)
+                }
+            }
+        }
+        add(mail.to, "to")
+        add(mail.cc ?? [], "cc")
+        add(mail.bcc ?? [], "bcc")
+        if to.is_empty() {
+            mail_fail#("'to' should name at least one address, got an empty list")
+        }
+        let source = mail.source()
+        let server = "the mail server at ${settings.host}:${settings.port}"
+        let connection = Net.connect(settings.host, settings.port)
+        connection.timeout(120)
+        if settings.tls == "first" {
+            connection.start_tls(settings.host, settings.options)
+        }
+        let listen = fn() -> record uses Net {
+            let lines: list<string> = []
+            let line: any = connection.read_line()
+            while line != none && lines.len() < 100 {
+                lines.push(line.slice(4, line.len()))
+                if line.slice(3, 4) != "-" {
+                    return { code: line.slice(0, 3).to_number() ?? 0, lines: lines, text: "${line.slice(0, 3)} ${lines.join(" ")}" }
+                }
+                line = connection.read_line()
+            }
+            return { code: 0, lines: lines, text: connection.problem() ?? "it closed the connection" }
+        }
+        let end = bytes([13, 10]).to_string()
+        let ask = fn(line: string) -> record uses Net {
+            connection.write("${line}${end}")
+            return listen()
+        }
+        let must = fn(said: record, code: number) -> list<string> {
+            if said.code != code {
+                mail_fail#("${server} refused: ${said.text}")
+            }
+            return said.lines
+        }
+        must(listen(), 220)
+        let offers = must(ask("EHLO localhost"), 250)
+        if settings.tls == "later" {
+            if !offers.any(fn(line: string) -> bool { return line.trim().upper() == "STARTTLS" }) {
+                mail_fail#("${server} does not offer TLS; add ?sslmode=disable to the URL to send without it")
+            }
+            must(ask("STARTTLS"), 220)
+            connection.start_tls(settings.host, settings.options)
+            offers = must(ask("EHLO localhost"), 250)
+        }
+        if settings.user != "" {
+            let ways: list<string> = []
+            for line in offers {
+                if line.upper().starts_with("AUTH ") {
+                    ways = line.trim().upper().split(" ")
+                }
+            }
+            if ways.contains("PLAIN") {
+                let secret = mail_encoded#(["", settings.user, settings.password])
+                must(ask("AUTH PLAIN ${secret}"), 235)
+            } else if ways.contains("LOGIN") {
+                must(ask("AUTH LOGIN"), 334)
+                must(ask(mail_encoded#([settings.user])), 334)
+                must(ask(mail_encoded#([settings.password])), 235)
+            } else {
+                mail_fail#("${server} offers neither PLAIN nor LOGIN to sign in with")
+            }
+        }
+        let begun = ask("MAIL FROM:<${sender}>")
+        let deliveries: list<Delivery> = []
+        for address in to {
+            let said = begun
+            if begun.code == 250 {
+                said = ask("RCPT TO:<${address}>")
+            }
+            deliveries.push(Delivery { address: address, accepted: said.code == 250 || said.code == 251, answer: said.text })
+        }
+        if deliveries.any(fn(one: Delivery) -> bool { return one.accepted }) {
+            let said = ask("DATA")
+            if said.code == 354 {
+                said = ask("${source}.")
+            }
+            for one in deliveries {
+                if one.accepted {
+                    one.accepted = said.code == 250
+                    one.answer = said.text
+                }
+            }
+        }
+        connection.write("QUIT${end}")
+        connection.close()
+        return deliveries
+    }
+}
+
 struct Log {
     fn debug(message: string, fields: record)
         example Log.debug("not written below info", {}) == none
@@ -2381,6 +3480,82 @@ struct Jwt {
         example Jwt.keypair().public.len() == 88
     {
         return jwt_keypair#()
+    }
+}
+
+struct Match {
+    text: string,
+    start: number,
+    end: number,
+    groups: list<string?>,
+    pattern: string,
+
+    fn group(self, name: string) -> string?
+        example Regex.compile("(?<year>[0-9]+)").find("in 1984")?.group("year") == "1984"
+    {
+        return regex_group#(self.pattern, self.groups, name)
+    }
+}
+
+struct Regex {
+    pattern: string,
+
+    fn compile(pattern: string) -> Regex
+        example Regex.compile("[0-9]+").matches("room 12") == true
+    {
+        regex_check#(pattern)
+        return Regex { pattern: pattern }
+    }
+
+    fn escape(text: string) -> string
+        example Regex.compile(Regex.escape("1+1")).matches("1+1=2") == true
+    {
+        return regex_escape#(text)
+    }
+
+    fn matches(self, text: string) -> bool
+        example Regex.compile("^[a-z]+$").matches("abc") == true
+        example Regex.compile("^[a-z]+$").matches("abc1") == false
+    {
+        return regex_matches#(self.pattern, text)
+    }
+
+    fn find(self, text: string) -> Match?
+        example Regex.compile("[0-9]+").find("room 12")?.start == 5
+        example Regex.compile("[0-9]+").find("room") == none
+    {
+        return regex_find#(Match, self.pattern, text)
+    }
+
+    fn find_all(self, text: string) -> list<Match>
+        example Regex.compile("[0-9]+").find_all("1, 22, 333").len() == 3
+    {
+        return regex_find_all#(Match, self.pattern, text)
+    }
+
+    fn replace(self, text: string, with: string) -> string
+        example Regex.compile("(\\w+)@(\\w+)").replace("ada@home", "$2: $1") == "home: ada"
+    {
+        return regex_replace#(self.pattern, text, with)
+    }
+
+    fn replace_with(self, text: string, with: fn(Match) -> string) -> string
+        example Regex.compile("[a-z]+").replace_with("ada 1815", fn(m) { return m.text.upper() }) == "ADA 1815"
+    {
+        let out = ""
+        let copied = 0
+        for found in self.find_all(text) {
+            out = out + text.slice(copied, found.start)
+            out = out + with(found)
+            copied = found.end
+        }
+        return out + text.slice(copied, text.len())
+    }
+
+    fn split(self, text: string) -> list<string>
+        example Regex.compile(", *").split("a,b,  c").len() == 3
+    {
+        return regex_split#(self.pattern, text)
     }
 }
 
@@ -2631,14 +3806,6 @@ struct Route {
     handler: any,
     max_body: number?,
     timeout: number?,
-}
-
-struct Url {
-    fn join(base: string, link: string) -> string
-        example Url.join("https://a.example/b/c?d", "../e") == "https://a.example/e"
-    {
-        return url_join#(base, link)
-    }
 }
 
 struct HttpClient {
