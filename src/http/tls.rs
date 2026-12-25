@@ -105,6 +105,28 @@ pub(super) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
+pub(crate) fn server_tls(
+    cert_path: &str,
+    key_path: &str,
+) -> Result<Arc<rustls::ServerConfig>, String> {
+    use rustls::pki_types::pem::PemObject;
+    crate::allow::file(cert_path)?;
+    crate::allow::file(key_path)?;
+    let certs = rustls::pki_types::CertificateDer::pem_file_iter(cert_path)
+        .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("cannot read certificate {cert_path}: {error}"))?;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(key_path)
+        .map_err(|error| format!("cannot read key {key_path}: {error}"))?;
+    let config = rustls::ServerConfig::builder_with_provider(crypto())
+        .with_safe_default_protocol_versions()
+        .map_err(|error| format!("cannot build TLS config: {error}"))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|error| format!("cannot build TLS config: {error}"))?;
+    Ok(Arc::new(config))
+}
+
 pub(crate) fn client_tls(
     host: &str,
     certificate: Option<String>,

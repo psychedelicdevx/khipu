@@ -61,6 +61,7 @@ def rules(text):
     while at < len(words):
         name = words[at][1]
         at += 2
+        assert name not in found, f"the rule {name} is written twice"
         found[name] = choice(";")
     return found
 

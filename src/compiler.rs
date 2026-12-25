@@ -1700,6 +1700,17 @@ impl Compiler<'_> {
                 self.emit(Code::ForKey(items, turns as u32));
             }
             Expr::Call(callee, args) => {
+                if let Expr::OptionalField(target, method, _) = &**callee {
+                    self.expression(target)?;
+                    let skip = self.emit(Code::JumpIfNoneKeep(0));
+                    self.current().temps += 1;
+                    self.operands(args)?;
+                    self.current().temps -= 1;
+                    let name = self.name_constant(method);
+                    self.emit(Code::Invoke(name, args.len() as u32));
+                    self.patch(skip);
+                    return Ok(());
+                }
                 if let Expr::Variable(name) = &**callee
                     && let Var::Global(slot) = self.resolve(name)?
                 {

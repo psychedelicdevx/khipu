@@ -733,7 +733,7 @@ fn a_function_says_what_it_uses_once_one_in_the_file_does() {
     }
     assert_eq!(
         error("fn a() uses Files {}").message,
-        "unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time or none"
+        "unknown effect 'Files', a function can use File, Http, Process, Database, Redis, Time, Net or none"
     );
     assert_eq!(
         error("fn a() uses File, File {}").message,
@@ -762,6 +762,22 @@ fn every_library_function_that_reaches_outside_says_so() {
                     "file_exists#",
                     "delete_file#",
                     "list_dir#",
+                    "make_folder#",
+                    "delete_folder#",
+                    "copy_file#",
+                    "copy_folder#",
+                    "move_file#",
+                    "file_info#",
+                    "file_permissions#",
+                    "walk_folder#",
+                    "find_files#",
+                    "temporary#",
+                    "replace_file#",
+                    "read_piece#",
+                    "follow_file#",
+                    "watch_files#",
+                    "hash_file#",
+                    "csv_part#",
                 ][..],
                 "File",
             ),
@@ -769,10 +785,25 @@ fn every_library_function_that_reaches_outside_says_so() {
                 &["fetch#", "websocket_connect#", " serve#", "serve_tls#"],
                 "Http",
             ),
-            (&["args#", "env#", "now#", " exit#", "input#"], "Process"),
+            (
+                &[
+                    "args#",
+                    "env#",
+                    "now#",
+                    " exit#",
+                    "input#",
+                    "cwd#",
+                    "pid#",
+                    "hostname#",
+                    "platform#",
+                    "uuid_v7#",
+                ],
+                "Process",
+            ),
             (&["db_run#", "db_begin#", "db_commit#"], "Database"),
             (&["db_migrate#", "db_migrations#"], "Database, File"),
             (&["redis_run#", "redis_subscribe#"], "Redis"),
+            (&["net_"], "Net"),
             (&["time_wall#", "time_steady#", "timer#"], "Time"),
         ] {
             if natives.iter().any(|native| line.contains(native)) {
@@ -1109,6 +1140,29 @@ fn a_file_written_after_its_types_were_read_is_read_again_by_the_import() {
     assert_eq!(
         shown("type-late", &[("dot.kp", old), ("main.kp", &main)]),
         "[3, 2]"
+    );
+}
+
+#[test]
+fn a_method_after_a_question_mark_is_checked_and_gives_an_optional() {
+    let user = "struct User {\n    name: string\n    fn greet(self, word: string) -> string { return word + self.name }\n    fn rest(self) {}\n}\nfn find(id: number) -> User? {\n    if id == 1 { return User { name: \"Ada\" } }\n    return none\n}\n";
+    let message = |rest: &str| error(&format!("{user}{rest}")).message;
+    assert_eq!(
+        message("let s: string = find(1)?.greet(\"a\")"),
+        "'s' should be string, got string? (it might be none, use ?? to give a fallback)"
+    );
+    assert_eq!(
+        message("find(1)?.greet(2)"),
+        "argument 1 of 'greet' should be string, got number"
+    );
+    assert_eq!(message("find(1)?.shout()"), "User has no field 'shout'");
+    assert_eq!(
+        message("find(1)?.greet()"),
+        "greet expects 1 argument, got 0"
+    );
+    assert_eq!(
+        message("find(1).greet(\"a\")"),
+        "cannot read field 'greet' of a value that might be none, use '?.greet'"
     );
 }
 

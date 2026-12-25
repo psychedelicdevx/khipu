@@ -1,7 +1,10 @@
 use super::*;
 use crate::error::Error;
 
-const FRAGMENTS: [&str; 16] = [
+const FRAGMENTS: [&str; 31] = [
+    "Content-Type: multipart/1;rn boundary=\"=_khipu_1\"rnrn",
+    "1 sent a line that is not UTF-8",
+    "the system sends no datagram that large",
     "it does not exist",
     ", but it returned ",
     "internal server error",
@@ -18,6 +21,18 @@ const FRAGMENTS: [&str; 16] = [
     "'$1') => depth -= 1,\n            Some('",
     "1 times 1 took more than 1 times the work",
     "1 times 1 took 1 times the work, like 1",
+    "the folder to copy to does not exist",
+    "make the folder",
+    "1 to 1",
+    "copy the permissions to",
+    "look at",
+    "set the permissions of",
+    "make a temporary file in",
+    "this program is ending",
+    "there is no place for '1'",
+    "there is no option 11",
+    "1 takes no value",
+    "1 (1)",
 ];
 
 fn literal(text: &str) -> Option<(String, &str)> {
@@ -134,9 +149,20 @@ fn every_message_in_the_source_has_a_code() {
                 "checker.rs" | "checker" => TYPE,
                 _ => RUNTIME,
             };
+            let before = match name {
+                "archive.rs" | "tar.rs" | "zip.rs" => "cannot unpack 1: ",
+                "csv.rs" => "invalid CSV: ",
+                "ini.rs" => "invalid INI: ",
+                "pieces.rs" => "cannot read 1: ",
+                "toml.rs" => "invalid TOML: ",
+                _ => "",
+            };
             for message in messages(&std::fs::read_to_string(&path).unwrap()) {
                 seen += 1;
-                if code(&message, kind).is_none() && !FRAGMENTS.contains(&message.as_str()) {
+                let known = [&message, &format!("{before}{message}")]
+                    .iter()
+                    .any(|message| code(message, kind).is_some());
+                if !known && !FRAGMENTS.contains(&message.as_str()) {
                     missing.push(format!("{name}: {message}"));
                 }
             }

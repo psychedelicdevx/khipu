@@ -74,7 +74,7 @@ const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, Stri
     Native { name, function }
 }
 
-fn whole(value: &Value, what: &str) -> Result<i64, String> {
+pub(crate) fn whole(value: &Value, what: &str) -> Result<i64, String> {
     let n = number(value, what)?;
     if n.fract() != 0.0 {
         return Err(format!("{what} needs a whole number, got {n}"));
@@ -598,12 +598,17 @@ pub(crate) fn failed(action: &str, path: &str, error: std::io::Error) -> String 
 }
 
 fn outside(action: &str, path: &str) -> Result<(), String> {
+    unpacked(action, path)?;
+    crate::allow::file(path)
+}
+
+fn unpacked(action: &str, path: &str) -> Result<(), String> {
     if crate::pack::file(path).is_some() {
         return Err(format!(
             "cannot {action} {path}: it is inside the program and cannot change"
         ));
     }
-    crate::allow::file(path)
+    Ok(())
 }
 
 fn read_file(args: &[Value]) -> Result<Value, String> {
@@ -721,7 +726,8 @@ fn file_exists(args: &[Value]) -> Result<Value, String> {
 
 fn delete_file(args: &[Value]) -> Result<Value, String> {
     let path = text(&args[0], "File.delete")?;
-    outside("delete", path)?;
+    unpacked("delete", path)?;
+    crate::allow::entry(path)?;
     std::fs::remove_file(path)
         .map(|()| Value::None)
         .map_err(|error| failed("delete", path, error))
@@ -780,12 +786,12 @@ fn now(_: &[Value]) -> Result<Value, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn exit(_: &[Value]) -> Result<Value, String> {
+pub(crate) fn exit(_: &[Value]) -> Result<Value, String> {
     Err("Process.exit is not available in the playground".to_string())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn exit(args: &[Value]) -> Result<Value, String> {
+pub(crate) fn exit(args: &[Value]) -> Result<Value, String> {
     use std::io::Write as _;
     let code = whole(&args[0], "Process.exit")?;
     let _ = std::io::stdout().flush();

@@ -123,8 +123,8 @@ index      = "[" ( coalesce { lines "|>" postfix } | slice ) "]" ;
 slice      = [ coalesce ] ( ".." [ coalesce ] | "..=" coalesce ) ;
 list       = "[" items "]" ;
 map        = "[" ":" "]"
-           | "[" lines entry lines { "," lines entry lines } [ "," lines ] "]" ;
-entry      = expression ":" expression ;
+           | "[" lines pair lines { "," lines pair lines } [ "," lines ] "]" ;
+pair       = expression ":" expression ;
 items      = lines [ expression lines { "," lines expression lines } [ "," lines ] ] ;
 group      = "(" expression ")" ;
 

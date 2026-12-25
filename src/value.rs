@@ -308,6 +308,19 @@ pub enum Value {
     Set(Rc<RefCell<Set>>),
 }
 
+macro_rules! natives {
+    ($missing:literal, $($name:literal => $function:ident,)*) => {
+        pub static NATIVES: &[$crate::value::Native] = &[$($crate::value::Native {
+            name: $name,
+            #[cfg(not(target_arch = "wasm32"))]
+            function: native::$function,
+            #[cfg(target_arch = "wasm32")]
+            function: |_| Err($missing.to_string()),
+        },)*];
+    };
+}
+pub(crate) use natives;
+
 pub struct Native {
     pub name: &'static str,
     pub function: NativeFn,

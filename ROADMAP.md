@@ -19,8 +19,10 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
 | 14. Everyday language | `█░░░░░░░░░` 1 / 9 |
-| 15. A wider library | `██░░░░░░░░` 2 / 12 |
+| 15. A wider library | `██████░░░░` 7 / 12 |
 | 16. Tools | `█████░░░░░` 5 / 11 |
+| 17. Khipu at scale | `░░░░░░░░░░` 0 / 7 |
+| 18. Security tools | `░░░░░░░░░░` 0 / 7 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which was issue #32 and is fixed, an hour now peaks at 35.7 MB; the full run on an idle machine is still owed)
 
@@ -263,14 +265,14 @@ What a program in another language takes for granted and Khipu still lacks.
 
 ## Phase 15: A wider library
 
-- [ ] `Time`: now, dates, calendars, time zones, durations, formatting and parsing, `sleep`, timers, and a `select` that gives up after a while
+- [x] `Time`: now, dates, calendars, time zones, durations, formatting and parsing, `sleep`, timers, and a `select` that gives up after a while
 - [ ] `Regex`: matching in linear time, groups, replacing and splitting
-- [ ] `Hash`, `Base64`, `Hex`, `Url` and `Uuid`
+- [x] `Hash`, `Base64`, `Hex`, `Url` and `Uuid`
 - [ ] `Csv` and `Toml`, read and written, with errors that name the line
-- [ ] Folders, paths and what is known about a file; temporary files; watching for changes
+- [x] Folders, paths and what is known about a file; temporary files; watching for changes
 - [ ] Running other programs, with input, output and an exit code
-- [ ] `Net`: TCP and UDP, client and server, with TLS
-- [ ] `Mail`: a message with attachments, sent over SMTP
+- [x] `Net`: TCP and UDP, client and server, with TLS
+- [x] `Mail`: a message with attachments, sent over SMTP
 - [x] `Mysql`, with the same calls as `Postgres` and `Sqlite`, and migrations for all three
 - [ ] Forms and uploads, server-sent events, CORS and a folder of files in one call for `Http`
 - [x] More for lists, text, numbers and random values with a seed
@@ -291,6 +293,34 @@ What a program in another language takes for granted and Khipu still lacks.
 - [x] A prompt with history, completion and several lines
 - [ ] Packages with versions, a lock file and checked contents
 - [x] Twenty programs people would really write, each with tests
+
+---
+
+## Phase 17: Khipu at scale
+
+What a backend with many servers, many people and much traffic needs. Each item is done when it is measured, not when it is written.
+
+- [ ] Recording that stays on in production: the last minutes of every server kept in bounded memory, secrets left out, at most 5% of the throughput, and `khipu replay` of one failed request out of millions
+- [ ] One request followed through several services, in the logs and as OpenTelemetry traces, and replayed across them
+- [ ] A new version without a lost request: the old process finishes what it has while the new one takes over the port
+- [ ] Jobs that survive a crash and are shared by many servers: queues, retries, schedules and one leader, on Postgres and Redis
+- [ ] Programs of 500,000 lines: checked again in under a second after an edit, by keeping what did not change
+- [ ] HTTP/2 and gRPC, as server and as client
+- [ ] The same backend in Go, TypeScript, Python and Khipu, with code size, speed, memory and mistakes caught, for anybody to run again
+
+---
+
+## Phase 18: Security tools
+
+What people need who test, watch and defend systems they are responsible for.
+
+- [ ] A scope the program cannot leave: `--allow` takes networks, hosts and ports, holds after names are looked up and after redirects, and a report says what was asked and what was refused
+- [ ] Evidence: a recording with a chain of hashes and a signature, so that a finding can be replayed and nobody can change it afterwards
+- [ ] Bytes as people read them: patterns over bits and bytes, both byte orders, and readers for PCAP, ELF, Mach-O, PE and X.509
+- [ ] Thousands of connections at once with a limit per host, TLS details of the other side, DNS records and raw HTTP requests as written
+- [ ] Detection: rules over logs that keep running, Sigma rules, Syslog and JSON events, and reports as SARIF, HTML and Markdown
+- [ ] Fuzzing of a function and of a server by `khipu test`, led by coverage, with the smallest input that fails
+- [ ] An outside review of `--allow`, TLS, `Auth`, `Jwt` and the package manager, with its report in `docs/`
 
 ---
 

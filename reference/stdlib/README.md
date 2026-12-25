@@ -16,11 +16,19 @@ Every function the language comes with, a page for each part of the library. An 
 | [Random](random.md) | `Random`, random numbers from a seed |
 | [Bytes](bytes.md) | `bytes(values)` and the methods of `bytes` |
 | [Tasks and channels](channels.md) | `spawn`, `channel`, `send`, `receive`, `close` |
-| [Files](file.md) | `File` |
+| [Files](file.md) | `File`, `FileInfo` |
+| [Paths](path.md) | `Path` |
 | [Process](process.md) | `Process` and `input` |
 | [Time](time.md) | `Time` |
 | [Json](json.md) | `Json` |
+| [Hash](hash.md) | `Hash` |
+| [Base64 and Hex](encoding.md) | `Base64`, `Hex` |
+| [Url](url.md) | `Url` |
+| [Uuid](uuid.md) | `Uuid` |
+| [Csv](csv.md) | `Csv` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
+| [Net](net.md) | `Net`, `Connection`, `Listener`, `Udp` |
+| [Mail](mail.md) | `Mail`, `Smtp` |
 | [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite`, `Migrate` |
 | [Redis](redis.md) | `Redis` |
 | [Log](log.md) | `Log` |
@@ -28,6 +36,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Cookies and sessions](session.md) | `Cookie`, `Session` |
 | [Auth and Jwt](auth.md) | `Auth`, `Jwt` |
 | [Rate limits](limit.md) | `Limit` |
+| [Regular expressions](regex.md) | `Regex`, `Match` |
 
 `khipu api` prints all of the signatures in a terminal, and `khipu api main.kp` those of a file. `scripts/check-docs.py` compares these pages with it, so a function missing here, or one that has since changed, fails the build.
 

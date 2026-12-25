@@ -70,7 +70,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 |---|---|
 | `serde_json` | JSON parsing and serialising for `Http` and `Json` |
 | `rustls` | TLS for the HTTP server and client, with its default provider, `aws-lc-rs`, for the cryptography and the post-quantum key exchange |
-| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
+| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Hash`, `Uuid`, `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
 | `aws-lc-rs` | RSA encryption of the password when `Mysql` signs in without TLS, which `ring` cannot do; it comes with `rustls`, so naming it adds no crate |
 | `signal-hook` | Graceful shutdown on SIGINT/SIGTERM |
 | `cranelift-codegen` | Native code generation |
@@ -122,7 +122,12 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/checker.rs`, `src/checker/files.rs`, `src/checker/narrow.rs` | The static type checker, run before anything executes, the types it reads from imported files, and what a check for `none` rules out |
 | `src/compiler.rs` | Turns the tree into bytecode, resolving every variable to a slot |
 | `src/task.rs` | Tasks, channels and `select`: a scheduler with one worker per core |
-| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |
+| `src/files.rs`, `src/files/` | The natives behind `File` for folders, copies, moves, facts, searches, temporary files, pieces and following, and their tests |
+| `src/changes.rs`, `src/changes/` | Watching files and folders: two pictures of a tree compared, taken again when `poll.rs` gives a notice or a moment has passed, and their tests |
+| `src/process.rs`, `src/process/` | `Process`: facts about this process, and the tests of it and of `Path` |
+| `src/ending.rs` | What happens when the program ends or gets a signal: removing temporary files |
+| `src/feed.rs` | Channels that a thread of ours fills, and bytes cut into lines with a bound on how many wait |
+| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, time zones from the system's files with the rule at their end (`zone.rs`), writing and reading times and durations (`text.rs`), and their tests |
 | `src/timer.rs`, `src/timer/` | The one thread that fills the channels of `Time.sleep`, `Time.after` and `Time.every` when they are due, and its tests |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
 | `src/lists.rs`, `src/text.rs`, `src/number.rs`, `src/records.rs` | The Rust under the newer methods of lists, strings, numbers and records, and the seeded generator behind `Random`; `src/text/graphemes.txt` holds the ranges of Unicode 17 that keep a character in one piece, one letter for each class |
@@ -143,6 +148,10 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/line.rs`, `src/line/` | The line editor: keys, history, search and drawing in a terminal. `Editor::read` gives one entry, and a `Helper` says what is still open, how to colour it and what completes it |
 | `src/prompt.rs`, `src/prompt/` | The prompt in a terminal: the session, its commands, and the `Helper` for Khipu code |
 | `src/interrupt.rs` | Ctrl-C at the prompt: the flag the VM, native code and waiting look at, set by a thread that waits for the signal |
+| `src/digest.rs`, `src/digest/` | `Hash`: SHA-2, SHA-1 and HMAC with `ring`, whole, in pieces and over a file, and the ids of `Uuid`, and their tests |
+| `src/encoding.rs`, `src/encoding/` | `Base64`, `Hex`, `Url` and the reading of an id, and their tests |
+| `src/csv.rs`, `src/csv/` | `Csv`: reading rows from text or a file, writing them, and their tests |
+| `src/pieces.rs` | Reading a file a piece at a time, cut where a row or a line ends, for `Csv` and `Json.each_line` |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/new.rs`, `src/new/` | `khipu new` and `khipu init`, and the programs a project starts with |
 | `src/pack.rs` | What a program is made of, all it imports, as one block of bytes; and answering its imports and file reads from that block |
