@@ -26,6 +26,7 @@ pub const PING: u8 = 0x0e;
 pub const PREPARE: u8 = 0x16;
 pub const EXECUTE: u8 = 0x17;
 pub const CLOSE: u8 = 0x19;
+pub const OPTION: u8 = 0x1b;
 pub const QUIT: u8 = 0x01;
 
 pub fn read(stream: &mut impl Read, sequence: &mut u8) -> Io<Vec<u8>> {

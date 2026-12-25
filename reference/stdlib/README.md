@@ -19,7 +19,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Time](time.md) | `Time` |
 | [Json](json.md) | `Json` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
-| [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite` |
+| [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite`, `Migrate` |
 | [Redis](redis.md) | `Redis` |
 | [Log](log.md) | `Log` |
 | [Metrics](metrics.md) | `Metrics` |

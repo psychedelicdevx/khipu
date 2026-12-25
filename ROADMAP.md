@@ -19,7 +19,7 @@ The smart adapt to the world. The fool tries to change it. This is the fool's no
 | 12. Batteries for a backend | `██████████` 9 / 9 |
 | 13. Read by other programs | `██████████` 12 / 12 |
 | 14. Everyday language | `█░░░░░░░░░` 1 / 9 |
-| 15. A wider library | `█░░░░░░░░░` 1 / 12 |
+| 15. A wider library | `██░░░░░░░░` 2 / 12 |
 | 16. Tools | `█████░░░░░` 5 / 11 |
 
 **Next up:** A 24-hour soak test under load with memory flat at the end, written down in docs/audit.md (half done: 16 hours 39 minutes on 2026-11-28 on a machine that was not idle, 8.7 billion requests, memory lower at the end than at the start but peaking at 1.48 GB, which was issue #32 and is fixed, an hour now peaks at 35.7 MB; the full run on an idle machine is still owed)
@@ -271,7 +271,7 @@ What a program in another language takes for granted and Khipu still lacks.
 - [ ] Running other programs, with input, output and an exit code
 - [ ] `Net`: TCP and UDP, client and server, with TLS
 - [ ] `Mail`: a message with attachments, sent over SMTP
-- [ ] `Mysql`, with the same calls as `Postgres` and `Sqlite`, and migrations for all three
+- [x] `Mysql`, with the same calls as `Postgres` and `Sqlite`, and migrations for all three
 - [ ] Forms and uploads, server-sent events, CORS and a folder of files in one call for `Http`
 - [x] More for lists, text, numbers and random values with a seed
 - [ ] `Zip`, `Gzip` and `Tar`

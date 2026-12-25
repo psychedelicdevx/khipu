@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::value::{Native, Value};
 
-pub static NATIVES: [Native; 7] = [
+pub static NATIVES: [Native; 9] = [
     Native {
         name: "db_connect#",
         function: connect,
@@ -23,6 +23,14 @@ pub static NATIVES: [Native; 7] = [
     Native {
         name: "db_commit#",
         function: commit,
+    },
+    Native {
+        name: "db_migrate#",
+        function: migrate,
+    },
+    Native {
+        name: "db_migrations#",
+        function: migrations,
     },
     Native {
         name: "redis_run#",
@@ -49,6 +57,10 @@ use unavailable as close;
 use unavailable as begin;
 #[cfg(target_arch = "wasm32")]
 use unavailable as commit;
+#[cfg(target_arch = "wasm32")]
+use unavailable as migrate;
+#[cfg(target_arch = "wasm32")]
+use unavailable as migrations;
 #[cfg(target_arch = "wasm32")]
 use unavailable as redis_run;
 #[cfg(target_arch = "wasm32")]
@@ -172,6 +184,18 @@ impl Connection {
                 Ok(Outcome::Rows(rows, count))
             }
             Connection::Redis(_) => Err(NOT_SQL.to_string()),
+        }
+    }
+
+    fn script(&mut self, sql: &str) -> Result<(), (usize, String)> {
+        let whole = |error| (0, error);
+        match self {
+            Connection::Postgres(connection) => connection.script(sql).map_err(whole),
+            Connection::Mysql(connection) => connection.script(sql),
+            Connection::Sqlite(connection) => connection
+                .execute_batch(sql)
+                .map_err(|error| whole(sqlite::failed(error))),
+            Connection::Redis(_) => Err(whole(NOT_SQL.to_string())),
         }
     }
 
@@ -407,6 +431,11 @@ fn close(args: &[Value]) -> Result<Value, String> {
     pool::close(pool_id(&args[0])?)?;
     Ok(Value::None)
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod migrate;
+#[cfg(not(target_arch = "wasm32"))]
+use migrate::{run as migrate, status as migrations};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod pool;
