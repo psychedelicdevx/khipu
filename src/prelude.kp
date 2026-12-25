@@ -1465,6 +1465,12 @@ struct Math {
     }
 }
 
+fn assert_snapshot(name: string, value: any) uses File
+    example assert_snapshot != none
+{
+    snapshot#(name, value)
+}
+
 struct Path {
     fn join(parts: list<string>) -> string
         example Path.join(["data", "2026", "july.csv"]) == "data/2026/july.csv"
@@ -1596,12 +1602,6 @@ struct Path {
         let way = up.map(fn(name: string) -> string { return ".." }).concat(to.slice(shared, to.len()))
         return Path.normalize(way.join("/"))
     }
-}
-
-fn assert_snapshot(name: string, value: any) uses File
-    example assert_snapshot != none
-{
-    snapshot#(name, value)
 }
 
 struct Number {
