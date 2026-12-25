@@ -270,6 +270,10 @@ impl Vm {
         }
     }
 
+    pub fn define(&mut self, slot: u32, value: Value) {
+        define(&self.globals, slot, value);
+    }
+
     pub fn keep_for_library(&mut self, kept: u32, own: u32) {
         let mut globals = self.globals.borrow_mut();
         Arc::make_mut(&mut globals.names)[kept as usize].insert(0, '#');
@@ -587,7 +591,7 @@ impl Vm {
         } else {
             loop {
                 match run() {
-                    Ok(Some(true)) => task::pause(),
+                    Ok(Some(true)) if !crate::interrupt::asked() => task::pause(),
                     outcome => break outcome,
                 }
             }
@@ -767,7 +771,7 @@ impl Vm {
                     self.budget -= 1;
                     if self.budget == 0 {
                         self.budget = SLICE;
-                        if self.preemptive {
+                        if self.preemptive || crate::interrupt::asked() {
                             self.frames.push(Frame {
                                 closure: Rc::clone(&closure),
                                 ip,
@@ -987,14 +991,7 @@ impl Vm {
                     }
                     Code::DefineGlobal(slot) => {
                         let value = self.stack.pop().expect("value to store");
-                        let mut globals = closure.globals.borrow_mut();
-                        if matches!(
-                            globals.values[slot as usize],
-                            Some(Value::Function(_) | Value::Native(_))
-                        ) {
-                            crate::native::invalidate();
-                        }
-                        globals.values[slot as usize] = Some(value);
+                        define(&closure.globals, slot, value);
                     }
                     Code::Add => numbers!(Op::Add, |x, y| Value::Number(x + y)),
                     Code::AddConst(index) => {
@@ -1140,7 +1137,7 @@ impl Vm {
                             self.budget -= 1;
                             if self.budget == 0 {
                                 self.budget = SLICE;
-                                if self.preemptive {
+                                if self.preemptive || crate::interrupt::asked() {
                                     self.frames.push(Frame {
                                         closure: Rc::clone(&closure),
                                         ip: target as usize,
@@ -1781,7 +1778,7 @@ impl Vm {
                             self.budget -= 1;
                             if self.budget == 0 {
                                 self.budget = SLICE;
-                                if self.preemptive {
+                                if self.preemptive || crate::interrupt::asked() {
                                     self.frames.push(Frame {
                                         closure: Rc::clone(&closure),
                                         ip: target as usize,
@@ -2105,6 +2102,14 @@ impl Vm {
         self.modules.borrow_mut().insert(file, Rc::clone(&module));
         Ok(module)
     }
+}
+
+fn define(globals: &GlobalStore, slot: u32, value: Value) {
+    let place = &mut globals.borrow_mut().values[slot as usize];
+    if matches!(place, Some(Value::Function(_) | Value::Native(_))) {
+        crate::native::invalidate();
+    }
+    *place = Some(value);
 }
 
 fn arithmetic(op: Op, x: f64, y: f64) -> Value {

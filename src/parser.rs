@@ -1,3 +1,5 @@
+mod ranges;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -319,6 +321,20 @@ impl Parser {
         Self::prepare(source)?.0.parse_program()
     }
 
+    pub fn parse_after(source: &str, lines: usize) -> Result<Block, Error> {
+        let mut parser = match Self::prepare(source) {
+            Ok((parser, _)) => parser,
+            Err(mut error) => {
+                error.line += lines;
+                return Err(error);
+            }
+        };
+        for (_, line) in &mut parser.tokens {
+            *line += lines;
+        }
+        parser.parse_program()
+    }
+
     pub fn indexed(source: &str) -> Result<(Block, Index), Error> {
         let (mut parser, spans) = Self::prepare(source)?;
         parser.text = source.chars().collect();
@@ -529,17 +545,7 @@ impl Parser {
             }
             Some(Token::For) => {
                 self.pos += 1;
-                let name = self.identifier()?;
-                let named = self.pos;
-                self.expect(Token::In)?;
-                let iterable = self.restricted_expression()?;
-                let body = self.inside(Scope::Loop, |parser| {
-                    let body = std::mem::replace(&mut parser.pos, named);
-                    parser.mention(Role::Let);
-                    parser.pos = body;
-                    parser.loop_body()
-                })?;
-                Ok(Stmt::For(name, iterable, body))
+                self.for_statement()
             }
             Some(Token::Import) => {
                 self.pos += 1;
@@ -824,9 +830,13 @@ impl Parser {
     }
 
     fn expression(&mut self) -> Result<Expr, Error> {
+        self.nested(Self::range)
+    }
+
+    fn nested(&mut self, read: fn(&mut Self) -> Result<Expr, Error>) -> Result<Expr, Error> {
         self.deeper()?;
         let result = self.beside(|parser| {
-            let found = parser.coalesce()?;
+            let found = read(parser)?;
             parser.taller()?;
             Ok(found)
         });
@@ -956,9 +966,7 @@ impl Parser {
                 }
                 Some(Token::LeftBracket) => {
                     self.pos += 1;
-                    let index = self.free_expression()?;
-                    self.expect(Token::RightBracket)?;
-                    expr = Expr::Index(Box::new(expr), Box::new(index));
+                    expr = self.index(expr)?;
                 }
                 Some(Token::Dot) => {
                     self.pos += 1;
@@ -1796,7 +1804,7 @@ pub fn contract_text(fail: &Expr) -> Option<String> {
 
 const RETURNED: &str = ", but it returned ";
 
-pub const EFFECTS: [&str; 5] = ["File", "Http", "Process", "Database", "Redis"];
+pub const EFFECTS: [&str; 6] = ["File", "Http", "Process", "Database", "Redis", "Time"];
 
 pub const UNWRITTEN: &str = " has no body yet";
 const UNWRITTEN_RESULT: &str = "result#";

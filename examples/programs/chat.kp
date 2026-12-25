@@ -1,0 +1,164 @@
+enum Event {
+    Joined(string, string, channel)
+    Said(string, string)
+    Left(string)
+}
+
+struct Person {
+    id: string
+    name: string
+    outbox: channel
+}
+
+struct Room {
+    people: list<Person>
+    history: list<record>
+
+    fn tell(self, message: record) {
+        self.history.push(message)
+        if self.history.len() > 50 {
+            self.history.remove(0)
+        }
+        for person in self.people {
+            send(person.outbox, message)
+        }
+    }
+
+    fn name_of(self, id: string) -> string? {
+        return self.people.find(fn(person: Person) -> bool { return person.id == id })?.name
+    }
+
+    fn free_name(self, wanted: string) -> string {
+        let name = wanted
+        let tries = 2
+        while self.people.any(fn(person: Person) -> bool { return person.name == name }) {
+            name = "${wanted} ${tries}"
+            tries = tries + 1
+        }
+        return name
+    }
+
+    fn handle(self, event: Event) {
+        match event {
+            Joined(id, wanted, outbox) => {
+                let name = self.free_name(wanted)
+                for message in self.history {
+                    send(outbox, message)
+                }
+                self.people.push(Person { id: id, name: name, outbox: outbox })
+                self.tell({ who: name, text: "", what: "joined" })
+            }
+            Said(id, text) => {
+                let name = self.name_of(id)
+                if name != none {
+                    self.tell({ who: name, text: text, what: "said" })
+                }
+            }
+            Left(id) => {
+                let name = self.name_of(id)
+                for person in self.people {
+                    if person.id == id {
+                        close(person.outbox)
+                    }
+                }
+                self.people = self.people.filter(fn(person: Person) -> bool { return person.id != id })
+                if name != none {
+                    self.tell({ who: name, text: "", what: "left" })
+                }
+            }
+        }
+    }
+}
+
+fn host(events: channel) {
+    let room = Room { people: [], history: [] }
+    let event = receive(events)
+    while event != none {
+        room.handle(event)
+        event = receive(events)
+    }
+}
+
+test "everyone hears what is said, and a newcomer what was said before" {
+    let events = channel()
+    let ada = channel()
+    let bo = channel()
+    spawn(host, events)
+    send(events, Event.Joined("a", "ada", ada))
+    send(events, Event.Said("a", "hello"))
+    send(events, Event.Joined("b", "ada", bo))
+    send(events, Event.Left("a"))
+    assert_eq(range(3).map(fn(_: number) -> any { return receive(ada).what }), ["joined", "said", "joined"])
+    assert_eq(receive(ada), none)
+    assert_eq(range(4).map(fn(_: number) -> any { return receive(bo) }), [
+        { who: "ada", text: "", what: "joined" },
+        { who: "ada", text: "hello", what: "said" },
+        { who: "ada 2", text: "", what: "joined" },
+        { who: "ada", text: "", what: "left" },
+    ])
+    close(events)
+}
+
+let events = channel()
+
+fn listen(id: string, socket: channel) {
+    let text = receive(socket)
+    while text != none {
+        if text.trim() != "" {
+            send(events, Event.Said(id, text[..1000]))
+        }
+        text = receive(socket)
+    }
+    send(events, Event.Left(id))
+}
+
+fn talk(socket: channel) {
+    let name = (receive(socket) ?? "").trim()[..30]
+    if name == "" {
+        name = "guest"
+    }
+    let id = Auth.token(16)
+    let outbox = channel()
+    send(events, Event.Joined(id, name, outbox))
+    spawn(listen, id, socket)
+    let message = receive(outbox)
+    while message != none {
+        send(socket, Json.stringify(message))
+        message = receive(outbox)
+    }
+}
+
+let page = [
+    "<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width\"><title>Chat</title>",
+    "<style>body{font:1rem/1.5 system-ui;max-width:36rem;margin:2rem auto;padding:0 1rem}li{list-style:none}ul{padding:0;height:60vh;overflow:auto}.note{opacity:.6}</style>",
+    "<h1>Chat</h1><ul id=\"talk\" role=\"log\" aria-live=\"polite\"></ul>",
+    "<form><label><span id=\"what\">Your name</span> <input autocomplete=\"off\" autofocus></label> <button>Send</button></form>",
+    "<script>",
+    "const [talk, what, form, input] = ['#talk', '#what', 'form', 'input'].map(name => document.querySelector(name))",
+    "const socket = new WebSocket(location.href.replace(/^http/, 'ws'))",
+    "socket.onmessage = event => {",
+    "  const message = JSON.parse(event.data), line = document.createElement('li')",
+    "  line.className = message.what == 'said' ? '' : 'note'",
+    "  line.textContent = message.who + (message.what == 'said' ? ': ' + message.text : ' ' + message.what)",
+    "  talk.append(line); line.scrollIntoView()",
+    "}",
+    "form.onsubmit = event => {",
+    "  event.preventDefault(); socket.send(input.value); input.value = ''; what.textContent = 'Say'",
+    "}",
+    "</script>",
+].join("\n")
+
+fn handle(request: Request) -> Response {
+    if request.is_websocket() {
+        return Response.websocket(talk)
+    }
+    return Response.html(page)
+}
+
+test "a browser gets the page" {
+    let asked = Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }
+    assert(handle(asked).body.contains("<h1>Chat</h1>"))
+}
+
+spawn(host, events)
+Http.serve(8080, handle)

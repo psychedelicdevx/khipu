@@ -230,7 +230,7 @@ Items are separated by commas, and `--allow` can be given more than once. It has
 - A path is followed to where it really leads, so neither `..` nor a symbolic link gets out of a folder. A path that ends in a link to nothing is refused. Anyone else who can change the links in the folder while the program runs can still lead it elsewhere.
 - With `--allow`, an SQLite database cannot `ATTACH` another one, nor run `VACUUM`, which attaches one itself: both fail with `too many attached databases - max 0`. The pragmas that name another place, `temp_store_directory`, `data_store_directory` and `lock_proxy_file`, fail with `not authorized`. `:memory:` needs nothing. SQLite may put temporary files, which have no name once they are open, in the system's own temporary folder, with any list, `none` included.
 - `file=one.db` is enough to open that database. SQLite keeps further files beside it, `one.db-journal` while it writes, or `one.db-wal` and `one.db-shm` in WAL mode, which may stay after the program ends. The list need not name them, but their folder has to be writable, or a write fails with `attempt to write a readonly database`. Where `one.db` is a symbolic link they are beside the file it leads to. `File` is not given them by `file=one.db`, so a program that copies or deletes a database with those files needs the folder in its list.
-- Printing, `input`, `Process.args`, `Process.now` and `Process.exit` are always given, and so are the program's own files and the modules they import.
+- Printing, `input`, `Process.args`, `Process.exit` and the clock (`Process.now`, `Time`) are always given, and so are the program's own files and the modules they import.
 
 A refusal is an error like any other: it stops the program, or the task or request it happened in.
 
@@ -242,11 +242,11 @@ What is recorded, and given back on replay:
 
 - the program's own source and that of every module it imports, so a replay runs the program as it was, whatever the files hold now;
 - what every call to the outside returned, or the error it gave: files, `Process`, `input`, `Http`, databases, Redis, websockets;
-- the clock and random numbers, wherever the library uses them: `Process.now`, `Math.random`, `Auth`, `Jwt`, `Session`, `Limit`, and the times and request numbers in log lines;
+- the clock and random numbers, wherever the library uses them: `Process.now`, `Time`, `Math.random`, `Auth`, `Jwt`, `Session`, `Limit`, and the times and request numbers in log lines;
 - the order of every `spawn`, `send`, `receive`, `select`, `close`, `print` and `Log` line across all tasks;
 - for a server, each request, which worker answered it, and each websocket message.
 
-A replay touches nothing outside: it writes no file, sends no request, runs no query and listens on no port, though `Http.serve` still prints its `listening on` line. A server is given the requests it had, one after another without waiting between them.
+A replay touches nothing outside: it writes no file, waits for no `Time.sleep` or timer, sends no request, runs no query and listens on no port, though `Http.serve` still prints its `listening on` line. A server is given the requests it had, one after another without waiting between them.
 
 - The recording is written as the program runs, so one stopped from outside, or by a crash, is complete up to that point. Its replay goes that far, prints `the recording ends here, while the program was still running` and exits with status 0.
 - The file holds whatever the program read, passwords and tokens included. It can be read only by the user who made it; look at it before giving it to anyone.
@@ -257,13 +257,14 @@ A replay touches nothing outside: it writes no file, sends no request, runs no q
 
 ## Every way a program stops
 
-`khipu <file.kp>` and `khipu run`:
+`khipu <file.kp>`, `khipu -e <program>`, `khipu -` and `khipu run`:
 
 | How | Exit status | Standard error |
 |---|---|---|
 | the top level finishes | 0 | nothing; tasks still running are stopped ([When the program ends](08-tasks-and-channels.md#when-the-program-ends)) |
 | `Process.exit(n)` | `n`, with numbers below 0 taken as 0 and above 255 as 255 | nothing |
 | the file cannot be read | 1 | `could not read <path>: <reason>`, without `error:` |
+| the first word is neither a command nor a file, and does not end in `.kp` | 2 | `error: no command or file '<word>'`, with the nearest command when one is close: `did you mean 'test'?` |
 | `khipu run` finds no `khipu.json`, or the main file is missing | 1 | `error: <message>` ([Commands](07-modules-and-packages.md#commands)) |
 | a lexer, parser, checker or compiler error, in the file or a module it imports | 1 | the error |
 | a run-time error, failed contract, failed `assert` or `assert_eq`, or too deep recursion | 1 | the error |
@@ -276,18 +277,22 @@ A replay touches nothing outside: it writes no file, sends no request, runs no q
 
 So `print("before")` followed by `Process.exit(300)` prints `before` and exits with status 255.
 
-Other commands:
+Every other command ends with 0 when all went well, with 1 when a program, a file or the work itself has a mistake, and with 2 when the command line has one: too few or too many words, for which the usage line is printed, or an option the command does not have, such as `khipu fmt has no option '--chekc'; did you mean '--check'?`. Both go to standard error. `--help` after a command prints what it does and ends with 0.
 
 | Command | Exit status |
 |---|---|
-| `khipu test <files>` | 0 when no test failed, even if some functions have no body yet or a test reached a hole; 1 when any test failed or a random call broke a contract, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read; 2 with no files ([Tests](05-functions-and-contracts.md#tests)) |
-| `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. Every type error of a file is printed, in the order they were found, while a run stops at the first, and then every [hole](03-expressions.md#holes); after an error in the syntax or in a struct or enum declaration the rest of the file is not checked. 0 when every file passed, holes or not; 1 when any failed; 1 at once when a file cannot be read; 2 with no files. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
-| `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name; 2 for more words |
-| `khipu replay <recording>` | the status the recorded program ended with; 0 when the recording ends before the program did; 1 when the file is not a recording; 2 for any other words ([Recording a run](#recording-a-run)) |
-| `khipu rename`, `move`, `extract` | 0; 1 when nothing is changed, with the reason; 2 for any other words ([Changing a program by its names](../docs/tooling.md#changing-a-program-by-its-names)) |
+| `khipu test <files>` | 0 when no test failed, even if some functions have no body yet or a test reached a hole; 1 when any test failed or a random call broke a contract, or a file failed to parse or to run its setup, each counted as one failure; 1 at once when a file cannot be read ([Tests](05-functions-and-contracts.md#tests)) |
+| `khipu check [--json] <files>` | checks each file without running it: the lexer, parser, checker and compiler, the stages before the program runs, so a file that reads input or serves never waits. Every type error of a file is printed, in the order they were found, while a run stops at the first, and then every [hole](03-expressions.md#holes); after an error in the syntax or in a struct or enum declaration the rest of the file is not checked. 0 when every file passed, holes or not; 1 when any failed; 1 at once when a file cannot be read. An imported module is read only when its `import` runs, so its errors are found by checking the module's own file |
+| `khipu api [file.kp] [name]` | prints the signatures, contracts and examples of the standard library, or of the file, without bodies ([Tooling](../docs/tooling.md#output-for-other-programs)). 0; 1 when the file cannot be read or parsed, or nothing has the name |
+| `khipu replay <recording>` | the status the recorded program ended with; 0 when the recording ends before the program did; 1 when the file is not a recording ([Recording a run](#recording-a-run)) |
+| `khipu rename`, `move`, `extract` | 0; 1 when nothing is changed, with the reason ([Changing a program by its names](../docs/tooling.md#changing-a-program-by-its-names)) |
 | `khipu mcp` | 0 when its input ends ([Serving the commands to other programs](../docs/tooling.md#serving-the-commands-to-other-programs)) |
-| `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist; 2 for more words |
-| `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted; 2 with no files |
-| `khipu init`, `add`, `remove`, `install` | 0; 1 on any failure, including wrong words ([Commands](07-modules-and-packages.md#commands)) |
-| `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure; 2 for any other words |
-| `khipu` with no file | the interactive prompt: an error is printed and the prompt goes on; it ends with status 0 at the end of input |
+| `khipu explain [code]` | prints what an [error code](10-error-codes.md) means with a wrong and a right program, or all codes with their titles. 0; 1 for a code that does not exist |
+| `khipu fmt [--check] <files>` | 0; 1 when a file cannot be read (at once), cannot be parsed or written, or with `--check` is not formatted |
+| `khipu new`, `init`, `add`, `remove`, `install` | 0; 1 on any failure ([Commands](07-modules-and-packages.md#commands)) |
+| `khipu build [file.kp] [-o app] [--target khipu]` | makes [one executable file](../docs/tooling.md#one-executable-file). 0; 1 when a file has an error, cannot be read or written, or signing fails, and then nothing is written |
+| `khipu watch <file.kp, run, test or check> ...` | runs [again and again](../docs/tooling.md#running-again-when-a-file-changes) until it is stopped with Ctrl-C or a signal, and then 0; 1 when it cannot start |
+| `khipu web <file.kp> [-o page.html]` | 0; 1 on a failure |
+| `khipu --help`, `--version`, `help [command]` | 0; 2 for a command that does not exist |
+| `khipu completions <zsh\|bash\|fish>` | 0; 2 for another shell |
+| `khipu` with no file | the interactive [prompt](../docs/tooling.md#the-prompt): an error is printed and the prompt goes on; it ends with status 0 at the end of input, and with status 130 when a second Ctrl-C comes before the program has stopped |

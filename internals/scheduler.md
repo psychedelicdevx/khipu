@@ -184,6 +184,10 @@ The worker cannot miss this wake-up. The task is put in `parked` by the same thr
 
 A channel with a `port` is fed from outside the program: a websocket by the server's event loop, a Redis subscription by its reader thread, each through `deliver` or `deliver_record`, which call `push`. A `send` on such a channel never touches its queue or its waiters; it goes straight to `Endpoint::send`, which writes to the socket. Nothing the program does decides whether a value will come, so a task waiting on one is not stuck even if every other task is. `counted` is false when any channel in the wait has a port, so a `select` over a plain channel and a socket is not counted either. An uncounted wait still registers its `Waiter` and is woken the same way; it only leaves `blocked` alone and is marked as not counted in `waiting`, which keeps it out of the deadlock check and out of the warning at the end.
 
+### Waiting for time to pass
+
+`Time.sleep(n)` is written in `src/prelude.kp` as a `receive` on a timer's channel, so a sleeping task is parked like any other and there is no second way to wait. The channel has a `port` too, one whose `timed` is true. `src/timer.rs` keeps the timers in a heap, the next one due on top, and one thread, `khipu-timer`, which sleeps until then, delivers a number to the channel and closes it, or puts the timer of `Time.every` back with its next beat. The heap holds only a weak reference to the channel: when nobody has the channel any more, or it was closed, its timer is dropped, at the latest when the heap has doubled. A task in such a wait goes on by itself, so it is not put in `waiting` and `unfinished` counts it as running.
+
 ## The top level waits differently
 
 The top level is not a task: `CURRENT` is empty on its thread, and it has no worker to park on. `wait_for` sends it down a second path, which registers a `Waiter` with no worker and then sleeps on the program's `wake` condvar under the `World` lock:
@@ -192,10 +196,11 @@ The top level is not a task: `CURRENT` is empty on its thread, and it has no wor
         while wait.armed.load(Ordering::Acquire)
             && (!counted || world.blocked < world.live)
             && !world.failed()
+            && !crate::interrupt::asked()
         {
 ```
 
-It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
+It wakes when its own wait is disarmed, and then loops to walk the channels again, or when the counts change, or when Ctrl-C at the prompt asks the program to stop. `wake` is notified when a task blocks on a counted wait, when a task finishes, and when a waiter with no worker is woken. In that last case `Waiter::woken` takes the `World` lock and drops it before notifying. The top level checks `armed` and goes to sleep under that lock in one step, so a waker that has taken it either ran before the check, and the check sees `armed` false, or runs after the top level is asleep, and the notification reaches it. Without the lock, a value from a socket could arrive between the check and the sleep and be lost.
 
 ### Detecting a deadlock
 

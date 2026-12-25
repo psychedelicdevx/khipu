@@ -22,6 +22,7 @@ const REMAINDER: i32 = std::mem::offset_of!(Context, remainder) as i32;
 const TURNS: i32 = std::mem::offset_of!(Context, turns) as i32;
 const LEAVE: i32 = std::mem::offset_of!(Wish, leave) as i32;
 const LIMIT: i32 = std::mem::offset_of!(Wish, limit) as i32;
+const STOP: i32 = std::mem::offset_of!(Wish, stop) as i32;
 const AGAIN: i32 = std::mem::offset_of!(Turns, again) as i32;
 const NEXT: i32 = std::mem::offset_of!(Turns, next) as i32;
 const END: i32 = std::mem::offset_of!(Turns, end) as i32;
@@ -46,6 +47,7 @@ pub const TOO_DEEP: u32 = 1;
 pub const NOT_WHOLE: u32 = 2;
 pub const OUT_OF_RANGE: u32 = 3;
 pub const BROKEN_CONTRACT: u32 = 4;
+pub const STOPPED: u32 = 5;
 
 pub type Entry = unsafe extern "C" fn(*mut Context, *mut f64, *mut f64) -> f64;
 
@@ -636,7 +638,15 @@ fn define_kernel(
             b.switch_to_block(paused);
             b.seal_block(paused);
             b.ins().call(pause, &[]);
-            b.ins().jump(body, &[]);
+            let stopped = b.create_block();
+            let stop = watched(&mut b, wish, STOP);
+            b.ins().brif(stop, stopped, &[], body, &[]);
+            b.switch_to_block(stopped);
+            b.seal_block(stopped);
+            let code = b.ins().iconst(types::I32, i64::from(STOPPED));
+            b.ins().store(MemFlagsData::trusted(), code, state, 4);
+            let failed = failure_values(&mut b, &returns);
+            b.ins().jump(propagate, &block_args(&failed));
         }
         None => {
             let too_deep = too_deep(&mut b);
@@ -821,7 +831,14 @@ impl<'a> Lowering<'a, '_> {
             self.b.switch_to_block(asked);
             self.b.seal_block(asked);
             self.b.ins().call(pause, &[]);
-            self.b.ins().jump(header, &[]);
+            let stopped = self.b.create_block();
+            let stop = watched(&mut self.b, wish, STOP);
+            self.b.ins().brif(stop, stopped, &[], header, &[]);
+            self.b.switch_to_block(stopped);
+            self.b.seal_block(stopped);
+            self.fault(STOPPED, 0);
+            let failed = failure_values(&mut self.b, &self.kernel.flat_returns());
+            self.b.ins().jump(self.propagate, &block_args(&failed));
             return;
         }
         let leave = watched(&mut self.b, wish, LEAVE);

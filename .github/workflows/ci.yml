@@ -30,7 +30,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --quiet --all-targets -- -D warnings
       - run: scripts/build-playground.sh
-      - name: start Postgres and Redis with TLS for the integration tests
+      - name: start Postgres, MySQL and Redis with TLS, and MariaDB, for the integration tests
         if: runner.os == 'Linux'
         working-directory: ${{ runner.temp }}
         run: |
@@ -43,6 +43,13 @@ jobs:
             -c 'cp /certs/server.crt /certs/server.key /tmp/ && chown postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key'
           for attempt in $(seq 60); do docker exec postgres pg_isready -U postgres -h localhost && break; sleep 1; done
           echo "KHIPU_POSTGRES_URL=postgres://postgres:khipu@localhost:5432/postgres?sslrootcert=$PWD/certs/root.crt" >> "$GITHUB_ENV"
+          docker run -d --name mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=khipu -e MYSQL_DATABASE=khipu -v "$PWD/certs:/certs:ro" --entrypoint bash mysql:8.4 \
+            -c 'cp /certs/server.crt /certs/server.key /certs/root.crt /tmp/ && chown mysql /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh mysqld --ssl-ca=/tmp/root.crt --ssl-cert=/tmp/server.crt --ssl-key=/tmp/server.key'
+          docker run -d --name mariadb -p 3307:3306 -e MARIADB_ROOT_PASSWORD=khipu -e MARIADB_DATABASE=khipu mariadb:11.4
+          for attempt in $(seq 90); do docker exec mysql mysql -h127.0.0.1 -uroot -pkhipu -e "select 1" khipu && break; sleep 1; done
+          for attempt in $(seq 90); do docker exec mariadb mariadb -h127.0.0.1 -uroot -pkhipu -e "select 1" khipu && break; sleep 1; done
+          echo "KHIPU_MYSQL_URL=mysql://root:khipu@localhost:3306/khipu?sslrootcert=$PWD/certs/root.crt" >> "$GITHUB_ENV"
+          echo "KHIPU_MARIADB_URL=mysql://root:khipu@localhost:3307/khipu?sslmode=disable" >> "$GITHUB_ENV"
           docker run -d --name redis -p 6379:6379 -v "$PWD/certs:/certs:ro" --entrypoint sh redis:7 \
             -c 'cp /certs/server.crt /certs/server.key /certs/root.crt /tmp/ && chown redis /tmp/server.key && exec docker-entrypoint.sh redis-server --port 0 --tls-port 6379 --tls-cert-file /tmp/server.crt --tls-key-file /tmp/server.key --tls-ca-cert-file /tmp/root.crt --tls-auth-clients no --requirepass khipu'
           for attempt in $(seq 60); do docker exec redis redis-cli --tls --cacert /tmp/root.crt -a khipu --no-auth-warning ping | grep -q PONG && break; sleep 1; done
@@ -53,7 +60,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
       - run: find examples benchmarks -name '*.kp' -exec ./target/release/khipu fmt --check {} +
-      - run: ./target/release/khipu test examples/testing.kp
+      - run: find examples/testing.kp examples/programs -name '*.kp' -exec ./target/release/khipu test {} +
       - run: python3 scripts/check-docs.py
       - run: python3 scripts/check-grammar.py
       - name: build the documentation site and check its links

@@ -157,7 +157,24 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "'*' needs true or false, *",
         ],
     ),
-    ("K307", ANY, &["for needs a list or a string, *"]),
+    (
+        "K307",
+        ANY,
+        &[
+            "for needs a list or a string, *",
+            "for needs a list, a string or a record, *",
+        ],
+    ),
+    (
+        "K315",
+        ANY,
+        &[
+            "a range needs numbers, *",
+            "a slice needs numbers, *",
+            "a range cannot go by 0",
+            "a range with 'by' would make a list larger than *",
+        ],
+    ),
     (
         "K308",
         ANY,
@@ -327,6 +344,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "postgres error *",
+            "mysql error *",
             "sqlite error: *",
             "redis error*",
             "the query has *",
@@ -335,6 +353,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "column '*",
             "one expected exactly one row, *",
             "list nested too deeply",
+            "number that is not finite",
             "* should be a Redis command, *",
         ],
     ),
@@ -392,6 +411,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "the server *",
             "the server's *",
             "cannot make a random nonce *",
+            "the password is too long to send *",
             "khipu signs in only with *",
             "the limit script answered *",
             "* is not a valid host name",
@@ -422,7 +442,7 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "* should be *",
             "can only sort *",
             "select can only receive *",
-            "repeat would make *",
+            "* would make a *",
             "unknown HTTP method '*'",
         ],
     ),

@@ -101,7 +101,11 @@ fn every_message_in_the_source_has_a_code() {
                 "tests.rs",
                 "testing.rs",
                 "codes.rs",
+                "cli.rs",
+                "build.rs",
                 "main.rs",
+                "prompt.rs",
+                "new.rs",
                 "web.rs",
                 "kernel.rs",
                 "wasmgen.rs",
@@ -112,6 +116,7 @@ fn every_message_in_the_source_has_a_code() {
                 "edit.rs",
                 "mcp.rs",
                 "package.rs",
+                "watch.rs",
                 "lsp.rs",
             ]
             .contains(&name)
@@ -121,6 +126,7 @@ fn every_message_in_the_source_has_a_code() {
             }
             let kind = match name {
                 "lexer.rs" | "parser.rs" => SYNTAX,
+                _ if path.starts_with("src/parser") => SYNTAX,
                 "checker.rs" => TYPE,
                 _ => RUNTIME,
             };

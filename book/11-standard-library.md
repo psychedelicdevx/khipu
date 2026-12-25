@@ -38,6 +38,52 @@ true
 true
 ```
 
+A program that needs the same random numbers again, for a test or a game that can be replayed, makes its own source with a seed. It gives the same numbers on every machine:
+
+```js
+let random = Random.seed(2024)
+let deck = ["ace", "king", "queen", "jack"]
+random.shuffle(deck)
+let again = ["ace", "king", "queen", "jack"]
+Random.seed(2024).shuffle(again)
+print(deck == again, random.int(1, 6) <= 6)
+```
+
+```text
+true true
+```
+
+## Money and very large numbers
+
+A `number` holds the nearest binary fraction, so `0.1 + 0.2` is not quite 0.3. For money there is `Decimal`, which keeps every digit and rounds only where it is told to, and how:
+
+```js
+let price = Decimal.of(19.99)
+let tax = price.multiply(Decimal.of(0.075)).round(2, "half_up")
+let total = price.add(tax)
+print(tax.to_string(), total.format(2), 0.1 + 0.2)
+print(Decimal.of(100).divide(Decimal.of(3), 2, "down").to_string())
+```
+
+```text
+1.5 21.49 0.30000000000000004
+33.33
+```
+
+`BigInt` holds whole numbers of any size, where a `number` is exact only up to `Number.max_whole()`:
+
+```js
+print(BigInt.of(2).power(100).to_string())
+print(Number.max_whole(), (255).to_base(16), Number.parse("ff", 16))
+```
+
+```text
+1267650600228229401496703205376
+9007199254740991 ff 255
+```
+
+Both are structs with methods in place of operators: `a.add(b)`, `a.multiply(b)`, `a.compare(b)`. To show a plain number to people there is `(1234567.891).format_with({ places: 2, group: "," })`, which gives `1,234,567.89`, and `(0.256).percent(1)`, which gives `25.6%`.
+
 ## File
 
 Files are read and written as text. Paths are relative to where you run the program:
@@ -96,6 +142,32 @@ none
 ```
 
 (With the terminal closed, as in the checker that runs this book, the list is empty: `[]`.) A program that wants to stop early does it with `Process.exit(1)`, and the number is the exit code your shell sees.
+
+## Time
+
+`Time.now()` is the present moment, in UTC, with a field for everything a calendar and a clock show, from `year` to `millisecond`, and `unix`, the seconds since 1970. `Time.at(seconds)` makes the same from such a number:
+
+```js
+let t = Time.at(1798126200)
+print("${t.day}.${t.month}.${t.year}, ${t.hour}:${t.minute}")
+```
+
+```text
+24.12.2026, 15:30
+```
+
+`Time.sleep(seconds)` waits, `Time.after` and `Time.every` are timers for a `select` (chapter 10), and `Time.measure` says how many seconds a function took:
+
+```js
+let took = Time.measure(fn() -> number {
+    return range(1000000).sum()
+})
+print(took < 5)
+```
+
+```text
+true
+```
 
 ## Json
 
@@ -293,6 +365,25 @@ fn transfer(db: Database, payer: number, payee: number, amount: number) -> any {
 Connections come from a pool, one per URL for the whole process and shared by every worker of `Http.serve`. Each call borrows a connection, holds its handler's thread while the database answers, and gives it back; a connection whose socket fails is closed rather than given back, and a transaction keeps its connection until it ends. The pool opens at most 20 connections per URL, and a handler that would need a 21st waits for one to come free, and stops with an error saying so after 30 seconds. Two callers get the error at once: a handler that asks for another connection inside a transaction, where twenty of them would wait for each other, and a task, since the tasks beside it on its thread would wait with it. Since a connection is shared, something that lives on one, such as a temporary table or a `set` without `local`, belongs inside a `transaction`. `close()` closes the idle connections; a later call opens new ones.
 
 Connections use TLS unless the URL ends in `?sslmode=disable`, and the server's certificate must be signed by a well-known authority or by the one named in `sslrootcert=/path/to/root.crt`. Khipu signs in with SCRAM-SHA-256, the default since Postgres 14, and refuses servers that ask for no password, a password in clear text, or MD5, with an error that says which.
+
+## Mysql
+
+`Mysql.connect(url)` gives the same `Database` for MySQL or MariaDB, from a URL like `mysql://user:password@host:3306/name`. Values are written `$1`, `$2` here too, so a query moves between the databases as long as its SQL does:
+
+```js
+let url = Process.env("MYSQL_URL")
+if url != none {
+    let shop = Mysql.connect(url ?? "")
+    shop.execute("create table if not exists items (id int auto_increment primary key, name varchar(80), sold boolean)", [])
+    let id = shop.transaction(fn(inside: Database) -> any {
+        inside.execute("insert into items (name, sold) values ($1, $2)", ["tea", false])
+        return inside.one("select last_insert_id() as id", []).id
+    })
+    print(shop.one("select name, sold from items where id = $1", [id]))
+}
+```
+
+A `boolean` column comes back as a bool, dates and times as their text, and `json` parsed. Two things differ from Postgres. MySQL has no `returning`, so the number of a new row is asked for inside the same transaction, as above. And MySQL commits a transaction by itself when it meets `create`, `alter` or `drop`, and gives one up at some errors, such as a deadlock; the next statement then stops with an error, so nothing after that point is saved on its own.
 
 ## Sqlite
 

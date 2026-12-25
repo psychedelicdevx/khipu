@@ -41,6 +41,8 @@ khipu hello.kp
 hello, world
 ```
 
+A line to try something needs no file: `khipu -e 'print(1 + 2)'` prints `3`.
+
 `print` takes any number of values and writes them on one line, separated by spaces.
 
 ## Mistakes show where they happen
@@ -82,7 +84,20 @@ Run `khipu` with no file to get an interactive prompt. Each line you type is run
 = 8
 ```
 
-Variables stay defined from one line to the next. A block can span several lines: the prompt waits until your braces are closed. A mistake prints an error and leaves the prompt ready for the next line.
+Variables stay defined from one line to the next, and `_` is the last value. A block can span several lines: the prompt waits until your brackets are closed. A mistake prints an error and leaves the prompt ready for the next line, and Ctrl-C stops a program that runs too long without losing what you defined.
+
+The Up key brings back earlier lines, also those of last week, and Tab completes a name. Lines that start with a colon are commands for the prompt itself:
+
+```text
+> let words = ["two", "three"]
+> :type words.map(len)
+list<number>
+> :doc words.join
+fn list.join<T>(self: list<T>, separator: string) -> string
+    example ["a", "b"].join(",") == "a,b"
+```
+
+`:load shop.kp` runs a file as if you had typed it, `:save shop.kp` writes what you typed to a new file, and `:help` lists the rest. The whole list is in [Tooling](../docs/tooling.md#the-prompt).
 
 ## Format your code
 
@@ -94,6 +109,10 @@ khipu fmt --check hello.kp
 ```
 
 The second form changes nothing and exits with an error if the file is not already formatted, which is handy in a pre-commit hook. The code in this book is in `khipu fmt` style.
+
+## Finding a command
+
+`khipu --help` lists the commands, and `khipu help fmt` says what one of them does. A mistyped command is an error that names the one you may have meant.
 
 ## Comments
 

@@ -60,6 +60,276 @@ fn the_command_line_names_what_went_wrong() {
 }
 
 #[test]
+fn the_command_line_explains_itself() {
+    let dir = std::env::temp_dir().join(format!("khipu-help-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("args.kp"), "print(Process.args())\n").unwrap();
+    std::fs::write(dir.join("messy.kp"), "print( 1 )\n").unwrap();
+
+    let version = concat!("khipu ", env!("CARGO_PKG_VERSION"), "\n");
+    for word in ["--version", "-V"] {
+        assert_eq!(
+            khipu(&[word], &dir),
+            (0, version.to_string(), String::new())
+        );
+    }
+    let (code, overview, err) = khipu(&["--help"], &dir);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(overview.contains("\n  fmt "), "{overview}");
+    for args in [["-h"], ["help"]] {
+        assert_eq!(khipu(&args, &dir), (0, overview.clone(), String::new()));
+    }
+    let (code, about, _) = khipu(&["help", "fmt"], &dir);
+    assert_eq!(code, 0);
+    assert!(about.starts_with("usage: khipu fmt "), "{about}");
+    for args in [vec!["fmt", "--help"], vec!["fmt", "messy.kp", "-h"]] {
+        assert_eq!(khipu(&args, &dir), (0, about.clone(), String::new()));
+    }
+    assert!(khipu(&["run", "--help"], &dir).1.contains("khipu run"));
+
+    let (_, said, _) = khipu(&["args.kp", "--help", "--json"], &dir);
+    assert_eq!(said, "[\"--help\", \"--json\"]\n");
+
+    for (args, message) in [
+        (
+            vec!["tset", "args.kp"],
+            "error: no command or file 'tset'; did you mean 'test'?\n",
+        ),
+        (
+            vec!["help", "tset"],
+            "error: no command or file 'tset'; did you mean 'test'?\n",
+        ),
+        (
+            vec!["--jsno", "args.kp"],
+            "error: no option '--jsno'; did you mean '--json'?\n",
+        ),
+        (
+            vec!["fmt", "--chekc", "messy.kp"],
+            "error: khipu fmt has no option '--chekc'; did you mean '--check'?\n",
+        ),
+        (
+            vec!["add", "colors"],
+            "usage: khipu add <name> <git url[#tag] or path:folder>\n",
+        ),
+        (
+            vec!["rename", "area"],
+            "usage: khipu rename [--dry-run] <name> <new name>\n",
+        ),
+        (
+            vec!["completions", "tcsh"],
+            "error: no completions for 'tcsh'; there are some for zsh, bash, fish\n",
+        ),
+        (
+            vec!["check", "--json"],
+            "{\"kind\":\"error\",\"message\":\"usage: khipu check <file.kp>...\"}\n",
+        ),
+    ] {
+        assert_eq!(
+            khipu(&args, &dir),
+            (2, String::new(), message.to_string()),
+            "{args:?}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_can_come_from_the_command_line_from_a_pipe_or_from_a_script() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("khipu-script-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("lib.kp"), "let word = \"found\"\n").unwrap();
+    let ok = |out: &str| (0, out.to_string(), String::new());
+
+    assert_eq!(khipu(&["-e", "print(1 + 2)"], &dir), ok("3\n"));
+    let source = "import { word } from \"lib.kp\"\nprint(word, Process.args())";
+    assert_eq!(
+        khipu(&["--allow", "none", "-e", source, "--json", "a.kp"], &dir),
+        ok("found [\"--json\", \"a.kp\"]\n")
+    );
+    let (code, _, err) = khipu(&["-e", "print(x)"], &dir);
+    assert_eq!(code, 1);
+    assert!(err.contains(" --> -e:1"), "{err}");
+    assert_eq!(
+        khipu(&["-e"], &dir),
+        (
+            2,
+            String::new(),
+            "error: -e needs a program, such as 'print(1)'\n".into()
+        )
+    );
+
+    let piped = |source: &str| {
+        use std::io::Write;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_khipu"))
+            .args(["-", "--help"])
+            .current_dir(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (
+            out.status.code().unwrap(),
+            text(out.stdout),
+            text(out.stderr),
+        )
+    };
+    assert_eq!(piped(source), ok("found [\"--help\"]\n"));
+    let (code, _, err) = piped("let x = 1\nlet x: string = 2\n");
+    assert_eq!(code, 1);
+    assert!(err.contains(" --> -:2"), "{err}");
+
+    let script = format!("#!{}\nprint(Process.args())\n", env!("CARGO_BIN_EXE_khipu"));
+    let path = dir.join("tool");
+    std::fs::write(&path, &script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(&path).args(["--json", "b"]).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "[\"--json\", \"b\"]\n"
+    );
+    assert_eq!(khipu(&["fmt", "--check", "tool"], &dir), ok(""));
+    std::fs::write(dir.join("late.kp"), "print(1)\n#!/usr/bin/env khipu\n").unwrap();
+    assert!(
+        khipu(&["late.kp"], &dir).2.contains("late.kp:2"),
+        "a script line belongs on the first line"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_new_project_of_every_kind_passes_its_own_tests() {
+    let dir = std::env::temp_dir().join(format!("khipu-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("My Shop")).unwrap();
+    let ok = |out: &str| (0, out.to_string(), String::new());
+
+    assert_eq!(
+        khipu(&["new", "hello"], &dir),
+        ok("created hello; run it with: cd hello && khipu run\n")
+    );
+    assert_eq!(
+        khipu(&["run"], &dir.join("hello")),
+        ok("hello from hello\n")
+    );
+    assert_eq!(
+        khipu(&["new", "--server", "api"], &dir),
+        ok("created api; run it with: cd api && khipu run\n")
+    );
+    assert_eq!(
+        khipu(&["new", "text", "--package"], &dir),
+        ok("created text; test it with: cd text && khipu test main.kp\n")
+    );
+    assert_eq!(
+        khipu(&["init"], &dir.join("My Shop")),
+        ok("created khipu.json for my-shop; run it with: khipu run\n")
+    );
+    for project in ["hello", "api", "text", "My Shop"] {
+        let folder = dir.join(project);
+        for command in [vec!["fmt", "--check"], vec!["check"]] {
+            let args = [command, vec!["main.kp"]].concat();
+            assert_eq!(khipu(&args, &folder), ok(""), "{project}: {args:?}");
+        }
+        let (code, out, err) = khipu(&["test", "main.kp"], &folder);
+        assert_eq!(code, 0, "{project}: {out}{err}");
+        assert!(!out.contains("\n0 passed"), "{project}: {out}");
+        assert!(folder.join(".gitignore").exists());
+    }
+    assert_eq!(
+        khipu(&["add", "text", "path:../text"], &dir.join("hello")).0,
+        0
+    );
+
+    for (args, code, message) in [
+        (
+            vec!["new", "hello"],
+            1,
+            "error: hello already exists; run khipu init in it to start a project there\n",
+        ),
+        (
+            vec!["new", "Hello"],
+            1,
+            "error: 'Hello' is not a valid project name (use lowercase letters, digits, - and _)\n",
+        ),
+        (
+            vec!["new", "--server", "--package", "both"],
+            1,
+            "error: a project is one of --server and --package, not both\n",
+        ),
+        (
+            vec!["new"],
+            2,
+            "usage: khipu new [--server|--package] <name>\n",
+        ),
+    ] {
+        assert_eq!(khipu(&args, &dir), (code, String::new(), message.into()));
+    }
+    let kept = "print(1)\n";
+    std::fs::create_dir(dir.join("kept")).unwrap();
+    std::fs::write(dir.join("kept/main.kp"), kept).unwrap();
+    assert_eq!(khipu(&["init"], &dir.join("kept")).0, 0);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("kept/main.kp")).unwrap(),
+        kept
+    );
+    assert_eq!(
+        khipu(&["init"], &dir.join("kept")).2,
+        "error: khipu.json already exists here\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_completion_scripts_are_read_by_their_shells() {
+    let dir = std::env::temp_dir().join(format!("khipu-complete-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("a b.kp"), "").unwrap();
+    std::fs::write(dir.join("notes.txt"), "").unwrap();
+    for shell in ["zsh", "bash", "fish"] {
+        let (code, script, _) = khipu(&["completions", shell], &dir);
+        assert_eq!(code, 0);
+        std::fs::write(dir.join(shell), script).unwrap();
+        if let Ok(read) = Command::new(shell).arg("-n").arg(dir.join(shell)).output() {
+            let said = String::from_utf8_lossy(&read.stderr);
+            assert!(read.status.success(), "{shell}: {said}");
+        }
+    }
+    let complete = |words: &str, at: usize| {
+        let script = format!(
+            "source ./bash; COMP_WORDS=({words}); COMP_CWORD={at}; _khipu; printf '%s|' \"${{COMPREPLY[@]}}\""
+        );
+        let bash = Command::new("bash")
+            .args(["--norc", "-c", &script])
+            .current_dir(&dir)
+            .output();
+        bash.map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    if complete("khipu", 1).is_ok() {
+        assert_eq!(complete("khipu expl", 1).unwrap(), "explain|");
+        assert_eq!(complete("khipu fmt --", 2).unwrap(), "--check|");
+        assert_eq!(complete("khipu check ''", 2).unwrap(), "lib|a b.kp|");
+        assert_eq!(
+            complete("khipu explain K20", 2).unwrap().split('|').next(),
+            Some("K201")
+        );
+        assert_eq!(complete("khipu completions f", 2).unwrap(), "fish|");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_loop_that_gave_way_fails_where_it_would_have() {
     let dir = std::env::temp_dir().join(format!("khipu-gave-way-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1538,6 +1808,21 @@ impl Drop for Recorded {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+#[test]
+fn a_replay_waits_for_no_clock_and_tells_the_same_time() {
+    let tape = Recorded::new("time");
+    let started = std::time::Instant::now();
+    let (code, out, err) = tape.twice(
+        "let beat = Time.every(0.05)\nlet done = channel()\nfn nap(n: number) {\n    Time.sleep(n / 10)\n    send(done, n)\n}\nspawn(nap, 2)\nspawn(nap, 1)\nprint(receive(done), receive(done), receive(beat))\nselect {\n    receive(done) => print(\"got one\")\n    receive(Time.after(2)) => print(\"gave up\")\n}\nclose(beat)\nprint(Time.now(), Time.clock(), Time.measure(fn() { Time.sleep(0.01) }))",
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("1 2 1\ngave up\nTime {"), "{out}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(6),
+        "a replay slept"
+    );
 }
 
 #[test]

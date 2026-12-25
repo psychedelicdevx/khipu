@@ -1,6 +1,29 @@
 # Tooling
 
-The editor support, output for other programs, the native tier, web pages and the playground. Installing the `khipu` command itself is in the [README](../README.md#getting-started).
+The command line, editor support, output for other programs, the native tier, web pages and the playground. Installing the `khipu` command itself is in the [README](../README.md#getting-started).
+
+## The command line
+
+`khipu --help` lists the commands and options, `khipu help fmt` or `khipu fmt --help` says what one of them does, and `khipu --version` prints the version. A word that is no command and no file is an error that names the nearest command:
+
+```text
+$ khipu tset main.kp
+error: no command or file 'tset'; did you mean 'test'?
+```
+
+Options of `khipu` stand before the file; every word after `main.kp` goes to the program, `--help` too. A command ends with status 0 when all went well, 1 when a program or a file has a mistake, and 2 when the command line has one, so a script can tell them apart. [The reference](../reference/09-errors.md#every-way-a-program-stops) has every case.
+
+A program need not be a file: `khipu -e 'print(1 + 2)'` runs what is written on the command line, and `khipu -` what comes from standard input. Errors call them `-e` and `-`, and imports start from the current folder. A file with `#!/usr/bin/env khipu` as its first line can be started by its own name after `chmod +x`, and needs no `.kp`.
+
+`khipu completions` prints a script that completes commands, options, error codes and `.kp` files:
+
+```bash
+echo 'source <(khipu completions zsh)' >> ~/.zshrc
+echo 'eval "$(khipu completions bash)"' >> ~/.bashrc
+khipu completions fish > ~/.config/fish/completions/khipu.fish
+```
+
+In zsh the line has to come after `compinit`.
 
 ## Editor support
 
@@ -24,6 +47,41 @@ code --install-extension khipu-*.vsix
 If you use the Symbols icon theme, run `editors/vscode/patch-symbols.sh` to give `.kp` files the KP icon there too.
 
 `editors/tree-sitter-khipu` is a tree-sitter grammar with highlight queries, for Zed, Neovim, Helix and anything else built on tree-sitter. It parses every example and benchmark in this repository; run its tests with `npx tree-sitter-cli test` in that folder.
+
+## The prompt
+
+`khipu` without a file opens a prompt. What you enter runs in one session, so names stay defined, and the value of an expression is printed after `= `.
+
+| Key | Does |
+|---|---|
+| Enter | runs the code, or goes on with an indented line while a bracket is open |
+| Alt-Enter | goes on with another line in any case, for a function whose contracts stand before its brace |
+| Tab | completes a name, field, method, command or file, from what the language server knows, or lists what fits |
+| Up, Down | earlier entries; inside one of several lines, its lines |
+| Ctrl-R | searches the earlier entries for what you type; again for the one before; Enter runs it, an arrow key edits it |
+| Ctrl-Left, Ctrl-Right, or Alt-B, Alt-F | a word back or on; Ctrl-A and Ctrl-E go to the ends of the line |
+| Ctrl-W, Alt-D, Ctrl-U, Ctrl-K | take away the word before or after, or the line before or after; Ctrl-Y puts it back |
+| Ctrl-C | gives up what you are typing, or stops the program that is running |
+| Ctrl-D | ends the prompt |
+
+| Command | Does |
+|---|---|
+| `:type <expression>` | its type, without running it |
+| `:doc <name>` | the signature and contracts of a function, a struct or a method: `:doc keys`, `:doc Http.get`, `:doc xs.map` for a variable `xs` |
+| `:time <code>` | runs the code and says how long it took |
+| `:load <file.kp>` | runs a file as if it were typed; its imports are looked for from the folder `khipu` was started in |
+| `:save <file.kp>` | writes everything that ran without an error to a new file, formatted; entries that use `_` are left out, and an existing file is not overwritten |
+| `:all` | the last value in full |
+| `:reset` | forgets everything that was defined |
+| `:help`, `:quit` | the list of commands and keys; the end |
+
+`_` is the last value that was not `none`, with its type. A value of more than 25 lines or 2,000 characters is cut, and `:all` prints it whole.
+
+Ctrl-C stops a loop, a recursion or a `receive` and says on which line; what was defined before stays, and so does what the program had changed. Tasks it had started go on. A request that waits for an answer or a query to a database is not stopped: a second Ctrl-C then ends the prompt. An error in a spawned task is printed after the entry that is running.
+
+Entries are kept in `~/.khipu/history`, which only you can read, or in the file `KHIPU_HISTORY` names; with `KHIPU_HISTORY=` nothing is kept. An entry that starts with a space is never kept.
+
+When the input or the output is not a terminal, as in `echo '1 + 1' | khipu`, there are no keys, colours or commands: each line is read, run and answered after a plain `> `.
 
 ## Output for other programs
 
@@ -110,6 +168,45 @@ Functions that work only with numbers and bools are compiled to machine code whi
 ## Soaking the server
 
 `scripts/soak-http.sh` builds the release binary, starts `benchmarks/http/server.kp`, runs `wrk` against `/hello` and samples the server's resident memory once a minute into `rss.log`, so a leak shows as a rising line. `DURATION` (default one hour), `THREADS`, `CONNECTIONS`, `PORT` and `OUT` are environment variables. `RATE` holds the load at a fixed number of requests per second, so a short run at several times the usual load exercises what grows with the number of requests: a leak per request, a table that never shrinks, a counter that overflows. It is passed to `wrk -R`, which only the wrk2 build has; with a plain `wrk` the script stops and says so. `RATE=5000 DURATION=10m scripts/soak-http.sh` is a ten-minute run at five thousand requests per second. It does not replace the 24-hour run, which also covers what only time brings: timer drift, port exhaustion, expiring TLS tickets. `scripts/soak-backend.sh` takes the same variables and soaks the example backend instead. The runs so far are in [docs/audit.md](audit.md).
+
+## Running again when a file changes
+
+```bash
+khipu watch main.kp
+khipu watch run
+khipu watch test main.kp shapes.kp
+```
+
+`khipu watch` runs a file, the project (`run`), tests (`test`) or a check (`check`), and does it again whenever one of the files changes: those given, every file they import, `khipu.json` and what it lists in `files`. In a terminal it clears the screen first. When a run ends it says so on standard error with the time it took:
+
+```text
+khipu watch: ended with status 1 after 38 ms; waiting for a change
+```
+
+A program that is still running, such as a server, is asked to stop as Ctrl-C would, finishes the requests it is answering, and then the new one starts, so for a moment nobody listens on the port. When the changed files have a mistake, the errors are printed and the program that ran before goes on. Words after the file go to the program, and `--allow` stands before it: `khipu watch --allow net,file=data main.kp`.
+
+## One executable file
+
+`khipu build main.kp -o app` makes one file that runs without Khipu and without the program's own files. `khipu build` alone builds the project of the current folder and names the file after it:
+
+```bash
+khipu build main.kp -o app
+./app --port 80
+```
+
+The file is Khipu itself with the program behind it, about 10 MB. Inside are the program, every file and package it imports, and what `khipu.json` lists in `files`, a list of files and folders of the project:
+
+```json
+{ "name": "shop", "files": ["pages", "logo.png"] }
+```
+
+The program finds those under the same names as before: `File.read("pages/home.html")`, `File.read_bytes`, `File.exists`, `File.list` and `Response.file` look inside first, whatever folder the program is started in, and nothing is unpacked. They cannot be written to or deleted. Any other path is a file of the computer the program runs on.
+
+- Every argument goes to the program, `--help` too.
+- The program is checked before anything is written, and so is each file it imports.
+- The source is inside as text. Whoever has the file can read it, so it is no place for a password.
+- On macOS the file is signed for this computer with `codesign`, which comes with the system. To give it to others without a warning, sign it again with your own certificate.
+- To build for another system, give its `khipu` with `--target`: `khipu build main.kp --target downloads/khipu-linux -o app`. One for macOS can only be built on macOS, because of the signature.
 
 ## Web pages
 

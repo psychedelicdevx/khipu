@@ -1,0 +1,185 @@
+struct Place {
+    cells: list<number>
+
+    fn read(self, grid: list<string>) -> string {
+        return self.cells.map(fn(cell: number) -> string { return grid[cell] }).join("")
+    }
+}
+
+fn runs(rows: list<list<number>>, grid: list<string>) -> list<Place> {
+    let found: list<Place> = []
+    for row in rows {
+        let cells: list<number> = []
+        for cell in row.concat([-1]) {
+            if cell >= 0 && grid[cell] != "#" {
+                cells.push(cell)
+            } else {
+                if cells.len() > 1 {
+                    found.push(Place { cells: cells })
+                }
+                cells = []
+            }
+        }
+    }
+    return found
+}
+
+fn places(grid: list<string>, width: number) -> list<Place>
+    requires width >= 1 && width % 1 == 0 && grid.len() % width == 0
+{
+    let height = grid.len() / width
+    let across = range(height).map(fn(y: number) -> list<number> { return range(y * width, (y + 1) * width) })
+    let down = range(width).map(fn(x: number) -> list<number> { return range(height).map(fn(y: number) -> number { return y * width + x }) })
+    return runs(across, grid).concat(runs(down, grid))
+}
+
+test "words go across and down, between the black cells" {
+    let found = places("...#..".chars(), 3)
+    assert_eq(found.map(fn(place: Place) -> list<number> { return place.cells }), [[0, 1, 2], [4, 5], [1, 4], [2, 5]])
+}
+
+let words = [
+    "able about above acre actor adapt adult agree alarm alert alien alive alone alto angel angle anti apple",
+    "apron area arena arid arise aroma art ash aside asset ate atom aunt avoid awake bar bare basic basin bat beach",
+    "bean bear beat bed bee begin begun below bench berry bet bird birth bit black blade blame blank blend block",
+    "bloom board boat bore born brain brave bread break brick bride brief bring broad brown brush build cabin cable",
+    "candy cane canoe cargo carry cart case cast cat catch cedar cent chain chair chalk charm chart chase cheap",
+    "check cheek chess chest chief child choir city clean clear clerk climb clock close cloth cloud coach coast cob",
+    "code coin cone core corn cot court cover craft crane crate cream crisp cross crowd crown cup daily dairy dance",
+    "dare date dawn dean dear deer delta den dent depth dine dirt dome done door dot dozen draft drain draw dream",
+    "dress drink drive eager eagle ear early earn earth ease east eat edge edit eel egg eight elbow elder empty end",
+    "enemy enjoy enter equal era erase erode even event ever exact exam extra eye faint faith fan fare farm fast",
+    "fat fear fern field fifth final fir fire first flame flash flea fleet float flock floor flour fluid focus fold",
+    "foot forge fort found frame free fresh front frost fruit gain game gate gear get ghost giant glass globe glove",
+    "goat gold grace grade grain grape grass great green grid guest guide habit hair happy hare harp hat hear heart",
+    "heat heavy hen hero hinge hire hobby home honey hope horn hose hot hotel house human humor ice idea image inch",
+    "inner input iron isle issue item ivory jar jet job joint judge juice keen kin kit knee knife knot label labor",
+    "lace lamp land lane large laser late later laugh law layer leaf lean learn leg lemon lend lens let level lever",
+    "liar lid light lime limit line linen lion list loan local log logic lone long loose lose lot lucky lunar lunch",
+    "magic mail main major map maple march mare mat match meal mean medal melon men metal meter mice mile mine mint",
+    "moat mode model money month moon more motor mount mouse mouth movie music nail name near neat nerve nest net",
+    "never new nice night nine nod noise none noon north nose not note novel nurse oar oat ocean odd ode offer",
+    "often oil old olive one onion open opera oral orbit order organ other outer oval oven owl own paint pan pane",
+    "panel paper party pasta pat patch path pause pea peace pear pearl pedal pen pet phone photo piano pie piece",
+    "pile pilot pine pit pitch place plain plan plane plant plate poem point polar pond pool porch port pot pound",
+    "power press price pride print prize proud pupil quart queen quick quiet radar radio rain raise ranch range",
+    "rapid rat rate raw razor reach read ready real rear red reed relax reply rest rice ride rider rifle right",
+    "rigid ring rise risky rival river road roar rob robin robot rod rope rose rot rough round route row royal",
+    "ruler run rural sad sail salad salt sand sane sauce save scale scan scarf scene scent scope score scout sea",
+    "seal seat see seed sense sent set seven shade shape share sharp shed sheep sheet shelf shell shine ship shirt",
+    "shock shoe shore short sight silly since sit site skill skirt slate sleep slice slide slope slow small smart",
+    "smell smile smoke snack snail snow soap sofa soil solar solid solve son sore sort sound south space spare",
+    "spark speak speed spell spend spice spin spoon sport squad staff stage stair stamp stand star stare start",
+    "state steam steel steep stem stick still stock stone store storm story stove straw strip study style sugar sun",
+    "sunny super sweet swift swing sword table tale talon tan tap tar taste tea teach team tear teeth ten tend tent",
+    "tenth thank theme there thick thing third thorn three throw thumb tie tiger tight tile time tin tire title",
+    "toad toast today toe token tomato ton tone tooth top topic torn total touch tour towel tower town trace track",
+    "trade trail train tray tree trend trial tribe trick truck trust truth tuna turn twice two uncle under union",
+    "unity upper urban urn use usual valid value vase vest video vine visit vital vivid vocal voice vote war warm",
+    "waste watch water wave wear web weigh west wet wheat wheel where white whole width wind wine wing wire woe",
+    "wolf woman won wood word world worry worth wound wrist write wrong yard year yes young youth zero zone",
+].join(" ").split(" ")
+
+fn fits(word: string, pattern: string) -> bool
+    example fits("cat", "c.t")
+    example fits("cat", "c.p") == false
+    example fits("cat", "....") == false
+{
+    if word.len() != pattern.len() {
+        return false
+    }
+    for i, letter in word {
+        if pattern[i] != "." && pattern[i] != letter {
+            return false
+        }
+    }
+    return true
+}
+
+fn candidates(pattern: string, used: list<string>, words: list<string>) -> list<string>
+    ensures result.all(fn(word: string) -> bool { return fits(word, pattern) && !used.contains(word) })
+{
+    return words.filter(fn(word: string) -> bool { return fits(word, pattern) && !used.contains(word) })
+}
+
+test "a used word is not taken again" {
+    assert_eq(candidates("m.a.", ["meal"], words), ["mean", "moat"])
+}
+
+fn fill(grid: list<string>, open: list<Place>, used: list<string>, words: list<string>) -> list<string>? {
+    if open.is_empty() {
+        return grid
+    }
+    let best = open[0]
+    let options: list<string>? = none
+    for place in open {
+        let found = candidates(place.read(grid), used, words)
+        if options == none || found.len() < len(options ?? []) {
+            best = place
+            options = found
+        }
+        if found.is_empty() {
+            return none
+        }
+    }
+    let rest = open.filter(fn(place: Place) -> bool { return place != best })
+    for word in options ?? [] {
+        let next = grid[0..]
+        for i, letter in word {
+            next[best.cells[i]] = letter
+        }
+        let filled = fill(next, rest, used.concat([word]), words)
+        if filled != none {
+            return filled
+        }
+    }
+    return none
+}
+
+fn solve(rows: list<string>, words: list<string>) -> list<string>?
+    requires rows.len() > 0 && rows.all(fn(row: string) -> bool { return row.len() == rows[0].len() && row.len() > 0 })
+{
+    let width = rows[0].len()
+    let grid = rows.join("").chars()
+    let filled = fill(grid, places(grid, width), [], words)
+    if filled == none {
+        return none
+    }
+    return (filled ?? []).chunks(width).map(fn(row: list<string>) -> string { return row.join("") })
+}
+
+fn read_words(rows: list<string>) -> list<string> {
+    let grid = rows.join("").chars()
+    return places(grid, rows[0].len()).map(fn(place: Place) -> string { return place.read(grid) })
+}
+
+test "every place holds a word, and none comes twice" {
+    let filled = solve(["...", "...", "..."], words) ?? [""]
+    let found = read_words(filled)
+    assert_eq(found.len(), 6)
+    for word in found {
+        assert(words.contains(word), "${word} is no word")
+        assert_eq(found.count(fn(other: string) -> bool { return other == word }), 1)
+    }
+}
+
+test "letters that are there stay" {
+    assert_eq((solve(["z...", ".###"], ["zero", "zone", "za"]) ?? [""])[1], "a###")
+    assert_eq(solve(["q...", "####"], words), none)
+}
+
+let grid = [".....", ".#.#.", ".....", ".#.#.", "....."]
+let args = Process.args()
+if !args.is_empty() {
+    grid = File.lines(args[0])
+}
+if args.len() > 1 {
+    words = File.lines(args[1])
+}
+let answer = solve(grid, words)
+if answer == none {
+    print("these words do not fill this grid")
+}
+for row in answer ?? [] {
+    print(row.replace("#", "█").chars().join(" "))
+}

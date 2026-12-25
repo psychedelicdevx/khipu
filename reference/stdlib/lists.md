@@ -1,6 +1,6 @@
 # Lists
 
-A list holds items in order, at positions from 0. `push`, `pop`, `insert` and `remove` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
+A list holds items in order, at positions from 0. `push`, `pop`, `insert`, `insert_sorted`, `remove`, `swap`, `fill` and `shuffle` change the list they are called on; every other method leaves it alone and gives a new value. `items[i]` reads or writes one item ([Expressions](../03-expressions.md)).
 
 ## len, is_empty
 
@@ -66,6 +66,55 @@ b ["a", "c", "d"]
 
 Unlike in `slice`, a negative position does not count from the end.
 
+## swap, fill
+
+```text
+fn list.swap<T>(self: list<T>, first: number, second: number)
+fn list.fill<T>(self: list<T>, item: T)
+```
+
+`swap` exchanges the items at two positions. `fill` puts the same item at every position. Both change the list and give nothing.
+
+```js
+let row = ["a", "b", "c"]
+row.swap(0, 2)
+print(row)
+row.fill("-")
+print(row)
+```
+
+```output
+["c", "b", "a"]
+["-", "-", "-"]
+```
+
+A list or record given to `fill` is one value at every position, not a copy for each. A position that is not there is the error reading it would be, `index 3 is out of range, the length is 3`.
+
+## shuffle, sample, pick
+
+```text
+fn list.shuffle<T>(self: list<T>)
+fn list.sample<T>(self: list<T>, count: number) -> list<T>
+fn list.pick<T>(self: list<T>) -> T?
+```
+
+`shuffle` puts the items of the list itself in a random order. The other two leave it alone: `sample` gives a new list of `count` of its items in a random order, each position at most once, or all of them when there are fewer, and `pick` gives one item, or `none` when the list is empty. They use the numbers of [`Math.random`](numbers.md#random-random_int), so they are not for passwords or prizes.
+
+```js
+let deck = range(1, 53).map(fn(n: number) -> number { return n })
+deck.shuffle()
+let hand = deck.sample(5)
+print(deck.len(), deck.sorted().first(), hand.len(), hand.unique().len(), deck.contains(deck.pick() ?? 0))
+```
+
+```output
+52 1 5 5 true
+```
+
+| Case | Error |
+|---|---|
+| a `sample` of fewer than 0 | `sample needs a whole number of 0 or more, got -1` |
+
 ## first, last
 
 ```text
@@ -84,14 +133,15 @@ print([3, 4, 5].first(), [3, 4, 5].last(), empty.first() ?? 0)
 3 5 0
 ```
 
-## contains, index_of
+## contains, index_of, last_index_of
 
 ```text
 fn list.contains<T>(self: list<T>, item: T) -> bool
 fn list.index_of<T>(self: list<T>, item: T) -> number?
+fn list.last_index_of<T>(self: list<T>, item: T) -> number?
 ```
 
-Whether an equal item is in the list, and the position of the first one or `none`. Items are compared with `==`, so lists and records match by what they hold.
+Whether an equal item is in the list, and the position of the first one or of the last one, or `none`. Items are compared with `==`, so lists and records match by what they hold.
 
 ```js
 let points = [{ x: 1 }, { x: 2 }]
@@ -100,6 +150,14 @@ print(points.contains({ x: 2 }), points.index_of({ x: 2 }), points.index_of({ x:
 
 ```output
 true 1 none
+```
+
+```js
+print([3, 1, 3].index_of(3), [3, 1, 3].last_index_of(3))
+```
+
+```output
+0 2
 ```
 
 ## slice
@@ -123,6 +181,53 @@ print(items.slice(1, 3), items.slice(-2, 99), items.slice(3, 1))
 |---|---|
 | a position that is not whole | `slice needs a whole number, got 0.5` |
 
+## take, drop
+
+```text
+fn list.take<T>(self: list<T>, count: number) -> list<T>
+fn list.drop<T>(self: list<T>, count: number) -> list<T>
+```
+
+A new list of the first `count` items, and a new list of all the others. When there are fewer, `take` gives them all and `drop` gives an empty list.
+
+```js
+print([1, 2, 3].take(2), [1, 2, 3].drop(2), [1, 2, 3].take(9), [1, 2, 3].drop(9))
+```
+
+```output
+[1, 2] [3] [1, 2, 3] []
+```
+
+| Case | Error |
+|---|---|
+| a count below 0 | `take needs a whole number of 0 or more, got -1` |
+| a count that is not whole | `take needs a whole number, got 0.5` |
+
+## chunks, windows
+
+```text
+fn list.chunks<T>(self: list<T>, size: number) -> list<list<T>>
+fn list.windows<T>(self: list<T>, size: number) -> list<list<T>>
+```
+
+`chunks` cuts the list into pieces of `size` items, the last of which may be shorter. `windows` gives every run of `size` neighbours, each beginning one item after the one before; a list shorter than that has none.
+
+```js
+print([1, 2, 3, 4, 5].chunks(2))
+let heights = [3, 5, 4, 9]
+print(heights.windows(2).map(fn(pair: list<number>) -> number { return pair[1] - pair[0] }))
+```
+
+```output
+[[1, 2], [3, 4], [5]]
+[2, -1, 5]
+```
+
+| Case | Error |
+|---|---|
+| a size below 1 | `chunks needs a whole number of 1 or more, got 0` |
+| a size that is not whole | `windows needs a whole number, got 1.5` |
+
 ## concat, reversed
 
 ```text
@@ -141,29 +246,150 @@ print(items.concat([3]), items.reversed(), items)
 [1, 2, 3] [2, 1] [1, 2]
 ```
 
-## sorted, sort_by
+## rotate
+
+```text
+fn list.rotate<T>(self: list<T>, count: number) -> list<T>
+```
+
+A new list with the first `count` items moved to the end. A negative count moves items from the end to the start, and a count past the length goes round again.
+
+```js
+print([1, 2, 3, 4].rotate(1), [1, 2, 3, 4].rotate(-1), [1, 2, 3, 4].rotate(6))
+```
+
+```output
+[2, 3, 4, 1] [4, 1, 2, 3] [3, 4, 1, 2]
+```
+
+## unique
+
+```text
+fn list.unique<T>(self: list<T>) -> list<T>
+```
+
+A new list with each item once, where it was first. Items are compared with `==`, each with all that are kept, so the time grows with the square of how many different ones there are.
+
+```js
+print([3, 1, 3, 2, 1].unique(), [{ x: 1 }, { x: 1 }].unique())
+```
+
+```output
+[3, 1, 2] [{x: 1}]
+```
+
+## flat
+
+```text
+fn list.flat<T>(self: list<list<T>>) -> list<T>
+```
+
+One list of the items of all the lists in this one. It opens one level: a list inside those stays a list.
+
+```js
+print([[1, 2], [], [3]].flat(), [[[1], [2]], [[3]]].flat())
+```
+
+```output
+[1, 2, 3] [[1], [2], [3]]
+```
+
+## repeat
+
+```text
+fn list.repeat<T>(self: list<T>, count: number) -> list<T>
+```
+
+A new list with the items that many times over, which is also the short way to make a list of a given length. A list or record in it is the same value each time, not a copy, so a grid needs `range(3).map(fn(_: number) -> list<number> { return [0].repeat(3) })`.
+
+```js
+print([0].repeat(5), ["a", "b"].repeat(2))
+```
+
+```output
+[0, 0, 0, 0, 0] ["a", "b", "a", "b"]
+```
+
+| Case | Error |
+|---|---|
+| a count below 0 | `repeat needs a count of 0 or more, got -1` |
+| a count that is not whole | `repeat needs a whole number, got 1.5` |
+| a result over 100 million items | `repeat would make a list of more than 100 million items` |
+
+## intersperse
+
+```text
+fn list.intersperse<T>(self: list<T>, between: T) -> list<T>
+```
+
+A new list with one more item between every two.
+
+```js
+print(["a", "b", "c"].intersperse("-"))
+```
+
+```output
+["a", "-", "b", "-", "c"]
+```
+
+## sorted, sort_by, sorted_desc, sort_by_desc
 
 ```text
 fn list.sorted<T>(self: list<T>) -> list<T>
 fn list.sort_by<T>(self: list<T>, key: fn(T) -> any) -> list<T>
+fn list.sorted_desc<T>(self: list<T>) -> list<T>
+fn list.sort_by_desc<T>(self: list<T>, key: fn(T) -> any) -> list<T>
 ```
 
-A new list from smallest to largest. `sorted` compares the items themselves, and `sort_by` the key the function gives for each, which it calls once per item. Strings are compared by code point, so every capital comes before every small letter. Items with equal keys keep the order they had. For the opposite order, call `reversed` on the result.
+A new list from smallest to largest. `sorted` compares the items themselves, and `sort_by` the key the function gives for each, which it calls once per item. Strings are compared by code point, so every capital comes before every small letter. Items with equal keys keep the order they had. The two that end in `desc` go from largest to smallest, and there too items with equal keys keep the order they had.
 
 ```js
-print([10, 9, 2].sorted(), ["b", "a", "C"].sorted())
+print([10, 9, 2].sorted(), ["b", "a", "C"].sorted(), [2, 10, 9].sorted_desc())
 let people = [{ name: "Ada", born: 1815 }, { name: "Alan", born: 1912 }, { name: "Mary", born: 1780 }]
 print(people.sort_by(fn(person: record) -> any { return person.born }).map(fn(person: record) -> string { return person.name }))
 ```
 
 ```output
-[2, 9, 10] ["C", "a", "b"]
+[2, 9, 10] ["C", "a", "b"] [10, 9, 2]
 ["Mary", "Ada", "Alan"]
+```
+
+To sort by several keys, let the function give a list of them: the second counts where the first is equal, and so on. A number is turned around by its sign, so here the highest score comes first and equal scores are in the order of the names:
+
+```js
+let scores = [["Mary", 7], ["Alan", 9], ["Ada", 7]]
+print(scores.sort_by(fn(entry: list<any>) -> any { return [-entry[1], entry[0]] }))
+```
+
+```output
+[["Alan", 9], ["Ada", 7], ["Mary", 7]]
 ```
 
 | Case | Error |
 |---|---|
-| items or keys that are neither all numbers nor all strings | `can only sort numbers or strings, got number and string` |
+| items or keys that are neither all numbers, all strings, nor all lists of these with the same type at each position | `can only sort numbers or strings, got number and string` |
+
+## is_sorted, binary_search, insert_sorted
+
+```text
+fn list.is_sorted<T>(self: list<T>) -> bool
+fn list.binary_search<T>(self: list<T>, item: T) -> number?
+fn list.insert_sorted<T>(self: list<T>, item: T)
+```
+
+`is_sorted` says whether the items are in the order `sorted` would give. The other two need a list that is: `binary_search` finds the position of the first equal item or `none`, looking at about 20 items of a million, where `index_of` looks at them all, and `insert_sorted` puts an item in its place, after those equal to it. On a list that is not in order they give a wrong answer, not an error.
+
+```js
+let scores = [12, 40, 40, 77]
+print(scores.is_sorted(), scores.binary_search(40), scores.binary_search(50))
+scores.insert_sorted(50)
+print(scores)
+```
+
+```output
+true 1 none
+[12, 40, 40, 50, 77]
+```
 
 ## join
 
@@ -207,6 +433,47 @@ print(empty.sum(), empty.min())
 | a list of another type | `list.sum needs a list<number>, got list<string>` |
 | an item that turns out not to be a number | `sum needs a number, got string` |
 
+## min_by, max_by, sum_by
+
+```text
+fn list.min_by<T>(self: list<T>, key: fn(T) -> any) -> T?
+fn list.max_by<T>(self: list<T>, key: fn(T) -> any) -> T?
+fn list.sum_by<T>(self: list<T>, amount: fn(T) -> number) -> number
+```
+
+The item with the smallest or the largest key, and the total of what the function gives for each item. Keys are compared as in [`sort_by`](#sorted-sort_by-sorted_desc-sort_by_desc). Of several items with the same key the first is given, and `none` for an empty list.
+
+```js
+let words = ["fig", "apple", "pear", "grape"]
+fn size(word: string) -> number {
+    return word.len()
+}
+
+print(words.min_by(size), words.max_by(size), words.sum_by(size))
+```
+
+```output
+fig apple 17
+```
+
+## product, average, median
+
+```text
+fn list.product(self: list<number>) -> number
+fn list.average(self: list<number>) -> number?
+fn list.median(self: list<number>) -> number?
+```
+
+All numbers multiplied with each other, their sum divided by how many there are, and the one in the middle once they are in order. With an even count `median` is halfway between the two in the middle. An empty list has the product 1, and `none` as its average and median.
+
+```js
+print([2, 3, 4].product(), [1, 2, 6].average(), [9, 1, 2].median(), [9, 1, 2, 4].median())
+```
+
+```output
+24 3 2 3
+```
+
 ## map
 
 ```text
@@ -221,6 +488,62 @@ print([1, 2, 3].map(fn(n: number) -> number { return n * n }))
 
 ```output
 [1, 4, 9]
+```
+
+## flat_map
+
+```text
+fn list.flat_map<T, U>(self: list<T>, f: fn(T) -> list<U>) -> list<U>
+```
+
+Like `map` for a function that gives a list, with all those lists joined into one. A function that gives an empty list for an item leaves it out.
+
+```js
+print(["a b", "", "c"].flat_map(fn(line: string) -> list<string> { return line.split(" ") }))
+```
+
+```output
+["a", "b", "", "c"]
+```
+
+## zip, zip_with
+
+```text
+fn list.zip<T, U>(self: list<T>, other: list<U>) -> list<list<any>>
+fn list.zip_with<T, U, V>(self: list<T>, other: list<U>, f: fn(T, U) -> V) -> list<V>
+```
+
+`zip` gives a list of pairs, the first item of both lists, the second of both, and so on. `zip_with` calls the function with each pair and gives the results, which keeps the types the items have. Both stop at the end of the shorter list.
+
+```js
+print(["Ada", "Alan"].zip([1815, 1912, 1906]))
+let prices = [2, 5]
+let amounts = [10, 3]
+print(prices.zip_with(amounts, fn(price: number, amount: number) -> number { return price * amount }).sum())
+```
+
+```output
+[["Ada", 1815], ["Alan", 1912]]
+35
+```
+
+## enumerate
+
+```text
+fn list.enumerate<T>(self: list<T>) -> list<list<any>>
+```
+
+A list of pairs, each item's position and the item.
+
+```js
+for pair in ["gold", "silver"].enumerate() {
+    print(pair[0] + 1, pair[1])
+}
+```
+
+```output
+1 gold
+2 silver
 ```
 
 ## filter
@@ -239,6 +562,44 @@ print([5, 12, 8, 20].filter(fn(n: number) -> bool { return n > 7 }))
 [12, 8, 20]
 ```
 
+## take_while, drop_while
+
+```text
+fn list.take_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+fn list.drop_while<T>(self: list<T>, test: fn(T) -> bool) -> list<T>
+```
+
+The items before the first one for which the function gives `false`, and the items from that one on. Later items are not tested, so an item that would pass can be in the second list.
+
+```js
+fn small(n: number) -> bool {
+    return n < 5
+}
+
+print([1, 2, 9, 1].take_while(small), [1, 2, 9, 1].drop_while(small))
+```
+
+```output
+[1, 2] [9, 1]
+```
+
+## partition
+
+```text
+fn list.partition<T>(self: list<T>, test: fn(T) -> bool) -> list<list<T>>
+```
+
+A list of two lists: the items for which the function gives `true`, then the others, both in the order they had.
+
+```js
+let split = [5, 12, 8, 20].partition(fn(n: number) -> bool { return n > 7 })
+print(split[0], split[1])
+```
+
+```output
+[12, 8, 20] [5]
+```
+
 ## reduce
 
 ```text
@@ -255,13 +616,47 @@ print([2, 3, 4].reduce(1, fn(product: number, n: number) -> number { return prod
 24
 ```
 
-## find
+## scan
+
+```text
+fn list.scan<T, A>(self: list<T>, start: A, f: fn(A, T) -> A) -> list<A>
+```
+
+Like `reduce`, with the running value after each item in a list. The result is as long as the list, and its last item is what `reduce` gives.
+
+```js
+print([100, -30, 50].scan(0, fn(balance: number, change: number) -> number { return balance + change }))
+```
+
+```output
+[100, 70, 120]
+```
+
+## each
+
+```text
+fn list.each<T>(self: list<T>, f: fn(T) -> any)
+```
+
+Calls the function with each item, in order, for what it does; what it gives is dropped. It is the end of a chain of calls where a `for` loop would need a name for the list.
+
+```js
+["b", "a"].sorted().each(fn(name: string) -> any { print(name) })
+```
+
+```output
+a
+b
+```
+
+## find, find_index
 
 ```text
 fn list.find<T>(self: list<T>, matches: fn(T) -> bool) -> T?
+fn list.find_index<T>(self: list<T>, matches: fn(T) -> bool) -> number?
 ```
 
-The first item for which the function gives `true`, or `none`. Later items are not looked at.
+The first item for which the function gives `true`, and its position, or `none`. Later items are not looked at.
 
 ```js
 print([5, 12, 8].find(fn(n: number) -> bool { return n > 7 }), [5].find(fn(n: number) -> bool { return n > 7 }))
@@ -271,15 +666,24 @@ print([5, 12, 8].find(fn(n: number) -> bool { return n > 7 }), [5].find(fn(n: nu
 12 none
 ```
 
-## any, all, count
+```js
+print(["a", "bb"].find_index(fn(s: string) -> bool { return s.len() == 2 }))
+```
+
+```output
+1
+```
+
+## any, all, none_of, count
 
 ```text
 fn list.any<T>(self: list<T>, test: fn(T) -> bool) -> bool
 fn list.all<T>(self: list<T>, test: fn(T) -> bool) -> bool
+fn list.none_of<T>(self: list<T>, test: fn(T) -> bool) -> bool
 fn list.count<T>(self: list<T>, test: fn(T) -> bool) -> number
 ```
 
-Whether the function gives `true` for at least one item, whether it does for every item, and for how many. `any` and `all` stop at the item that settles it. For an empty list `any` is `false`, `all` is `true` and `count` is 0.
+Whether the function gives `true` for at least one item, for every item or for no item, and for how many. The first three stop at the item that settles it. For an empty list `any` is `false`, `all` and `none_of` are `true` and `count` is 0.
 
 ```js
 fn even(n: number) -> bool {
@@ -288,10 +692,12 @@ fn even(n: number) -> bool {
 
 let empty: list<number> = []
 print([1, 2, 4].any(even), [1, 2, 4].all(even), [1, 2, 4].count(even), empty.all(even))
+print([1, 3].none_of(even))
 ```
 
 ```output
 true false 2 true
+true
 ```
 
 ## When the function given is wrong

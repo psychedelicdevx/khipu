@@ -1,0 +1,146 @@
+let size = 9
+
+fn read_grid(text: string) -> list<number>
+    requires text.len() == 81
+    ensures result.all(fn(cell: number) -> bool { return cell >= 0 && cell <= 9 })
+{
+    return text.chars().map(fn(mark: string) -> number { return mark.to_number() ?? 0 })
+}
+
+fn show(grid: list<number>) -> string {
+    let lines: list<string> = []
+    for cells in grid.chunks(size) {
+        lines.push(cells.map(fn(cell: number) -> string {
+            return match cell {
+                0 => "."
+                _ => "${cell}"
+            }
+        }).join(" "))
+    }
+    return lines.join("\n")
+}
+
+let easy = "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79"
+
+test "a puzzle is read row by row" {
+    let grid = read_grid(easy)
+    assert_eq(grid[..9], [5, 3, 0, 0, 7, 0, 0, 0, 0])
+    assert_eq(grid.count(fn(cell: number) -> bool { return cell > 0 }), 30)
+    assert(show(grid).starts_with("5 3 . . 7"))
+}
+
+fn peers_of(cell: number) -> list<number>
+    requires cell >= 0 && cell < 81 && cell % 1 == 0
+    ensures result.len() == 20
+{
+    let row = (cell / size).floor()
+    let column = cell % size
+    let box = (row / 3).floor() * 3 + (column / 3).floor()
+    return range(81).filter(fn(other: number) -> bool {
+        let r = (other / size).floor()
+        let c = other % size
+        let b = (r / 3).floor() * 3 + (c / 3).floor()
+        return other != cell && (r == row || c == column || b == box)
+    })
+}
+
+let peers = range(81).map(peers_of)
+
+test "a cell sees its row, its column and its box" {
+    assert_eq(peers[0][..9], [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    assert(peers[40].contains(30) && peers[40].contains(50) && !peers[40].contains(0))
+}
+
+fn choices(grid: list<number>, cell: number) -> list<number> {
+    let taken = [false].repeat(10)
+    for peer in peers[cell] {
+        taken[grid[peer]] = true
+    }
+    return range(1, 10).filter(fn(digit: number) -> bool { return !taken[digit] })
+}
+
+test "a cell can hold what its peers do not" {
+    assert_eq(choices(read_grid(easy), 2), [1, 2, 4])
+    assert_eq(choices(read_grid(easy), 40), [5])
+}
+
+fn is_solved(grid: list<number>) -> bool {
+    return range(81).all(fn(cell: number) -> bool {
+        return grid[cell] > 0 && !peers[cell].any(fn(peer: number) -> bool { return grid[peer] == grid[cell] })
+    })
+}
+
+fn fill(grid: list<number>) -> bool {
+    let best = -1
+    let options: list<number> = []
+    for cell in 0..81 {
+        if grid[cell] == 0 {
+            let found = choices(grid, cell)
+            if best == -1 || found.len() < options.len() {
+                best = cell
+                options = found
+            }
+            if options.len() < 2 {
+                break
+            }
+        }
+    }
+    if best == -1 {
+        return true
+    }
+    for digit in options {
+        grid[best] = digit
+        if fill(grid) {
+            return true
+        }
+    }
+    grid[best] = 0
+    return false
+}
+
+fn solve(puzzle: string) -> list<number>?
+    requires puzzle.len() == 81
+    ensures result == none || is_solved(result ?? [])
+{
+    let grid = read_grid(puzzle)
+    for cell in 0..81 {
+        if grid[cell] > 0 && peers[cell].any(fn(peer: number) -> bool { return grid[peer] == grid[cell] }) {
+            return none
+        }
+    }
+    if fill(grid) {
+        return grid
+    }
+    return none
+}
+
+test "an easy puzzle" {
+    assert_eq((solve(easy) ?? [])[..9], [5, 3, 4, 6, 7, 8, 9, 1, 2])
+}
+
+test "a puzzle that breaks the rules has no solution" {
+    assert_eq(solve("55" + ".".repeat(79)), none)
+}
+
+test "a cell with nothing left to put has no solution" {
+    assert_eq(solve("12345678." + "........9" + ".".repeat(63)), none)
+}
+
+let hard = "4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......"
+
+let puzzles = Process.args()
+if puzzles.is_empty() {
+    puzzles = [hard]
+}
+for puzzle in puzzles {
+    if puzzle.len() != 81 {
+        print("a puzzle has 81 characters, digits and dots, and this has ${puzzle.len()}")
+        continue
+    }
+    let answer = solve(puzzle)
+    if answer == none {
+        print("no solution")
+    } else {
+        print(show(answer ?? []))
+    }
+}
