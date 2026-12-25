@@ -17,7 +17,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("assert_eq", "fn assert_eq(actual: any, expected: any)"),
     ("spawn", "fn spawn(function: fn, args: any...)"),
     ("channel", "fn channel() -> channel"),
-    ("send", "fn send(channel: channel, value: any)"),
+    ("send", "fn send(channel: channel, value: any) -> bool"),
     ("receive", "fn receive(channel: channel) -> any"),
     (
         "close",

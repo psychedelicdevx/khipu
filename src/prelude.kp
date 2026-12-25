@@ -337,6 +337,12 @@ fn channel#protocol(self: channel) -> string?
     return websocket_protocol#(self)
 }
 
+fn channel#is_closed(self: channel) -> bool
+    example channel().is_closed() == false
+{
+    return channel_closed#(self)
+}
+
 fn bytes#len(self: bytes) -> number
     example bytes([1, 2]).len() == 2
 {
@@ -3589,22 +3595,28 @@ struct Response {
         return Response { status: 200, body: read_bytes#(path, true), headers: { "content-type": "application/octet-stream" } }
     }
 
-    fn stream(producer: any) -> any
-        example Response.stream(fn(emit) {}).khipu_stream != none
+    fn stream(producer: any) -> Response
+        example Response.stream(fn(emit) {}).status == 200
     {
-        return { khipu_stream: producer }
+        return Response { status: 200, body: { khipu_stream: producer }, headers: { "content-type": "text/plain; charset=utf-8" } }
     }
 
-    fn websocket(handler: any) -> any
-        example Response.websocket(fn(socket) {}).khipu_websocket != none
+    fn events(events: channel) -> Response
+        example Response.events(channel()).headers["content-type"] == "text/event-stream"
     {
-        return { khipu_websocket: handler }
+        return Response { status: 200, body: { khipu_events: events }, headers: { "content-type": "text/event-stream", "cache-control": "no-cache", "x-accel-buffering": "no" } }
     }
 
-    fn websocket_with(handler: any, options: record) -> any
-        example Response.websocket_with(fn(socket) {}, {}).khipu_options != none
+    fn websocket(handler: any) -> Response
+        example Response.websocket(fn(socket) {}).status == 101
     {
-        return { khipu_websocket: handler, khipu_options: options }
+        return Response.websocket_with(handler, {})
+    }
+
+    fn websocket_with(handler: any, options: record) -> Response
+        example Response.websocket_with(fn(socket) {}, {}).status == 101
+    {
+        return Response { status: 101, body: { khipu_websocket: handler, khipu_options: options }, headers: {} }
     }
 
     fn unauthorized() -> Response
@@ -3617,6 +3629,56 @@ struct Response {
         example Response.error(404, "no").status == 404
     {
         return Response { status: status, body: message, headers: { "content-type": "text/plain; charset=utf-8" } }
+    }
+}
+
+struct Upload {
+    name: string,
+    file_name: string,
+    type: string,
+    size: number,
+    held: any,
+
+    fn bytes(self) -> bytes
+        example (Upload { name: "photo", file_name: "a.txt", type: "text/plain", size: 2, held: bytes([104, 105]) }).bytes().len() == 2
+    {
+        return upload_bytes#(self.held)
+    }
+
+    fn save(self, path: string) uses File
+        example (Upload { name: "photo", file_name: "a.txt", type: "text/plain", size: 2, held: bytes([104, 105]) }).size == 2
+    {
+        upload_save#(self.held, path)
+    }
+}
+
+struct Form {
+    fields: list<list<string>>,
+    files: list<Upload>,
+
+    fn get(self, name: string) -> string?
+        example (Form { fields: [["tag", "a"], ["tag", "b"]], files: [] }).get("tag") == "b"
+        example (Form { fields: [], files: [] }).get("tag") == none
+    {
+        return self.all(name).last()
+    }
+
+    fn all(self, name: string) -> list<string>
+        example (Form { fields: [["tag", "a"], ["tag", "b"]], files: [] }).all("tag").len() == 2
+    {
+        let found: list<string> = []
+        for field in self.fields {
+            if field[0] == name {
+                found.push(field[1])
+            }
+        }
+        return found
+    }
+
+    fn file(self, name: string) -> Upload?
+        example (Form { fields: [], files: [] }).file("photo") == none
+    {
+        return self.files.find(fn(file: Upload) -> bool { return file.name == name })
     }
 }
 
@@ -3635,6 +3697,23 @@ struct Request {
         example (Request { method: "GET", path: "/", query: "", query_params: {}, headers: {}, body: "{\"a\": 1}", bytes: bytes([]) }).json().a == 1
     {
         return json_parse#(self.body)
+    }
+
+    fn form(self) -> Form
+        example (Request { method: "POST", path: "/", query: "", query_params: {}, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=Ada", bytes: bytes([]) }).form().get("name") == "Ada"
+    {
+        return self.form_with({})
+    }
+
+    fn form_with(self, options: record) -> Form
+        example (Request { method: "POST", path: "/", query: "", query_params: {}, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=Ada", bytes: bytes([]) }).form_with({ max_parts: 1 }).fields.len() == 1
+    {
+        let parts = form#(self, options)
+        let files: list<Upload> = []
+        for file in parts[1] {
+            files.push(Upload { name: file[0], file_name: file[1], type: file[2], size: file[3], held: file[4] })
+        }
+        return Form { fields: parts[0], files: files }
     }
 
     fn is_websocket(self) -> bool
@@ -3694,6 +3773,18 @@ struct Http {
         return Http.request("POST", url, json_stringify#(value), { "content-type": "application/json" })
     }
 
+    fn events(url: string) -> channel uses Http
+        example Http.events != none
+    {
+        return Http.events_with("GET", url, "", {})
+    }
+
+    fn events_with(method: string, url: string, body: string, headers: record) -> channel uses Http
+        example Http.events_with != none
+    {
+        return fetch_events#(method, url, body, headers)
+    }
+
     fn websocket(url: string) -> channel uses Http
         example Http.websocket != none
     {
@@ -3722,6 +3813,16 @@ struct Http {
         example Http.serve_tls != none
     {
         serve_tls#(port, cert_path, key_path, handler)
+    }
+
+    fn files(folder: string) -> fn(Request) -> Response uses File
+        example Http.files("src")(Request { method: "GET", path: "/prelude.kp", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).status == 200
+        example Http.files("src")(Request { method: "GET", path: "/../Cargo.toml", query: "", query_params: {}, headers: {}, body: "", bytes: bytes([]) }).status == 404
+    {
+        return fn(request: Request) -> Response {
+            let answer = files#(folder, request.method, request.path, request.headers)
+            return Response { status: answer[0], body: answer[1], headers: answer[2] }
+        }
     }
 
     fn router(routes: list<Route>, not_found: any) -> fn(Request) -> Response

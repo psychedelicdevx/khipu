@@ -287,7 +287,7 @@ fn read_rest(stream: &mut TcpStream) -> Vec<u8> {
 fn websocket_errors_name_the_problem_and_the_line() {
     let port = common::free_port();
     let source = format!(
-        "fn chat(socket: channel) {{\n    let first = receive(socket)\n    if first == \"number\" {{\n        send(socket, 42)\n    }}\n    if first == \"code\" {{\n        close(socket, 5000, \"no\")\n    }}\n    if first == \"plain\" {{\n        close(channel(), 1000)\n    }}\n    if first == \"late\" {{\n        receive(socket)\n        send(socket, \"too late\")\n    }}\n}}\nfn handle(request: Request) -> Response {{\n    return Response.websocket(chat)\n}}\nHttp.serve({port}, handle)\n"
+        "fn chat(socket: channel) {{\n    let first = receive(socket)\n    if first == \"number\" {{\n        send(socket, 42)\n    }}\n    if first == \"code\" {{\n        close(socket, 5000, \"no\")\n    }}\n    if first == \"plain\" {{\n        close(channel(), 1000)\n    }}\n    if first == \"late\" {{\n        receive(socket)\n        print(\"heard: ${{send(socket, \"too late\")}}\")\n    }}\n    if first == \"closed\" {{\n        close(socket)\n        send(socket, \"too late\")\n    }}\n}}\nfn handle(request: Request) -> Response {{\n    return Response.websocket(chat)\n}}\nHttp.serve({port}, handle)\n"
     );
     let stderr = khipu_errors(&source, port, || {
         for word in ["number", "code", "plain"] {
@@ -298,6 +298,9 @@ fn websocket_errors_name_the_problem_and_the_line() {
         let mut stream = upgraded(port);
         stream.write_all(&masked(0x81, b"late")).unwrap();
         stream.write_all(&masked(0x88, &[0x03, 0xe8])).unwrap();
+        assert_eq!(read_rest(&mut stream), [0x88, 0x02, 0x03, 0xe8]);
+        let mut stream = upgraded(port);
+        stream.write_all(&masked(0x81, b"closed")).unwrap();
         assert_eq!(read_rest(&mut stream), [0x88, 0x02, 0x03, 0xe8]);
     });
     points_at(
@@ -311,5 +314,5 @@ fn websocket_errors_name_the_problem_and_the_line() {
         7,
     );
     points_at(&stderr, "close on a channel takes no code or reason", 10);
-    points_at(&stderr, "cannot send on a closed websocket", 14);
+    points_at(&stderr, "cannot send on a closed websocket", 18);
 }

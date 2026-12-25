@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use super::{record, text};
@@ -38,6 +38,12 @@ pub(super) struct Limits {
     pub(super) idle_timeout: Duration,
     pub(super) request_timeout: Duration,
     pub(super) wait_timeout: Duration,
+}
+
+impl Limits {
+    fn ahead(&self) -> usize {
+        self.max_request_head + self.max_body.min(IN_MEMORY) + 4
+    }
 }
 
 impl Default for Limits {
@@ -172,13 +178,17 @@ pub(super) fn id(value: &Value) -> u64 {
     }
 }
 
-pub use super::client::fetch;
+use super::body::{Filled, Filling, IN_MEMORY};
+pub use super::client::{events, fetch};
+use super::events::{HEARTBEAT, Listener};
+pub use super::files::files;
+use super::refusal::refused;
 pub(super) use super::request::{
     Parsed, Raw, build_request, parse_request, read_request, take_request,
 };
 pub(super) use super::response::{
-    INTERNAL_ERROR, SharedStream, marker, response_parts, stream_response, struct_def,
-    write_response,
+    INTERNAL_ERROR, Length, SharedStream, marker, response_parts, send_file, stream_response,
+    struct_def, write_head, write_response,
 };
 pub use super::response::{emit_chunk, respond};
 pub(super) use super::tls::{Patient, Stream};
@@ -202,6 +212,9 @@ pub fn listen(args: &[Value]) -> Result<Value, String> {
 
 const BAD_REQUEST: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+const FAILED: &[u8] =
+    b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nretry-after: 1\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 
 pub(super) fn lock<T: ?Sized>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -286,9 +299,46 @@ pub(super) struct Conn {
     served: usize,
     since: Instant,
     started: Option<Instant>,
+    filling: Option<Filling>,
+    invited: bool,
 }
 
 impl Conn {
+    fn new(ticket: Ticket, peer: IpAddr, stream: Box<dyn Stream>, fd: RawFd) -> Conn {
+        Conn {
+            _ticket: ticket,
+            peer,
+            stream: Arc::new(Mutex::new(stream)),
+            fd,
+            buf: Vec::new(),
+            served: 0,
+            since: Instant::now(),
+            started: None,
+            filling: None,
+            invited: false,
+        }
+    }
+
+    fn invite(&mut self, head: &super::request::Head) {
+        let waits = head.headers.iter().any(|(name, value)| {
+            self.buf[name.clone()].eq_ignore_ascii_case(b"expect")
+                && self.buf[value.clone()].eq_ignore_ascii_case(b"100-continue")
+        });
+        if waits && !self.invited {
+            let _ = lock(&self.stream).write_all(CONTINUE);
+        }
+        self.invited = true;
+    }
+
+    fn fail(self, error: &std::io::Error) {
+        crate::log::write(
+            crate::log::ERROR,
+            &format!("could not keep a large request in a temporary file: {error}"),
+            &[],
+        );
+        self.reject(FAILED);
+    }
+
     fn reject(self, answer: &[u8]) {
         let mut stream = lock(&self.stream);
         let _ = stream.write_all(answer);
@@ -354,115 +404,154 @@ pub(super) fn raised(error: &crate::error::Error) {
     );
 }
 
-fn answer(
-    vm: &mut Vm,
-    handler: &Value,
-    request: Value,
-    conn: &Conn,
+struct Asked<'a> {
+    conn: &'a Conn,
     keep_alive: bool,
+    bare: bool,
     upgrade: Option<Upgrade>,
-    hub: &Hub,
-) -> u16 {
-    let stream = Arc::clone(&conn.stream);
+}
+
+impl Asked<'_> {
+    fn write(&self, status: u16, body: &[u8], headers: &Value) -> Result<(), String> {
+        if self.bare || matches!(status, 204 | 304) {
+            return self.begin(status, headers, Length::Known(body.len()));
+        }
+        let mut stream = lock(&self.conn.stream);
+        write_response(stream.as_mut(), status, body, headers, self.keep_alive)
+    }
+
+    fn begin(&self, status: u16, headers: &Value, length: Length) -> Result<(), String> {
+        let mut head = Vec::with_capacity(256);
+        write_head(&mut head, status, headers, length, self.keep_alive)?;
+        let mut stream = lock(&self.conn.stream);
+        let _ = stream.write_all(&head);
+        let _ = stream.flush();
+        Ok(())
+    }
+
+    fn plain(&self, status: u16, body: &str) -> u16 {
+        let _ = self.write(status, body.as_bytes(), &Value::record(Vec::new()));
+        status
+    }
+
+    fn failed(&self, message: &str) -> u16 {
+        tell(message, &[]);
+        self.plain(500, INTERNAL_ERROR)
+    }
+}
+
+fn answer(vm: &mut Vm, handler: &Value, request: Value, asked: Asked, hub: &Hub) -> u16 {
     let returned = match vm.call(handler.clone(), vec![request]) {
         Ok(value) => value,
         Err(error) => {
+            if let Some(status) = refused(&error.message) {
+                return asked.plain(status, &error.message);
+            }
             raised(&error);
-            write_response(
-                lock(&stream).as_mut(),
-                500,
-                INTERNAL_ERROR.as_bytes(),
-                &Value::record(Vec::new()),
-                keep_alive,
-            )
-            .ok();
-            return 500;
+            return asked.plain(500, INTERNAL_ERROR);
         }
     };
-    if let Some(socket_handler) = marker(&returned, "khipu_websocket") {
-        let protocol = match marker(&returned, "khipu_options")
-            .as_ref()
-            .and_then(|o| marker(o, "protocol"))
-        {
+    let (status, body, headers) = match response_parts(&returned) {
+        Ok(response) => response,
+        Err(message) => return asked.failed(&message),
+    };
+    let written = match &body {
+        Value::Str(text) => asked.write(status, text.as_bytes(), &headers),
+        Value::Bytes(bytes) => asked.write(status, bytes, &headers),
+        special => return answer_with(vm, special, status, &headers, asked, hub),
+    };
+    match written {
+        Ok(()) => status,
+        Err(message) => asked.failed(&message),
+    }
+}
+
+fn answer_with(
+    vm: &mut Vm,
+    body: &Value,
+    status: u16,
+    headers: &Value,
+    mut asked: Asked,
+    hub: &Hub,
+) -> u16 {
+    let conn = asked.conn;
+    let stream = &conn.stream;
+    if let Some(handler) = marker(body, "khipu_websocket") {
+        let protocol = match marker(body, "khipu_options").and_then(|o| marker(&o, "protocol")) {
             Some(Value::Str(name)) => Some(name.to_string()),
             _ => None,
         };
-        return match upgrade {
-            Some(upgrade)
-                if protocol
-                    .as_ref()
-                    .is_some_and(|name| !upgrade.protocols.contains(name)) =>
-            {
-                tell(
-                    &format!(
-                        "the client did not offer the websocket protocol '{}'",
-                        protocol.unwrap_or_default()
-                    ),
-                    &[],
-                );
-                let _ = write_response(
-                    lock(&stream).as_mut(),
-                    500,
-                    INTERNAL_ERROR.as_bytes(),
-                    &Value::record(Vec::new()),
-                    keep_alive,
-                );
-                500
-            }
-            Some(upgrade) => {
-                websocket(stream, conn.fd, socket_handler, protocol, upgrade, hub);
-                101
-            }
-            None => {
-                let _ = write_response(
-                    lock(&stream).as_mut(),
-                    426,
-                    b"this address only speaks websockets",
-                    &Value::record(vec![(Rc::from("sec-websocket-version"), Value::str("13"))]),
-                    keep_alive,
-                );
-                426
-            }
+        let Some(upgrade) = asked.upgrade.take() else {
+            let version = (Rc::from("sec-websocket-version"), Value::str("13"));
+            let text = b"this address only speaks websockets";
+            let _ = asked.write(426, text, &Value::record(vec![version]));
+            return 426;
         };
+        if let Some(name) = protocol
+            .as_ref()
+            .filter(|name| !upgrade.protocols.contains(name))
+        {
+            return asked.failed(&format!(
+                "the client did not offer the websocket protocol '{name}'"
+            ));
+        }
+        let stream = Arc::clone(stream);
+        websocket(stream, conn.fd, handler, protocol, upgrade, hub);
+        return 101;
     }
-    if let Some(producer) = marker(&returned, "khipu_stream") {
-        return if stream_response(stream, vm, producer, keep_alive) {
-            200
+    if let Some(producer) = marker(body, "khipu_stream") {
+        if let Err(message) = asked.begin(status, headers, Length::Chunked) {
+            return asked.failed(&message);
+        }
+        return if asked.bare || stream_response(stream, vm, producer) {
+            status
         } else {
             500
         };
     }
-    let (status, response_body, response_headers) = match response_parts(&returned) {
-        Ok(response) => response,
-        Err(message) => {
-            tell(&message, &[]);
-            (500, Value::str(INTERNAL_ERROR), Value::record(Vec::new()))
+    if let Some(Value::Channel(events)) = marker(body, "khipu_events") {
+        if asked.bare {
+            let _ = asked.begin(status, headers, Length::Open);
+            return status;
         }
-    };
-    let response_body = match &response_body {
-        Value::Str(text) => text.as_bytes(),
-        Value::Bytes(bytes) => bytes,
-        _ => &[],
-    };
-    if write_response(
-        lock(&stream).as_mut(),
-        status,
-        response_body,
-        &response_headers,
-        keep_alive,
-    )
-    .is_err()
-    {
-        let _ = write_response(
-            lock(&stream).as_mut(),
-            500,
-            INTERNAL_ERROR.as_bytes(),
-            &Value::record(Vec::new()),
-            keep_alive,
-        );
-        return 500;
+        let begun = if crate::record::replaying() {
+            Ok(())
+        } else {
+            let mut head = Vec::new();
+            write_head(&mut head, status, headers, Length::Open, false).and_then(|()| {
+                let ticket = Ticket::new(&hub.open);
+                let (fd, wait) = (conn.fd, hub.limits.request_timeout);
+                let listener = super::events::begin(stream, ticket, wait, &head, &events)?;
+                hub.park(Entry::Events(fd, Arc::downgrade(&listener), Instant::now()));
+                Ok(())
+            })
+        };
+        return match begun {
+            Ok(()) => status,
+            Err(message) => asked.failed(&message),
+        };
     }
-    status
+    if let Some(Value::Str(path)) = marker(body, "khipu_file") {
+        let place = |name: &str| match marker(body, name) {
+            Some(Value::Number(place)) => place as usize,
+            _ => 0,
+        };
+        let range = place("start")..place("end");
+        let length = Length::Known(range.len());
+        let begun = crate::allow::file(&path);
+        if let Err(message) = begun.and_then(|()| asked.begin(status, headers, length)) {
+            return asked.failed(&message);
+        }
+        if !asked.bare
+            && !crate::record::replaying()
+            && let Err(message) = send_file(stream, &path, range)
+        {
+            tell(&message, &[]);
+            lock(stream).close();
+        }
+        return status;
+    }
+    asked.failed("a handler must return a Response with a string or bytes body")
 }
 
 fn scraped(conn: &Conn, keep_alive: bool) -> u16 {
@@ -803,6 +892,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
             let upgrade = upgrade(&incoming, || std::mem::take(&mut conn.buf));
             (upgrade, id, ip)
         };
+        let _spool = incoming.spool.clone();
         let method = incoming.text(&incoming.head.method);
         let path = super::request::split_target(incoming.text(&incoming.head.target)).0;
         let access =
@@ -823,13 +913,20 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         } else {
             crate::record::asked(|| {
                 serde_json::json!({
-                    "raw": crate::encoding::base64(&incoming.buf),
+                    "raw": crate::encoding::base64(&incoming.whole()),
                     "id": &*id,
                     "ip": ip.to_string(),
                 })
             });
+            let bare = method == "HEAD";
             let request = build_request(request_def, incoming, &id, ip);
-            let status = answer(vm, handler, request, &conn, more, upgrade, hub);
+            let asked = Asked {
+                conn: &conn,
+                keep_alive: more,
+                bare,
+                upgrade,
+            };
+            let status = answer(vm, handler, request, asked, hub);
             crate::record::did("answered");
             status
         };
@@ -842,7 +939,7 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
         }
         crate::log::enter(None);
         conn.served += 1;
-        if !more {
+        if !more || Arc::strong_count(&conn.stream) > 1 {
             break;
         }
         if conn.buf.is_empty()
@@ -850,22 +947,26 @@ fn handle(job: Job, vm: &mut Vm, handler: &Value, request_def: Option<&Rc<Struct
             && (lock(&conn.stream).linger(NEXT_REQUEST)
                 || crate::poll::readable(conn.fd, NEXT_REQUEST))
         {
-            let cap = limits.max_request_head + limits.max_body + 4;
-            read_into(&conn.stream, &mut conn.buf, cap);
+            read_into(&conn.stream, &mut conn.buf, limits.ahead());
         }
         match parse_request(&conn.buf, &limits) {
             Parsed::Request(head, alive, used) => {
                 incoming = Raw {
                     buf: take_request(&mut conn.buf, used),
                     head,
+                    spool: None,
                 };
+                conn.invited = false;
                 keep_alive = alive;
             }
             Parsed::Bad => {
                 conn.reject(BAD_REQUEST);
                 break;
             }
-            Parsed::Incomplete => {
+            begun => {
+                if let Parsed::Begun(head, _) = begun {
+                    conn.invite(&head);
+                }
                 lock(&conn.stream).wait(None);
                 conn.since = Instant::now();
                 conn.started = (!conn.buf.is_empty()).then_some(conn.since);
@@ -963,6 +1064,7 @@ fn take_part(turn: Turn, jobs: &Jobs, hub: &Arc<Hub>) {
 pub(super) enum Entry {
     Http(Conn),
     Socket(Open),
+    Events(RawFd, Weak<Listener>, Instant),
 }
 
 impl Entry {
@@ -970,6 +1072,7 @@ impl Entry {
         match self {
             Entry::Http(conn) => conn.fd,
             Entry::Socket(open) => open.socket.fd,
+            Entry::Events(fd, ..) => *fd,
         }
     }
 
@@ -987,6 +1090,9 @@ impl Entry {
                     || crate::task::pending(&open.channel) < SOCKET_QUEUE / 2
             }
             Entry::Socket(open) => now > open.reader.since + open.reader.timeout,
+            Entry::Events(_, listener, since) => {
+                now > *since + HEARTBEAT || listener.upgrade().is_none_or(|l| l.gone())
+            }
         }
     }
 }
@@ -995,6 +1101,7 @@ pub(super) struct Hub {
     poller: crate::poll::Poller,
     pub(super) entries: Mutex<HashMap<u64, Entry>>,
     next: AtomicU64,
+    again: Mutex<Vec<u64>>,
     queued: std::sync::atomic::AtomicUsize,
     pub(super) open: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) limits: Limits,
@@ -1013,6 +1120,7 @@ impl Hub {
                 .map_err(|error| format!("cannot start the event loop: {error}"))?,
             entries: Mutex::new(HashMap::new()),
             next: AtomicU64::new(LISTENER + 1),
+            again: Mutex::default(),
             queued: std::sync::atomic::AtomicUsize::new(0),
             open: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             limits,
@@ -1020,9 +1128,10 @@ impl Hub {
         })
     }
 
-    pub(super) fn hold(&self, entry: Entry) {
+    pub(super) fn hold(&self, entry: Entry) -> u64 {
         let token = self.next.fetch_add(1, Ordering::Relaxed);
         lock(&self.entries).insert(token, entry);
+        token
     }
 
     pub(super) fn park(&self, entry: Entry) {
@@ -1034,13 +1143,56 @@ impl Hub {
         }
     }
 
+    fn queue(&self, mut conn: Conn, incoming: Raw, keep_alive: bool, jobs: &Jobs) {
+        conn.started = None;
+        conn.invited = false;
+        ACTIVE.fetch_add(1, Ordering::SeqCst);
+        self.queued.fetch_add(1, Ordering::SeqCst);
+        jobs.put(Job {
+            since: Instant::now(),
+            conn,
+            incoming,
+            keep_alive,
+        });
+    }
+
+    fn fill(&self, mut conn: Conn, jobs: &Jobs) {
+        let Some(mut filling) = conn.filling.take() else {
+            return;
+        };
+        let filled = filling.read(&conn.stream);
+        conn.since = Instant::now();
+        match filled {
+            Ok(Filled::Whole) => {
+                let (head, keep_alive, spool) = filling.done();
+                let incoming = Raw {
+                    buf: std::mem::take(&mut conn.buf),
+                    head,
+                    spool: Some(spool),
+                };
+                self.queue(conn, incoming, keep_alive, jobs);
+            }
+            Ok(Filled::Gone) => conn.reject(BAD_REQUEST),
+            Ok(Filled::Later) => {
+                conn.filling = Some(filling);
+                self.park(Entry::Http(conn));
+            }
+            Ok(Filled::Again) => {
+                conn.filling = Some(filling);
+                let token = self.hold(Entry::Http(conn));
+                lock(&self.again).push(token);
+            }
+            Err(error) => conn.fail(&error),
+        }
+    }
+
     pub(super) fn readable(&self, entry: Entry, jobs: &Jobs) {
         let now = Instant::now();
         match entry {
+            Entry::Http(conn) if conn.filling.is_some() => self.fill(conn, jobs),
             Entry::Http(mut conn) => {
-                let cap = self.limits.max_request_head + self.limits.max_body + 4;
                 let before = conn.buf.len();
-                let open = read_into(&conn.stream, &mut conn.buf, cap);
+                let open = read_into(&conn.stream, &mut conn.buf, self.limits.ahead());
                 if conn.buf.len() > before {
                     conn.since = now;
                     conn.started.get_or_insert(now);
@@ -1050,21 +1202,36 @@ impl Hub {
                         let incoming = Raw {
                             buf: take_request(&mut conn.buf, used),
                             head,
+                            spool: None,
                         };
-                        conn.started = None;
-                        ACTIVE.fetch_add(1, Ordering::SeqCst);
-                        self.queued.fetch_add(1, Ordering::SeqCst);
-                        jobs.put(Job {
-                            since: now,
-                            conn,
-                            incoming,
-                            keep_alive,
-                        });
+                        self.queue(conn, incoming, keep_alive, jobs);
                     }
                     Parsed::Bad => conn.reject(BAD_REQUEST),
+                    Parsed::Begun(head, keep_alive) if open => {
+                        conn.invite(&head);
+                        if head.body.len() <= IN_MEMORY {
+                            return self.park(Entry::Http(conn));
+                        }
+                        match Filling::start(&mut conn.buf, head, keep_alive) {
+                            Ok(filling) => {
+                                conn.filling = Some(filling);
+                                self.fill(conn, jobs);
+                            }
+                            Err(error) => conn.fail(&error),
+                        }
+                    }
+                    Parsed::Begun(..) => conn.reject(BAD_REQUEST),
                     Parsed::Incomplete if open => self.park(Entry::Http(conn)),
                     Parsed::Incomplete if conn.buf.is_empty() => {}
                     Parsed::Incomplete => conn.reject(BAD_REQUEST),
+                }
+            }
+            Entry::Events(fd, listener, since) => {
+                if let Some(open) = listener.upgrade() {
+                    match open.heard() {
+                        Some(_held) => self.park(Entry::Events(fd, listener, since)),
+                        None => open.leave(),
+                    }
                 }
             }
             Entry::Socket(mut open) => {
@@ -1098,6 +1265,14 @@ impl Hub {
             match entry {
                 Entry::Http(conn) if conn.buf.is_empty() => {}
                 Entry::Http(conn) => conn.reject(BAD_REQUEST),
+                Entry::Events(fd, listener, _) => {
+                    if let Some(open) = listener.upgrade() {
+                        open.beat();
+                        if let Some(_held) = open.stream() {
+                            self.park(Entry::Events(fd, listener, now));
+                        }
+                    }
+                }
                 Entry::Socket(open) if open.socket.closed.load(Ordering::SeqCst) => {}
                 Entry::Socket(mut open) if open.held => {
                     open.held = false;
@@ -1162,16 +1337,8 @@ impl Hub {
                 },
                 None => Box::new(tcp),
             };
-            self.park(Entry::Http(Conn {
-                _ticket: Ticket::new(&self.open),
-                peer,
-                stream: Arc::new(Mutex::new(stream)),
-                fd,
-                buf: Vec::new(),
-                served: 0,
-                since: Instant::now(),
-                started: None,
-            }));
+            let ticket = Ticket::new(&self.open);
+            self.park(Entry::Http(Conn::new(ticket, peer, stream, fd)));
         }
     }
 
@@ -1189,7 +1356,10 @@ impl Hub {
         let mut accepting = true;
         while !flag.load(Ordering::SeqCst) {
             tokens.clear();
-            let wait = if self.queued.load(Ordering::SeqCst) > 0 {
+            let again = std::mem::take(&mut *lock(&self.again));
+            let wait = if !again.is_empty() {
+                Duration::ZERO
+            } else if self.queued.load(Ordering::SeqCst) > 0 {
                 PATIENCE
             } else {
                 TICK
@@ -1197,6 +1367,7 @@ impl Hub {
             if self.poller.wait(&mut tokens, wait).is_err() {
                 std::thread::sleep(TICK);
             }
+            tokens.extend(again);
             for &token in &tokens {
                 if token == LISTENER {
                     self.accept(listener, tls);
@@ -1231,8 +1402,14 @@ impl Hub {
             .map(|(_, entry)| entry)
             .collect();
         for entry in left {
-            if let Entry::Socket(open) = entry {
-                open.socket.shut(Some(&1001u16.to_be_bytes()), false);
+            match entry {
+                Entry::Socket(open) => open.socket.shut(Some(&1001u16.to_be_bytes()), false),
+                Entry::Events(_, listener, _) => {
+                    if let Some(listener) = listener.upgrade() {
+                        listener.leave();
+                    }
+                }
+                Entry::Http(_) => {}
             }
         }
     }
@@ -1491,31 +1668,24 @@ fn replay_worker(task: u64, seat: &Seat, packed: Arc<crate::task::Graph>, hub: &
         let Parsed::Request(head, ..) = parse_request(&raw, &hub.limits) else {
             return;
         };
-        let incoming = Raw { buf: raw, head };
-        let conn = Conn {
-            _ticket: Ticket::new(&hub.open),
-            peer: IpAddr::from([127, 0, 0, 1]),
-            stream: Arc::new(Mutex::new(Box::new(Nowhere))),
-            fd: -1,
-            buf: Vec::new(),
-            served: 0,
-            since: Instant::now(),
-            started: None,
+        let incoming = Raw {
+            buf: raw,
+            head,
+            spool: None,
         };
+        let peer = IpAddr::from([127, 0, 0, 1]);
+        let conn = Conn::new(Ticket::new(&hub.open), peer, Box::new(Nowhere), -1);
         let id: Arc<str> = Arc::from(request["id"].as_str().unwrap_or_default());
         let ip = Value::str(request["ip"].as_str().unwrap_or_default());
-        let upgrade = upgrade(&incoming, Vec::new);
+        let asked = Asked {
+            conn: &conn,
+            keep_alive: false,
+            bare: false,
+            upgrade: upgrade(&incoming, Vec::new),
+        };
         crate::log::enter(Some(Arc::clone(&id)));
         let request = build_request(ready.request_def.as_ref(), incoming, &id, ip);
-        answer(
-            &mut ready.vm,
-            &ready.handler,
-            request,
-            &conn,
-            false,
-            upgrade,
-            hub,
-        );
+        answer(&mut ready.vm, &ready.handler, request, asked, hub);
         crate::record::did("answered");
         crate::log::enter(None);
     }
@@ -1530,19 +1700,17 @@ mod tests {
         let Parsed::Request(head, keep_alive, _) = parse_request(&raw, &Limits::default()) else {
             panic!("not parsed");
         };
+        let peer = IpAddr::from([127, 0, 0, 1]);
+        let mut conn = Conn::new(Ticket::new(&Arc::default()), peer, Box::new(Nowhere), -1);
+        conn.served = served;
         Job {
             since: Instant::now(),
-            conn: Conn {
-                _ticket: Ticket::new(&Arc::default()),
-                peer: IpAddr::from([127, 0, 0, 1]),
-                stream: Arc::new(Mutex::new(Box::new(Nowhere))),
-                fd: -1,
-                buf: Vec::new(),
-                served,
-                since: Instant::now(),
-                started: None,
+            conn,
+            incoming: Raw {
+                buf: raw,
+                head,
+                spool: None,
             },
-            incoming: Raw { buf: raw, head },
             keep_alive,
         }
     }
