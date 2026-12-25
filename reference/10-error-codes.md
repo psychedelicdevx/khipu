@@ -10,26 +10,25 @@ The first digit says what kind of error it is: 1 the text of the program, 2 name
 
 ### K101: a character, number or escape that Khipu does not have
 
-The program holds something that is not a token of the language: an operator or a quote from another language, a number with two points, or a `\` escape other than `\n`, `\t`, `\"`, `\\` and `\$`.
+The program holds something that is not a token of the language: a sign or a quote from another language, a number that is not written as one, such as `1.2.3`, `1__0` or `0b12`, an unknown `\` escape, or [text over several lines](01-lexical-structure.md#text-over-several-lines) whose lines do not start like its last one.
 
 ```js
-let a = 1
-let both = a > 0 & a < 2
+let total = 1; print(total)
 ```
 
 ```error
-error[K101]: unexpected character '&'
- --> main.kp:2
+error[K101]: unexpected character ';'
+ --> main.kp:1
   |
-2 | let both = a > 0 & a < 2
-  |                  ^
+1 | let total = 1; print(total)
+  |              ^
 ```
 
 Right:
 
 ```js
-let a = 1
-let both = a > 0 && a < 2
+let total = 1
+print(total)
 ```
 
 ### K102: something is opened and never closed
@@ -81,21 +80,21 @@ let total = 5
 
 ### K104: something that is not a pattern
 
-An arm of a `match` starts with a value to compare with, a variant, a name or `_`.
+An arm of a `match` starts with a pattern: a value to compare with, a range, a variant, fields in `{ }`, items in `[ ]`, a name or `_`. A `let` and a `for` take only names, fields and items, because a value that does not fit has nowhere to go.
 
 ```js
 let n = 3
 let size = match n {
-    [1] => "a list"
+    (1) => "one"
     _ => "other"
 }
 ```
 
 ```error
-error[K104]: expected a pattern, got '['
+error[K104]: expected a pattern, got '('
  --> main.kp:3
   |
-3 |     [1] => "a list"
+3 |     (1) => "one"
   |     ^
 ```
 
@@ -111,7 +110,7 @@ let size = match n {
 
 ### K105: a statement where it cannot stand
 
-`return` belongs in a function, `break` and `continue` in a loop, and `test`, `before`, `after` and `example` at the top level.
+`return` belongs in a function, `break` and `continue` in a loop, and `test`, `before`, `after`, `example` and `type` at the top level.
 
 ```js
 let n = 3
@@ -140,7 +139,7 @@ for n in range(5) {
 
 ### K106: the same name twice in one list
 
-Parameters, fields, methods and variants each need their own name.
+Parameters, fields, methods and variants each need their own name, and the keys of a map literal are each written once.
 
 ```js
 struct Point {
@@ -168,7 +167,7 @@ struct Point {
 
 ### K107: something that cannot be assigned to
 
-Only a name, an item such as `xs[0]` or a field such as `p.x` can stand to the left of `=`. To compare, use `==`.
+Only a name, an item such as `xs[0]` or a field such as `p.x` can stand to the left of `=`, `+=` and the like. To compare, use `==`.
 
 ```js
 let a = 1
@@ -190,9 +189,9 @@ let a = 1
 a = a + 1
 ```
 
-### K108: a struct name that starts with a small letter
+### K108: a struct or type name that starts with a small letter
 
-A capital letter is how `Point { x: 1 }` is told apart from a block.
+A capital letter is how `Point { x: 1 }` is told apart from a block. Names given with `type` follow the same rule.
 
 ```js
 struct point {
@@ -248,6 +247,32 @@ spawn(fn() {
 })
 select {
     job = receive(jobs) => print(job)
+}
+```
+
+### K111: a default or a named argument in the wrong place
+
+Parameters with a default come last, and so do arguments with a name. A default can use only the parameters before its own, and the default of a struct's field is a plain value.
+
+```js
+fn connect(port: number = 5432, host: string) {
+    print(host, port)
+}
+```
+
+```error
+error[K111]: 'host' needs a default, because 'port' before it has one
+ --> main.kp:1
+  |
+1 | fn connect(port: number = 5432, host: string) {
+  |                                 ^^^^
+```
+
+Right:
+
+```js
+fn connect(host: string, port: number = 5432) {
+    print(host, port)
 }
 ```
 
@@ -514,6 +539,8 @@ fn greet(user: User?) -> string {
 }
 ```
 
+A check that leaves works as well: after `if user == none { return "stranger" }`, `user.name` is fine. [When a check counts](02-types.md#after-a-check-for-none) is in the page on types.
+
 ### K210: reading or setting a field of something without fields
 
 Only structs and records have fields.
@@ -628,6 +655,34 @@ fn load(path: string) -> string uses File {
 }
 ```
 
+### K214: an argument whose name does not fit
+
+An argument by name has the name of a parameter that has no value yet, and every parameter without a default gets one. Built-in functions such as `print` have no names for their parameters.
+
+```js
+fn connect(host: string, port: number = 5432) {
+    print(host, port)
+}
+connect("db", prot: 1)
+```
+
+```error
+error[K214]: connect has no parameter 'prot'
+ --> main.kp:4
+  |
+4 | connect("db", prot: 1)
+  |               ^^^^
+```
+
+Right:
+
+```js
+fn connect(host: string, port: number = 5432) {
+    print(host, port)
+}
+connect("db", port: 1)
+```
+
 ## Types
 
 ### K301: a value of another type than its name says
@@ -713,7 +768,7 @@ fn sign(n: number) -> string {
 
 ### K304: the wrong number of arguments
 
-A call gives a value for every parameter; Khipu has no default values.
+A call gives a value for every parameter without a default.
 
 ```js
 fn area(width: number, height: number) -> number {
@@ -821,7 +876,7 @@ for name in keys(ages) {
 
 ### K308: an index of the wrong kind
 
-Lists, strings and bytes take a whole number, records a string, and nothing else has items. An item of a string cannot be assigned.
+Lists, strings and bytes take a whole number, records a string, maps a key of their own type, and nothing else has items. An item of a string cannot be assigned. The keys of maps and the items of sets are numbers, strings, bools and enum variants, and `NaN` is not one of them ([Maps](stdlib/maps.md#keys)).
 
 ```js
 let xs = [10, 20]
@@ -893,7 +948,7 @@ xs[0] = 1
 
 ### K311: a pattern that does not fit the value
 
-A pattern is of the type the `match` is on, and names as many values as the variant holds.
+A pattern is of the type the `match` is on, and names as many values as the variant holds. A `let` that takes a list apart names as many items as the list has, or ends with `..`.
 
 ```js
 enum Shape {
@@ -1054,9 +1109,77 @@ for n in 0..last {
 }
 ```
 
-### K401: an index outside the list
+### K316: an arm that can never run
 
-The first item is at 0, so the last is at the length minus 1.
+The arms are tried in order, so an arm after others that take all its values is never reached. It is often in the wrong place.
+
+```js
+let n = 7
+let size = match n {
+    0..100 => "small"
+    7 => "seven"
+    _ => "big"
+}
+```
+
+```error
+error[K316]: this arm can never be reached, the arms above it take every value it matches
+ --> main.kp:4
+  |
+4 |     7 => "seven"
+  |     ^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+let n = 7
+let size = match n {
+    7 => "seven"
+    0..100 => "small"
+    _ => "big"
+}
+```
+
+An `if let` or `while let` whose pattern always fits is the same mistake: `this pattern takes every value, so there is nothing to test, use a plain 'let'`.
+
+### K317: the wrong number of types
+
+A struct or enum with type parameters takes one type for each, in the order of its declaration. Without any, as in `Pair`, each is `any`.
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn total(p: Pair<number>) -> number {
+    return p.a + p.b
+}
+```
+
+```error
+error[K317]: 'Pair<A, B>' expects 2 types, got 1
+ --> main.kp:5
+  |
+5 | fn total(p: Pair<number>) -> number {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+fn total(p: Pair<number, number>) -> number {
+    return p.a + p.b
+}
+```
+
+### K401: an index outside the list, or a key the map does not have
+
+The first item is at 0, so the last is at the length minus 1. For a key that may be missing, `m.get(key)` gives `none` where `m[key]` stops.
 
 ```js
 let xs = [10, 20]
@@ -1080,7 +1203,7 @@ print(xs[len(xs) - 1])
 
 ### K402: a value that a built-in function cannot take
 
-The type or the value of an argument is not one the function can work with.
+The type or the value of an argument is not one the function can work with. A [bit operation](03-expressions.md#bit-operations) on a fraction, or on or into a number too large for it, is this error too.
 
 ```js
 print((-4).sqrt())
@@ -1161,7 +1284,7 @@ print(Json.stringify(first))
 
 ### K405: text that is not JSON, or a value JSON cannot hold
 
-JSON has strings, numbers, `true`, `false`, `null`, lists and objects with names in double quotes. A function or a channel has no form in it.
+JSON has strings, numbers, `true`, `false`, `null`, lists and objects with names in double quotes. A function or a channel has no form in it, nor has a map whose keys are not strings.
 
 ```js
 print(Json.parse("{name: 1}"))

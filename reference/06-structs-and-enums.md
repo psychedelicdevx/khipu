@@ -5,8 +5,8 @@ A struct is a named set of typed fields with methods; an enum is a named set of 
 ## Struct declarations
 
 ```ebnf
-struct = "struct" Name "{" { ( field | method ) [ "," ] } "}" ;
-field  = name ":" type ;
+struct = "struct" Name [ "<" name { "," name } ">" ] "{" { ( field | method ) [ "," ] } "}" ;
+field  = name ":" type [ "=" expression ] ;
 method = "fn" name function ;
 ```
 
@@ -34,7 +34,7 @@ error[K108]: struct names start with a capital letter, so 'point' cannot be one
 struct_literal = Name "{" [ name ":" expression { "," name ":" expression } [ "," ] ] "}" ;
 ```
 
-`Name { field: value, ... }` builds a new instance. Fields may be given in any order; the instance keeps the order of the declaration. Every field must be given, except one whose type is optional (`T?`), which is `none` when left out. Each value must fit its field's type. The errors about which fields are given come from the checker when it knows the struct and when the literal runs otherwise; a value of the wrong type is found only by the checker:
+`Name { field: value, ... }` builds a new instance. Fields may be given in any order; the instance keeps the order of the declaration. Every field must be given, except one with a default (`port: number = 5432`), which takes it when left out, and one whose type is optional (`T?`), which is then `none`. A default is a number, a string, `true`, `false`, `none`, or a list, a record or a map of these, and every instance gets its own; anything else is `the default of field 'x' has to be written out, like 1, "a", [] or {}`. Each value must fit its field's type. The errors about which fields are given come from the checker when it knows the struct and when the literal runs otherwise; a value of the wrong type is found only by the checker:
 
 | Case | Error |
 |---|---|
@@ -154,7 +154,7 @@ Two instances are equal when their structs have the same name and their fields a
 ## Enum declarations
 
 ```ebnf
-enum    = "enum" Name "{" { variant [ "," ] } "}" ;
+enum    = "enum" Name [ "<" name { "," name } ">" ] "{" { variant [ "," ] } "}" ;
 variant = name [ "(" type { "," type } ")" ] ;
 ```
 
@@ -210,17 +210,17 @@ error[K313]: Shape.Circle holds 1 value, write Shape.Circle(...)
 In a [`match`](03-expressions.md#match), a pattern that starts with an uppercase name is a variant pattern:
 
 ```ebnf
-variant_pattern = [ Name "." ] Name [ "(" name { "," name } ")" ] ;
+variant_pattern = [ Name "." ] Name [ "(" pattern { "," pattern } ")" ] ;
 ```
 
-It matches an enum value of that variant and binds each of the variant's values, in order, to the names in parentheses. With the enum's name, `Shape.Circle(r)`, it also requires the value to belong to that enum; without it, `Circle(r)`, the checker takes the enum from the matched value's type, and at run time any enum's variant of that name matches. A value that is not an enum does not match.
+It matches an enum value of that variant whose values, in order, match the [patterns](03-expressions.md#match) in parentheses. A name there binds the value, and `Some(Circle(r))` looks inside the value that `Some` holds. With the enum's name, `Shape.Circle(r)`, it also requires the value to belong to that enum; without it, `Circle(r)`, the checker takes the enum from the matched value's type, and at run time any enum's variant of that name matches. A value that is not an enum does not match.
 
 The checker requires:
 
-- the number of names to equal the variant's number of values: `Shape.Circle holds 1 value, but the pattern names 2`;
+- the number of patterns to equal the variant's number of values: `Shape.Circle holds 1 value, but the pattern names 2`;
 - a named enum to be the matched value's enum: `this match is on A, but the pattern is B.X`;
 - the matched value to be an enum, or `any`: `this match is on number, which has no variants like X`;
-- every variant to be covered, unless there is a `_` or a name arm: `match on Shape is missing Shape.Circle`, on the `match` line.
+- every variant to be covered, with every value it can hold, unless there is a `_` or a name arm: `match on Shape is missing Shape.Circle`, or `Found.Some(Shape.Dot)` when only that is left out, on the `match` line.
 
 ```js
 enum Shape {
@@ -264,4 +264,76 @@ error[K312]: match on Shape is missing Shape.Circle
   | ^^^^^^^^^
 ```
 
-When the matched value's type is `any`, the checker still checks a pattern that names its enum, such as `Shape.Circle(r)`: the variant must exist and the number of names must match. A pattern without the enum's name, such as `Circle(r)`, is not checked before the program runs, and one whose number of names differs from the value's is the error `<Enum>.<Variant> holds <n> values, but the pattern names <m>` when that arm is tried, with `values` even when `<n>` is 1, as in `A.X holds 1 values, but the pattern names 2`.
+When the matched value's type is `any`, the checker still checks a pattern that names its enum, such as `Shape.Circle(r)`: the variant must exist and the number of patterns must match. A pattern without the enum's name, such as `Circle(r)`, is not checked before the program runs, and one whose number of patterns differs from the value's is the error `<Enum>.<Variant> holds <n> values, but the pattern names <m>` when that arm is tried.
+
+## Type parameters
+
+A struct or an enum can name type parameters after its name. They stand for types in the fields, the methods and the values of the variants:
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+
+    fn swap(self) -> Pair<B, A> {
+        return Pair { a: self.b, b: self.a }
+    }
+
+    fn with<C>(self, b: C) -> Pair<A, C> {
+        return Pair { a: self.a, b: b }
+    }
+}
+
+enum Option<T> {
+    Some(T)
+    Nothing
+}
+
+fn found(names: list<string>, name: string) -> Option<number> {
+    for at in range(names.len()) {
+        if names[at] == name {
+            return Option.Some(at)
+        }
+    }
+    return Option.Nothing
+}
+
+let p: Pair<number, string> = Pair { a: 1, b: "one" }
+let flipped: Pair<string, number> = p.swap()
+print(flipped, p.with(true))
+let at: number = match found(["x", "y"], "y") {
+    Some(at) => at
+    Nothing => -1
+}
+print(at)
+```
+
+```output
+Pair { a: "one", b: 1 } Pair { a: 1, b: true }
+1
+```
+
+A type names them in angle brackets: `Pair<number, string>`. As many must stand there as the declaration has, or none at all: `Pair` is `Pair<any, any>`, as `list` is `list<any>`. The wrong number is `'Pair<A, B>' expects 2 types, got 1`. An error prints the whole type.
+
+A struct literal and a variant take no types, since the checker finds them: each parameter is the type of the first field or value that mentions it, and the others have to fit. One that nothing mentions, as in `Option.Nothing`, is `any`, and so is one that is given only `none`. Where a type is expected, by a `let`, a parameter, a field or a declared result, and the values fit it, that type is taken: `let p: Pair<number?, string> = Pair { a: 1, b: "one" }`.
+
+```js
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+let p: Pair<number, string> = Pair { a: 1, b: 2 }
+```
+
+```error
+error[K301]: 'p' should be Pair<number, string>, got Pair<number, number>
+ --> main.kp:6
+  |
+6 | let p: Pair<number, string> = Pair { a: 1, b: 2 }
+  |     ^
+```
+
+A field or method of a value has the types of that value, so `p.b` above is a `string`. A static method takes them from its arguments. Two types with the same name fit when their arguments do: for a struct both ways, since its fields can be set, so `Pair<number, number>` does not fit `Pair<number?, number>`; for an enum, whose values never change, `Option<number>` fits `Option<number?>`.
+
+Inside the declaration a type parameter is a type of its own, as [in a function](02-types.md#generics). A method may add parameters of its own, with other names: `type parameter 'A' is listed twice, for Pair and for 'map'`. The types are gone when the program runs: a value prints as `Pair { a: 1, b: "one" }`, and two values are compared by what they hold.

@@ -38,9 +38,13 @@ const CODES: &[(&str, &str, &[&str])] = &[
         "K101",
         SYNTAX,
         &[
-            "* is not a valid number",
+            "* is not a valid number*",
             "unexpected character *",
             "unknown escape *",
+            "'\\u{*}' is not a character",
+            "* text over several lines *",
+            "text over several lines *",
+            "this line should start with *",
         ],
     ),
     (
@@ -57,19 +61,39 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K104",
         SYNTAX,
-        &["expected a pattern, got *", "* in a pattern"],
+        &[
+            "expected a pattern, got *",
+            "* in a pattern",
+            "only names, fields and items can be taken apart here, *",
+        ],
     ),
     (
         "K105",
         SYNTAX,
         &["* can only be used *", "* can only be written *"],
     ),
-    ("K106", SYNTAX, &["* is listed twice", "* is defined twice"]),
+    (
+        "K106",
+        SYNTAX,
+        &["* is listed twice*", "* is defined twice"],
+    ),
+    (
+        "K111",
+        SYNTAX,
+        &[
+            "'*' needs a default, *",
+            "the default of *",
+            "the argument after '*' needs a name too",
+        ],
+    ),
     ("K107", SYNTAX, &["only * can be assigned to"]),
     (
         "K108",
         SYNTAX,
-        &["struct names start with a capital letter, *"],
+        &[
+            "struct names start with a capital letter, *",
+            "type names start with a capital letter, *",
+        ],
     ),
     ("K109", SYNTAX, &["the code is nested more than *"]),
     (
@@ -100,6 +124,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "unknown type '*'",
             "unknown type '*', since *",
             "'*' cannot be a type, *",
+            "'*' is a type, not a value",
+            "the type '*' is made of itself",
+            "the type '*' is too large",
         ],
     ),
     ("K204", ANY, &["* has both a field and a method called '*'"]),
@@ -109,6 +136,16 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &["* has no field '*'", "* has no field '*', *"],
     ),
     ("K206", ANY, &["* has no method '*'"]),
+    (
+        "K214",
+        ANY,
+        &[
+            "* has no parameter '*'",
+            "* gets '*' twice",
+            "* is missing '*'",
+            "* takes no arguments by name",
+        ],
+    ),
     ("K207", ANY, &["* has no variant '*'"]),
     (
         "K208",
@@ -135,7 +172,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ),
     ("K302", TYPE, &["argument * of '*' should be *"]),
     ("K303", ANY, &["'*' should return *"]),
-    ("K301", TYPE, &["'*' should be *"]),
+    (
+        "K301",
+        TYPE,
+        &["'*' should be *", "the value taken apart should be *"],
+    ),
     (
         "K402",
         RUNTIME,
@@ -197,6 +238,9 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "record fields are named with strings, *",
             "cannot index into *",
             "strings can't be changed in place",
+            "a key must be *",
+            "a key of this map must be *",
+            "NaN cannot be a key, *",
         ],
     ),
     (
@@ -208,7 +252,14 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K311",
         ANY,
-        &["this match is on *", "* holds * but the pattern names *"],
+        &[
+            "*, but the pattern is *",
+            "*, which has no variants like *",
+            "* holds * but the pattern names *",
+            "cannot take * apart as a list",
+            "the pattern takes * apart, but the list has *",
+            "'*' is not a struct, so it has no fields",
+        ],
     ),
     (
         "K312",
@@ -225,12 +276,22 @@ const CODES: &[(&str, &str, &[&str])] = &[
         &["* holds * value*, write *", "* holds * value*, got *"],
     ),
     ("K314", ANY, &["costs can only *", "costs needs *"]),
+    ("K317", ANY, &["'*' expects * type*, got *"]),
+    (
+        "K316",
+        ANY,
+        &[
+            "this arm can never be reached, *",
+            "this pattern takes every value, *",
+        ],
+    ),
     (
         "K401",
         ANY,
         &[
             "index * is out of range, *",
             "* index * is outside a list of length *",
+            "the map has no key *",
         ],
     ),
     ("K403", ANY, &["too much recursion: *"]),
@@ -238,7 +299,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
     (
         "K405",
         ANY,
-        &["invalid JSON: *", "* cannot be written as JSON"],
+        &[
+            "invalid JSON: *",
+            "* cannot be written as JSON",
+            "only a map with string keys can *",
+        ],
     ),
     (
         "K406",
@@ -511,6 +576,8 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &[
             "* needs *",
+            "'*' shifts by *",
+            "* does not fit, *",
             "'*' should *",
             "'*' of a route should *",
             "the route has no parameter *",

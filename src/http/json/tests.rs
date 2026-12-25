@@ -187,7 +187,7 @@ fn def(fields: &[&str]) -> Rc<StructDef> {
     Rc::new(StructDef {
         name: "Item".into(),
         fields: fields.iter().map(|name| Rc::from(*name)).collect(),
-        optional: Rc::new([]),
+        defaults: std::sync::Arc::from([]),
         methods: Vec::new(),
     })
 }

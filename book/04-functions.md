@@ -18,6 +18,28 @@ A function without a `return`, or with a bare `return`, gives back `none`. Calli
 
 A function must be declared before the line that calls it runs, but one function may call another declared further down, as long as both exist by the time the call happens.
 
+## Defaults and names
+
+A parameter can have a value for when the call leaves it out, and a call can say which parameter it means:
+
+```js
+fn connect(host, port = 5432, secure = true) {
+    return "${host}:${port} secure: ${secure}"
+}
+
+print(connect("db"))
+print(connect("db", 5433))
+print(connect("db", secure: false))
+```
+
+```text
+db:5432 secure: true
+db:5433 secure: true
+db:5432 secure: false
+```
+
+The default is worked out anew at each call, so `items = []` is a fresh list every time, and it can use the parameters before it.
+
 ## Recursion
 
 A function can call itself:
@@ -64,6 +86,29 @@ hey!!
 ```
 
 The standard library takes advantage of this: `[1, 2, 3].map(double)` calls `double` on each item (chapter 5).
+
+## The pipe
+
+`value |> f` is another way to write `f(value)`, and `value |> f(2)` is `f(value, 2)`. It reads in the order things happen:
+
+```js
+fn plus(n, more) {
+    return n + more
+}
+
+fn doubled(n) {
+    return n * 2
+}
+
+let result = 5
+    |> plus(1)
+    |> doubled
+print(result)
+```
+
+```text
+12
+```
 
 ## Closures
 

@@ -20,6 +20,7 @@
 
 pub mod allow;
 pub mod api;
+mod arguments;
 pub mod auth;
 mod bigint;
 #[cfg(not(target_arch = "wasm32"))]
@@ -65,6 +66,7 @@ mod lists;
 pub mod log;
 pub mod lsp;
 pub mod mail;
+pub mod map;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod metrics;
@@ -96,6 +98,7 @@ mod records;
 pub mod redis;
 pub mod regex;
 pub mod session;
+pub mod shape;
 mod snapshot;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;

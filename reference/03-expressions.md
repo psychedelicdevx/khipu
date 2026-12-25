@@ -5,18 +5,23 @@ An expression computes a value. This chapter gives the grammar the parser accept
 ## Grammar and precedence
 
 ```ebnf
-expression = coalesce [ ( ".." | "..=" ) coalesce [ "by" coalesce ] ] ;
+expression = spread { "|>" postfix } ;
+spread     = coalesce [ ( ".." | "..=" ) coalesce [ "by" coalesce ] ] ;
 coalesce   = or { "??" or } ;
 or         = and { "||" and } ;
 and        = equality { "&&" equality } ;
 equality   = comparison { ( "==" | "!=" ) comparison } ;
-comparison = term { ( "<" | "<=" | ">" | ">=" ) term } ;
+comparison = bitor { ( "<" | "<=" | ">" | ">=" ) bitor } ;
+bitor      = bitxor { "|" bitxor } ;
+bitxor     = bitand { "^" bitand } ;
+bitand     = shift { "&" shift } ;
+shift      = term { ( "<<" | ">>" ) term } ;
 term       = factor { ( "+" | "-" ) factor } ;
 factor     = unary { ( "*" | "/" | "%" ) unary } ;
-unary      = ( "-" | "!" ) unary | postfix ;
+unary      = ( "-" | "!" | "~" ) unary | postfix ;
 postfix    = primary { "(" [ arguments ] ")" | "[" ( expression | slice ) "]" | "." name | "?." name } ;
 primary    = number | string | "true" | "false" | "none" | name
-           | "[" [ items ] "]" | "{" [ fields ] "}" | Name "{" [ fields ] "}"
+           | "[" [ items ] "]" | "[" ( ":" | entries ) "]" | "{" [ fields ] "}" | Name "{" [ fields ] "}"
            | "fn" function | "match" match | "(" expression ")" ;
 ```
 
@@ -24,18 +29,23 @@ From loosest to tightest:
 
 | Level | Operators | Grouping |
 |---|---|---|
+| 0 | `\|>` | left |
 | 1 | `..` `..=` | none |
 | 2 | `??` | left |
 | 3 | `\|\|` | left |
 | 4 | `&&` | left |
 | 5 | `==` `!=` | left |
 | 6 | `<` `<=` `>` `>=` | left |
-| 7 | `+` `-` | left |
-| 8 | `*` `/` `%` | left |
-| 9 | unary `-` `!` | right |
-| 10 | call `()`, index `[]`, field `.`, optional field `?.` | left |
+| 7 | `\|` | left |
+| 8 | `^` | left |
+| 9 | `&` | left |
+| 10 | `<<` `>>` | left |
+| 11 | `+` `-` | left |
+| 12 | `*` `/` `%` | left |
+| 13 | unary `-` `!` `~` | right |
+| 14 | call `()`, index `[]`, field `.`, optional field `?.` | left |
 
-Every binary operator groups to the left, so `10 - 4 - 3` is `3`. A range is the loosest, so `0..n + 1` ends at `n + 1`. `??` comes next, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
+Every binary operator groups to the left, so `10 - 4 - 3` is `3`. The pipe is the loosest. A range comes next, so `0..n + 1` ends at `n + 1`. `??` follows, so `maybe ?? false || true` is `maybe ?? (false || true)` and `none ?? 1 + 2` is `3`. Unary operators bind tighter than every binary one, so `!true == false` is `(!true) == false` and `-2 * 3` is `(-2) * 3`.
 
 ```js
 print(2 + 3 * 4, (2 + 3) * 4, 10 - 4 - 3, 2 * -3, !true == false, none ?? 1 + 2)
@@ -85,6 +95,18 @@ error[K201]: 'later' is not defined
 Numbers and strings are described in [Lexical structure](01-lexical-structure.md); `true`, `false` and `none` are the two bools and the absent value.
 
 A list literal is `[` items separated by commas `]`, with an optional trailing comma. Each evaluation makes a new list.
+
+A map literal is `[` entries separated by commas `]`, where each entry is `key: value`, and `[:]` is an empty map. Both sides are expressions, evaluated from left to right, so a name before the `:` is a variable and not the text of a key. A number, string or bool written twice as a key is the error `key "a" is listed twice`; for keys known only when the program runs the later value counts. What can be a key is in [Maps](stdlib/maps.md#keys).
+
+```js
+let name = "ann"
+let ages = [name: 31, "bo": 20 + 5]
+print(ages, [:])
+```
+
+```output
+["ann": 31, "bo": 25] [:]
+```
 
 A record literal is `{` fields `}`, where each field is `name: value` and the name is a name or a string. The fields keep the order they are written in. A name used twice is the error `field '<name>' is listed twice`. A record literal at the start of a statement is a record, not a block: `{ a: 1 }` on its own line builds a record and throws it away.
 
@@ -176,6 +198,72 @@ print(7 / 2, 7 % 2, "con" + "cat", 1 / 0)
 3.5 1 concat inf
 ```
 
+## Bit operations
+
+These take whole numbers and work on their binary digits:
+
+| Operator | Result |
+|---|---|
+| `a & b` | the bits that are set in both |
+| `a \| b` | the bits that are set in at least one |
+| `a ^ b` | the bits that are set in exactly one |
+| `~a` | every bit turned round, which is `-a - 1` |
+| `a << n` | the bits moved `n` places up, which is `a` times 2 to the power `n` |
+| `a >> n` | the bits moved `n` places down, which is `a` divided by 2 to the power `n` and rounded down |
+
+They bind tighter than comparison, unlike in C and JavaScript, so `flags & 4 == 4` asks what it seems to ask.
+
+```js
+let flags = 0b0101
+flags |= 0b1000
+print(flags, flags & 4 == 4, flags ^ 0b0001, ~flags, 1 << 10, -7 >> 1)
+print((0xff8800 >> 8) & 0xff)
+```
+
+```output
+13 true 12 -14 1024 -4
+136
+```
+
+A number is a 64-bit float, and the whole numbers it holds without gaps have 53 bits and a sign. Bit operations use all of them: both sides and the result go from `-9007199254740992`, which is -2^53, to `9007199254740991`, and a negative number behaves as if it had set bits without end above it. Nothing is cut to 32 bits, because that would change a large number without a word. A program that wants 32 bits says so with `& 0xffffffff`, which also makes a negative number positive:
+
+```js
+fn next(seed: number) -> number {
+    let x = seed
+    x ^= (x << 13) & 0xffffffff
+    x ^= x >> 17
+    x ^= (x << 5) & 0xffffffff
+    return x
+}
+print(next(1), next(next(1)), ~0 & 0xffffffff)
+```
+
+```output
+270369 67634689 4294967295
+```
+
+What does not fit is an error, never a wrong number:
+
+| Code | Error |
+|---|---|
+| `1.5 & 1` | `'&' needs whole numbers, got 1.5` |
+| `(2).pow(60) \| 1` | `'\|' needs numbers from -9007199254740992 to 9007199254740991, got 1152921504606846976` |
+| `1 << 54` | `'<<' shifts by 0 to 53 places, got 54` |
+| `3 << 52` | `3 << 52 does not fit, '<<' gives numbers from -9007199254740992 to 9007199254740991` |
+| `true & false` | `cannot use '&' on bool and bool` |
+
+```js
+print(3 << 52)
+```
+
+```error
+error[K402]: 3 << 52 does not fit, '<<' gives numbers from -9007199254740992 to 9007199254740991
+ --> main.kp:1
+  |
+1 | print(3 << 52)
+  |         ^^
+```
+
 ## Comparison and equality
 
 `<`, `<=`, `>` and `>=` take two numbers and give a bool; strings are not ordered with them. `==` and `!=` compare any two values of the same kind, deeply, as [Types](02-types.md#equality) describes.
@@ -254,9 +342,42 @@ true 7 [1, 4, 9, 16, 25, 36, 49]
 | a step of 0 | `a range cannot go by 0` |
 | more than 134,217,728 numbers with `by`, outside a `for` | `a range with 'by' would make a list larger than 1 GB` |
 
+## The pipe
+
+`value |> f` is `f(value)`, and `value |> f(2)` is `f(value, 2)`: the value becomes the first argument of the call on the right. What stands on the right is a name, a field, a function or a call of one of these. A line may start with `|>`, so a value can go through several functions from top to bottom:
+
+```js
+fn add(a: number, b: number) -> number {
+    return a + b
+}
+fn doubled(n: number) -> number {
+    return n * 2
+}
+let total = 1 + 2
+    |> doubled
+    |> add(10)
+print(total, 5 |> add(b: 1))
+```
+
+```output
+16 6
+```
+
+The value is evaluated before the other arguments. An error in a call is reported on the line of that call.
+
 ## Calls
 
-`f(a, b)` evaluates `f`, then the arguments left to right, and calls the result. Calling something that is not a function is the error `<kind> is not a function`. The number of arguments must equal the number of parameters exactly; there are no default, optional or rest parameters. A wrong count is `<name> expects <n> argument(s), got <m>`, from the checker when the function's type is known and when the call runs otherwise.
+`f(a, b)` evaluates `f`, then the arguments left to right, and calls the result. Calling something that is not a function is the error `<kind> is not a function`. Every parameter without a [default](05-functions-and-contracts.md#defaults) needs an argument, and there are no more arguments than parameters. A wrong count is `<name> expects <n> argument(s), got <m>`, with `at least` or `at most` before the number when the function has defaults, from the checker when the function's type is known and when the call runs otherwise.
+
+An argument can be given by the name of its parameter, `f(a, port: 5433)`. Those come after the ones without a name, in any order, and are evaluated in the order they are written. It works for every function, method and static method written in Khipu, the standard library's included, but not for built-in functions and the values of an enum variant.
+
+| Case | Error |
+|---|---|
+| a name the function does not have | `connect has no parameter 'prot'` |
+| a parameter given twice | `connect gets 'port' twice` |
+| a parameter without a default left out | `connect is missing 'host'` |
+| a function that has no names | `print takes no arguments by name` |
+| an argument without a name after one with a name | `the argument after 'port' needs a name too` |
 
 ```js
 fn pair(a, b) {
@@ -337,6 +458,7 @@ error[K304]: list.len expects 0 arguments, got 1
 | string | a whole number from `0` to length − 1 | the character at that position, as a one-character string; positions count Unicode characters, not bytes |
 | bytes | a whole number from `0` to length − 1 | the byte, as a number from 0 to 255 |
 | record | a string | the field with that name |
+| map | a key | the value of that key |
 
 There are no negative indices. The errors:
 
@@ -347,6 +469,7 @@ There are no negative indices. The errors:
 | not a number, on a list, string or bytes | `index must be a number, got string` |
 | not a string, on a record | `record fields are named with strings, got number` |
 | a name the record does not have | `record has no field 'b'` |
+| a key the map does not have | `the map has no key "b"` |
 | any other target | `cannot index into number` |
 
 ```js
@@ -432,8 +555,7 @@ error[K209]: cannot read field 'b' of none, use '?.b' if it might be none
 
 ```ebnf
 match   = "match" expression "{" { arm [ "," ] } "}" ;
-arm     = pattern "=>" ( block | expression ) ;
-pattern = "_" | name | number | "-" number | string | "true" | "false" | "none" | variant ;
+arm     = pattern [ "if" expression ] "=>" ( block | expression | "return" ... | "break" | "continue" ) ;
 ```
 
 `match` evaluates its value once and tries the arms in order. The first arm whose pattern matches runs, and the others are skipped. Arms are separated by line breaks or commas.
@@ -443,7 +565,15 @@ pattern = "_" | name | number | "-" number | string | "true" | "false" | "none" 
 | `_` | anything, binding nothing |
 | any other name, one that does not start with an uppercase letter, such as `n` or `_x` | anything, binding the value to that name inside the arm; it is a new name, not a comparison with an existing variable |
 | a number, `-` number, string, `true`, `false`, `none` | a value equal to it; a value of another kind simply does not match |
-| `Enum.Variant`, `Variant(a, b)` | an enum variant, described in Structs and enums |
+| `1..10`, `1..=10` | a number from the first up to the last, without the last or with it; `1.5` is inside `1..10` |
+| `Enum.Variant`, `Variant(p, q)` | an enum variant whose values match the patterns `p` and `q`, described in [Structs and enums](06-structs-and-enums.md#variant-patterns) |
+| `Point { x, y: p }` | a `Point` whose field `y` matches `p`; `x` alone is short for `x: x` and binds the field to its name |
+| `{ kind: "move", to }` | a record or a struct instance that has these fields, with values that match |
+| `[]`, `[p, q]` | a list of exactly these items |
+| `[p, ..rest]`, `[p, .., q]` | a list with at least these items; `rest` is a new list of the ones between, and `..` alone leaves them out |
+| `p \| q` | what `p` or `q` matches; both sides bind the same names |
+
+Patterns stand inside patterns, as deep as the value goes. Fields that a pattern does not name may hold anything. No name may be bound twice in one pattern.
 
 An arm whose body is an expression gives that expression's value; an arm whose body is a block gives `none`. `match` is an expression and may be used wherever an expression may, inside a call, an operator, a list or an index target among them; as a statement on its own its value is dropped.
 
@@ -483,7 +613,85 @@ print(1 + match n {
 11 ["odd"]
 ```
 
-The checker requires a `match` to cover every value: a `_` or name arm, both `true` and `false` on a bool, or every variant on an enum. Otherwise it is `match on number needs a '_' arm for the other values`, `match on bool needs both true and false, or a '_' arm`, or `match on <Enum> is missing <Enum>.<Variant>`, reported on the `match` line. A literal pattern of another kind than the value's known type is `this match is on string, but the pattern is a number`, on the arm's line. When the value's type is `any` the checker cannot tell, and a value that no arm matches stops the program with `no match arm for <value>`:
+```js
+enum Shape {
+    Circle(number)
+    Rect(number, number)
+}
+
+fn read(value) -> string {
+    return match value {
+        Circle(0) | Rect(0, _) | Rect(_, 0) => "nothing to see"
+        Circle(r) => "a circle of ${r}"
+        { kind: "move", to: { x, y } } => "to ${x}, ${y}"
+        [] => "an empty list"
+        [first, ..rest] => "${first}, then ${rest.len()} more"
+        0..18 => "a child"
+        18..=120 => "an adult"
+        _ => "something else"
+    }
+}
+
+fn sep() -> string {
+    return "/"
+}
+
+print(read(Shape.Rect(3, 0)), read(Shape.Circle(2)), sep(), read({ kind: "move", to: { x: 1, y: 2 } }))
+print(read([7, 8, 9]), sep(), read(17.5), sep(), read(120), sep(), read("?"))
+```
+
+```output
+nothing to see a circle of 2 / to 1, 2
+7, then 2 more / a child / an adult / something else
+```
+
+### A condition on an arm
+
+`pattern if condition => ...` runs the arm only when the pattern matches and the condition is `true`. The condition sees the names the pattern binds. When it is `false`, the next arms are tried.
+
+```js
+fn size(n: number) -> string {
+    return match n {
+        n if n < 0 => "negative"
+        0 => "zero"
+        n if n % 2 == 0 => "even"
+        _ => "odd"
+    }
+}
+print(size(-3), size(0), size(4), size(5))
+```
+
+```output
+negative zero even odd
+```
+
+### Leaving from an arm
+
+`return`, `break` and `continue` may follow `=>` without braces. Such an arm gives no value, so it does not count for the type of the `match`:
+
+```js
+fn double(n: number?) -> number {
+    let known = match n { none => return 0, n => n }
+    return known * 2
+}
+print(double(none), double(4))
+```
+
+```output
+0 8
+```
+
+After an arm that takes `none`, a name in a later arm has the type without the `?`, as `n` does here.
+
+### Every value has an arm
+
+The checker requires the arms to cover every value of the type, at every depth. An arm with a condition does not count, since the condition may be false. What is left out is named on the `match` line: `match on Shape is missing Shape.Rect`, `match on list<number> is missing []`, `match on Door is missing Door { open: false }`. Numbers and strings have too many values to list, so there it is `match on number needs a '_' arm for the other values`, and on a bool `match on bool needs both true and false, or a '_' arm`.
+
+An arm that can never run, because the arms above it take all its values, is an [error](10-error-codes.md#k316-an-arm-that-can-never-run) too. A `_` arm after arms that already cover everything is allowed.
+
+The work the checker puts into this is limited. A `match` whose patterns make more than some hundred thousand combinations is `match on <type> needs a '_' arm for the rest, its patterns have too many cases to check one by one`; with a `_` or a name as its last arm it is accepted.
+
+A pattern of another kind than the value's known type is an error on the arm's line, such as `this match is on string, but the pattern is a number`, or `the value here is number, but the pattern is a list` for a pattern inside another. When the value's type is `any` the checker cannot tell, and a value that no arm matches stops the program with `no match arm for <value>`:
 
 ```js
 let hidden: any = 7

@@ -4,12 +4,12 @@ use std::rc::Rc;
 
 use crate::places;
 use crate::value::{
-    List, Native, Value, charge, equal, expect_number as number, expect_text as text,
+    List, Native, Value, brief, charge, equal, expect_number as number, expect_text as text,
 };
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
-pub static NATIVES: [Native; 51] = [
+pub static NATIVES: [Native; 52] = [
     native("snapshot#", crate::snapshot::check),
     native("upper#", upper),
     native("lower#", lower),
@@ -61,6 +61,7 @@ pub static NATIVES: [Native; 51] = [
     native("exit#", exit),
     native("contract#", contract),
     native("show#", show),
+    native("items#", taken_apart),
 ];
 
 static ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -242,10 +243,7 @@ fn slice(args: &[Value]) -> Result<Value, String> {
             let items = items(list, "slice")?;
             let (start, end) = bounds(items.len(), &args[1], &args[2])?;
             charge(end - start);
-            Ok(Value::from_list(match &*items {
-                List::Numbers(items) => List::Numbers(items[start..end].to_vec()),
-                items => List::from_values(items.values()[start..end].to_vec()),
-            }))
+            Ok(Value::from_list(items.part(start, end)))
         }
     }
 }
@@ -694,7 +692,8 @@ fn bytes_from(args: &[Value]) -> Result<Value, String> {
             }
             other => {
                 return Err(format!(
-                    "bytes needs whole numbers from 0 to 255, got {other:?} at index {at}"
+                    "bytes needs whole numbers from 0 to 255, got {} at index {at}",
+                    brief(format_args!("{other:?}"))
                 ));
             }
         }
@@ -808,8 +807,29 @@ fn contract(args: &[Value]) -> Result<Value, String> {
     Err(text(&args[0], "contract")?.to_string())
 }
 
+fn taken_apart(args: &[Value]) -> Result<Value, String> {
+    let Value::List(items) = &args[0] else {
+        return Err(format!(
+            "cannot take {} apart as a list",
+            args[0].type_name()
+        ));
+    };
+    let (len, named) = (items.borrow().len(), number(&args[1], "let")? as usize);
+    let open = matches!(args[2], Value::Bool(true));
+    if len == named || open && len > named {
+        return Ok(args[0].clone());
+    }
+    let (more, plural) = (
+        if open { " or more" } else { "" },
+        if named == 1 && !open { "" } else { "s" },
+    );
+    Err(format!(
+        "the pattern takes {named}{more} item{plural} apart, but the list has {len}"
+    ))
+}
+
 fn show(args: &[Value]) -> Result<Value, String> {
-    let shown = format!("{:?}", args[0]);
+    let shown = brief(format_args!("{:?}", args[0]));
     charge(shown.len());
     Ok(Value::Str(shown.into()))
 }

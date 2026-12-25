@@ -8,7 +8,7 @@ Functions are values. A function can state what it needs from its caller (`requi
 declaration = "fn" name function ;
 function    = [ "<" name { "," name } ">" ] "(" [ param { "," param } ] ")" [ "->" type ]
               ( { clause } block | clause { clause } ) ;
-param       = name [ ":" type ] ;
+param       = name [ ":" type ] [ "=" expression ] ;
 clause      = ( "requires" | "ensures" | "example" ) expression | "costs" amount ;
 ```
 
@@ -35,7 +35,7 @@ print(square(3), tools.cube(2), square, fn() {
 9 8 <fn square> <fn anonymous>
 ```
 
-A function is called with exactly as many arguments as it has parameters; see [Calls](03-expressions.md#calls). Arguments are passed by value, which for lists, records and structs means the function gets the same object as the caller, not a copy (see [Values](02-types.md#values)). A function returns `none` when it ends without `return`.
+A call gives an argument to every parameter without a [default](#defaults), by place or by name; see [Calls](03-expressions.md#calls). Arguments are passed by value, which for lists, records and structs means the function gets the same object as the caller, not a copy (see [Values](02-types.md#values)). A function returns `none` when it ends without `return`.
 
 A function may take and return functions, and the checker checks them against `fn(...) -> ...` types:
 
@@ -52,6 +52,33 @@ print(twice(fn(n: number) -> number {
 ```output
 2
 ```
+
+### Defaults
+
+A parameter can have a default value, which it takes when the call leaves it out:
+
+```js
+fn connect(host: string, port: number = 5432, name: string = "${host}-${port}") -> string {
+    return "${host}:${port} as ${name}"
+}
+print(connect("db"))
+print(connect("db", 1))
+print(connect("db", name: "main"))
+```
+
+```output
+db:5432 as db-5432
+db:1 as db-1
+db:5432 as main
+```
+
+- The default is evaluated at each call that needs it, so `items: list<number> = []` is a new list every time.
+- It can use the parameters before its own: `the default of 'a' can only use the parameters before it, not 'b'`.
+- It has to fit the type of its parameter: `'port' should be number, got string`.
+- Every parameter after one with a default needs one too: `'b' needs a default, because 'a' before it has one`.
+- `requires` sees the default like any other value.
+- The type of the function, `fn(string, number, string) -> string` here, does not say which parameters have a default. When the checker knows a function only by such a type, as it does for a parameter or a value in a list, it asks for every argument and takes none by name.
+- For a function imported from another file, the names and the number of the arguments are checked when the call runs.
 
 ## Closures
 
@@ -129,7 +156,7 @@ Each `requires` is checked when the function is called, before its body runs, in
 <name> requires <condition> (<param> = <value>, ...)
 ```
 
-where `<name>` is the name after `fn` for a declared function or method, and `this function` for every other function, `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` shows it inside a list, so a string appears in quotes. The error points at the line of the call, not at the clause.
+where `<name>` is the name after `fn` for a declared function or method, and `this function` for every other function, `<condition>` is the clause's text with its tokens re-spaced the way `khipu fmt` writes them, and every parameter is listed with its value as `print` shows it inside a list, so a string appears in quotes. A value longer than 60 characters is cut there and ends in `...`. The error points at the line of the call, not at the clause.
 
 ```js
 fn divide(a: number, b: number) -> number

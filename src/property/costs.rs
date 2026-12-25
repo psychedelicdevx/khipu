@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use super::{DEEPEST, Making, Rng, Target, World, number, variant_of};
+use super::{DEEPEST, Making, Rng, Target, World, number, set_of, variant_of};
 use crate::cost::{Amount, Costs, FEWEST_SIZES, Point, outgrown};
 use crate::error::Error;
 use crate::interpreter::{Interpreter, OUT_OF_TIME};
-use crate::parser::{Block, Expr, Stmt, Type, unwritten_functions};
+use crate::parser::{Block, Expr, Stmt, Type, map_of, unwritten_functions};
 use crate::vm::SLICE;
 
 const SIZES: std::ops::RangeInclusive<u32> = 4..=12;
@@ -54,7 +54,7 @@ pub fn check_costs(
 impl Target<'_> {
     pub(super) fn costs(&self) -> Option<&Costs> {
         match self.function {
-            Expr::Function { costs, .. } => costs.as_ref(),
+            Expr::Function { costs, .. } => costs.as_deref(),
             _ => None,
         }
     }
@@ -185,22 +185,22 @@ impl World<'_> {
     }
 
     fn places(&self, path: &str, ty: &Type, depth: usize, found: &mut Vec<Place>) {
-        match ty {
+        match ty.plain() {
             Type::Number if depth == 0 => found.push(Place {
                 path: path.to_string(),
                 number: true,
             }),
-            Type::Str | Type::List(_) => found.push(Place {
+            Type::Str | Type::List(_) | Type::Map(..) | Type::Set(_) => found.push(Place {
                 path: path.to_string(),
                 number: false,
             }),
-            Type::Named(name) if depth < NESTED => {
-                for (field, ty) in self
-                    .structs
-                    .get(name.as_str())
-                    .map_or(&[][..], |s| &s.fields)
-                {
-                    self.places(&format!("{path}.{field}"), ty, depth + 1, found);
+            Type::Named(name, args) if depth < NESTED => {
+                let Some(decl) = self.structs.get(name.as_str()) else {
+                    return;
+                };
+                for (field, ty) in &decl.fields {
+                    let ty = ty.filled(&decl.type_params, args);
+                    self.places(&format!("{path}.{field}"), &ty, depth + 1, found);
                 }
             }
             _ => {}
@@ -350,7 +350,7 @@ impl Making<'_> {
         const LETTERS: &[u8] = b" ,0123456789abcdefghijklmnopqrst";
         if let Some(&size) = sizes.get(path) {
             let ranks = shape.ranks(size);
-            return Some(match ty {
+            return Some(match ty.plain() {
                 Type::Number => number(size as f64),
                 Type::Str => {
                     let letter = |rank: usize| char::from(LETTERS[rank * LETTERS.len() / size]);
@@ -362,18 +362,20 @@ impl Making<'_> {
                         .map(|rank| self.ranked(inner, rank, size, 0))
                         .collect::<Option<_>>()?,
                 ),
+                Type::Set(_) | Type::Map(..) => self.table(ty, ranks, size, 0)?,
                 _ => return None,
             });
         }
         let inside = format!("{path}.");
-        match ty {
-            Type::Named(name) if sizes.keys().any(|path| path.starts_with(&inside)) => {
+        match ty.plain() {
+            Type::Named(name, args) if sizes.keys().any(|path| path.starts_with(&inside)) => {
                 let decl = *self.world.structs.get(name.as_str())?;
                 let fields = decl
                     .fields
                     .iter()
                     .map(|(field, ty)| {
-                        let value = self.grown(ty, &format!("{inside}{field}"), sizes, shape)?;
+                        let ty = ty.filled(&decl.type_params, args);
+                        let value = self.grown(&ty, &format!("{inside}{field}"), sizes, shape)?;
                         Some((field.clone(), value))
                     })
                     .collect::<Option<_>>()?;
@@ -384,9 +386,27 @@ impl Making<'_> {
         }
     }
 
+    fn table(&mut self, ty: &Type, ranks: Vec<usize>, size: usize, depth: usize) -> Option<Expr> {
+        let mut made = Vec::new();
+        for rank in ranks {
+            match ty {
+                Type::Map(key, held) => {
+                    made.push(self.ranked(key, rank, size, depth)?);
+                    made.push(self.ranked(held, rank, size, depth)?);
+                }
+                Type::Set(item) => made.push(self.ranked(item, rank, size, depth)?),
+                _ => return None,
+            }
+        }
+        Some(match ty {
+            Type::Map(..) => map_of(made),
+            _ => set_of(Expr::List(made)),
+        })
+    }
+
     fn ranked(&mut self, ty: &Type, rank: usize, size: usize, depth: usize) -> Option<Expr> {
         let step = rank * (SPREAD / size);
-        Some(match ty {
+        Some(match ty.plain() {
             Type::Number => number((step + 1) as f64),
             Type::Bool => Expr::Bool(rank.is_multiple_of(2)),
             Type::Str => Expr::Str(format!("k{step:06}")),
@@ -398,6 +418,10 @@ impl Making<'_> {
                     .map(|next| self.ranked(inner, (rank + next) % size, size, depth + 1))
                     .collect::<Option<_>>()?,
             ),
+            Type::Set(_) | Type::Map(..) => {
+                let few = (0..3usize.saturating_sub(depth)).map(|next| (rank + next) % size);
+                self.table(ty, few.collect(), size, depth + 1)?
+            }
             Type::Function(params, returns) => {
                 let names: Vec<String> = (0..params.len()).map(|at| format!("p{at}")).collect();
                 let given = params
@@ -411,6 +435,7 @@ impl Making<'_> {
                     name: String::new(),
                     type_params: Vec::new(),
                     param_types: vec![None; names.len()],
+                    defaults: vec![None; names.len()],
                     params: names,
                     returns: None,
                     uses: None,
@@ -418,16 +443,17 @@ impl Making<'_> {
                     body: vec![(0, Stmt::Return(Some(result)))].into(),
                 }
             }
-            Type::Named(name) if self.type_params.contains(name) => number((step + 1) as f64),
-            Type::Named(_) if depth > DEEPEST => return None,
-            Type::Named(name) => {
+            Type::Named(name, _) if self.type_params.contains(name) => number((step + 1) as f64),
+            Type::Named(..) if depth > DEEPEST => return None,
+            Type::Named(name, args) => {
                 let world = self.world;
                 if let Some(decl) = world.structs.get(name.as_str()) {
                     let fields = decl
                         .fields
                         .iter()
                         .map(|(field, ty)| {
-                            Some((field.clone(), self.ranked(ty, rank, size, depth + 1)?))
+                            let ty = ty.filled(&decl.type_params, args);
+                            Some((field.clone(), self.ranked(&ty, rank, size, depth + 1)?))
                         })
                         .collect::<Option<_>>()?;
                     return Some(Expr::StructLit(name.clone(), fields));
@@ -441,7 +467,10 @@ impl Making<'_> {
                     }
                     let payload = payload
                         .iter()
-                        .map(|ty| self.ranked(ty, rank, size, depth + 1))
+                        .map(|ty| {
+                            let ty = ty.filled(&decl.type_params, args);
+                            self.ranked(&ty, rank, size, depth + 1)
+                        })
                         .collect::<Option<_>>()?;
                     Some(Expr::Call(Box::new(made), payload))
                 })?

@@ -9,7 +9,7 @@ pub const KEY: &str = "key#";
 pub const END: f64 = 9_007_199_254_740_991.0;
 const LONGEST: f64 = 134_217_728.0;
 
-pub const NATIVES: [Native; 5] = [
+pub const NATIVES: [Native; 4] = [
     Native {
         name: RANGE,
         function: range,
@@ -25,10 +25,6 @@ pub const NATIVES: [Native; 5] = [
     Native {
         name: EACH,
         function: each,
-    },
-    Native {
-        name: KEY,
-        function: key,
     },
 ];
 
@@ -101,14 +97,14 @@ fn each(args: &[Value]) -> Result<Value, String> {
     }
 }
 
-fn key(args: &[Value]) -> Result<Value, String> {
-    match args {
-        [Value::Record(record), Value::Number(turn)] => {
+pub fn key(items: &Value, turn: f64) -> Value {
+    match items {
+        Value::Record(record) => {
             let record = record.borrow();
-            Ok(Value::str(&record.shape[*turn as usize]))
+            let name = record.shape.get(turn as usize);
+            name.map_or(Value::None, |name| Value::str(name))
         }
-        [_, turn] => Ok(turn.clone()),
-        _ => Ok(Value::None),
+        _ => Value::Number(turn),
     }
 }
 

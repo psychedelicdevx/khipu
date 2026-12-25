@@ -10,6 +10,7 @@ use crate::native::{Tier, Woven};
 
 use crate::parser::{Block, Expr as Ast, Op, Stmt as AstStmt, Type};
 use crate::ranges::{KEY, RANGE, TURNS};
+use crate::value::BIT_OPS;
 use ranges::{arith, walked};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +99,7 @@ pub struct Outer<'a> {
     layouts: RefCell<Vec<Layout>>,
     closures: &'a [ClosureVar],
     strings: bool,
-    contracts: bool,
+    native: bool,
 }
 
 impl<'a> Outer<'a> {
@@ -111,7 +112,7 @@ impl<'a> Outer<'a> {
             layouts: RefCell::new(structs.to_vec()),
             closures: &[],
             strings: false,
-            contracts: false,
+            native: false,
         }
     }
 
@@ -165,6 +166,7 @@ pub enum Expr {
     Not(Box<Expr>),
     IsWhole(Box<Expr>),
     Arith(Arith, Box<Expr>, Box<Expr>),
+    Bits(Op, Box<Expr>, Box<Expr>, u32),
     Compare(Cmp, Kind, Box<Expr>, Box<Expr>),
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
@@ -217,10 +219,11 @@ pub enum Stmt {
     BrokenContract,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Signature {
     pub params: Vec<Kind>,
     pub returns: Kind,
+    pub defaults: Vec<(String, Option<Ast>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -494,11 +497,15 @@ fn walk_expr(expr: &Ast, names: Names) {
         | Ast::OptionalField(inner, ..)
         | Ast::Negate(inner)
         | Ast::Not(inner)
+        | Ast::Named(_, inner)
         | Ast::Line(_, inner) => walk_expr(inner, (used, called, bound)),
         Ast::Function { body, .. } => walk_block(body, used, called, bound),
         Ast::Match(subject, arms) => {
             walk_expr(subject, (used, called, bound));
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr(guard, (used, called, bound));
+                }
                 match &arm.body {
                     crate::parser::ArmBody::Expr(value) => walk_expr(value, (used, called, bound)),
                     crate::parser::ArmBody::Block(block) => walk_block(block, used, called, bound),
@@ -519,6 +526,7 @@ pub struct Source {
     pub name: String,
     pub params: Vec<String>,
     pub param_types: Vec<Option<Type>>,
+    pub defaults: Vec<Option<Ast>>,
     pub returns: Option<Type>,
     pub body: Arc<Block>,
     pub looping: bool,
@@ -543,17 +551,18 @@ pub fn kind_of(
     match ty {
         None | Some(Type::Number) => Ok(Kind::Num),
         Some(Type::Bool) => Ok(Kind::Bool),
-        Some(Type::Named(name)) => structs
+        Some(Type::Alias(_, inner)) => kind_of(Some(inner), structs),
+        Some(Type::Named(name, _)) => structs
             .iter()
             .position(|(known, _)| known == name)
             .map(|index| Kind::Struct(index as u32))
             .ok_or(Rejected::Unsupported(
                 "a struct with a field that is not a number or bool",
             )),
-        Some(Type::List(inner)) if matches!(inner.as_ref(), Type::Number) => {
+        Some(Type::List(inner)) if matches!(inner.plain(), Type::Number) => {
             Ok(Kind::List(Elem::Num))
         }
-        Some(Type::List(inner)) if matches!(inner.as_ref(), Type::Bool) => {
+        Some(Type::List(inner)) if matches!(inner.plain(), Type::Bool) => {
             Ok(Kind::List(Elem::Bool))
         }
         Some(_) => Err(Rejected::Unsupported("a type other than number or bool")),
@@ -637,16 +646,25 @@ pub fn assumed_signature(source: &Source, outer: &Outer) -> Result<Signature, Re
         .iter()
         .map(|ty| kind_of(ty.as_ref(), &structs))
         .collect::<Result<Vec<_>, _>>()?;
-    let returns = match &source.returns {
+    let returns = match source.returns.as_ref().map(Type::plain) {
         Some(Type::None) => Kind::None,
         None if !returns_value(&source.body) => Kind::None,
         None => match returned_record(source) {
             Some(layout) => Kind::Struct(outer.layout(layout)),
             None => Kind::Num,
         },
-        ty => kind_of(ty.as_ref(), &structs)?,
+        ty => kind_of(ty, &structs)?,
     };
-    let signature = Signature { params, returns };
+    let signature = Signature {
+        params,
+        returns,
+        defaults: source
+            .params
+            .iter()
+            .cloned()
+            .zip(source.defaults.iter().cloned())
+            .collect(),
+    };
     valid_signature(&signature, &outer.layouts.borrow())?;
     Ok(signature)
 }
@@ -825,6 +843,7 @@ fn lower_copies(
     let signature = Signature {
         params: kinds.repeat(copies),
         returns: Kind::Num,
+        defaults: Vec::new(),
     };
     valid_signature(&signature, &structs)?;
     let mut lowering = Lowering {
@@ -1298,7 +1317,8 @@ impl Effects {
             | Expr::IsWhole(inner)
             | Expr::IndexList(_, _, inner, _)
             | Expr::ItemField(_, inner, _, _) => self.expression(inner, known),
-            Expr::IndexRow(_, left, right, ..)
+            Expr::Bits(_, left, right, _)
+            | Expr::IndexRow(_, left, right, ..)
             | Expr::Arith(_, left, right)
             | Expr::Compare(_, _, left, right)
             | Expr::And(left, right)
@@ -1590,6 +1610,10 @@ impl Lowering<'_> {
                     .insert(name.clone(), list);
                 return Ok(Vec::new());
             }
+            AstStmt::If(Ast::Call(callee, _), ..) if matches!(&**callee, Ast::Variable(callee) if callee == crate::arguments::MISSING) =>
+            {
+                return Ok(Vec::new());
+            }
             AstStmt::Let(name, None, Ast::Call(callee, args)) if matches!(&**callee, Ast::Variable(callee) if callee == TURNS) =>
             {
                 return self.turn_count(name, args);
@@ -1610,6 +1634,14 @@ impl Lowering<'_> {
                     let slot = self.declare(name, Kind::Text);
                     self.locals.push(Kind::Num);
                     return Ok(vec![Stmt::Text(slot, parts)]);
+                }
+                if annotation.is_none()
+                    && let Ast::Variable(list) = value
+                    && let Some((base, _)) = self.list_base(list)
+                {
+                    let scope = self.scopes.last_mut().expect("a scope is always open");
+                    scope.insert(name.clone(), base);
+                    return Ok(Vec::new());
                 }
                 let (value, kind) = self.expression(value)?;
                 if matches!(value, Expr::Struct(..)) {
@@ -1747,7 +1779,7 @@ impl Lowering<'_> {
                 Stmt::Push(base, elem, value)
             }
             AstStmt::Expr(Ast::Call(callee, _))
-                if self.outer.contracts
+                if self.outer.native
                     && matches!(&**callee, Ast::Variable(name) if name == "contract#") =>
             {
                 Stmt::BrokenContract
@@ -1762,7 +1794,7 @@ impl Lowering<'_> {
                 if elem == Elem::List {
                     return unsupported("a for loop over a list of lists");
                 }
-                let counter = self.declare("", Kind::Num);
+                let counter = self.declare("turn#", Kind::Num);
                 self.scopes.push(HashMap::new());
                 let var = match elem {
                     Elem::Struct(_) => {
@@ -2064,6 +2096,9 @@ impl Lowering<'_> {
                 (Expr::Or(Box::new(left), Box::new(right)), Kind::Bool)
             }
             Ast::Binary(_, Op::Coalesce, _) => return unsupported("'??'"),
+            Ast::Binary(_, op, _) if BIT_OPS.contains(op) && !self.outer.native => {
+                return unsupported("bit operations");
+            }
             Ast::Binary(left, op @ (Op::Equal | Op::NotEqual), right) => {
                 let (left, kind) = self.expression(left)?;
                 if !matches!(kind, Kind::Num | Kind::Bool) {
@@ -2091,6 +2126,12 @@ impl Lowering<'_> {
                     Op::Mul => (Expr::Arith(Arith::Mul, left, right), Kind::Num),
                     Op::Div => (Expr::Arith(Arith::Div, left, right), Kind::Num),
                     Op::Rem => (Expr::Arith(Arith::Rem, left, right), Kind::Num),
+                    Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                    | Op::BitNot
+                    | Op::ShiftLeft
+                    | Op::ShiftRight => (Expr::Bits(*op, left, right, self.line), Kind::Num),
                     Op::Less => (Expr::Compare(Cmp::Lt, Kind::Num, left, right), Kind::Bool),
                     Op::LessEqual => (Expr::Compare(Cmp::Le, Kind::Num, left, right), Kind::Bool),
                     Op::Greater => (Expr::Compare(Cmp::Gt, Kind::Num, left, right), Kind::Bool),
@@ -2106,10 +2147,10 @@ impl Lowering<'_> {
                 let Ast::Variable(name) = &**callee else {
                     return unsupported("calling something other than a named function");
                 };
-                if let (KEY, [Ast::Variable(items), turn]) = (name.as_str(), &args[..])
+                if let (KEY, [Ast::Variable(items)]) = (name.as_str(), &args[..])
                     && self.list_base(items).is_some()
                 {
-                    return self.expression(turn);
+                    return self.expression(&Ast::Variable("turn#".to_string()));
                 }
                 if self.resolve(name).is_some() {
                     return unsupported("calling a local variable");
@@ -2144,9 +2185,11 @@ impl Lowering<'_> {
                 let Some((index, signature)) = (self.callees)(name) else {
                     return Err(Rejected::Needs(name.clone()));
                 };
-                if signature.params.len() != args.len() {
+                let Some(args) = crate::arguments::spread(&signature.defaults, args)
+                    .filter(|args| args.len() == signature.params.len())
+                else {
                     return unsupported("a call with the wrong number of arguments");
-                }
+                };
                 let mut lowered = Vec::with_capacity(args.len());
                 for (arg, kind) in args.iter().zip(&signature.params) {
                     lowered.push(self.operand(arg, *kind, "an argument of another type")?);
@@ -2246,6 +2289,7 @@ impl Lowering<'_> {
             Ast::Function { .. } => return unsupported("a nested function"),
             Ast::Match(..) => return unsupported("match"),
             Ast::Hole(..) => return unsupported("a hole"),
+            Ast::Named(..) => return unsupported("an argument by name"),
         })
     }
 }
@@ -2348,7 +2392,7 @@ pub fn group_of(
     globals: &GlobalKinds,
 ) -> Lowered<Vec<Kernel>> {
     let mut outer = Outer::new(builtins, globals, structs);
-    outer.contracts = true;
+    outer.native = true;
     let signature = assumed_signature(source, &outer)?;
     resolve_group(
         &|callees| lower(source, &signature, callees, &outer, true),
@@ -2369,7 +2413,7 @@ pub fn group_loop(
 ) -> Lowered<Vec<Kernel>> {
     let mut outer = Outer::new(builtins, globals, structs);
     outer.closures = closures;
-    outer.contracts = true;
+    outer.native = true;
     outer.strings = cfg!(not(target_arch = "wasm32"));
     let find = |name: &str| {
         closures
@@ -2471,6 +2515,7 @@ pub fn top_level(program: &Block) -> Vec<Rc<Source>> {
                 crate::parser::Expr::Function {
                     params,
                     param_types,
+                    defaults,
                     returns,
                     body,
                     ..
@@ -2479,6 +2524,7 @@ pub fn top_level(program: &Block) -> Vec<Rc<Source>> {
                 name: name.clone(),
                 params: params.clone(),
                 param_types: param_types.clone(),
+                defaults: defaults.clone(),
                 returns: returns.clone(),
                 looping: has_loop(body),
                 body: Arc::clone(body),
@@ -2504,7 +2550,7 @@ pub fn struct_layouts(program: &Block) -> Vec<(String, Vec<(String, Kind)>)> {
             let mut fields = Vec::new();
             let mut flat = true;
             for (name, ty) in &decl.fields {
-                if matches!(ty, Type::List(_)) {
+                if matches!(ty.plain(), Type::List(_)) {
                     flat = false;
                     continue;
                 }

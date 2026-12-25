@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::arguments::{fill, no_names, place};
 use crate::checker::Files;
 use crate::compiler::{Beside, Capture, Code, PatternTest, Proto};
 use crate::error::Error;
@@ -17,7 +18,7 @@ use crate::places;
 use crate::task;
 use crate::value::{
     Closure, EnumValue, FieldCache, GlobalStore, Globals, Instance, List, Record, Shape, StructDef,
-    Value, append_text, binary, charge, equal, expected, holds, write_number,
+    Value, append_text, binary, brief, charge, equal, expected, holds, write_number,
 };
 
 const MAX_FRAMES: usize = 10_000;
@@ -309,7 +310,7 @@ impl Vm {
         self.resume()
     }
 
-    pub fn prepare(&mut self, function: Value, args: Vec<Value>) -> Result<(), Error> {
+    pub fn prepare(&mut self, function: Value, mut args: Vec<Value>) -> Result<(), Error> {
         let closure = match &function {
             Value::Function(closure) => Rc::clone(closure),
             other => {
@@ -319,17 +320,11 @@ impl Vm {
                 ));
             }
         };
-        let expected = closure.proto.arity as usize;
-        if args.len() != expected {
-            return Err(Error::new(
-                0,
-                format!(
-                    "{} expects {expected} argument{}, got {}",
-                    closure.proto.label(),
-                    if expected == 1 { "" } else { "s" },
-                    args.len()
-                ),
-            ));
+        if args.len() != closure.proto.arity as usize {
+            fill(&mut args, 0, &closure.proto, 0, || {
+                closure.proto.label().to_string()
+            })
+            .map_err(|message| Error::new(0, message))?;
         }
         let bottom = self.stack.len();
         self.stack.push(function);
@@ -536,7 +531,9 @@ impl Vm {
         let live: Vec<_> = proto
             .locals
             .iter()
-            .filter(|local| (local.from as usize..local.to as usize).contains(&at))
+            .filter(|local| {
+                !local.name.contains('#') && (local.from as usize..local.to as usize).contains(&at)
+            })
             .collect();
         live.iter()
             .enumerate()
@@ -551,7 +548,7 @@ impl Vm {
                     matches!(
                         value,
                         Value::Function(_) | Value::StructDef(_) | Value::EnumDef(_)
-                    )
+                    ) || crate::arguments::missing(value)
                 };
                 let hidden = match value {
                     Value::Cell(cell) => defined(&cell.borrow()),
@@ -681,14 +678,14 @@ impl Vm {
             macro_rules! enter {
                 ($function:expr, $argc:expr, $base:expr, $return_to:expr) => {{
                     let function: Rc<Closure> = $function;
-                    let expected = function.proto.arity as usize;
-                    if $argc != expected {
-                        fail!(format!(
-                            "{} expects {expected} argument{}, got {}",
-                            function.proto.label(),
-                            if expected == 1 { "" } else { "s" },
-                            $argc
-                        ));
+                    let argc = function.proto.arity as usize;
+                    if $argc != argc
+                        && let Err(message) =
+                            fill(&mut self.stack, $base, &function.proto, 0, || {
+                                function.proto.label().to_string()
+                            })
+                    {
+                        fail!(message);
                     }
                     if let Some(forward) = function.proto.forward
                         && self.budget > 1
@@ -702,7 +699,7 @@ impl Vm {
                         if let Some(native) = native {
                             let args_at: usize = $base;
                             self.budget -= 1;
-                            match native.call(&self.stack[args_at..args_at + $argc]) {
+                            match native.call(&self.stack[args_at..args_at + argc]) {
                                 Ok(value) => {
                                     self.stack.truncate($return_to);
                                     self.stack.push(if forward.returns {
@@ -737,7 +734,7 @@ impl Vm {
                         let args_at: usize = $base;
                         match crate::native::call(
                             &native,
-                            &self.stack[args_at..args_at + $argc],
+                            &self.stack[args_at..args_at + argc],
                             &function.globals,
                             self.frames.len() as u32,
                         ) {
@@ -1118,6 +1115,14 @@ impl Vm {
                     Code::Mul => numbers!(Op::Mul, |x, y| Value::Number(x * y)),
                     Code::Div => numbers!(Op::Div, |x, y| Value::Number(x / y)),
                     Code::Rem => numbers!(Op::Rem, |x: f64, y| Value::Number(x % y)),
+                    Code::Bits(op) => {
+                        let b = self.stack.pop().expect("operand");
+                        let a = self.stack.pop().expect("operand");
+                        match binary(op, a, b) {
+                            Ok(value) => self.stack.push(value),
+                            Err(message) => fail!(message),
+                        }
+                    }
                     Code::Less => numbers!(Op::Less, |x, y| Value::Bool(x < y)),
                     Code::LessEqual => numbers!(Op::LessEqual, |x, y| Value::Bool(x <= y)),
                     Code::Greater => numbers!(Op::Greater, |x, y| Value::Bool(x > y)),
@@ -1230,6 +1235,70 @@ impl Vm {
                         let argc = argc as usize;
                         call_at!(self.stack.len() - argc - 1, argc, None::<Value>);
                     }
+                    Code::Named(names) => {
+                        let names = &proto.shapes[names as usize];
+                        let (callee, args_at, receiver, label) = match proto.code[ip] {
+                            Code::Invoke(name, argc) => {
+                                let Value::Str(name) = &proto.constants[name as usize] else {
+                                    fail!("internal error: method name is not a string");
+                                };
+                                let target_at = self.stack.len() - argc as usize - 1;
+                                let target = &self.stack[target_at];
+                                let cache = &proto.caches[ip];
+                                match method(&self.library, target, name, cache) {
+                                    Ok((callee, true, label)) => (callee, target_at, 1, label),
+                                    Ok((callee, false, label)) => (callee, target_at + 1, 0, label),
+                                    Err(message) => fail!(message),
+                                }
+                            }
+                            code => {
+                                let (callee, argc) = match code {
+                                    Code::CallGlobal(slot, argc) => {
+                                        let globals = closure.globals.borrow();
+                                        match &globals.values[slot as usize] {
+                                            Some(callee) => (callee.clone(), argc as usize),
+                                            None => fail!(format!(
+                                                "'{}' is not defined",
+                                                globals.names[slot as usize]
+                                            )),
+                                        }
+                                    }
+                                    Code::Call(argc) => {
+                                        let argc = argc as usize;
+                                        (self.stack[self.stack.len() - argc - 1].clone(), argc)
+                                    }
+                                    _ => unreachable!("names come right before a call"),
+                                };
+                                let label = match &callee {
+                                    Value::Function(function) => function.proto.label().to_string(),
+                                    Value::Native(native) => native.name.to_string(),
+                                    other => {
+                                        fail!(format!("{} is not a function", other.type_name()))
+                                    }
+                                };
+                                (callee, self.stack.len() - argc, 0, label)
+                            }
+                        };
+                        let Value::Function(function) = callee else {
+                            fail!(no_names(&label));
+                        };
+                        let return_at = match proto.code[ip] {
+                            Code::CallGlobal(..) => args_at,
+                            _ => args_at + receiver - 1,
+                        };
+                        ip += 1;
+                        if let Err(message) = place(
+                            &mut self.stack,
+                            args_at,
+                            &function.proto,
+                            receiver,
+                            &label,
+                            names,
+                        ) {
+                            fail!(message);
+                        }
+                        enter!(function, self.stack.len() - args_at, args_at, return_at)
+                    }
                     Code::Invoke(name, argc) => {
                         let Value::Str(name) = &proto.constants[name as usize] else {
                             fail!("internal error: method name is not a string");
@@ -1241,15 +1310,15 @@ impl Vm {
                             let Some(function) = self.library.called(kind, name) else {
                                 fail!(format!("{of} has no method '{name}'"));
                             };
-                            let expected = function.proto.arity as usize;
-                            if expected != argc + 1 {
-                                fail!(format!(
-                                    "{of}.{name} expects {} argument{}, got {argc}",
-                                    expected.saturating_sub(1),
-                                    if expected == 2 { "" } else { "s" }
-                                ));
+                            if function.proto.arity as usize != argc + 1
+                                && let Err(message) =
+                                    fill(&mut self.stack, target_at, &function.proto, 1, || {
+                                        format!("{of}.{name}")
+                                    })
+                            {
+                                fail!(message);
                             }
-                            enter!(function, argc + 1, target_at, target_at)
+                            enter!(function, self.stack.len() - target_at, target_at, target_at)
                         }
                         let target = self.stack[target_at].clone();
                         match &target {
@@ -1261,16 +1330,23 @@ impl Vm {
                                     .find(|(method, _)| **method == ***name)
                                     .map(|(_, value)| value.clone());
                                 if let Some(Value::Function(function)) = method {
-                                    let expected = function.proto.arity as usize;
-                                    if expected != argc + 1 {
-                                        fail!(format!(
-                                            "{}.{name} expects {} argument{}, got {argc}",
-                                            instance.def.name,
-                                            expected.saturating_sub(1),
-                                            if expected == 2 { "" } else { "s" }
-                                        ));
+                                    if function.proto.arity as usize != argc + 1
+                                        && let Err(message) = fill(
+                                            &mut self.stack,
+                                            target_at,
+                                            &function.proto,
+                                            1,
+                                            || format!("{}.{name}", instance.def.name),
+                                        )
+                                    {
+                                        fail!(message);
                                     }
-                                    enter!(function, argc + 1, target_at, target_at)
+                                    enter!(
+                                        function,
+                                        self.stack.len() - target_at,
+                                        target_at,
+                                        target_at
+                                    )
                                 }
                                 let field = proto.caches[ip - 1]
                                     .constant(&instance.def.fields, name)
@@ -1421,6 +1497,12 @@ impl Vm {
                                     other.type_name()
                                 )),
                             },
+                            Value::Map(map) => {
+                                let stored = map.borrow_mut().insert(index, value);
+                                if let Err(message) = stored {
+                                    fail!(message);
+                                }
+                            }
                             Value::Str(_) => fail!("strings can't be changed in place"),
                             other => fail!(format!("cannot index into {}", other.type_name())),
                         }
@@ -1474,7 +1556,7 @@ impl Vm {
                         let def = StructDef {
                             name: Rc::clone(&info.name),
                             fields: Rc::clone(&info.fields),
-                            optional: Rc::clone(&info.optional),
+                            defaults: Arc::clone(&info.defaults),
                             methods: info.methods.iter().cloned().zip(methods).collect(),
                         };
                         self.stack.push(Value::struct_def(def));
@@ -1503,8 +1585,18 @@ impl Vm {
                                 Some(at) => {
                                     fields.push(std::mem::replace(&mut given[at], Value::None));
                                 }
-                                None if def.optional.contains(field) => fields.push(Value::None),
-                                None => fail!(format!("{} is missing field '{field}'", def.name)),
+                                None => match def
+                                    .defaults
+                                    .iter()
+                                    .find(|(name, _)| **name == **field)
+                                {
+                                    Some((_, default)) => {
+                                        fields.push(crate::arguments::value(default));
+                                    }
+                                    None => {
+                                        fail!(format!("{} is missing field '{field}'", def.name))
+                                    }
+                                },
                             }
                         }
                         self.stack.push(Value::instance(Instance::new(def, fields)));
@@ -1536,15 +1628,29 @@ impl Vm {
                             match matched {
                                 Some(value) => {
                                     if value.values.len() != *arity as usize {
-                                        fail!(format!(
-                                            "{}.{variant} holds {} values, but the pattern names {arity}",
-                                            value.def.name,
-                                            value.values.len()
+                                        fail!(crate::shape::holds(
+                                            &value.def.name,
+                                            variant,
+                                            value.values.len(),
+                                            *arity as usize
                                         ));
                                     }
                                     self.stack.extend(value.values.iter().cloned());
                                 }
                                 None => ip = fail_at as usize,
+                            }
+                        }
+                        PatternTest::Shape { slot, names, shape } => {
+                            let start = self.stack.len();
+                            self.stack.resize(start + *names as usize, Value::None);
+                            let (below, found) = self.stack.split_at_mut(start);
+                            match shape.matches(&below[base + *slot as usize], found) {
+                                Ok(true) => {}
+                                Ok(false) => {
+                                    self.stack.truncate(start);
+                                    ip = fail_at as usize;
+                                }
+                                Err(message) => fail!(message),
                             }
                         }
                     },
@@ -1641,6 +1747,9 @@ impl Vm {
                     Code::IterInit => {
                         let items = match self.stack.pop().expect("iterable") {
                             list @ Value::List(_) => list,
+                            table @ (Value::Map(_) | Value::Set(_)) => {
+                                crate::map::all_keys(&table).expect("a map or a set has keys")
+                            }
                             Value::Str(text) => Value::list(
                                 text.chars().map(|c| Value::text(c.to_string())).collect(),
                             ),
@@ -1671,6 +1780,13 @@ impl Vm {
                             }
                             None => ip = exit as usize,
                         }
+                    }
+                    Code::ForKey(items, turns) => {
+                        let Value::Number(next) = self.stack[base + turns as usize + 1] else {
+                            fail!("internal error: loop counter is not a number");
+                        };
+                        let items = &self.stack[base + items as usize];
+                        self.stack.push(crate::ranges::key(items, next - 1.0));
                     }
                     Code::MoveLocal(from, to) => {
                         let value = self.stack[base + from as usize].clone();
@@ -2167,6 +2283,10 @@ fn index_into(target: &Value, index: &Value, cache: &FieldCache) -> Result<Value
                 other.type_name()
             )),
         },
+        Value::Map(map) => match map.borrow().get(index)? {
+            Some(value) => Ok(value.clone()),
+            None => Err(format!("the map has no key {}", shown(index))),
+        },
         other => Err(format!("cannot index into {}", other.type_name())),
     }
 }
@@ -2239,6 +2359,56 @@ fn get_field(
         .ok_or_else(|| format!("record has no field '{name}'"))
 }
 
+fn method(
+    library: &Rc<Library>,
+    target: &Value,
+    name: &Rc<String>,
+    cache: &FieldCache,
+) -> Result<(Value, bool, String), String> {
+    let of = match target {
+        Value::Instance(instance) => &*instance.def.name,
+        Value::StructDef(def) => &*def.name,
+        Value::EnumDef(def) => &*def.name,
+        other => other.type_name(),
+    };
+    let label = format!("{of}.{name}");
+    if let Some(kind) = crate::library::kind(target) {
+        return match library.called(kind, name) {
+            Some(function) => Ok((Value::Function(function), true, label)),
+            None => Err(format!("{of} has no method '{name}'")),
+        };
+    }
+    let own = |methods: &[(Rc<str>, Value)]| {
+        let found = methods.iter().find(|(method, _)| **method == ***name);
+        found.map(|(_, method)| method.clone())
+    };
+    let absent = || format!("{of} has no method '{name}'");
+    match target {
+        Value::Instance(instance) => match own(&instance.def.methods) {
+            Some(method) => Ok((method, true, label)),
+            None => cache
+                .constant(&instance.def.fields, name)
+                .and_then(|at| instance.field(at))
+                .map(|field| (field, false, label))
+                .ok_or_else(absent),
+        },
+        Value::StructDef(def) => own(&def.methods)
+            .map(|method| (method, false, label))
+            .ok_or_else(absent),
+        Value::EnumDef(_) => Err(no_names(&label)),
+        Value::Record(record) => {
+            get_field(record, name, cache, FieldCache::constant).map(|field| (field, false, label))
+        }
+        Value::None => Err(format!(
+            "cannot read field '{name}' of none, use '?.{name}' if it might be none"
+        )),
+        other => Err(format!(
+            "cannot read field '{name}' of {}",
+            other.type_name()
+        )),
+    }
+}
+
 #[inline(always)]
 fn set_field(
     record: &RefCell<Record>,
@@ -2267,16 +2437,10 @@ fn op_code_constant(code: &Code) -> Option<u32> {
 }
 
 fn shown(value: &Value) -> String {
-    const LONGEST: usize = 60;
-    let text = match value {
-        Value::Cell(cell) => format!("{:?}", cell.borrow()),
-        other => format!("{other:?}"),
-    };
-    if text.chars().count() <= LONGEST {
-        return text;
+    match value {
+        Value::Cell(cell) => brief(format_args!("{:?}", cell.borrow())),
+        other => brief(format_args!("{other:?}")),
     }
-    let cut: String = text.chars().take(LONGEST).collect();
-    format!("{cut}...")
 }
 
 #[cfg(test)]

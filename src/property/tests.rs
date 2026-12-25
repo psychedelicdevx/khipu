@@ -141,6 +141,27 @@ fn bytes_are_made_up_and_shrunk() {
 }
 
 #[test]
+fn maps_and_sets_are_made_up_and_shrunk() {
+    let (call, message) = broken(
+        "fn small(stock: map<string, number>) -> number\n    ensures result < 3\n{\n    return stock.len()\n}",
+    );
+    assert_eq!(message, "small ensures result < 3, but it returned 3");
+    assert!(
+        call.starts_with("small([\"") && call.matches(": 0").count() == 3,
+        "{call}"
+    );
+
+    let (call, message) = broken(
+        "fn none_negative(s: set<number>) -> bool\n    ensures result\n{\n    for n in s {\n        if n < 0 {\n            return false\n        }\n    }\n    return true\n}",
+    );
+    assert_eq!(
+        message,
+        "none_negative ensures result, but it returned false"
+    );
+    assert_eq!(call, "none_negative(Set.from([-0.5]))");
+}
+
+#[test]
 fn a_contract_that_holds_counts_only_the_calls_its_requires_let_in() {
     let held = |source: &str| match only(source) {
         Outcome::Held(calls) => calls,
@@ -481,6 +502,18 @@ fn the_costs_of_the_standard_library_hold() {
             Measured::Skipped(reason) => panic!("{}: {reason}", cost.name),
         }
     }
+}
+
+#[test]
+fn values_of_types_with_parameters_are_made_from_what_the_type_says() {
+    let source = "struct Pair<A, B> {\n    a: A\n    b: B\n}\nenum Option<T> {\n    Some(T)\n    Nothing\n}\nfn f(p: Pair<number, Option<string>>) -> number\n    ensures result < 20\n{\n    return match p.b {\n        Some(text) => p.a + text.len() * 0\n        Nothing => 0\n    }\n}";
+    assert_eq!(broken(source).0, "f(Pair { a: 20, b: Option.Some(\"\") })");
+    let method = "struct Box<T> {\n    items: list<T>\n\n    fn size(self) -> number\n        ensures result == 0\n    {\n        return self.items.len()\n    }\n}";
+    assert_eq!(broken(method).0, "(Box { items: [0] }).size()");
+    assert_eq!(
+        skipped("struct Box<T> { value: T }\nfn f(b: Box)\n    requires true\n{\n}"),
+        "parameter 'b' has the type Box"
+    );
 }
 
 #[test]

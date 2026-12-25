@@ -23,6 +23,8 @@ pub enum Value {
     EnumDef(Rc<EnumDef>),
     Enum(Rc<EnumValue>),
     Channel(Arc<Channel>),
+    Map(Rc<RefCell<Map>>),
+    Set(Rc<RefCell<Set>>),
 }
 ```
 
@@ -30,7 +32,7 @@ A `Value` is 16 bytes, which the test `values_stay_small` holds it to. Numbers, 
 
 Every counted pointer but the channel's is an `Rc`, whose count is not atomic, so a value belongs to the thread that made it. A channel is an `Arc`, since both ends of it are used from different threads.
 
-What can be changed in place sits behind a `RefCell`: a list, a record, a cell, the fields of an instance and a module's globals. A string, a bytes value, a closure, a struct type, an enum type and an enum value have none, and never change once built. That division matters again when the collector has to break a cycle.
+What can be changed in place sits behind a `RefCell`: a list, a map, a set, a record, a cell, the fields of an instance and a module's globals. A string, a bytes value, a closure, a struct type, an enum type and an enum value have none, and never change once built. That division matters again when the collector has to break a cycle.
 
 Two kinds are never seen by a program as such. A `Cell` is a variable that a closure captured: `Code::MakeCell` in `src/vm.rs` moves the local into one, and the function that declared the variable and every closure that captured it hold the same cell. `Globals`, which is not a `Value` at all, is the store of one module's globals, and every `Closure` holds the store of the module it was written in, beside its `Proto` and its captured cells.
 
@@ -121,6 +123,14 @@ What the address is for is the `FieldCache`. Each instruction of a `Proto` has o
 ```
 
 On a hit the field is found without walking the names. On a miss they are walked and the cache is replaced, so an instruction that meets two shapes in turn misses every time and still gives the right answer. `charge` adds the walk to the count of work that `khipu test` compares with a function's `costs`. The comparison of the name is there because `record[key]` runs through the same function with a different name each time. `FieldCache::constant` leaves it out, and is called only for `value.field` and `value.field(...)`, where the name is part of the instruction. The cache holds a counted pointer to the shape, so the address it compares cannot be freed and given to another shape while it is cached. The audit gives the gain when shapes and caches came in: `records` from 197 to 160 ms and `record_access` from 365 to 209 ms, both on the bytecode.
+
+## Maps and sets
+
+Both are a `Table` from `src/map.rs`, a map with a value beside each key and a set with nothing there. The entries stand in one vector in the order they were added, which is the order a loop, `keys` and printing follow. Beside them is a table of 8-byte slots, at most three quarters full, each with the upper half of a key's hash and the place of its entry. A key is looked for from the slot its hash names up to the next empty one, and the entry is only compared when the half hashes agree.
+
+Removing a key leaves a hole in the entries and moves the slots after it back, so no slot is ever marked as deleted. When more than half of the entries are holes they are closed up.
+
+The hash is SipHash with a secret drawn when the process starts, so someone who sends keys to a server cannot choose ones that all land in the same slot. Nothing a program sees depends on the secret. Keys are only values that cannot change, and they cannot be part of a cycle, so the collector tracks maps for the sake of their values and does not track sets at all.
 
 ## Struct instances
 
@@ -244,6 +254,7 @@ pub enum Tracked {
     Struct(Weak<StructDef>),
     Cell(Weak<RefCell<Value>>),
     Globals(Weak<RefCell<Globals>>),
+    Map(Weak<RefCell<Map>>),
 }
 ```
 
@@ -305,7 +316,7 @@ The same holds for an object that is mutably borrowed when a collection runs. `c
 
 ### Breaking it
 
-`clear` empties a list, a record, an instance and a module's globals, and sets a cell to `none`. It does nothing to a closure, an enum value or a struct type, which cannot be changed. It does not need to: they are complete when they are made, so a cycle can only have been closed by a later store into one of the kinds that can be changed, and clearing that one breaks it.
+`clear` empties a list, a map, a record, an instance and a module's globals, and sets a cell to `none`. It does nothing to a closure, an enum value or a struct type, which cannot be changed. It does not need to: they are complete when they are made, so a cycle can only have been closed by a later store into one of the kinds that can be changed, and clearing that one breaks it.
 
 While `clear` runs, `live` still holds every object, so emptying one drops counts but frees no tracked object. They go when `live` is dropped, after the last `clear`.
 

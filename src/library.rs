@@ -12,7 +12,9 @@ use crate::stdlib::PRELUDE;
 use crate::value::{Closure, GlobalStore, Globals, Native, Value};
 use crate::vm::Vm;
 
-const KINDS: [&str; 6] = ["list", "string", "number", "bool", "bytes", "channel"];
+const KINDS: [&str; 8] = [
+    "list", "string", "number", "bool", "bytes", "channel", "map", "set",
+];
 
 struct Item {
     name: &'static str,
@@ -156,6 +158,8 @@ pub fn natives() -> impl Iterator<Item = &'static Native> {
         .iter()
         .chain(&crate::stdlib::NATIVES)
         .chain(&crate::ranges::NATIVES)
+        .chain(&crate::map::NATIVES)
+        .chain(&crate::arguments::NATIVES)
         .chain(&crate::http::NATIVES)
         .chain(&crate::db::NATIVES)
         .chain(&crate::log::NATIVES)
@@ -236,12 +240,16 @@ fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {
                 | Expr::Binary(..)
                 | Expr::Call(..)
                 | Expr::Match(..)
+                | Expr::Named(..)
                 | Expr::Line(..) => {}
             },
-            Node::Pattern(Pattern::Variant {
-                enum_name: Some(name),
-                ..
-            }) => see(name),
+            Node::Pattern(
+                Pattern::Variant {
+                    enum_name: Some(name),
+                    ..
+                }
+                | Pattern::Fields(Some(name), _),
+            ) => see(name),
             Node::Pattern(_) => {}
         }
         true
@@ -252,11 +260,23 @@ fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {
 fn types<'a>(all: impl Iterator<Item = &'a Type>, see: &mut dyn FnMut(&str)) {
     for ty in all {
         match ty {
-            Type::Named(name) | Type::Param(name) => see(name),
-            Type::Struct(name) | Type::StructDef(name) | Type::Enum(name) | Type::EnumDef(name) => {
-                see(&name.text)
+            Type::Param(name) => see(name),
+            Type::StructDef(name) | Type::EnumDef(name) => see(&name.text),
+            Type::Named(name, args) => {
+                see(name);
+                types(args.iter(), see);
             }
-            Type::List(inner) | Type::Optional(inner) => types([&**inner].into_iter(), see),
+            Type::Struct(name, args) | Type::Enum(name, args) => {
+                see(&name.text);
+                types(args.iter(), see);
+            }
+            Type::List(inner)
+            | Type::Optional(inner)
+            | Type::Set(inner)
+            | Type::Alias(_, inner) => {
+                types([&**inner].into_iter(), see);
+            }
+            Type::Map(key, value) => types([&**key, &**value].into_iter(), see),
             Type::Function(params, returns) => {
                 types(params.iter(), see);
                 types([&**returns].into_iter(), see);
@@ -279,7 +299,7 @@ const RECENT: usize = 64;
 
 pub struct Library {
     pub globals: GlobalStore,
-    methods: RefCell<[HashMap<String, Value>; 6]>,
+    methods: RefCell<[HashMap<String, Value>; KINDS.len()]>,
     recent: RefCell<[Recent; RECENT]>,
 }
 
@@ -292,6 +312,8 @@ pub fn kind(target: &Value) -> Option<usize> {
         Value::Bool(_) => 3,
         Value::Bytes(_) => 4,
         Value::Channel(_) => 5,
+        Value::Map(_) => 6,
+        Value::Set(_) => 7,
         _ => return None,
     })
 }

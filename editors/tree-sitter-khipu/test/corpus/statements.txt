@@ -312,6 +312,167 @@ for i, x in xs[1..] {}
     body: (block)))
 
 ================================================================================
+Struct and enum with type parameters
+================================================================================
+
+struct Pair<A, B> {
+  a: A
+}
+enum Option<T> { Some(T), Nothing }
+let p: Pair<number, Option<string>>? = none
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    (identifier)
+    (type_parameters
+      (identifier)
+      (identifier))
+    (field_declaration
+      (identifier)
+      (type_identifier)))
+  (enum_declaration
+    (identifier)
+    (type_parameters
+      (identifier))
+    (enum_variant
+      (identifier)
+      (type_identifier))
+    (enum_variant
+      (identifier)))
+  (let_statement
+    (identifier)
+    (optional_type
+      (generic_type
+        (type_identifier)
+        (type_identifier)
+        (generic_type
+          (type_identifier)
+          (type_identifier))))
+    (none)))
+
+================================================================================
+Taking a value apart
+================================================================================
+
+let { name, at: { x } } = person
+let Point { y } = p
+let [a, .., b] = list
+for { n } in rows { }
+if let Some(x) = found { } else if let y = other { }
+while let [first, ..rest] = left { }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (record_pattern
+      (field_pattern
+        (identifier))
+      (field_pattern
+        (identifier)
+        (record_pattern
+          (field_pattern
+            (identifier)))))
+    (identifier))
+  (let_statement
+    (struct_pattern
+      (identifier)
+      (field_pattern
+        (identifier)))
+    (identifier))
+  (let_statement
+    (list_pattern
+      (identifier)
+      (rest_pattern)
+      (identifier))
+    (identifier))
+  (for_statement
+    (record_pattern
+      (field_pattern
+        (identifier)))
+    (identifier)
+    (block))
+  (if_statement
+    (let_condition
+      (variant_pattern
+        (identifier)
+        (bindings
+          (identifier)))
+      (identifier))
+    (block)
+    (if_statement
+      (let_condition
+        (identifier)
+        (identifier))
+      (block)))
+  (while_statement
+    (let_condition
+      (list_pattern
+        (identifier)
+        (rest_pattern
+          (identifier)))
+      (identifier))
+    (block)))
+
+================================================================================
+Defaults, arguments by name, pipes and named types
+================================================================================
+
+type Step = fn(number) -> number
+struct Server {
+    port: number = 80
+}
+fn connect(host: string, port: number = 1 + 1) {}
+connect("a", port: 2)
+    |> close
+type = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    keyword: (identifier)
+    name: (identifier)
+    type: (function_type
+      (type_identifier)
+      return_type: (type_identifier)))
+  (struct_declaration
+    name: (identifier)
+    (field_declaration
+      name: (identifier)
+      type: (type_identifier)
+      default: (number)))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_identifier))
+      (parameter
+        name: (identifier)
+        type: (type_identifier)
+        default: (binary_expression
+          left: (number)
+          right: (number))))
+    body: (block))
+  (expression_statement
+    (pipe_expression
+      value: (call_expression
+        function: (identifier)
+        arguments: (arguments
+          (string
+            (string_content))
+          (named_argument
+            name: (identifier)
+            value: (number))))
+      function: (identifier)))
+  (assignment
+    left: (identifier)
+    right: (number)))
+
+================================================================================
 Before and after blocks
 ================================================================================
 

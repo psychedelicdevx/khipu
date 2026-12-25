@@ -1,7 +1,7 @@
 use super::*;
 use crate::error::Error;
 
-const FRAGMENTS: [&str; 30] = [
+const FRAGMENTS: [&str; 32] = [
     "GET, HEAD, POST, PUT, PATCH, DELETE",
     "Content-Type: multipart/1;rn boundary=\"=_khipu_1\"rnrn",
     "1 sent a line that is not UTF-8",
@@ -11,13 +11,15 @@ const FRAGMENTS: [&str; 30] = [
     "internal server error",
     "permessage-deflate; server_no_context_takeover; client_no_context_takeover",
     "out of time",
+    "a map",
+    "a set",
     "a string",
     "a number",
     "a bool",
     "never closed",
     "append to",
     "1, use \"${...}\" to put values inside a string",
-    "'$1') => depth -= 1,\n                        Some('",
+    "'$1') => depth -= 1,\n            Some('",
     "1 times 1 took more than 1 times the work",
     "1 times 1 took 1 times the work, like 1",
     "the folder to copy to does not exist",
@@ -116,6 +118,7 @@ fn every_message_in_the_source_has_a_code() {
             if [
                 "tests.rs",
                 "testing.rs",
+                "generics.rs",
                 "codes.rs",
                 "cli.rs",
                 "build.rs",
@@ -141,10 +144,10 @@ fn every_message_in_the_source_has_a_code() {
             {
                 continue;
             }
-            let kind = match name {
-                "lexer.rs" | "parser.rs" => SYNTAX,
-                _ if path.starts_with("src/parser") => SYNTAX,
-                "checker.rs" => TYPE,
+            let area = path.strip_prefix("src").unwrap().iter().next().unwrap();
+            let kind = match area.to_str().unwrap() {
+                "lexer.rs" | "parser.rs" | "parser" => SYNTAX,
+                "checker.rs" | "checker" => TYPE,
                 _ => RUNTIME,
             };
             let before = match name {

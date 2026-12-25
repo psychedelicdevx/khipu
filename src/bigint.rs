@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::value::{Native, Value, expect_number as number, expect_text as text};
+use crate::value::{Native, Value, brief, expect_number as number, expect_text as text};
 
 pub static NATIVES: &[Native] = &[
     native("big#", big),
@@ -267,8 +267,12 @@ impl fmt::Display for Whole {
 
 fn read(value: &Value) -> Result<Whole, String> {
     let digits = text(value, "BigInt")?;
-    Whole::parse(digits)
-        .ok_or_else(|| format!("'digits' should be a whole number as text, got {value:?}"))
+    Whole::parse(digits).ok_or_else(|| {
+        format!(
+            "'digits' should be a whole number as text, got {}",
+            brief(format_args!("{value:?}"))
+        )
+    })
 }
 
 pub fn written(found: &impl ToString) -> Result<Value, String> {
@@ -346,11 +350,15 @@ fn big_power_mod(args: &[Value]) -> Result<Value, String> {
     let (base, exponent, modulus) = (read(&args[0])?, read(&args[1])?, read(&args[2])?);
     if exponent.negative {
         return Err(format!(
-            "power_mod needs an exponent of 0 or more, got {exponent}"
+            "power_mod needs an exponent of 0 or more, got {}",
+            brief(&exponent)
         ));
     }
     if modulus.negative || modulus.is_zero() {
-        return Err(format!("power_mod needs a modulus above 0, got {modulus}"));
+        return Err(format!(
+            "power_mod needs a modulus above 0, got {}",
+            brief(&modulus)
+        ));
     }
     for part in [&base, &exponent, &modulus] {
         if part.limbs.len() > LONGEST_MODULUS.div_ceil(WIDTH) {

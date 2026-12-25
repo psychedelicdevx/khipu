@@ -578,7 +578,8 @@ pub fn websocket_connect(args: &[Value]) -> Result<Value, String> {
         None => Ok(default),
         Some(Value::Number(n)) if n > 0.0 && n.is_finite() => Ok(Duration::from_secs_f64(n)),
         Some(other) => Err(format!(
-            "the websocket option {name} must be a number of seconds above 0, got {other:?}"
+            "the websocket option {name} must be a number of seconds above 0, got {}",
+            crate::value::brief(format_args!("{other:?}"))
         )),
     };
     let ping_interval = seconds("ping_interval", PING_INTERVAL)?;

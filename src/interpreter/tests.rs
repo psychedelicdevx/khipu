@@ -56,6 +56,77 @@ fn respects_precedence_and_parentheses() {
 }
 
 #[test]
+fn bit_operations_work_on_whole_numbers() {
+    for (source, value) in [
+        ("0b1100 & 0b1010", 8.0),
+        ("0b1100 | 0b1010", 14.0),
+        ("0b1100 ^ 0b1010", 6.0),
+        ("~5", -6.0),
+        ("~~5", 5.0),
+        ("-1 & 0xff", 255.0),
+        ("-7 >> 1", -4.0),
+        ("1 << 52", 4_503_599_627_370_496.0),
+        ("-1 << 53", -9_007_199_254_740_992.0),
+        ("~9007199254740991", -9_007_199_254_740_992.0),
+        ("~-9007199254740992", 9_007_199_254_740_991.0),
+        ("5 >> 53", 0.0),
+        ("1 | 6 ^ 3 & 2 << 1 + 0", 7.0),
+        ("8 >> 1 << 2 >> 1", 8.0),
+        ("if 6 & 3 == 2 { 1 } else { 0 }\n1", 1.0),
+        (
+            "let xs: list<list<number>> = [[6]]\nxs[0][0] &= 3\nxs[0][0] <<= 4\nxs[0][0] |= 1\nxs[0][0] ^= 3\nxs[0][0] >>= 1\nxs[0][0]",
+            17.0,
+        ),
+    ] {
+        assert_eq!(number(source), value, "{source}");
+    }
+    assert!(!boolean("4 & 1 == 1 || false"));
+}
+
+#[test]
+fn bit_operations_say_which_number_does_not_fit() {
+    let range = "-9007199254740992 to 9007199254740991";
+    for (source, message) in [
+        ("1.5 & 1", "'&' needs whole numbers, got 1.5".to_string()),
+        ("1 | 0 / 0", "'|' needs whole numbers, got NaN".to_string()),
+        ("~0.5", "'~' needs whole numbers, got 0.5".to_string()),
+        (
+            "9007199254740992 ^ 1",
+            format!("'^' needs numbers from {range}, got 9007199254740992"),
+        ),
+        (
+            "1 << 54",
+            "'<<' shifts by 0 to 53 places, got 54".to_string(),
+        ),
+        (
+            "1 >> -1",
+            "'>>' shifts by 0 to 53 places, got -1".to_string(),
+        ),
+        (
+            "3 << 52",
+            format!("3 << 52 does not fit, '<<' gives numbers from {range}"),
+        ),
+        (
+            "let a: any = true\na & 1",
+            "cannot use '&' on bool and number".to_string(),
+        ),
+        (
+            "let a: any = true\n~a",
+            "cannot use '~' on bool".to_string(),
+        ),
+        (
+            "true | false",
+            "cannot use '|' on bool and bool".to_string(),
+        ),
+        ("~\"a\"", "cannot use '~' on string".to_string()),
+    ] {
+        let failed = error(source);
+        assert_eq!(failed.message, message, "{source}");
+        assert!(failed.code().is_some(), "{message}");
+    }
+}
+
+#[test]
 fn runs_a_multi_line_program() {
     let source = "// set up\nlet x = 2 + 3\n\nlet y = x * 4 // twenty\ny";
     assert_eq!(number(source), 20.0);
@@ -341,7 +412,7 @@ fn reports_every_error_with_its_line() {
         (
             "fn f(x) {\n    return len(x)\n}\nf(5)",
             2,
-            "len needs a list, a string, bytes or a record, got number",
+            "len needs a list, a map, a set, a string, bytes or a record, got number",
         ),
         (
             "range(\"a\")",
@@ -554,6 +625,113 @@ fn loops_with_while() {
 }
 
 #[test]
+fn updates_every_target_an_assignment_has() {
+    assert_eq!(
+        string(
+            "let n = 7\nn += 3\nn -= 1\nn *= 4\nn /= 6\nn %= 4\nlet word = \"a\"\nword += \"b\"\nword += \"${n}\" + word\n\"${n} ${word}\""
+        ),
+        "2 ab2ab"
+    );
+    assert_eq!(
+        string(
+            "struct P {\n    x: number,\n    fn grow(self, by: number) {\n        self.x *= by\n    }\n}\nlet p = P { x: 2 }\np.grow(5)\np.x -= 1\nlet r = { n: 1, at: [1, 2] }\nr.n += 1\nr[\"n\"] += 1\nr.at[1] += r.n\nlet rows = [[1], [2]]\nrows[1][0] *= 9\n(rows)[0][0] += 1\n\"${p.x} ${r} ${rows}\""
+        ),
+        "9 {n: 3, at: [1, 5]} [[2], [18]]"
+    );
+    assert_eq!(
+        number(
+            "fn counter() {\n    let n = 0\n    return fn() {\n        n += 2\n        return n\n    }\n}\nlet next = counter()\nnext()\nnext()"
+        ),
+        4.0
+    );
+    assert_eq!(number("let n = 10\nn -= 2 + 3\nn"), 5.0);
+}
+
+#[test]
+fn an_update_works_its_target_out_once_and_first() {
+    let calls = "let said = []\nlet xs = [10, 20]\nlet p = { n: 1, at: [5] }\nfn say(word: string, value: any) -> any {\n    push(said, word)\n    return value\n}\n";
+    let after = |update: &str| string(&format!("{calls}{update}\n\"${{said}} ${{xs}} ${{p}}\""));
+    assert_eq!(
+        after("xs[say(\"at\", 1)] += say(\"value\", 1)"),
+        "[\"at\", \"value\"] [10, 21] {n: 1, at: [5]}"
+    );
+    assert_eq!(
+        after("say(\"made\", p).n -= say(\"value\", 3)"),
+        "[\"made\", \"value\"] [10, 20] {n: -2, at: [5]}"
+    );
+    assert_eq!(
+        after("say(\"made\", p).at[say(\"at\", 0)] *= say(\"value\", 2)"),
+        "[\"made\", \"at\", \"value\"] [10, 20] {n: 1, at: [10]}"
+    );
+    assert_eq!(
+        string(
+            "let xs = [1]\nlet old = xs\nfn swap() -> number {\n    xs = [100]\n    return 0\n}\nxs[swap()] += 1\n\"${old} ${xs}\""
+        ),
+        "[2] [100]"
+    );
+}
+
+#[test]
+fn text_over_several_lines_runs_its_code_and_knows_its_lines() {
+    run("let who = \"you\"\nlet s = \"\"\"\n    a ${who + \"!\"}\n      ${[1, 2].len()}\\u{21}\n    \"\"\"\nassert_eq(s, \"a you!\\n  2!\")\nassert_eq(r\"\\n${who}\", \"\\\\n\\${who}\")").unwrap();
+    for source in [
+        "let xs = [1]\nlet s = \"\"\"\n    a\n    ${xs[3]}\n    \"\"\"\n",
+        "let xs = [1]\nlet s = \"\"\"\n    a\n    ${xs + \"\"}\n    \"\"\"\n",
+        "let xs = [1]\nlet s = \"\"\"\n    a\n    ${xs 1}\n    \"\"\"\n",
+    ] {
+        assert_eq!(error(source).line, 4, "{source}");
+    }
+}
+
+#[test]
+fn an_error_does_not_show_what_an_update_holds() {
+    let failed = error(
+        "fn made() -> record {\n    return { n: 1 }\n}\nfn f(by: any) {\n    let k = 2\n    made().n += by\n}\nf(true)",
+    );
+    assert_eq!(
+        failed.calls.unwrap().locals,
+        [("k".to_string(), "2".to_string())]
+    );
+}
+
+#[test]
+fn an_update_fails_like_the_operator_in_it() {
+    let failed = |source: &str| {
+        let error = error(source);
+        format!("{}: {}", error.line, error.message)
+    };
+    assert_eq!(
+        failed("let n = 1\nn += \"a\""),
+        "2: cannot use '+' on number and string, use \"${...}\" to put values inside a string"
+    );
+    assert_eq!(
+        failed("let xs = [1]\nxs[1] += 1"),
+        "2: index 1 is out of range, the length is 1"
+    );
+    assert_eq!(
+        failed("n += 1"),
+        "1: 'n' is not defined, use 'let n = ...' first"
+    );
+    assert_eq!(
+        failed("let n = 1\nn + 1 += 2"),
+        "2: only a name, a list item or a field can be assigned to"
+    );
+    assert_eq!(
+        failed("let p = none\np?.n += 1"),
+        "2: only a name, a list item or a field can be assigned to"
+    );
+    assert_eq!(failed("let n = 1\nn +="), "2: unexpected end of input");
+    assert_eq!(failed("+= 1"), "1: unexpected '+='");
+    assert_eq!(failed("let n += 1"), "1: expected '=', got '+='");
+    assert_eq!(
+        failed(
+            "struct P {\n    x: number,\n}\nfn make() -> P {\n    return P { x: 1 }\n}\nmake().x += true"
+        ),
+        "7: cannot use '+' on number and bool"
+    );
+}
+
+#[test]
 fn keeps_block_variables_inside_the_block() {
     assert_eq!(number("let x = 1\nif true {\n  let x = 2\n}\nx"), 1.0);
     assert_eq!(error("if true { let y = 2 }\ny").line, 2);
@@ -695,7 +873,7 @@ run()"#;
     assert_eq!(failed.line, 3);
     assert_eq!(
         failed.message,
-        "len needs a list, a string, bytes or a record, got number"
+        "len needs a list, a map, a set, a string, bytes or a record, got number"
     );
     let rebound = "fn f() {\n    let xs = [1, 2]\n    return len(xs)\n}\nlet a = f()\nlen = fn(x) {\n    return 7\n}\na + f()";
     assert_eq!(number(rebound), 9.0);
@@ -1497,4 +1675,30 @@ fn text_appended_with_a_call_on_the_right_grows_in_place() {
     assert_eq!(number(program), 8000.0);
     let work = crate::value::charged() - before;
     assert!(work < 100_000, "{work}");
+}
+
+#[test]
+fn the_forms_that_share_a_sign_work_next_to_each_other() {
+    run(include_str!("tests/signs.kp")).unwrap();
+    for (source, message) in [
+        ("type A = list<number>>\nlet x: A = [1]", "unexpected '>>'"),
+        (
+            "type A = number\nlet x: A<number> = 1",
+            "'A' expects 0 types, got 1",
+        ),
+        (
+            "struct Box<T> { one: T = 1 }",
+            "'Box.one' should be T, got number",
+        ),
+        (
+            "struct Box { by: map<string, number> = [\"a\": 1 | 2] }",
+            "the default of field 'by' has to be written out, like 1, \"a\", [] or {}",
+        ),
+        (
+            "let m: map<string, number?> = [\"a\": 1]\nmatch m[\"a\"] { n if n != none => n + 1, n => n + 1 }",
+            "cannot use '+' on number? and number",
+        ),
+    ] {
+        assert_eq!(error(source).message, message, "{source}");
+    }
 }

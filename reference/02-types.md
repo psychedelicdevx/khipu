@@ -12,6 +12,8 @@ Khipu has values at run time and types at check time. Every value has one of a f
 | none | `none` | the absence of a value |
 | bytes | `"hi".to_bytes()` | an immutable byte string |
 | list | `[1, 2]` | an ordered, growable sequence |
+| map | `["ana": 31]` | values found by their keys, in the order the keys were added |
+| set | `Set.from([1, 2])` | items held once each, in the order they were added |
 | record | `{ name: "ana" }` | named fields fixed when the record is made |
 | function | `fn(x) { ... }` | a function or a built-in |
 | struct | `Point { x: 1 }` | an instance of a declared struct |
@@ -22,7 +24,7 @@ Khipu has values at run time and types at check time. Every value has one of a f
 
 The names in the first column are the ones run-time errors use, as in `cannot use '+' on bool and bool`.
 
-Lists, records and struct instances are shared by reference: binding one to a second name, passing it to a function or putting it in a list does not copy it, and a change through one name is seen through every other. Numbers, bools, strings, bytes and `none` cannot be changed in place, so sharing them is never visible. (Values sent over a channel are the exception; they are copied, as Tasks and channels describes.)
+Lists, maps, sets, records and struct instances are shared by reference: binding one to a second name, passing it to a function or putting it in a list does not copy it, and a change through one name is seen through every other. Numbers, bools, strings, bytes and `none` cannot be changed in place, so sharing them is never visible. (Values sent over a channel are the exception; they are copied, as Tasks and channels describes.)
 
 ```js
 struct Point {
@@ -69,9 +71,9 @@ error[K205]: record has no field 'age', fields can only be added when the record
 
 - A string prints as its text. Inside a list, record, struct or enum it prints in double quotes, escaped the way Rust's `{:?}` escapes a string: `\n`, `\r`, `\t`, `\"` and `\\` as shown, `\0` for the zero character, every other control or non-printable character, and every combining mark such as U+0301, as `\u{...}` with its hexadecimal code, such as `\u{1}` and `\u{301}`, and everything else, including `'` and other non-ASCII letters, as itself.
 - `none` prints `none`, and bools print `true` and `false`.
-- A list prints as `[a, b]`, a record as `{name: value}` in the order its fields were written, a struct as `Name { field: value }`, an enum value as `Enum.Variant` or `Enum.Variant(a, b)`.
+- A list prints as `[a, b]`, a map as `[key: value]` and `[:]` when it is empty, a set as `Set.from([a, b])`, a record as `{name: value}` in the order its fields were written, a struct as `Name { field: value }`, an enum value as `Enum.Variant` or `Enum.Variant(a, b)`.
 - A function prints as `<fn name>`, where an anonymous function is `<fn anonymous>`; a struct type as `<struct Name>`, an enum type as `<enum Name>`, a channel as `<channel>`, and bytes as `<n bytes>`.
-- A list, record or struct that contains itself prints `...` where it would repeat, and so does anything nested more than 200 levels deep.
+- A list, map, record or struct that contains itself prints `...` where it would repeat, and so does anything nested more than 200 levels deep.
 
 ```js
 struct Point {
@@ -128,6 +130,7 @@ print(-5 % 3, 5.5 % 2, 0 / 0 == 0 / 0, -0 == 0)
 
 - numbers, bools, strings and bytes by content;
 - lists item by item, so they are equal when they have the same length and equal items in order;
+- maps when they have the same keys with equal values, and sets when they have the same items, in any order;
 - records field by field, in any order, with the same set of names;
 - struct instances when they have the same struct name and equal fields, enum values when they have the same enum name, the same variant and equal values;
 - channels only when they are the same channel;
@@ -194,9 +197,10 @@ Comparing two values that contain themselves stops after 200 levels with `cannot
 ```ebnf
 type     = base [ "?" ] ;
 base     = "number" | "bool" | "string" | "any" | "record" | "bytes" | "channel" | "none"
-         | "list" [ "<" type ">" ]
+         | ( "list" | "set" ) [ "<" type ">" ]
+         | "map" [ "<" type "," type ">" ]
          | "fn" "(" [ type { "," type } ] ")" [ "->" type ]
-         | name ;
+         | name [ "<" type { "," type } ">" ] ;
 ```
 
 | Type | Holds |
@@ -204,10 +208,13 @@ base     = "number" | "bool" | "string" | "any" | "record" | "bytes" | "channel"
 | `number`, `bool`, `string`, `bytes`, `channel` | a value of that kind |
 | `none` | only `none` |
 | `list<T>` | a list whose items are `T`; `list` alone is `list<any>` |
+| `map<K, V>` | a map from keys `K` to values `V`; `map` alone is `map<any, any>` |
+| `set<T>` | a set whose items are `T`; `set` alone is `set<any>` |
 | `record` | any record; the checker does not track a record's fields |
 | `fn(A, B) -> R` | a function taking `A` and `B` and returning `R`; without `-> R` it returns `none` |
 | `T?` | a `T` or `none` |
 | a struct or enum name | an instance of that struct, a value of that enum |
+| `Pair<A, B>` | an instance of a struct, or a value of an enum, with type parameters; `Pair` alone is `Pair<any, any>` (see [Type parameters](06-structs-and-enums.md#type-parameters)) |
 | a type parameter `T` | whatever the call binds `T` to (see [Generics](#generics)) |
 | `any` | anything; the checker accepts every use of it |
 
@@ -298,6 +305,7 @@ The rules for the type of a value:
 - A literal has its own type; a template string is `string`.
 - `let x = none` gives `x` the type `any`, not `none`, so it can be assigned anything later.
 - A list literal whose items all have the same type `T` is `list<T>`. A list with items of different types, an empty list, and a list of `none`s are `list<any>`.
+- A map literal is `map<K, V>` when its keys all have the type `K` and its values all have the type `V`, with `any` in place of either where they differ. `[:]` is `map<any, any>`. Where a map type is expected, a literal whose entries all fit it has that type.
 - A record literal is `record`, and reading any field of a `record` gives `any`.
 - A function's or method's parameters without an annotation are `any`. Its result without `-> T` is the type every `return` in its body gives, when they all give the same type and the body always ends in a `return` ([Results](#results)), and `any` otherwise. For a function bound with `fn` or `let name = fn`, code the checker reads before that statement, such as a function body above it, sees the result as `any`, and the same holds for a method and its `struct` statement.
 - A call has the result type of the function; a call of an `any` value is `any`.
@@ -353,7 +361,8 @@ A value of type `A` fits where `B` is expected when:
 - either is `any`;
 - they are the same type; a type parameter is the same only as itself (see [Generics](#generics));
 - `B` is `T?` and `A` is `none`, `T`, or `S?` where `S` fits `T`;
-- both are lists and their item types fit each other both ways, so `list<number>` and `list<string>` do not mix, but `list<any>` mixes with every list;
+- both are the same struct and their types fit each other both ways, as for lists, or both are the same enum and each type of `A` fits that of `B`;
+- both are lists and their item types fit each other both ways, so `list<number>` and `list<string>` do not mix, but `list<any>` mixes with every list; maps and sets follow the same rule for their keys, values and items;
 - both are functions with the same number of parameters, where each expected parameter type fits the actual one and the actual result fits the expected result.
 
 `T?` does not fit where `T` is expected. The message then ends with `(it might be none, use ?? to give a fallback)`:
@@ -426,7 +435,7 @@ In both examples the error is reported on line 2, not on the `let`: when the val
 
 ## Optional types
 
-A value of type `T?` must be handled before it is used as a `T`. The checker rejects every direct use:
+A value of type `T?` must be handled before it is used as a `T`. Until [a check](#after-a-check-for-none) has ruled `none` out, the checker rejects every direct use:
 
 | Use of a `T?` | Error |
 |---|---|
@@ -481,6 +490,125 @@ error[K209]: cannot read field 'name' of a value that might be none, use '?.name
 2 | print(user.name)
   |            ^^^^
 ```
+
+### After a check for `none`
+
+Where a check has ruled `none` out, a variable of type `T?` has the type `T`. The check is `x != none` or `x == none`, either way round, alone or inside `!`, `&&` and `||`.
+
+| Written | `x` is a `T` |
+|---|---|
+| `if x != none { ... }` | in the block |
+| `if x == none { ... } else { ... }` | in the `else` block |
+| `if x == none { return }` | in the rest of the block the `if` is in |
+| `x != none && ...`, `x == none \|\| ...` | to the right of the operator |
+| `while x != none { ... }` | in the body, until it assigns `x` |
+| `while x == none { ... }` | after the loop, if it is one at every `break` too |
+| `requires x != none` | in the function |
+| `assert(x != none)` | after it |
+| `x = value`, where the value is a `T` | after it |
+
+With `&&`, everything it joins holds in the block of the `if`; with `||`, everything it joins is ruled out in the `else` and after a block that leaves. So `if a == none || b == none { return }` settles both, and `if a == none && b == none { return }` neither.
+
+A block leaves when it has a `return`, `break`, `continue` or `Process.exit(...)` of its own, a `?`, a `while true` without a `break`, or an `if` with an `else` or a `match` of which every branch leaves. When a block does not leave, the variable is a `T` after the `if` only if it is one at the end of both branches, as in `if x == none { x = 1 }`.
+
+```js
+struct User {
+    name: string
+    boss: User?
+}
+
+fn top(user: User?) -> string {
+    if user == none {
+        return "nobody"
+    }
+    let at = user
+    while at.boss != none {
+        let boss = at.boss
+        if boss == none {
+            break
+        }
+        at = boss
+    }
+    return at.name
+}
+
+let ada = User { name: "Ada", boss: none }
+print(top(User { name: "Alan", boss: ada }), top(none))
+```
+
+```output
+Ada nobody
+```
+
+The variable is a `T?` again:
+
+- after an assignment of a value that is a `T?`, `none` or `any`. When a turn of a loop can end that way, it is a `T?` from the start of the loop;
+- in a function written after the check, unless the variable is never assigned after its `let`. The function may run later, when the variable has changed. In the methods of a struct it is always a `T?`.
+
+It stays a `T?` whatever is checked:
+
+- when another function assigns the variable: a function or a task made inside the one that declares it, or, for a variable of the file, any function in the file. Such a function can run between the check and the use;
+- when the check is in a function and the variable is from outside it and is assigned anywhere after its `let`;
+- for a field or an item, such as `at.boss` above, since the same record can be changed through another name.
+
+In all three, put the value in a variable of its own and check that one, as `boss` does above.
+
+```js
+let best: number? = 3
+
+fn reset() {
+    best = none
+}
+
+if best != none {
+    reset()
+    print(best + 1)
+}
+```
+
+```error
+error[K305]: cannot use '+' on number? and number
+ --> main.kp:9
+  |
+9 |     print(best + 1)
+  |                ^
+```
+
+## Names for types
+
+```ebnf
+typename = "type" Name "=" type ;
+```
+
+`type` gives a type a name. The name means the same type, so a value of one fits the other; errors, `khipu holes` and editors show the name.
+
+```js
+type Handler = fn(string) -> string
+type Routes = list<Handler>
+
+fn first(routes: Routes) -> Handler? {
+    if routes.len() == 0 {
+        return none
+    }
+    return routes[0]
+}
+let missing: Handler = fn(path) { return "nothing at " + path }
+let handler = first([]) ?? missing
+print(handler("/"))
+```
+
+```output
+nothing at /
+```
+
+It stands at the top level of a file, before or after the lines that use it, starts with a capital letter and has no type parameters. Other files import it like a struct: `import { Handler } from "routes.kp"`. The name is not a value:
+
+| Case | Error |
+|---|---|
+| `print(Handler)` | `'Handler' is a type, not a value` |
+| `type A = list<A>` | `the type 'A' is made of itself` |
+| `type handler = number` | `type names start with a capital letter, so 'handler' cannot be one` |
+| `type A = number` inside a block | `a type name can only be written at the top level of a file` |
 
 ## Results
 

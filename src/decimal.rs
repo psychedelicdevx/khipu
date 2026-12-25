@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::bigint::{Whole, written};
 use crate::number::Shape;
-use crate::value::{Native, Value, expect_number as number, expect_text as text};
+use crate::value::{Native, Value, brief, expect_number as number, expect_text as text};
 
 pub static NATIVES: &[Native] = &[
     Native {
@@ -94,8 +94,12 @@ impl fmt::Display for Decimal {
 
 fn read(value: &Value) -> Result<Decimal, String> {
     let digits = text(value, "Decimal")?;
-    Decimal::parse(digits)
-        .ok_or_else(|| format!("'digits' should be a decimal number as text, got {value:?}"))
+    Decimal::parse(digits).ok_or_else(|| {
+        format!(
+            "'digits' should be a decimal number as text, got {}",
+            brief(format_args!("{value:?}"))
+        )
+    })
 }
 
 fn decimal(args: &[Value]) -> Result<Value, String> {
@@ -145,7 +149,8 @@ fn rounded(above: &Whole, below: &Whole, rounding: &Value) -> Result<Whole, Stri
         "ceiling" => !negative,
         _ => {
             return Err(format!(
-                "'rounding' should be half_up, half_even, up, down, floor or ceiling, got {rounding:?}"
+                "'rounding' should be half_up, half_even, up, down, floor or ceiling, got {}",
+                brief(format_args!("{rounding:?}"))
             ));
         }
     };

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::{Id, Meaning, Plan, Project, extract, rename};
+use super::{Id, Meaning, Plan, Project, extract, find, rename};
 use crate::names::declares;
 use crate::parser::Role;
 
@@ -117,6 +117,33 @@ fn a_part_becomes_a_function_with_what_it_reads_and_leaves() {
 }
 
 #[test]
+fn an_update_reads_and_sets_its_name() {
+    let source = "fn f(a: number) -> number {\n    let sum = 0\n    sum = a\n    sum += a\n    return 1\n}\n";
+    assert_eq!(
+        extracted(source, 3, 3).unwrap(),
+        "fn part(sum: number, a: number) -> number {\n    sum = a\n    return sum\n}\n\nfn f(a: number) -> number {\n    let sum = 0\n    sum = part(sum, a)\n    sum += a\n    return 1\n}\n"
+    );
+    let mut there = alone(source);
+    let id = known(&mut there, 0)
+        .into_iter()
+        .find(|id| there.files[0].symbols[id.symbol].name == "sum")
+        .unwrap();
+    assert_eq!(
+        renamed_to(&mut there, &id, "all").unwrap(),
+        source.replace("sum", "all")
+    );
+}
+
+#[test]
+fn a_part_keeps_its_text_over_several_lines_and_goes_above_a_block_comment() {
+    let source = "/* what f\n   does */\n// and more\nfn f(n: number) {\n    if n > 0 {\n        print(\"\"\"\n  a ${n}\n    \n\"\"\")\n    }\n}\n";
+    assert_eq!(
+        extracted(source, 6, 9).unwrap(),
+        "fn part(n: number) {\n    print(\"\"\"\n  a ${n}\n    \n\"\"\")\n}\n\n/* what f\n   does */\n// and more\nfn f(n: number) {\n    if n > 0 {\n        part(n)\n    }\n}\n"
+    );
+}
+
+#[test]
 fn a_part_says_what_it_uses_when_the_file_does() {
     let source = "fn f(path: string) -> string\n    uses File\n{\n    let text = File.read(path)\n    return text.trim()\n}\n";
     let after = extracted(source, 4, 4).unwrap();
@@ -196,4 +223,145 @@ fn a_field_of_an_imported_struct_is_renamed_where_it_is_read() {
         .map(|change| change.after.contains("edge") && !change.after.contains("side"))
         .collect();
     assert_eq!(after, [true, true, true]);
+}
+
+#[test]
+fn a_name_bound_by_a_pattern_is_renamed_without_its_field() {
+    let source = "struct Point {
+    x: number
+    y: number
+}
+enum Shape {
+    Circle(number)
+    Rect(number, number)
+}
+let { x, y: down } = Point { x: 1, y: 2 }
+fn f(s: Shape) -> number {
+    return match s { Circle(r) | Rect(r, _) if r > x => r, _ => x }
+}
+let rows = [[[x].first()]]
+for [n, ..] in rows { if let k = n { print(k, down) } }
+";
+    let folder = std::env::temp_dir().join(format!("khipu-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("main.kp");
+    std::fs::write(&path, source).unwrap();
+    for (wanted, new, from, to) in [
+        ("11:x", "left", "{ x, y: down }", "{ x: left, y: down }"),
+        ("Point.x", "left", "{ x, y: down }", "{ left: x, y: down }"),
+        (
+            "11:r",
+            "size",
+            "Circle(r) | Rect(r, _) if r > x => r,",
+            "Circle(size) | Rect(size, _) if size > x => size,",
+        ),
+        (
+            "14:n",
+            "item",
+            "[n, ..] in rows { if let k = n",
+            "[item, ..] in rows { if let k = item",
+        ),
+        (
+            "14:k",
+            "found",
+            "let k = n { print(k,",
+            "let found = n { print(found,",
+        ),
+    ] {
+        let mut there = Project::with(HashMap::new());
+        there.open(&path).unwrap();
+        let id = find(&mut there, &format!("{}:{wanted}", path.display())).unwrap();
+        let after = rename(&mut there, &id, new).unwrap().changes[0]
+            .after
+            .clone();
+        assert!(after.contains(to) && !after.contains(from), "{after}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_parameter_takes_the_arguments_that_name_it_along() {
+    let files = [
+        (
+            "lib.kp",
+            "fn connect(host: string, port: number = 1) -> number {\n    return port\n}\nstruct Box {\n    port: number\n    fn grown(self, port: number) -> number {\n        return self.port + port\n    }\n}\n",
+        ),
+        (
+            "main.kp",
+            "import { connect, Box } from \"lib.kp\"\nimport lib from \"lib.kp\"\nlet port = 3\nconnect(\"a\", port: port)\nlib.connect(\"a\", port: 2)\nBox { port: 1 }.grown(port: 2)\n",
+        ),
+    ];
+    let named = |project: &Project, line: usize| {
+        let file = &project.files[0];
+        let at = |symbol: &&crate::names::Symbol| {
+            symbol.name == "port" && file.line_of(symbol.at) == line
+        };
+        Id {
+            file: 0,
+            symbol: file.symbols.iter().position(|symbol| at(&symbol)).unwrap(),
+            member: None,
+        }
+    };
+    let mut first = project(&files);
+    first.whole = true;
+    let id = named(&first, 1);
+    let plan = rename(&mut first, &id, "door").unwrap();
+    assert!(
+        plan.changes[0]
+            .after
+            .contains("door: number = 1) -> number {\n    return door\n")
+    );
+    assert!(plan.changes[1].after.contains(
+        "connect(\"a\", door: port)\nlib.connect(\"a\", door: 2)\nBox { port: 1 }.grown(port: 2)"
+    ));
+    let mut second = project(&files);
+    second.whole = true;
+    let id = named(&second, 6);
+    let plan = rename(&mut second, &id, "by").unwrap();
+    assert!(plan.changes[0].after.contains("return self.port + by"));
+    assert!(plan.changes[1].after.contains("grown(by: 2)"));
+}
+
+#[test]
+fn both_names_of_a_loop_and_the_name_of_a_type_are_renamed() {
+    let source = "type Size = number\nfn f(xs: list<Size>) -> Size {\n    let sum: Size = 0\n    for at, x in xs {\n        sum = sum + at * x\n    }\n    return sum\n}\n";
+    for (name, line, to, expected) in [
+        (
+            "Size",
+            1,
+            "Width",
+            "type Width = number\nfn f(xs: list<Width>) -> Width {\n    let sum: Width = 0",
+        ),
+        (
+            "at",
+            4,
+            "index",
+            "for index, x in xs {\n        sum = sum + index * x",
+        ),
+        (
+            "x",
+            4,
+            "item",
+            "for at, item in xs {\n        sum = sum + at * item",
+        ),
+    ] {
+        let mut project = alone(source);
+        let file = &project.files[0];
+        let symbol = file
+            .symbols
+            .iter()
+            .position(|symbol| symbol.name == name && file.line_of(symbol.at) == line)
+            .unwrap();
+        let id = Id {
+            file: 0,
+            symbol,
+            member: None,
+        };
+        let plan = rename(&mut project, &id, to).unwrap();
+        assert!(
+            plan.changes[0].after.contains(expected),
+            "{}",
+            plan.changes[0].after
+        );
+    }
 }

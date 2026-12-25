@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use crate::compiler::Proto;
 use crate::gc::{self, Tracked};
-use crate::parser::Op;
+use crate::map::{Map, Set};
+use crate::parser::{Expr, Op};
 use crate::places;
 use crate::task::{self, Channel};
 
@@ -197,6 +198,18 @@ impl List {
         }
     }
 
+    #[must_use]
+    pub fn part(&self, start: usize, end: usize) -> List {
+        match self {
+            List::Values(items) => List::from_values(items[start..end].to_vec()),
+            List::Numbers(items) => List::Numbers(items[start..end].to_vec()),
+            List::Bools(items) => {
+                List::from_values(items[start..end].iter().map(|b| Value::Bool(*b)).collect())
+            }
+            List::Range(first, _) => List::Range(first + start as i64, first + end as i64),
+        }
+    }
+
     pub fn visit(&self, visit: &mut impl FnMut(&Value)) {
         if let List::Values(items) = self {
             items.iter().for_each(visit);
@@ -291,6 +304,8 @@ pub enum Value {
     EnumDef(Rc<EnumDef>),
     Enum(Rc<EnumValue>),
     Channel(Arc<Channel>),
+    Map(Rc<RefCell<Map>>),
+    Set(Rc<RefCell<Set>>),
 }
 
 macro_rules! natives {
@@ -321,10 +336,12 @@ impl Native {
     }
 }
 
+pub type Defaults = Arc<[(String, Expr)]>;
+
 pub struct StructDef {
     pub name: Rc<str>,
     pub fields: Rc<[Rc<str>]>,
-    pub optional: Rc<[Rc<str>]>,
+    pub defaults: Defaults,
     pub methods: Vec<(Rc<str>, Value)>,
 }
 
@@ -523,6 +540,18 @@ impl Value {
     }
 
     #[must_use]
+    pub fn map(map: Map) -> Value {
+        let map = Rc::new(RefCell::new(map));
+        gc::track(Tracked::Map(Rc::downgrade(&map)));
+        Value::Map(map)
+    }
+
+    #[must_use]
+    pub fn set(set: Set) -> Value {
+        Value::Set(Rc::new(RefCell::new(set)))
+    }
+
+    #[must_use]
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Number(_) => "number",
@@ -539,6 +568,8 @@ impl Value {
             Value::EnumDef(_) => "enum type",
             Value::Enum(_) => "enum",
             Value::Channel(_) => "channel",
+            Value::Map(_) => "map",
+            Value::Set(_) => "set",
         }
     }
 
@@ -620,6 +651,7 @@ pub(crate) fn address_of(value: &Value) -> Option<usize> {
         Value::List(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
         Value::Record(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
         Value::Instance(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
+        Value::Map(rc) => Rc::as_ptr(rc).cast::<u8>() as usize,
         _ => return None,
     })
 }
@@ -664,7 +696,12 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let nested = matches!(
             self,
-            Value::List(_) | Value::Record(_) | Value::Instance(_) | Value::Enum(_)
+            Value::List(_)
+                | Value::Record(_)
+                | Value::Instance(_)
+                | Value::Enum(_)
+                | Value::Map(_)
+                | Value::Set(_)
         );
         let guard = Nesting::enter();
         if guard.is_none() && nested {
@@ -700,6 +737,21 @@ impl fmt::Display for Value {
             Value::StructDef(def) => write!(f, "<struct {}>", def.name),
             Value::EnumDef(def) => write!(f, "<enum {}>", def.name),
             Value::Channel(_) => write!(f, "<channel>"),
+            Value::Map(map) if map.borrow().is_empty() => write!(f, "[:]"),
+            Value::Map(map) => {
+                write!(f, "[")?;
+                for (at, (key, value)) in map.borrow().iter().enumerate() {
+                    write!(f, "{}{key:?}: {value:?}", comma(at))?;
+                }
+                write!(f, "]")
+            }
+            Value::Set(set) => {
+                write!(f, "Set.from([")?;
+                for (at, item) in set.borrow().keys().enumerate() {
+                    write!(f, "{}{item:?}", comma(at))?;
+                }
+                write!(f, "])")
+            }
             Value::Instance(instance) => {
                 write!(f, "{} {{ ", instance.def.name)?;
                 let names = instance.def.fields.iter();
@@ -731,6 +783,36 @@ impl fmt::Debug for Value {
             other => write!(f, "{other}"),
         }
     }
+}
+
+struct Cut {
+    text: String,
+    left: usize,
+}
+
+impl fmt::Write for Cut {
+    fn write_str(&mut self, more: &str) -> fmt::Result {
+        for c in more.chars() {
+            if self.left == 0 {
+                return Err(fmt::Error);
+            }
+            self.left -= 1;
+            self.text.push(c);
+        }
+        Ok(())
+    }
+}
+
+#[must_use]
+pub fn brief(value: impl fmt::Display) -> String {
+    let mut cut = Cut {
+        text: String::new(),
+        left: 60,
+    };
+    if fmt::write(&mut cut, format_args!("{value}")).is_err() {
+        cut.text.push_str("...");
+    }
+    cut.text
 }
 
 pub fn write_number(out: &mut impl fmt::Write, n: f64) -> fmt::Result {
@@ -839,6 +921,28 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
             Some(x == y)
         }
         (Value::Channel(x), Value::Channel(y)) => Some(Arc::ptr_eq(x, y)),
+        (Value::Map(x), Value::Map(y)) => {
+            if Rc::ptr_eq(x, y) {
+                return Some(true);
+            }
+            let (x, y) = (x.borrow(), y.borrow());
+            charge(x.len());
+            Some(
+                x.len() == y.len()
+                    && x.iter().all(|(key, a)| {
+                        let b = y.get(key).ok().flatten();
+                        b.is_some_and(|b| equal(a, b).unwrap_or(false))
+                    }),
+            )
+        }
+        (Value::Set(x), Value::Set(y)) => {
+            if Rc::ptr_eq(x, y) {
+                return Some(true);
+            }
+            let (x, y) = (x.borrow(), y.borrow());
+            charge(x.len());
+            Some(x.len() == y.len() && x.keys().all(|key| y.has(key).unwrap_or(false)))
+        }
         (Value::None, other) | (other, Value::None) => Some(matches!(other, Value::None)),
         _ => None,
     }
@@ -875,6 +979,7 @@ pub fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     }
 
     match (op, a, b) {
+        (op, Number(x), Number(y)) if BIT_OPS.contains(&op) => bits(op, x, y).map(Number),
         (Op::Add, Number(x), Number(y)) => Ok(Number(x + y)),
         (Op::Add, Str(mut x), Str(y)) => {
             append_text(&mut x, &y);
@@ -897,7 +1002,63 @@ pub fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     }
 }
 
+pub const BIT_OPS: [Op; 6] = [
+    Op::BitAnd,
+    Op::BitOr,
+    Op::BitXor,
+    Op::BitNot,
+    Op::ShiftLeft,
+    Op::ShiftRight,
+];
+pub const BIT_LIMIT: i64 = 1 << 53;
+
+pub fn bits(op: Op, x: f64, y: f64) -> Result<f64, String> {
+    let name = symbol(op);
+    let whole = |n: f64| {
+        let range = -BIT_LIMIT as f64..BIT_LIMIT as f64;
+        if n.fract() != 0.0 {
+            return Err(format!(
+                "'{name}' needs whole numbers, got {}",
+                Value::Number(n)
+            ));
+        }
+        if !range.contains(&n) {
+            return Err(format!(
+                "'{name}' needs numbers from {} to {}, got {}",
+                -BIT_LIMIT,
+                BIT_LIMIT - 1,
+                Value::Number(n)
+            ));
+        }
+        Ok(n as i64)
+    };
+    let (a, b) = (whole(x)?, whole(y)?);
+    if matches!(op, Op::ShiftLeft | Op::ShiftRight) && !(0..=53).contains(&b) {
+        return Err(format!("'{name}' shifts by 0 to 53 places, got {b}"));
+    }
+    Ok(match op {
+        Op::BitAnd => a & b,
+        Op::BitOr => a | b,
+        Op::ShiftRight => a >> b,
+        Op::ShiftLeft => {
+            let shifted = i128::from(a) << b;
+            if !(-i128::from(BIT_LIMIT)..i128::from(BIT_LIMIT)).contains(&shifted) {
+                return Err(format!(
+                    "{a} << {b} does not fit, '<<' gives numbers from {} to {}",
+                    -BIT_LIMIT,
+                    BIT_LIMIT - 1
+                ));
+            }
+            shifted as i64
+        }
+        _ => a ^ b,
+    } as f64)
+}
+
 fn mismatch(op: Op, a: &Value, b: &Value) -> String {
+    if op == Op::BitNot {
+        return format!("cannot use '~' on {}", a.type_name());
+    }
     format!(
         "cannot use '{}' on {} and {}",
         symbol(op),
@@ -914,6 +1075,12 @@ pub fn symbol(op: Op) -> &'static str {
         Op::Mul => "*",
         Op::Div => "/",
         Op::Rem => "%",
+        Op::BitAnd => "&",
+        Op::BitOr => "|",
+        Op::BitXor => "^",
+        Op::BitNot => "~",
+        Op::ShiftLeft => "<<",
+        Op::ShiftRight => ">>",
         Op::Equal => "==",
         Op::NotEqual => "!=",
         Op::Less => "<",
@@ -1035,8 +1202,10 @@ fn len(args: &[Value]) -> Result<Value, String> {
         [Value::Str(s)] => Ok(Value::Number(places::count(s) as f64)),
         [Value::Bytes(bytes)] => Ok(Value::Number(bytes.len() as f64)),
         [Value::Record(fields)] => Ok(Value::Number(fields.borrow().len() as f64)),
+        [Value::Map(map)] => Ok(Value::Number(map.borrow().len() as f64)),
+        [Value::Set(set)] => Ok(Value::Number(set.borrow().len() as f64)),
         [other] => Err(format!(
-            "len needs a list, a string, bytes or a record, got {}",
+            "len needs a list, a map, a set, a string, bytes or a record, got {}",
             other.type_name()
         )),
     }
