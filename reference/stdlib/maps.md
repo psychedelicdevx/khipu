@@ -56,6 +56,12 @@ knight none
 | a key of the wrong type, before the program runs | `a key of this map must be string, got number` |
 | a variant that holds variants more than 200 deep | `cannot use values nested more than 200 levels deep as a key` |
 
+### Keys that come from outside
+
+A server may use what a request holds as keys, such as names from a form or the fields of a JSON body. Someone who knows how a map finds its keys could choose thousands that all lead to the same place, and each one more would take longer than the last. Khipu mixes a secret into where a key goes. It is drawn anew each time the program starts and is never shown, so such keys cannot be worked out in advance. Sets have the same protection.
+
+The secret changes nothing a program can see. The order of a map is the order its keys were added in, and a [recorded run](../09-errors.md) replays the same way with another secret. What it does not limit is how many keys there are: a server that keeps them between requests has to stop at some number itself.
+
 ## Loops, equality and copies
 
 `for key in m` goes over the keys in their order. It goes over the keys there were when the loop began, so the body can add and remove as it likes: a key added is not visited, and one removed before its turn still is.
