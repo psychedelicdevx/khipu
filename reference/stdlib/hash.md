@@ -1,6 +1,6 @@
 # Hash
 
-A hash is a short fingerprint of data: the same data always gives the same one, and other data gives another. `Hash` takes a string, which is hashed as its UTF-8 bytes, or [bytes](bytes.md), and gives the hash as lowercase hexadecimal text. For the raw bytes, use [`Hex.decode`](encoding.md#decode-1).
+A hash is a short fingerprint of data: the same data always gives the same one, and other data gives another. `Hash` takes a string, which is hashed as its UTF-8 bytes, or [bytes](bytes.md), and gives the hash as lowercase hexadecimal text. For the raw bytes, use [`Hex.decode`](encoding.md#decode).
 
 Do not store passwords this way. These functions are fast, so guesses are too; [`Auth.hash`](auth.md) is made for passwords.
 
