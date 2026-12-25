@@ -67,6 +67,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "setup_block"
+        },
+        {
+          "type": "SYMBOL",
           "name": "select_statement"
         },
         {
@@ -1248,6 +1252,31 @@
           }
         }
       ]
+    },
+    "setup_block": {
+      "type": "PREC_DYNAMIC",
+      "value": -1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "keyword",
+            "content": {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "body",
+            "content": {
+              "type": "SYMBOL",
+              "name": "block"
+            }
+          }
+        ]
+      }
     },
     "select_statement": {
       "type": "PREC_DYNAMIC",
@@ -4131,13 +4160,19 @@
       "_expression"
     ],
     [
+      "setup_block",
       "select_statement",
       "_expression",
       "struct_literal"
     ],
     [
+      "block",
       "select_statement",
       "struct_literal"
+    ],
+    [
+      "select_arm",
+      "_expression"
     ]
   ],
   "precedences": [],

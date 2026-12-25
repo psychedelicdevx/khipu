@@ -262,6 +262,28 @@ pub struct Arm {
     pub line: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Test {
+    Block {
+        title: String,
+        fails: Option<String>,
+    },
+    Example(String),
+    Before,
+    After,
+}
+
+impl Test {
+    #[must_use]
+    pub fn title(&self) -> &str {
+        match self {
+            Test::Block { title, .. } | Test::Example(title) => title,
+            Test::Before => "before",
+            Test::After => "after",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let(String, Option<Type>, Expr),
@@ -277,7 +299,7 @@ pub enum Stmt {
     Import(String, Import),
     Struct(Arc<StructDecl>),
     Enum(Arc<EnumDecl>),
-    Test(String, Option<String>, Block),
+    Test(Test, Block),
     Expr(Expr),
 }
 
@@ -642,10 +664,27 @@ impl Parser {
                 }
                 let fails = self.fails()?;
                 Ok(Stmt::Test(
-                    title,
-                    fails,
+                    Test::Block { title, fails },
                     self.inside(Scope::Function, Self::block)?,
                 ))
+            }
+            Some(Token::Ident(word))
+                if matches!(word.as_str(), "before" | "after")
+                    && matches!(self.peek_next(), Some(Token::LeftBrace)) =>
+            {
+                let kind = if word == "before" {
+                    Test::Before
+                } else {
+                    Test::After
+                };
+                self.advance();
+                if self.blocks > 0 {
+                    return Err(self.error(format!(
+                        "'{}' can only be written at the top level",
+                        kind.title()
+                    )));
+                }
+                Ok(Stmt::Test(kind, self.inside(Scope::Function, Self::block)?))
             }
             Some(Token::Ident(word))
                 if word == "select" && matches!(self.peek_next(), Some(Token::LeftBrace)) =>
@@ -1438,8 +1477,7 @@ impl Parser {
                     self.examples.push((
                         line,
                         Stmt::Test(
-                            format!("{label}: {text}"),
-                            None,
+                            Test::Example(format!("{label}: {text}")),
                             vec![(line, Stmt::Expr(check))],
                         ),
                     ));

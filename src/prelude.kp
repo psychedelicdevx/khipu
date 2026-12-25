@@ -1752,6 +1752,12 @@ struct Math {
     }
 }
 
+fn assert_snapshot(name: string, value: any) uses File
+    example assert_snapshot != none
+{
+    snapshot#(name, value)
+}
+
 struct Number {
     fn max_whole() -> number
         example Number.max_whole() == (2).pow(53) - 1
@@ -2269,6 +2275,22 @@ struct Sqlite {
     {
         let opened = db_connect#("sqlite", path)
         return Database { pool: opened[0], owner: opened[1] }
+    }
+}
+
+struct Migrate {
+    fn run(db: Database, folder: string) -> list<string> uses Database, File
+        example Migrate.run != none
+    {
+        let files = File.list(folder).filter(fn(name: string) -> bool { return name.ends_with(".sql") }).map(fn(name: string) -> list { return [name, File.read(folder + "/" + name)] })
+        return db_migrate#(db.pool, db.lease, files)
+    }
+
+    fn status(db: Database, folder: string) -> list<record> uses Database, File
+        example Migrate.status != none
+    {
+        let files = File.list(folder).filter(fn(name: string) -> bool { return name.ends_with(".sql") }).map(fn(name: string) -> list { return [name, File.read(folder + "/" + name)] })
+        return db_migrations#(db.pool, db.lease, files)
     }
 }
 

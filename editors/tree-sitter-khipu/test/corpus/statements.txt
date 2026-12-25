@@ -471,3 +471,36 @@ type = 1
   (assignment
     left: (identifier)
     right: (number)))
+
+================================================================================
+Before and after blocks
+================================================================================
+
+let before = 1
+before {
+    stock = fresh()
+}
+after {
+    let left = 0
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (let_statement
+    name: (identifier)
+    value: (number))
+  (setup_block
+    keyword: (identifier)
+    body: (block
+      (assignment
+        left: (identifier)
+        right: (call_expression
+          function: (identifier)
+          arguments: (arguments)))))
+  (setup_block
+    keyword: (identifier)
+    body: (block
+      (let_statement
+        name: (identifier)
+        value: (number)))))

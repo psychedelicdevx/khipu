@@ -392,6 +392,7 @@ Some words mean something only where the parser looks for them and are ordinary 
 | Word | Special where | Meaning |
 |---|---|---|
 | `test` | at the start of a statement, followed by a string | a test block |
+| `before`, `after` | at the start of a statement, followed by `{` | what runs around each test |
 | `fails` | after the name of a test | [the error the test must stop with](05-functions-and-contracts.md#tests-that-must-fail) |
 | `from` | after the names of an `import` | the file they come from |
 | `select` | at the start of a statement, followed by `{` | waiting on several channels |

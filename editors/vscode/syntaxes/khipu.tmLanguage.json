@@ -60,7 +60,7 @@
       "patterns": [
         {
           "name": "keyword.control.khipu",
-          "match": "\\b(if|else|while|for|in|break|continue|return|import|match)\\b|^\\s*test\\b(?=\\s*\")|\\bfrom\\b(?=\\s*\")|\\bfails\\b(?=\\s*\")|\\bselect\\b(?=\\s*\\{)|^\\s*(requires|ensures|costs|example)\\b(?!\\s*[=.(\\[])|\\buses\\b(?=\\s+(none|[A-Z]))|(?<=[\\w)\\]]\\s)by\\b(?=\\s*[-\\w(])"
+          "match": "\\b(if|else|while|for|in|break|continue|return|import|match)\\b|^\\s*test\\b(?=\\s*\")|^\\s*(before|after)\\b(?=\\s*\\{)|\\bfrom\\b(?=\\s*\")|\\bfails\\b(?=\\s*\")|\\bselect\\b(?=\\s*\\{)|^\\s*(requires|ensures|costs|example)\\b(?!\\s*[=.(\\[])|\\buses\\b(?=\\s+(none|[A-Z]))|(?<=[\\w)\\]]\\s)by\\b(?=\\s*[-\\w(])"
         },
         {
           "name": "storage.type.khipu",

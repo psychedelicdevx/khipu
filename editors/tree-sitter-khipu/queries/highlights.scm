@@ -80,6 +80,7 @@
 
 (test_block keyword: (identifier) @keyword)
 (type_declaration keyword: (identifier) @keyword)
+(setup_block keyword: (identifier) @keyword)
 (contract keyword: (identifier) @keyword)
 (select_statement keyword: (identifier) @keyword.conditional)
 

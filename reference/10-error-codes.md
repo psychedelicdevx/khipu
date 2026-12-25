@@ -110,7 +110,7 @@ let size = match n {
 
 ### K105: a statement where it cannot stand
 
-`return` belongs in a function, `break` and `continue` in a loop, and `test`, `example` and `type` at the top level.
+`return` belongs in a function, `break` and `continue` in a loop, and `test`, `before`, `after`, `example` and `type` at the top level.
 
 ```js
 let n = 3
@@ -1563,6 +1563,32 @@ test "nobody takes more than there is" fails "requires amount <= balance" {
 }
 ```
 
+### K508: a snapshot that differs
+
+`assert_snapshot` compares a value with a file written by an earlier `khipu test --update`, and the two differ, or there is no such file yet. When the new value is the right one, `khipu test --update` keeps it. The same code stands for one name used for two different values, and for `assert_snapshot` in a program that `khipu test` did not start.
+
+```js
+test "the page" {
+    assert_snapshot("page", "<h1>Khipu</h1>")
+}
+```
+
+```error
+error[K508]: there is no snapshot 'page' yet; khipu test --update writes snapshots/main/page.txt
+ --> main.kp:2
+  |
+2 |     assert_snapshot("page", "<h1>Khipu</h1>")
+  |                      ^^^^
+```
+
+Right, for a text as short as this one:
+
+```js
+test "the page" {
+    assert_eq("<h1>" + "Khipu" + "</h1>", "<h1>Khipu</h1>")
+}
+```
+
 ## Tasks
 
 ### K601: a deadlock
@@ -1925,6 +1951,32 @@ let db = Sqlite.connect(":memory:")
 db.transaction(fn(tx: Database) {
     tx.execute("create table users (name text)", [])
 })
+```
+
+### K925: a migration that cannot be applied
+
+Each file runs in a transaction that `Migrate.run` begins and commits. A file that was applied stays as it is, and what comes next goes into a new file with a higher number.
+
+```js
+File.write("001_users.sql", "create table users (name text); commit")
+let db = Sqlite.connect(":memory:")
+Migrate.run(db, ".")
+```
+
+```error
+error[K925]: migration 001_users.sql: it ended the transaction it runs in; leave out begin, commit and rollback
+ --> main.kp:3
+  |
+3 | Migrate.run(db, ".")
+  | ^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+File.write("001_users.sql", "create table users (name text)")
+let db = Sqlite.connect(":memory:")
+Migrate.run(db, ".")
 ```
 
 ### K908: a cookie, session, token or password that is not accepted

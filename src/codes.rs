@@ -23,6 +23,16 @@ const CODES: &[(&str, &str, &[&str])] = &[
     ("K505", RUNTIME, &["~ costs *, but *"]),
     ("K506", RUNTIME, &["~ had not ended after *"]),
     ("K507", RUNTIME, &["the test should fail with *"]),
+    (
+        "K508",
+        RUNTIME,
+        &[
+            "there is no snapshot '*' yet; *",
+            "snapshot '*' differs: *",
+            "snapshot '*' is taken twice *",
+            "assert_snapshot needs khipu test, *",
+        ],
+    ),
     ("K504", ANY, &["reached a '?', *", "~ has no body yet"]),
     (
         "K101",
@@ -403,6 +413,11 @@ const CODES: &[(&str, &str, &[&str])] = &[
             "this handle was made *",
             "this database handle was not made by connect",
         ],
+    ),
+    (
+        "K925",
+        ANY,
+        &["migration *", "migrations are still being applied *"],
     ),
     (
         "K906",

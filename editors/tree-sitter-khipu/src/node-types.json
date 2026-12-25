@@ -722,6 +722,10 @@
           "named": true
         },
         {
+          "type": "setup_block",
+          "named": true
+        },
+        {
           "type": "struct_declaration",
           "named": true
         },
@@ -4586,6 +4590,10 @@
             "named": true
           },
           {
+            "type": "setup_block",
+            "named": true
+          },
+          {
             "type": "struct_declaration",
             "named": true
           },
@@ -4649,6 +4657,32 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "setup_block",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "keyword": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -4892,6 +4926,10 @@
         },
         {
           "type": "select_statement",
+          "named": true
+        },
+        {
+          "type": "setup_block",
           "named": true
         },
         {

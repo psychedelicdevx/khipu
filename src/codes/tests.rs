@@ -121,6 +121,7 @@ fn every_message_in_the_source_has_a_code() {
                 "package.rs",
                 "watch.rs",
                 "lsp.rs",
+                "suite.rs",
             ]
             .contains(&name)
                 || !name.ends_with(".rs")

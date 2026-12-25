@@ -27,27 +27,37 @@ pub struct Cost {
     pub measured: Measured,
 }
 
-pub fn check_costs(program: &Block, interpreter: &mut Interpreter) -> Vec<Cost> {
+pub fn check_costs(
+    program: &Block,
+    interpreter: &mut Interpreter,
+    wants: &dyn Fn(&str) -> bool,
+    tried: &mut dyn FnMut(Cost),
+) {
     let world = World::of(program);
     let unwritten = unwritten_functions(program);
-    world
-        .targets
-        .iter()
-        .filter_map(|target| {
-            let Expr::Function { costs, .. } = target.function else {
-                return None;
-            };
-            let costs = costs.as_ref()?;
-            if unwritten.iter().any(|(_, name)| *name == target.name) {
-                return None;
-            }
-            Some(Cost {
-                name: target.name.replace('#', "."),
-                text: costs.text.clone(),
-                measured: world.measure(target, costs, interpreter),
-            })
-        })
-        .collect()
+    for target in &world.targets {
+        let Some(costs) = target.costs() else {
+            continue;
+        };
+        let name = target.name.replace('#', ".");
+        if !wants(&name) || unwritten.iter().any(|(_, name)| *name == target.name) {
+            continue;
+        }
+        tried(Cost {
+            name,
+            text: costs.text.clone(),
+            measured: world.measure(target, costs, interpreter),
+        });
+    }
+}
+
+impl Target<'_> {
+    pub(super) fn costs(&self) -> Option<&Costs> {
+        match self.function {
+            Expr::Function { costs, .. } => costs.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

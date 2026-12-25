@@ -91,6 +91,25 @@ When the input or the output is not a terminal, as in `echo '1 + 1' | khipu`, th
 
 `khipu api` prints the standard library as signatures: every built-in function, then every function and struct of `src/prelude.kp` with its `uses`, `requires`, `ensures`, `costs` and `example` lines and without its body, about 560 lines in all. `khipu api Http` prints only what is named `Http`, a struct, a function or the methods of a type such as `string`; a name that is not there is an error listing the names that are. `khipu api main.kp` does the same for a program's own top-level functions, structs and enums, formatted first, and `khipu api main.kp area` for one of them. With `--json` each declaration is one line, `{"name": ..., "text": ...}`.
 
+## Testing
+
+`khipu test` runs the [tests, examples and contracts](../reference/05-functions-and-contracts.md#tests) of every file of the project, several files at a time, and prints them in order. `khipu test shop.kp` runs one file, `khipu test lib` one folder.
+
+```bash
+khipu test --only basket
+khipu test --slowest
+khipu test --update
+khipu test --record tapes
+```
+
+- `--only <text>` runs only the tests whose name has the text in it. A function's examples and contracts go by the function's name.
+- `--slowest` lists the ten slowest tests at the end.
+- `--update` writes the [snapshots](../reference/05-functions-and-contracts.md#snapshots) that are new or have changed; look at them with `git diff`.
+- `--record <folder>` runs a test that failed again until it fails again, and keeps a recording of that run. `khipu replay tapes/shop-pays-once.tape` then repeats exactly that failure, with the same clock, random numbers, answers and order of tasks, as often as it takes to understand it. A test that passes twenty times in a row is said to have done so.
+- `--jobs 1` tests one file at a time, for files that share a port or a database.
+
+`before { ... }` and `after { ... }` in a file run [around each of its tests](../reference/05-functions-and-contracts.md#before-and-after-each-test).
+
 ## Changing a program by its names
 
 Three commands change a program by what its names mean rather than by their text, so a comment, a string or another variable that happens to be spelled the same is left alone.
@@ -131,7 +150,7 @@ The project is the nearest folder above with a `khipu.json`, or the current fold
 | Tool | Arguments |
 |---|---|
 | `check` | `files` |
-| `test` | `files`, `allow`, `seconds` |
+| `test` | `files` or folders (the whole project when left out), `only`, `allow`, `seconds` |
 | `run` | `file` (the project's main file when left out), `args`, `input`, `allow`, `seconds` |
 | `api` | `name`, `file` |
 | `rename` | `name`, `to`, `dry_run` |

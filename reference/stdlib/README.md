@@ -4,7 +4,7 @@ Every function the language comes with, a page for each part of the library. An 
 
 | Page | Holds |
 |---|---|
-| [Built-in functions](builtins.md) | `print`, `len`, `push`, `range`, `assert`, `assert_eq` |
+| [Built-in functions](builtins.md) | `print`, `len`, `push`, `range`, `assert`, `assert_eq`, `assert_snapshot` |
 | [Strings](strings.md) | the methods of `string` |
 | [Lists](lists.md) | the methods of `list` |
 | [Maps](maps.md) | `Map` and the methods of `map` |
@@ -21,7 +21,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Time](time.md) | `Time` |
 | [Json](json.md) | `Json` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
-| [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite` |
+| [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite`, `Migrate` |
 | [Redis](redis.md) | `Redis` |
 | [Log](log.md) | `Log` |
 | [Metrics](metrics.md) | `Metrics` |

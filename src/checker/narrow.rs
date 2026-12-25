@@ -58,7 +58,7 @@ impl Frame {
                     walk_expr(function, false, &mut free);
                     body
                 }
-                Node::Stmt(Stmt::Test(_, _, body)) => {
+                Node::Stmt(Stmt::Test(_, body)) => {
                     walk_block(body, true, &mut free);
                     body
                 }

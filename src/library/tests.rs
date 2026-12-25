@@ -58,9 +58,14 @@ fn every_example_of_the_library_holds() {
     interpreter.run(&setup).unwrap();
     assert!(tests.len() > 200, "{}", tests.len());
     for (line, stmt) in tests {
-        if let Stmt::Test(title, _, body) = stmt {
+        if let Stmt::Test(test, body) = stmt {
             let ran = interpreter.run(&body);
-            assert!(ran.is_ok(), "line {line}, {title}: {:?}", ran.err());
+            assert!(
+                ran.is_ok(),
+                "line {line}, {}: {:?}",
+                test.title(),
+                ran.err()
+            );
         }
     }
 }

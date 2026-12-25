@@ -378,6 +378,29 @@ test "nobody takes more than there is" fails "requires amount <= balance" {
 
 The test passes because the call stops with that error. It fails if the call goes through, or if some other error comes first, and then that error is shown. The first error ends the test, so each refused call gets a test of its own.
 
+Tests that change something shared can start fresh each time. `before { ... }` runs before every test of the file, and `after { ... }` after it, even if it failed:
+
+```js
+let basket: list<string> = []
+
+before {
+    basket = ["tea"]
+}
+
+test "adds" {
+    push(basket, "bread")
+    assert_eq(basket, ["tea", "bread"])
+}
+
+test "starts with tea" {
+    assert_eq(basket, ["tea"])
+}
+```
+
+A value too long to write into a test, such as a page of HTML, can be kept in a file instead. `assert_snapshot("page", render(order))` compares it with `snapshots/<your file>/page.txt`, and `khipu test --update` writes that file. Read it once, commit it, and from then on every change to the page shows up as a failing test with the lines that differ.
+
+As a program grows, `khipu test` without a file tests all of it, `khipu test --only basket` only the tests with that word in their name, and `khipu test --slowest` says which ones take the time. If a test fails only now and then, `khipu test --record tapes` runs it again until it does and keeps a recording that `khipu replay` repeats exactly.
+
 ## Exercises
 
 1. Write `sqrt_of(x: number) -> number` that `requires x >= 0` and `ensures result * result` is close to `x` (compare with a small tolerance, written as `Math.abs(result * result - x) < 0.001`), and prints `sqrt_of(16)`.

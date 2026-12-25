@@ -104,6 +104,8 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/lexer.rs` | Turns source text into tokens |
 | `src/error.rs` | Errors that show the line and point at the problem, the calls that led to a run-time error, the stage that found it, and the same error as one line of JSON for `--json` |
 | `src/cost.rs`, `src/property/costs.rs` | What a `costs` clause can say and when work outgrows it; running a function at growing sizes for `khipu test` |
+| `src/suite.rs` | `khipu test`: its words, a process for each file and their output in order, running one file's tests, and recording the ones that failed |
+| `src/snapshot.rs`, `src/differ.rs` | `assert_snapshot` and its files; where two values part, for it and `assert_eq` |
 | `src/property.rs` | The random calls of `khipu test`: which functions are safe to call, making up arguments of a type, and shrinking a failure to the smallest call that still fails |
 | `src/names.rs` | What every name in a project means: the scopes of a file, its imports, and who owns a field, from the positions the parser and checker note down |
 | `src/edit.rs` | `khipu rename`, `move` and `extract`, their diffs, and the check that no name changed its meaning |
@@ -126,7 +128,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/lists.rs`, `src/text.rs`, `src/number.rs`, `src/records.rs` | The Rust under the newer methods of lists, strings, numbers and records, and the seeded generator behind `Random`; `src/text/graphemes.txt` holds the ranges of Unicode 17 that keep a character in one piece, one letter for each class |
 | `src/bigint.rs`, `src/decimal.rs` | `BigInt` and `Decimal`: limbs of nine decimal digits, so text goes in and out without a conversion, Karatsuba's multiplication and Knuth's division |
 | `src/http.rs`, `src/http/` | HTTP native functions in the parent, `Json` (`json.rs`: a reader that makes values as it goes and a writer that walks them, with `serde_json` for strings, long numbers and the text of errors), request parsing (`request.rs`), the event loop (`server.rs`), the client (`client.rs`), WebSocket framing (`websocket.rs`), response writing (`response.rs`) and TLS (`tls.rs`); each concern keeps its own tests |
-| `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`) |
+| `src/db.rs`, `src/db/` | The natives behind `Database` and `Redis` in the parent, with the backend each pool number belongs to, and the pools and transaction leases every backend shares (`pool.rs`), and `Migrate` (`migrate.rs`) |
 | `src/postgres.rs`, `src/postgres/` | Protocol messages (`messages.rs`), the URL, TLS, SCRAM sign-in and queries (`connection.rs`), the type mapping (`types.rs`), and their tests |
 | `src/mysql.rs`, `src/mysql/` | Packets (`messages.rs`), signing in, prepared statements and the state of a transaction (`connection.rs`), `$1` turned into `?` and the type mapping (`types.rs`) for `Mysql`, and their tests, which run against a real server when `KHIPU_MYSQL_URL` or `KHIPU_MARIADB_URL` is set |
 | `src/sqlite.rs`, `src/sqlite/` | Opening a file or memory database, `$1` parameters bound by number, the type mapping and transactions for `Sqlite`, and their tests |

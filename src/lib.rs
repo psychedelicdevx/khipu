@@ -33,6 +33,7 @@ pub mod cookie;
 pub mod cost;
 pub mod db;
 mod decimal;
+mod differ;
 pub mod edit;
 mod encoding;
 pub mod error;
@@ -84,9 +85,12 @@ mod records;
 pub mod redis;
 pub mod session;
 pub mod shape;
+mod snapshot;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 pub mod stdlib;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod suite;
 pub mod task;
 #[cfg(test)]
 mod testing;

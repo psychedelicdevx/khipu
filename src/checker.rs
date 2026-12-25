@@ -1321,8 +1321,8 @@ impl Checker {
                     checker.methods(decl)
                 })?;
             }
-            Stmt::Test(title, _, body) => {
-                self.function(title, &[], &[], &[], &None, None, body, None)?;
+            Stmt::Test(test, body) => {
+                self.function(test.title(), &[], &[], &[], &None, None, body, None)?;
             }
             Stmt::Break | Stmt::Continue => self.flow.jump(stmt),
             Stmt::Enum(_) => {}
