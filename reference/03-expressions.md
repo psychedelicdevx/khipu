@@ -261,7 +261,7 @@ error[K402]: 3 << 52 does not fit, '<<' gives numbers from -9007199254740992 to 
  --> main.kp:1
   |
 1 | print(3 << 52)
-  |       ^^^^^^^
+  |         ^^
 ```
 
 ## Comparison and equality
@@ -632,12 +632,12 @@ fn read(value) -> string {
     }
 }
 
-print(read(Shape.Rect(3, 0)), read(Shape.Circle(2)), sep(), read({ kind: "move", to: { x: 1, y: 2 } }))
-print(read([7, 8, 9]), sep(), read(17.5), sep(), read(120), sep(), read("?"))
-
 fn sep() -> string {
     return "/"
 }
+
+print(read(Shape.Rect(3, 0)), read(Shape.Circle(2)), sep(), read({ kind: "move", to: { x: 1, y: 2 } }))
+print(read([7, 8, 9]), sep(), read(17.5), sep(), read(120), sep(), read("?"))
 ```
 
 ```output
