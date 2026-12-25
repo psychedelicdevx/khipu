@@ -50,19 +50,6 @@ def pattern(dice, depth):
     return dice.choice(PLACES)
 
 
-def loops_on_nothing(tree):
-    for op, value in tree:
-        name = str(op)
-        if name in ("MAX_REPEAT", "MIN_REPEAT"):
-            if value[2].getwidth()[0] == 0 or loops_on_nothing(value[2]):
-                return True
-        elif name == "SUBPATTERN" and loops_on_nothing(value[3]):
-            return True
-        elif name == "BRANCH" and any(loops_on_nothing(branch) for branch in value[1]):
-            return True
-    return False
-
-
 def expected(regex, text):
     first = regex.search(text)
     found = [[m.start(), m.end(), [m.group(), *m.groups()]] for m in regex.finditer(text)]
@@ -81,8 +68,6 @@ def main():
     while len(cases) < count:
         source = pattern(dice, 4)
         theirs = re.compile(source.replace("(?m:$)", "\0").replace("$", r"\Z").replace("\0", "(?m:$)"))
-        if loops_on_nothing(re._parser.parse(theirs.pattern)):
-            continue
         for _ in range(3):
             text = "".join(dice.choice(LETTERS) for _ in range(dice.randint(0, 14)))
             cases.append({"pattern": source, "text": text})

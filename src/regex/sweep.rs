@@ -27,8 +27,8 @@ impl Ahead<'_> {
         for (step, kind) in self.steps.iter().enumerate() {
             let found = match (kind, class, next) {
                 (Step::Match, ..) => true,
-                (Step::Char(set), Some(class), Some(next)) => {
-                    next[step + 1] && self.classes.holds(*set, class)
+                (Step::Char(set, to), Some(class), Some(next)) => {
+                    next[*to as usize] && self.classes.holds(*set, class)
                 }
                 _ => false,
             };
@@ -64,7 +64,7 @@ fn leads(steps: &[Step]) -> Vec<Vec<u32>> {
                 leads[second as usize].push(step);
             }
             Step::Save(_) | Step::Look(_) => leads[step as usize + 1].push(step),
-            Step::Char(_) | Step::Match => {}
+            Step::Char(..) | Step::Match => {}
         }
     }
     leads
@@ -95,7 +95,7 @@ fn follow(steps: &[Step], from: u32, at: usize, reach: &Reach, slots: &mut [usiz
                     step += 1;
                 }
                 Step::Look(_) => step += 1,
-                Step::Char(_) | Step::Match => return step,
+                Step::Char(..) | Step::Match => return step,
             }
         }
     }
@@ -122,8 +122,8 @@ impl Walk<'_> {
                 None => return Ok(()),
             };
             let step = follow(self.steps, step, at, reach, &mut slots);
-            if self.steps[step as usize] != Step::Match {
-                self.open = Some((step + 1, slots));
+            if let Step::Char(_, to) = self.steps[step as usize] {
+                self.open = Some((to, slots));
                 return Ok(());
             }
             slots[1] = at;

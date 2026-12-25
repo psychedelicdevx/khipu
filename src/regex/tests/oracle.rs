@@ -81,7 +81,7 @@ impl Oracle<'_> {
                     && end == at
                     && done + 1 >= repeat.min
                 {
-                    true => done < repeat.min.max(1) && then(oracle, end, slots),
+                    true => then(oracle, end, slots),
                     false => oracle.repeat(repeat, done + 1, end, slots, then),
                 },
             )

@@ -253,7 +253,7 @@ A flag holds to the end of the group it stands in. Several are written together,
 
 ## Which match is found
 
-The match that starts first. Of those that start there it is the one a reader would find by trying: a choice prefers its left side, and a repeat takes as many as it can, or as few with `?`. So `a|ab` finds `a` in `"ab"`, as in Perl, Python and JavaScript. A group inside a repeat holds what it matched last. A round of a repeat that matches the empty text does not count, unless it is the first, and then it is the only one.
+The match that starts first. Of those that start there it is the one a reader would find by trying: a choice prefers its left side, and a repeat takes as many as it can, or as few with `?`. So `a|ab` finds `a` in `"ab"`, as in Perl, Python and JavaScript. A group inside a repeat holds what it matched last. A round of a repeat that matches the empty text ends the repeat.
 
 ## What is not supported
 
