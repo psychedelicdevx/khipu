@@ -1606,8 +1606,37 @@ impl Checker {
         }
     }
 
+    fn optional_call(
+        &mut self,
+        target: &Expr,
+        method: &str,
+        at: usize,
+        args: &[Expr],
+    ) -> Result<Type, Error> {
+        let (target, optional) = match self.expression(target)? {
+            Type::Optional(inner) => (*inner, true),
+            Type::None => (Type::Any, false),
+            other => (other, false),
+        };
+        self.scopes
+            .push(HashMap::from([("#target".to_string(), target)]));
+        let target = Box::new(Expr::Variable("#target".to_string()));
+        let returned = self.call(&Expr::Field(target, method.to_string(), at), args);
+        self.scopes.pop();
+        Ok(match returned? {
+            Type::Any => Type::Any,
+            Type::None => Type::None,
+            Type::Optional(inner) => Type::Optional(inner),
+            other if optional => Type::Optional(Box::new(other)),
+            other => other,
+        })
+    }
+
     #[inline(never)]
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Type, Error> {
+        if let Expr::OptionalField(target, method, at) = callee {
+            return self.optional_call(target, method, *at, args);
+        }
         if let Expr::Field(target, method, at) = callee {
             let target_type = self.expression(target)?;
             self.owned(*at, &target_type);
@@ -1677,6 +1706,13 @@ impl Checker {
                     if let Type::StructDef(owner) = &target_type
                         && owner.home.is_none()
                     {
+                        if let ("Regex", "compile", [Expr::Str(pattern)]) =
+                            (&*owner.text, method.as_str(), args)
+                            && returned == Type::Struct(owner.clone())
+                            && let Err(message) = crate::regex::check(pattern)
+                        {
+                            return self.fail(message);
+                        }
                         self.mark(&format!("{owner}.{method}"));
                         self.hold(args, &format!("{owner}.{method}"));
                     }
@@ -2246,7 +2282,7 @@ fn label(callee: &Expr) -> String {
         Expr::Line(_, inner) => label(inner),
         Expr::Variable(name) => name.clone(),
         Expr::Field(target, method, _) => match &**target {
-            Expr::Variable(name) => format!("{name}.{method}"),
+            Expr::Variable(name) if name != "#target" => format!("{name}.{method}"),
             _ => method.clone(),
         },
         _ => "this function".to_string(),

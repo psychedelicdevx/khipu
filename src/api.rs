@@ -39,10 +39,12 @@ pub fn outline(source: &str) -> Vec<Item> {
         let line = lines[at];
         if line.starts_with("fn ") {
             let (header, next) = header(&lines, at, "");
-            items.push(Item {
-                name: declared(&header[0]),
-                text: header.join("\n"),
-            });
+            if !line.contains("#(") {
+                items.push(Item {
+                    name: declared(&header[0]),
+                    text: header.join("\n"),
+                });
+            }
             at = next;
         } else if (line.starts_with("struct ") || line.starts_with("enum ")) && line.ends_with('{')
         {
@@ -214,7 +216,7 @@ mod tests {
         let items = outline(crate::stdlib::PRELUDE);
         let functions = crate::stdlib::PRELUDE
             .lines()
-            .filter(|line| line.trim_start().starts_with("fn "))
+            .filter(|line| line.trim_start().starts_with("fn ") && !line.contains("#("))
             .count();
         let kept: usize = items
             .iter()

@@ -26,11 +26,6 @@ const OPTIONS: [&str; 7] = [
     "http_only",
     "same_site",
 ];
-const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
 pub fn parse(header: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for pair in header.split(';') {
@@ -73,16 +68,7 @@ fn parse_native(args: &[Value]) -> Result<Value, String> {
 }
 
 pub fn http_date(secs: u64) -> String {
-    let (year, month, day) = crate::log::civil(secs);
-    let clock = secs % 86_400;
-    format!(
-        "{}, {day:02} {} {year:04} {:02}:{:02}:{:02} GMT",
-        WEEKDAYS[(secs / 86_400 % 7) as usize],
-        MONTHS[(month - 1) as usize],
-        clock / 3600,
-        clock % 3600 / 60,
-        clock % 60
-    )
+    crate::time::text::http(i64::try_from(secs).unwrap_or(i64::MAX))
 }
 
 fn forbidden_in_value(c: char) -> bool {

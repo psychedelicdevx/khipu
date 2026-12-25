@@ -1,0 +1,72 @@
+struct Ask {
+    words: list<string>,
+    answer: channel,
+}
+
+struct Entry {
+    key: string,
+    value: string,
+}
+
+let asks = channel()
+
+fn answer(store: list<Entry>, words: list<string>) -> string {
+    let name = words[0].upper()
+    if name == "SET" && words.len() == 3 {
+        for entry in store {
+            if entry.key == words[1] {
+                entry.value = words[2]
+                return "ok"
+            }
+        }
+        store.push(Entry { key: words[1], value: words[2] })
+        return "ok"
+    }
+    if name == "GET" && words.len() == 2 {
+        for entry in store {
+            if entry.key == words[1] {
+                return "= ${entry.value}"
+            }
+        }
+        return "none"
+    }
+    if name == "KEYS" && words.len() == 1 {
+        return "= ${store.map(fn(entry: Entry) -> string { return entry.key }).sorted().join(" ")}"
+    }
+    return "error: write GET key, SET key value or KEYS"
+}
+
+fn keeper() {
+    let store: list<Entry> = []
+    while true {
+        let ask = receive(asks)
+        send(ask.answer, answer(store, ask.words))
+    }
+}
+
+fn handle(connection: Connection) uses Net {
+    connection.timeout(60)
+    let mine = channel()
+    let line: any = connection.read_line()
+    while line != none {
+        send(asks, Ask { words: line.trim().split(" "), answer: mine })
+        if !connection.write("${receive(mine)}\n") {
+            return
+        }
+        line = connection.read_line()
+    }
+}
+
+test "values are kept by key" {
+    let store: list<Entry> = []
+    assert_eq(answer(store, ["GET", "a"]), "none")
+    assert_eq(answer(store, ["set", "a", "1"]), "ok")
+    assert_eq(answer(store, ["GET", "a"]), "= 1")
+    assert_eq(answer(store, ["SET", "a", "2"]), "ok")
+    assert_eq(answer(store, ["GET", "a"]), "= 2")
+    assert_eq(answer(store, ["KEYS"]), "= a")
+    assert(answer(store, ["DEL", "a"]).starts_with("error"))
+}
+
+spawn(keeper)
+Net.listen(8080).serve(handle)

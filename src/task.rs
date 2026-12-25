@@ -26,6 +26,12 @@ impl Channel {
     }
 
     #[must_use]
+    pub fn port<T: Endpoint>(&self) -> Option<&T> {
+        let port: &dyn std::any::Any = &**self.port.get()?;
+        port.downcast_ref()
+    }
+
+    #[must_use]
     pub fn next(&self) -> Value {
         let queued = lock(&self.state).queue.pop_front();
         queued.map_or(Value::None, |graph| unpack(&graph).remove(0))
@@ -42,13 +48,21 @@ impl Channel {
     }
 }
 
-pub trait Endpoint: Send + Sync {
+pub trait Endpoint: std::any::Any + Send + Sync {
     fn send(&self, value: &Value) -> Result<bool, String>;
     fn close(&self, code: u16, reason: &str);
     fn protocol(&self) -> Option<String>;
+    fn held(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        None
+    }
     fn timed(&self) -> bool {
         false
     }
+}
+
+#[must_use]
+pub fn held(channel: &Channel) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+    channel.port.get()?.held()
 }
 
 pub fn protocol(channel: &Channel) -> Option<String> {
@@ -90,6 +104,11 @@ pub fn deliver_record(channel: &Channel, fields: Vec<(String, Slot)>) {
 
 pub fn pending(channel: &Channel) -> usize {
     lock(&channel.state).queue.len()
+}
+
+#[must_use]
+pub fn open(channel: &Channel) -> bool {
+    !lock(&channel.state).closed
 }
 
 pub fn seal(channel: &Channel) {
@@ -963,6 +982,32 @@ pub fn waker() -> impl Fn() + Send + 'static {
     }
 }
 
+pub struct Parked {
+    worker: usize,
+    task: u64,
+    program: Program,
+}
+
+impl Parked {
+    #[must_use]
+    pub fn begin() -> Option<Parked> {
+        let (worker, task) = running()?;
+        let program = program();
+        lock(&program.world).waiting.insert(task, false);
+        program.wake.notify_all();
+        Some(Parked {
+            worker,
+            task,
+            program,
+        })
+    }
+
+    pub fn wake(self) {
+        lock(&self.program.world).waiting.remove(&self.task);
+        wake(self.worker, self.task);
+    }
+}
+
 pub fn keep_failures(first: u64) {
     lock(&program().world).failures = Some((first, Vec::new()));
 }
@@ -991,6 +1036,11 @@ pub fn next_id() -> u64 {
 
 pub fn set_program(path: &str, source: &str) {
     let _ = PROGRAM.set((path.to_string(), source.to_string()));
+}
+
+#[must_use]
+pub fn program_path() -> &'static str {
+    PROGRAM.get().map_or("", |(path, _)| path)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
