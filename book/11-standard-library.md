@@ -173,7 +173,7 @@ Swam in the lake.
 # june
 Planted beans.
 
-48 bytes in notes
+47 bytes in notes
 ```
 
 `File.replace` writes the file in one step, so nobody ever reads half of it. For something you need only while the program runs, `File.temporary()` and `File.temporary_folder()` give a path that is gone when the program ends.
