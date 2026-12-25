@@ -71,6 +71,32 @@ pub fn http_date(secs: u64) -> String {
     crate::time::text::http(i64::try_from(secs).unwrap_or(i64::MAX))
 }
 
+pub fn from_http_date(text: &str) -> Option<u64> {
+    let (_, text) = text.split_once(',')?;
+    let mut parts = text.split([' ', '-', ':']).filter(|part| !part.is_empty());
+    let mut number = |most: i64| {
+        let part = parts.next()?;
+        let month = (1..=12).find(|&month| {
+            let name = crate::time::text::month(month);
+            name[..3].eq_ignore_ascii_case(part)
+        });
+        month
+            .or_else(|| part.parse().ok())
+            .filter(|number| (0..=most).contains(number))
+    };
+    let (day, month, year) = (number(31)?, number(12)?, number(9999)?);
+    let seconds = number(23)? * 3600 + number(59)? * 60 + number(60)?;
+    let year = match year {
+        0..70 => year + 2000,
+        70..100 => year + 1900,
+        _ => year,
+    };
+    if day == 0 || month == 0 || year < 1970 {
+        return Some(0);
+    }
+    u64::try_from(crate::time::days(year, month, day) * 86_400 + seconds).ok()
+}
+
 fn forbidden_in_value(c: char) -> bool {
     c.is_ascii_control() || !c.is_ascii() || matches!(c, ' ' | ';' | ',' | '"' | '\\')
 }

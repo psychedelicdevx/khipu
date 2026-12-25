@@ -26,7 +26,7 @@ Every function the language comes with, a page for each part of the library. An 
 | [Url](url.md) | `Url` |
 | [Uuid](uuid.md) | `Uuid` |
 | [Csv](csv.md) | `Csv` |
-| [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
+| [Http](http.md) | `Http`, `HttpClient`, `Request`, `Response`, `Route`, `match_path`, `Html` |
 | [Net](net.md) | `Net`, `Connection`, `Listener`, `Udp` |
 | [Mail](mail.md) | `Mail`, `Smtp` |
 | [Databases](database.md) | `Database`, `Postgres`, `Mysql`, `Sqlite`, `Migrate` |

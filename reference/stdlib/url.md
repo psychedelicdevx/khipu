@@ -117,3 +117,28 @@ page is 2
 tag is hot drinks
 tag=tea&tag=a%3Db
 ```
+
+## join
+
+```text
+fn Url.join(base: string, link: string) -> string
+```
+
+The address that a link on the page `base` leads to, by the rules of RFC 3986. Space around the link is left out. Nothing is asked over the network, and nothing in the link is encoded or decoded.
+
+```js
+let page = "https://example.com/shop/list?page=2"
+print(Url.join(page, "item/7"))
+print(Url.join(page, "../about#us"))
+print(Url.join(page, "//cdn.example.com/a.js"))
+print(Url.join(page, "?page=3"))
+```
+
+```output
+https://example.com/shop/item/7
+https://example.com/about#us
+https://cdn.example.com/a.js
+https://example.com/shop/list?page=3
+```
+
+A base without a scheme is the error `Url.join needs a base with a scheme such as https://, got '/shop'`.

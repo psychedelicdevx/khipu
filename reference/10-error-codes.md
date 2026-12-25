@@ -2070,7 +2070,7 @@ Metrics.counter("page_views", {})
 
 ### K920: a request that is not what the handler asked for
 
-The client sent something else than the handler reads. In a handler this is not a fault of the program: the client gets the message with a status from 400 to 499, and nothing goes to the log.
+The client sent something else than the handler reads. In a handler this is not a fault of the program: the client gets the message with a status from 400 to 499, and nothing goes to the log. Only a handler that took longer than the `timeout` of its [route](stdlib/http.md#route) is in the log too, and its client gets a 504.
 
 ```js
 let request = Request { method: "POST", path: "/", query: "", query_params: {}, headers: { "content-type": "application/json" }, body: "{}", bytes: bytes([]) }

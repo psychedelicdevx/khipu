@@ -57,6 +57,124 @@ A connection is kept for the next request to the same server, up to 4 seconds, w
 | a header name or value that HTTP does not allow | `cannot reach http://localhost:8080/: http: invalid HTTP header name` |
 | a value that JSON cannot hold | the errors of [`Json.stringify`](json.md#stringify) |
 
+## request_with
+
+```text
+fn Http.request_with(method: string, url: string, options: record) -> Response uses Http
+```
+
+As `request`, with options for one call. All of them may be left out:
+
+| Option | Meaning | Default |
+|---|---|---|
+| `headers` | a record of headers to send | none |
+| `body` | a string or `bytes`, with `POST`, `PUT` and `PATCH` | empty |
+| `timeout` | seconds until the call is given up, redirects included | 30 |
+| `max_body` | the most bytes the reply may have | 10485760 |
+| `truncate` | `true` takes the first `max_body` bytes of a longer reply instead of an error | `false` |
+| `redirects` | how many redirects are followed, 0 to 20; with 0 the redirect itself is the reply | 10 |
+
+`reply.url` is the address that answered in the end. When a redirect leads to another host, `authorization` and `cookie` are not sent there, and `--allow` asks for each host on the way.
+
+```js
+fn handle(request: Request) -> Response {
+    if request.path == "/old" {
+        return Response.redirect("/new")
+    }
+    return Response.text("a long page")
+}
+
+Http.serve(8080, handle)
+```
+
+```js
+let page = Http.request_with("GET", "http://localhost:8080/old", { timeout: 5, max_body: 6, truncate: true })
+print(page.body, page.url?.ends_with("/new"))
+print(Http.request_with("GET", "http://localhost:8080/old", { redirects: 0 }).status)
+```
+
+```output
+a long true
+303
+```
+
+| Case | Error |
+|---|---|
+| a reply longer than `max_body`, without `truncate` | `the reply from http://localhost:8080/new has more than 6 bytes` |
+| more redirects than `redirects` | `cannot reach http://localhost:8080/old: more than 2 redirects` |
+| a body with another method | `'body' needs POST, PUT or PATCH, got GET` |
+| an option that is not in the table | `Http.request_with has no option 'follow', the options are headers, body, timeout, max_body, truncate, redirects` |
+
+## client
+
+```text
+fn Http.client(options: record) -> HttpClient uses Http
+fn HttpClient.request(self, method: string, url: string, body: string, headers: record) -> Response uses Http
+fn HttpClient.get(self, url: string) -> Response uses Http
+fn HttpClient.post(self, url: string, body: string) -> Response uses Http
+fn HttpClient.post_json(self, url: string, value: any) -> Response uses Http
+fn HttpClient.get_all(self, urls: list<string>) -> list<Response> uses Http
+fn HttpClient.upload(self, url: string, fields: record, files: record) -> Response uses Http, File
+fn HttpClient.download(self, url: string, path: string) -> Response uses Http, File
+```
+
+For more than one call to the same service: a client keeps a beginning of the address, headers and cookies, and its connections stay open, which saves the time to open one for each call. Make it once at the top of the program; tasks and handlers can share it. The options, all of which may be left out:
+
+| Option | Means | Without it |
+|---|---|---|
+| `base` | the beginning of every address that does not begin with `http://` or `https://` | none |
+| `headers` | headers to send with every call; ones given to `request` take their place | none |
+| `timeout` | seconds until a call is given up | 30 |
+| `retries` | how often to try again, at most 20 | 0 |
+| `cookies` | whether to keep the cookies of the answers and send them back | `false` |
+
+```js
+fn handle(request: Request) -> Response {
+    if request.path == "/form" {
+        let form = request.form()
+        return Response.text("${form.get("name")} sent ${form.files[0].file_name}, ${form.files[0].size} bytes")
+    }
+    return Response.text("${request.path} for ${request.headers.authorization}")
+}
+
+Http.serve(8080, handle)
+```
+
+```js
+let api = Http.client({ base: "http://localhost:8080", headers: { authorization: "Bearer x" }, retries: 3 })
+print(api.get("/users").body)
+for reply in api.get_all(["/users/1", "/users/2"]) {
+    print(reply.body)
+}
+File.write("note.txt", "hello")
+print(api.upload("/form", { name: "Ada" }, { note: "note.txt" }).body)
+print(api.download("/report", "report.txt").status, File.read("report.txt"))
+```
+
+```output
+/users for Bearer x
+/users/1 for Bearer x
+/users/2 for Bearer x
+Ada sent note.txt, 5 bytes
+200 /report for Bearer x
+```
+
+- `get_all` asks for up to 8 addresses at the same time and gives the answers in the order of the addresses.
+- `upload` sends a form with `POST`: `fields` holds text, numbers and bools, `files` the path of a file for each name. The files are read while they are sent.
+- `download` writes the answer to a file while it comes, whatever its size, and gives a `Response` with an empty body. The file appears under its name only when it is whole. When the status is not 2xx no file is written and the body is in the `Response`. For `upload` and `download` the `timeout` is how long the other side may be silent, not how long the whole may take.
+- `retries` counts for an answer 429, 502, 503 or 504 and for a server that cannot be reached. The first pause is about half a second and each one is twice as long as the one before, up to 30 seconds, unless the server says how long with `retry-after`; when it wants more than a minute, its answer is given to the program. `POST` and `PATCH` are tried again only after a 429 or a 503, since after another failure nobody knows whether the server did what was asked.
+- The headers of a client go only to the address in `base`. A redirect to another server is followed without `authorization` and `cookie`.
+- Cookies are kept in memory and follow the rules of a browser for domain, path, `secure` and expiry.
+
+| Case | Error |
+|---|---|
+| an option that is not in the table | `Http.client has no option 'retry', the options are base, headers, timeout, retries, cookies` |
+| a `base` that is no web address | `cannot reach example.com: bad uri: example.com is missing scheme` |
+| more than 10 redirects | `cannot reach http://localhost:8080/: more than 10 redirects` |
+| a file that cannot be read or written | `cannot read note.txt: ` or `cannot write report.txt: ` and the reason |
+
+The errors of [`get`](#get-post-post_json-request) are the same here. An error in one address of `get_all` stops them all.
+
 ## events, events_with
 
 ```text
@@ -193,6 +311,8 @@ Http.serve_with(8080, handle, { max_body: 1000000, trusted_proxies: ["127.0.0.1"
 | `wait_timeout` | seconds a request may wait for a handler before it is answered 503 | 30 |
 | `trusted_proxies` | addresses of proxies whose `x-forwarded-for` header is believed for `request.ip` | none |
 
+Up to 4096 connections may wait to be accepted, or as many as the system allows. macOS allows 128 (`kern.ipc.somaxconn`) and resets those beyond, so a burst of several hundred at the same moment can lose a few there; Linux allows 4096.
+
 A number that is negative, or not whole where a count is wanted, is ignored and the usual value kept, and so is an option with a name that is not in the table.
 
 A request that is malformed or over a limit is answered 400 without the handler being called, and so is one whose body comes in chunks (`transfer-encoding: chunked`). When the handler stops with an error, or gives something that is not a valid response, the client gets a 500 that says only `internal server error`, the reason goes to the [log](log.md), and the server carries on.
@@ -306,10 +426,108 @@ struct Route {
     method: string,
     pattern: string,
     handler: any,
+    max_body: number?,
+    timeout: number?,
 }
 ```
 
 `method` is written in capitals, or is `"*"` for any. `handler` is a function of the request and the parameters, `fn(Request, list<list<string>>) -> Response`. It is not checked until a request reaches it, so a handler with the wrong number of parameters is a 500 then.
+
+`max_body` and `timeout` may be left out. A body with more than `max_body` bytes is answered 413 without the handler being called; `max_body` of [`serve_with`](#serve-serve_with) holds for every route and comes first. A handler that takes longer than `timeout` seconds is stopped, the client gets a 504, and the [log](log.md) says so. It is stopped while it calculates in Khipu or waits for a channel, and [`Http.get`](#get-post-post_json-request) gives up when the time is over. A database query, or a loop over numbers alone that runs as native code, is not cut short: the 504 comes when it ends.
+
+```js
+fn save(request: Request, params: list<list<string>>) -> Response {
+    return Response.text("${request.bytes.len()} bytes")
+}
+
+fn wait(request: Request, params: list<list<string>>) -> Response {
+    receive(channel())
+    return Response.no_content()
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "POST", pattern: "/notes", handler: save, max_body: 5 },
+    Route { method: "GET", pattern: "/wait", handler: wait, timeout: 0.1 },
+], missing))
+```
+
+```js
+print(Http.post("http://localhost:8080/notes", "hello").body)
+print(Http.post("http://localhost:8080/notes", "hello again").body)
+print(Http.get("http://localhost:8080/wait").status)
+```
+
+```output
+5 bytes
+the body may have at most 5 bytes, got 11
+504
+```
+
+| Case | Error |
+|---|---|
+| a `max_body` that is negative or not whole | `'max_body' of a route should be a whole number from 0 up, got -1` |
+| a `timeout` that is not above 0, or more than a day | `'timeout' of a route should be a number of seconds above 0 and up to 86400, got 0` |
+
+## cors, secure
+
+```text
+fn Http.cors(handler: fn(Request) -> Response, options: record) -> fn(Request) -> Response
+fn Http.secure(handler: fn(Request) -> Response, headers: record) -> fn(Request) -> Response
+```
+
+Each takes a handler and gives a handler that adds headers to every answer, errors as well. They go around a router, one around the other, and a function of your own that takes a handler and gives one fits between them.
+
+```js
+fn hello(request: Request) -> Response {
+    return Response.text("hello")
+}
+
+let api = Http.cors(hello, { origins: ["https://app.example.com"] })
+Http.serve(8080, Http.secure(api, { "x-frame-options": "SAMEORIGIN" }))
+```
+
+```js
+let reply = Http.request("GET", "http://localhost:8080/", "", { origin: "https://app.example.com" })
+print(reply.headers["access-control-allow-origin"], reply.headers["x-frame-options"])
+```
+
+```output
+https://app.example.com SAMEORIGIN
+```
+
+`cors` lets pages from other origins read the answers, and answers the question a browser asks first (an `OPTIONS` request with `access-control-request-method`) with a 204, without calling the handler. A page from an origin that is not listed gets no such header, and its browser keeps the answer from it. This guards the visitors of other pages, not the server: programs that are no browsers can ask what they like.
+
+| Option | Means | Without it |
+|---|---|---|
+| `origins` | the origins that may read, a list, or `"*"` for all | an error, it has to be said |
+| `methods` | the methods they may use | GET, HEAD, POST, PUT, PATCH, DELETE |
+| `headers` | the headers they may send | the ones the browser asks for |
+| `exposes` | the headers of the answer they may see besides the usual few | none |
+| `credentials` | whether cookies are sent along; not with `"*"` | `false` |
+| `max_age` | seconds a browser may remember the permission | 600 |
+
+`secure` adds these headers. What `headers` says takes the place of one, `none` leaves one out, and a header the handler set itself stays.
+
+| Header | Value | Prevents |
+|---|---|---|
+| `x-content-type-options` | `nosniff` | that a browser takes a file for something else than its type |
+| `x-frame-options` | `DENY` | that another page shows yours in a frame |
+| `referrer-policy` | `strict-origin-when-cross-origin` | that other sites learn the path a visitor came from |
+| `cross-origin-opener-policy` | `same-origin` | that a page that opened yours reaches into it |
+| `strict-transport-security` | `max-age=31536000` | that a browser that came over https comes back without it |
+
+A `content-security-policy` depends on the page, so it is not among them; add yours to `headers`.
+
+| Case | Error |
+|---|---|
+| no `origins` | `Http.cors needs the option origins, a list of origins or "*"` |
+| `"*"` with `credentials: true` | `Http.cors needs a list of origins to allow credentials, "*" is not enough` |
+| something that is not an origin | `'origins' should hold origins such as https://example.com, got 'example.com'` |
+| an option that is not in the table | `Http.cors has no option 'age', the options are origins, methods, headers, exposes, credentials, max_age` |
 
 ## match_path
 
@@ -344,6 +562,7 @@ struct Request {
     bytes: bytes,
     id: string?,
     ip: string?,
+    params: list<list<string>>?,
 }
 ```
 
@@ -358,30 +577,11 @@ struct Request {
 | `bytes` | the body as it came |
 | `id` | the id that [`Log`](log.md) writes on each line of this request |
 | `ip` | the client's address, without the port |
+| `params` | the parts of the path that the route names; read them with `param` |
 
-Reading a parameter or a header the client did not send is an error, as for any field a record does not have, and `??` does not prevent it. Ask `keys` first:
+Reading a field of `query_params` or `headers` that the client did not send is an error, as for any field a record does not have. [`query_param`](#requestparam-requestparam_number-requestquery_param-requestquery_number) gives `none` instead, and for a header ask `keys(request.headers)` first.
 
-```js
-fn page(request: Request) -> string {
-    let params = request.query_params
-    if keys(params).contains("page") {
-        return params.page
-    }
-    return "1"
-}
-
-fn asking(params: record) -> Request {
-    return Request { method: "GET", path: "/notes", query: "", query_params: params, headers: {}, body: "", bytes: bytes([]) }
-}
-
-print(page(asking({ page: "3" })), page(asking({})))
-```
-
-```output
-3 1
-```
-
-A program can make a `Request` itself, as the examples on these pages do to try a handler without a server; `id` and `ip` may be left out.
+A program can make a `Request` itself, as the examples on these pages do to try a handler without a server; `id`, `ip` and `params` may be left out.
 
 ## Request.json
 
@@ -389,7 +589,7 @@ A program can make a `Request` itself, as the examples on these pages do to try 
 fn Request.json(self) -> any
 ```
 
-The body as [`Json.parse`](json.md#parse) reads it, with the same errors, so a client that sends something else than JSON gets a 500.
+The body as [`Json.parse`](json.md#parse) reads it, with the same errors. In a handler that goes no further, a client that sends something else than JSON gets a 400 with that message.
 
 ```js
 fn total(request: Request) -> Response {
@@ -403,6 +603,48 @@ print(total(Request { method: "POST", path: "/", query: "", query_params: {}, he
 ```output
 5
 ```
+
+## Request.param, Request.param_number, Request.query_param, Request.query_number
+
+```text
+fn Request.param(self, name: string) -> string
+fn Request.param_number(self, name: string) -> number
+fn Request.query_param(self, name: string) -> string?
+fn Request.query_number(self, name: string) -> number?
+```
+
+The parts of the path that the [route](#route)'s pattern names, and the parameters of the query, each as text or as a number. A parameter of the query that was not sent is `none`.
+
+```js
+fn page(request: Request, params: list<list<string>>) -> Response {
+    let size = request.query_number("size") ?? 20
+    return Response.text("page ${request.param_number("number")} of ${request.param("book")}, ${size} lines")
+}
+
+fn missing(request: Request) -> Response {
+    return Response.error(404, "not found")
+}
+
+Http.serve(8080, Http.router([
+    Route { method: "GET", pattern: "/books/:book/:number", handler: page },
+], missing))
+```
+
+```js
+print(Http.get("http://localhost:8080/books/emma/3").body)
+let wrong = Http.get("http://localhost:8080/books/emma/3?size=big")
+print(wrong.status, wrong.body)
+```
+
+```output
+page 3 of emma, 20 lines
+400 the parameter 'size' should be a number, got 'big'
+```
+
+| Case | Error | Status |
+|---|---|---|
+| a value that is not a number | `the parameter 'size' should be a number, got 'big'` | 400 |
+| a name the pattern does not have | `the route has no parameter 'id'` | 500 |
 
 ## Request.form, Request.form_with
 
@@ -535,10 +777,11 @@ struct Response {
     body: any,
     headers: record,
     bytes: bytes?,
+    url: string?,
 }
 ```
 
-A reply, made by a handler or given by a client call. A handler's `body` is a string or `bytes`. In a client's reply `body` is the text, with anything that is not UTF-8 replaced, and `bytes` holds it as it came. The names of a client's reply headers are in lower case, and of a header that was sent twice, the name gives the first.
+A reply, made by a handler or given by a client call. A handler's `body` is a string or `bytes`. In a client's reply `body` is the text, with anything that is not UTF-8 replaced, and `bytes` holds it as it came. The names of a client's reply headers are in lower case, and of a header that was sent twice, the name gives the first. `url` is the address that answered in the end, after all redirects.
 
 A header whose value is a list of strings is sent once for each, as `set-cookie` needs. `content-length`, `connection` and `transfer-encoding` are the server's business: a handler that sets them is ignored. Without a `content-type`, `text/plain; charset=utf-8` is sent.
 
@@ -576,6 +819,26 @@ Bearer
 ```
 
 `from_json` stops with the errors of [`Json.stringify`](json.md#stringify). `error` takes any number, and one outside 100 to 599 is found when the response is sent. Text from a client that goes into `html` should go through [`Html.escape`](#htmlescape) first.
+
+## Response.redirect, Response.no_content
+
+```text
+fn Response.redirect(location: string) -> Response
+fn Response.no_content() -> Response
+```
+
+`redirect` sends the browser to another address with a 303, which a browser always follows with a GET, also after a form was sent. For an address that has moved for good, set `status` to 308. `no_content` is a 204 without a body, for something done with nothing to show.
+
+```js
+let reply = Response.redirect("/notes/7")
+print(reply.status, reply.headers.location, Response.no_content().status)
+```
+
+```output
+303 /notes/7 204
+```
+
+Never redirect to an address that comes from the request without checking it: a link to your site would then lead anywhere.
 
 ## Response.file
 

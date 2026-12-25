@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use crate::value::expect_text as text;
 use crate::value::{Fields, Native, Value, charge, expect_str};
 
-pub static NATIVES: [Native; 20] = [
+pub static NATIVES: [Native; 36] = [
     Native {
         name: "serve#",
         function: serve,
@@ -26,6 +26,30 @@ pub static NATIVES: [Native; 20] = [
     Native {
         name: "fetch_events#",
         function: events,
+    },
+    Native {
+        name: "request_with#",
+        function: request_with,
+    },
+    Native {
+        name: "client#",
+        function: client,
+    },
+    Native {
+        name: "client_request#",
+        function: client_request,
+    },
+    Native {
+        name: "client_get_all#",
+        function: get_all,
+    },
+    Native {
+        name: "client_upload#",
+        function: upload,
+    },
+    Native {
+        name: "client_download#",
+        function: download,
     },
     Native {
         name: "files#",
@@ -76,6 +100,42 @@ pub static NATIVES: [Native; 20] = [
         function: upload_save,
     },
     Native {
+        name: "around#",
+        function: keep,
+    },
+    Native {
+        name: "headers_with#",
+        function: headers_with,
+    },
+    Native {
+        name: "secure#",
+        function: secure,
+    },
+    Native {
+        name: "cors_check#",
+        function: cors_check,
+    },
+    Native {
+        name: "cors#",
+        function: cors,
+    },
+    Native {
+        name: "route_limits#",
+        function: route_limits,
+    },
+    Native {
+        name: "parameter_number#",
+        function: parameter_number,
+    },
+    Native {
+        name: "parameter_missing#",
+        function: parameter_missing,
+    },
+    Native {
+        name: "request_json#",
+        function: request_json,
+    },
+    Native {
         name: "match_path#",
         function: match_path,
     },
@@ -86,6 +146,10 @@ pub static NATIVES: [Native; 20] = [
     Native {
         name: "json_stringify#",
         function: json::stringify,
+    },
+    Native {
+        name: "url_join#",
+        function: address::join,
     },
 ];
 
@@ -248,6 +312,36 @@ use unavailable as events;
 #[cfg(target_arch = "wasm32")]
 use unavailable as files;
 #[cfg(target_arch = "wasm32")]
+use unavailable as request_with;
+#[cfg(target_arch = "wasm32")]
+use unavailable as client;
+#[cfg(target_arch = "wasm32")]
+use unavailable as client_request;
+#[cfg(target_arch = "wasm32")]
+use unavailable as get_all;
+#[cfg(target_arch = "wasm32")]
+use unavailable as upload;
+#[cfg(target_arch = "wasm32")]
+use unavailable as download;
+#[cfg(target_arch = "wasm32")]
+use unavailable as keep;
+#[cfg(target_arch = "wasm32")]
+use unavailable as headers_with;
+#[cfg(target_arch = "wasm32")]
+use unavailable as secure;
+#[cfg(target_arch = "wasm32")]
+use unavailable as cors_check;
+#[cfg(target_arch = "wasm32")]
+use unavailable as cors;
+#[cfg(target_arch = "wasm32")]
+use unavailable as route_limits;
+#[cfg(target_arch = "wasm32")]
+use unavailable as parameter_number;
+#[cfg(target_arch = "wasm32")]
+use unavailable as parameter_missing;
+#[cfg(target_arch = "wasm32")]
+use unavailable as request_json;
+#[cfg(target_arch = "wasm32")]
 use unavailable as listen;
 #[cfg(target_arch = "wasm32")]
 use unavailable as accept;
@@ -274,6 +368,13 @@ use unavailable as upload_bytes;
 use unavailable as upload_save;
 
 #[cfg(not(target_arch = "wasm32"))]
+use around::{
+    cors, cors_check, headers_with, keep, parameter_missing, parameter_number, request_json,
+    route_limits, secure,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use client::{client, download, get_all, request as client_request, request_with, upload};
+#[cfg(not(target_arch = "wasm32"))]
 use form::{parse as form, upload_bytes, upload_save};
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::{
@@ -281,6 +382,8 @@ pub use server::{
     files, forget_shutdown, is_shutdown, listen, respond, serve, serve_tls, skip_serving,
     websocket_connect, websocket_protocols, websocket_request,
 };
+
+pub use refusal::{late, left};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use server::{shutdown_flag, skipped};
@@ -292,6 +395,9 @@ mod testing;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod around;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod body;
@@ -308,8 +414,9 @@ mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod form;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod refusal;
+
+mod address;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tls;
