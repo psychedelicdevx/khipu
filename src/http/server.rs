@@ -1115,6 +1115,7 @@ pub(super) struct Hub {
 }
 
 const LISTENER: u64 = 0;
+const WAITING: libc::c_int = 4096;
 const TICK: Duration = Duration::from_millis(50);
 const PATIENCE: Duration = Duration::from_millis(5);
 const QUIET: Duration = Duration::from_secs(10);
@@ -1445,8 +1446,14 @@ pub fn serve(args: &[Value]) -> Result<Value, String> {
 
 fn bind(port: u16) -> Result<TcpListener, String> {
     crate::allow::serve(port)?;
-    TcpListener::bind(("127.0.0.1", port))
-        .map_err(|error| format!("cannot listen on port {port}: {error}"))
+    let failed = |error| format!("cannot listen on port {port}: {error}");
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(failed)?;
+    // SAFETY: the descriptor belongs to `listener`, which is alive; a second `listen` only
+    // changes how many connections may wait, std asks for 128.
+    if unsafe { libc::listen(listener.as_raw_fd(), WAITING) } != 0 {
+        return Err(failed(std::io::Error::last_os_error()));
+    }
+    Ok(listener)
 }
 
 pub fn serve_tls(args: &[Value]) -> Result<Value, String> {

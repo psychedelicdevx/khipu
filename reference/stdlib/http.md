@@ -261,6 +261,8 @@ Http.serve_with(8080, handle, { max_body: 1000000, trusted_proxies: ["127.0.0.1"
 | `wait_timeout` | seconds a request may wait for a handler before it is answered 503 | 30 |
 | `trusted_proxies` | addresses of proxies whose `x-forwarded-for` header is believed for `request.ip` | none |
 
+Up to 4096 connections may wait to be accepted, or as many as the system allows. macOS allows 128 (`kern.ipc.somaxconn`) and resets those beyond, so a burst of several hundred at the same moment can lose a few there; Linux allows 4096.
+
 A number that is negative, or not whole where a count is wanted, is ignored and the usual value kept, and so is an option with a name that is not in the table.
 
 A request that is malformed or over a limit is answered 400 without the handler being called, and so is one whose body comes in chunks (`transfer-encoding: chunked`). When the handler stops with an error, or gives something that is not a valid response, the client gets a 500 that says only `internal server error`, the reason goes to the [log](log.md), and the server carries on.
