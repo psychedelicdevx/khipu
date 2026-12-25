@@ -1,0 +1,129 @@
+fn at_share(sorted: list<number>, share: number) -> number
+    requires sorted.len() > 0 && share >= 0 && share <= 1
+    ensures sorted.contains(result)
+{
+    return sorted[Math.max(0, Math.ceil(sorted.len() * share) - 1)]
+}
+
+test "half of the answers, nine of ten, and all" {
+    let times = range(1, 11)
+    assert_eq([at_share(times, 0.5), at_share(times, 0.9), at_share(times, 1)], [5, 9, 10])
+    assert_eq(at_share([7], 0), 7)
+}
+
+struct Bar {
+    until: number
+    count: number
+}
+
+fn spread(times: list<number>) -> list<Bar>
+    ensures result.sum_by(fn(bar: Bar) -> number { return bar.count }) == times.len()
+{
+    let sorted = times.sorted()
+    let bars: list<Bar> = []
+    let until = 0.001
+    let at = 0
+    while at < sorted.len() {
+        let start = at
+        while at < sorted.len() && sorted[at] <= until {
+            at = at + 1
+        }
+        if at > 0 {
+            bars.push(Bar { until: until, count: at - start })
+        }
+        until = until * 2
+    }
+    return bars
+}
+
+fn milliseconds(seconds: number) -> string
+    example milliseconds(0.01234) == "12.3 ms"
+{
+    return "${Math.round(seconds * 10000) / 10} ms"
+}
+
+fn chart(bars: list<Bar>) -> string {
+    let most = bars.map(fn(bar: Bar) -> number { return bar.count }).max() ?? 1
+    return bars.map(fn(bar: Bar) -> string {
+        return "up to ${milliseconds(bar.until)}".pad_end(18, " ") + "#".repeat(Math.ceil(bar.count / most * 40)) + " ${bar.count}"
+    }).join("\n")
+}
+
+test "each bar holds twice the time of the one before" {
+    assert_eq(spread([0.0005, 0.003, 0.0035, 0.001]), [Bar { until: 0.001, count: 2 }, Bar { until: 0.002, count: 0 }, Bar { until: 0.004, count: 2 }])
+    assert_eq(chart([Bar { until: 0.002, count: 2 }]), "up to 2 ms        ${"#".repeat(40)} 2")
+}
+
+struct Tally {
+    times: list<number>
+    failed: number
+}
+
+fn client(ask: fn() -> bool, seconds: number, tallies: channel) {
+    let tally = Tally { times: [], failed: 0 }
+    let end = Time.clock() + seconds
+    while Time.clock() < end {
+        let start = Time.clock()
+        if !ask() {
+            tally.failed = tally.failed + 1
+        }
+        tally.times.push(Time.clock() - start)
+    }
+    send(tallies, tally)
+}
+
+fn load(ask: fn() -> bool, clients: number, seconds: number) -> Tally
+    requires clients >= 1 && seconds > 0
+{
+    let tallies = channel()
+    for _ in 0..clients {
+        spawn(client, ask, seconds, tallies)
+    }
+    let all = Tally { times: [], failed: 0 }
+    for _ in 0..clients {
+        let tally: Tally = receive(tallies)
+        all.times = all.times.concat(tally.times)
+        all.failed = all.failed + tally.failed
+    }
+    return all
+}
+
+test "clients do not wait for each other" {
+    let tally = load(fn() -> bool {
+        Time.sleep(0.02)
+        return true
+    }, 200, 0.05)
+    assert(tally.times.len() >= 200)
+    assert_eq(tally.failed, 0)
+    assert((tally.times.min() ?? 0) >= 0.02)
+}
+
+test "answers that are not good are counted" {
+    let tally = load(fn() -> bool {
+        Time.sleep(0.01)
+        return false
+    }, 2, 0.02)
+    assert_eq(tally.failed, tally.times.len())
+}
+
+fn pretended() -> bool {
+    Time.sleep(0.002 + Math.random() * Math.random() * 0.03)
+    return Math.random() < 0.99
+}
+
+let args = Process.args()
+let ask = pretended
+if !args.is_empty() {
+    let url = args[0]
+    ask = fn() -> bool { return Http.get(url).ok() }
+}
+let clients = 50
+if args.len() > 1 {
+    clients = args[1].to_number() ?? clients
+}
+let seconds = 1
+let tally = load(ask, clients, seconds)
+let ordered = tally.times.sorted()
+print("${clients} clients got ${ordered.len()} answers in ${seconds} s, ${tally.failed} of them not good")
+print("half within ${milliseconds(at_share(ordered, 0.5))}, 99 of 100 within ${milliseconds(at_share(ordered, 0.99))}, the slowest ${milliseconds(at_share(ordered, 1))}\n")
+print(chart(spread(ordered)))

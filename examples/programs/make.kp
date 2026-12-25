@@ -7,11 +7,11 @@ struct Task {
 fn read_tasks(text: string) -> list<Task> {
     return text.lines().filter(fn(line: string) -> bool { return line.contains(":") }).map(fn(line: string) -> Task {
         let sides = line.split(":")
-        let words = sides[1].trim().split(" ").filter(fn(word: string) -> bool { return word != "" })
+        let words = sides[1].words()
         return Task {
             name: sides[0].trim(),
             seconds: (words.first() ?? "0").to_number() ?? 0,
-            needs: words.slice(1, words.len()),
+            needs: words[1..],
         }
     })
 }
@@ -48,7 +48,7 @@ fn visit(name: string, tasks: list<Task>, path: list<string>, order: Order) {
         return
     }
     if path.contains(name) {
-        let circle = path.slice(path.index_of(name) ?? 0, path.len()).concat([name])
+        let circle = path[path.index_of(name) ?? 0..].concat([name])
         order.fault = "these wait for each other: ${circle.join(" -> ")}"
         return
     }
@@ -121,34 +121,35 @@ test "the longest chain" {
     assert_eq(longest_chain(tasks, slots), ["cut", "cook", "eat"])
 }
 
-fn perform(names: channel, done: channel) {
-    let name = receive(names)
-    while name != none {
-        send(done, name)
-        name = receive(names)
+fn perform(ready: channel, done: channel, speed: number) {
+    let task = receive(ready)
+    while task != none {
+        Time.sleep(task.seconds / speed)
+        send(done, task.name)
+        task = receive(ready)
     }
 }
 
-fn run(tasks: list<Task>, workers: number) -> list<string>
-    requires workers >= 1 && order_of(tasks).fault == none
+fn run(tasks: list<Task>, workers: number, speed: number) -> list<string>
+    requires workers >= 1 && speed > 0 && order_of(tasks).fault == none
     ensures is_sound(tasks, Order { names: result })
 {
-    let names = channel()
+    let ready = channel()
     let done = channel()
-    for _ in range(workers) {
-        spawn(perform, names, done)
+    for _ in 0..workers {
+        spawn(perform, ready, done, speed)
     }
-    let waiting = tasks.slice(0, tasks.len())
+    let waiting = tasks[0..]
     let finished: list<string> = []
     while finished.len() < tasks.len() {
-        let ready = waiting.filter(fn(task: Task) -> bool { return task.needs.all(fn(need: string) -> bool { return finished.contains(need) }) })
-        waiting = waiting.filter(fn(task: Task) -> bool { return !ready.contains(task) })
-        for task in ready {
-            send(names, task.name)
+        let next = waiting.filter(fn(task: Task) -> bool { return task.needs.all(fn(need: string) -> bool { return finished.contains(need) }) })
+        waiting = waiting.filter(fn(task: Task) -> bool { return !next.contains(task) })
+        for task in next {
+            send(ready, task)
         }
         finished.push(receive(done))
     }
-    close(names)
+    close(ready)
     return finished
 }
 
@@ -157,7 +158,14 @@ test "a wide plan runs in a sound order" {
         let needs = range(i).filter(fn(j: number) -> bool { return (i * 7 + j * 13) % 11 == 0 }).map(fn(j: number) -> string { return "t${j}" })
         return "t${i}: 1 ${needs.join(" ")}"
     })
-    assert_eq(run(read_tasks(lines.join("\n")), 4).len(), 100)
+    assert_eq(run(read_tasks(lines.join("\n")), 4, 1000).len(), 100)
+}
+
+test "two workers need less time than one, and no less than the longest chain" {
+    let tasks = read_tasks("wash: 6\ncut: 6\ncook: 6 wash cut")
+    let alone = Time.measure(fn() -> list<string> { return run(tasks, 1, 100) })
+    let together = Time.measure(fn() -> list<string> { return run(tasks, 2, 100) })
+    assert(together >= 0.12 && alone >= 0.18)
 }
 
 fn bars(slots: list<Slot>, chain: list<string>) -> string {
@@ -170,8 +178,7 @@ fn bars(slots: list<Slot>, chain: list<string>) -> string {
         if chain.contains(slot.name) {
             mark = "="
         }
-        let gap = " ".repeat(width - slot.name.len() + 2 + before)
-        return "${slot.name}${gap}${mark.repeat(Math.round(slot.end / scale) - before)} ${slot.end}"
+        return "${slot.name.pad_end(width + 2 + before, " ")}${mark.repeat(Math.round(slot.end / scale) - before)} ${slot.end}"
     })
     return rows.join("\n")
 }
@@ -195,5 +202,7 @@ if found.fault != none {
 }
 let slots = earliest(tasks, found.names)
 print(bars(slots, longest_chain(tasks, slots)))
-print("one after the other it takes ${tasks.map(fn(task: Task) -> number { return task.seconds }).sum()}, side by side ${slots.map(fn(slot: Slot) -> number { return slot.end }).max()}")
-print("two workers finished them in this order: ${run(tasks, 2).join(", ")}")
+print("one after the other it takes ${tasks.sum_by(fn(task: Task) -> number { return task.seconds })}, side by side ${slots.map(fn(slot: Slot) -> number { return slot.end }).max()}")
+let start = Time.clock()
+let finished = run(tasks, 2, 100)
+print("two workers, a hundred times as fast, took ${Math.round((Time.clock() - start) * 100)}: ${finished.join(", ")}")

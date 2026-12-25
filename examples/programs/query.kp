@@ -37,7 +37,7 @@ fn split_outside(text: string, mark: string) -> list<string>
 
 fn read_value(text: string) -> any {
     if text.len() >= 2 && text.starts_with("\"") && text.ends_with("\"") {
-        return text.slice(1, text.len() - 1)
+        return text[1..text.len() - 1]
     }
     return match text {
         "true" => true
@@ -52,8 +52,8 @@ fn read_condition(text: string) -> Step {
     for sign in signs {
         let at = text.index_of(sign)
         if at != none {
-            let left = text.slice(0, at ?? 0).trim()
-            let right = text.slice((at ?? 0) + sign.len(), text.len()).trim()
+            let left = text[..at ?? 0].trim()
+            let right = text[(at ?? 0) + sign.len()..].trim()
             return Step.Where(read_path(left), sign, read_value(right))
         }
     }
@@ -66,7 +66,7 @@ fn read_path(text: string) -> list<Step> {
         if piece == "[]" {
             steps.push(Step.Every)
         } else if piece.starts_with("[") {
-            let index = piece.slice(1, piece.len() - 1).to_number()
+            let index = piece[1..piece.len() - 1].to_number()
             if index == none || !piece.ends_with("]") {
                 steps.push(Step.Wrong("${piece} is not a place in a list"))
             } else {
@@ -84,7 +84,7 @@ fn read_query(text: string) -> list<Step> {
     for part in split_outside(text, "|") {
         let part = part.trim()
         if part.starts_with("where ") {
-            steps.push(read_condition(part.slice(6, part.len())))
+            steps.push(read_condition(part[6..]))
         } else if part.starts_with(".") {
             steps = steps.concat(read_path(part))
         } else {
@@ -167,7 +167,7 @@ fn walk(values: list<any>, steps: list<Step>) -> list<any> {
     for step in steps {
         values = match step {
             Call(name) => call(name, values)
-            _ => values.reduce([], fn(all: list<any>, value: any) -> list<any> { return all.concat(step_into(value, step)) })
+            _ => values.flat_map(fn(value: any) -> list<any> { return step_into(value, step) })
         }
     }
     return values
@@ -180,7 +180,7 @@ fn call(name: string, values: list<any>) -> list<any> {
         "sum" => [numbers.sum()]
         "min" => [numbers.min()]
         "max" => [numbers.max()]
-        "first" => values.slice(0, 1)
+        "first" => values[..1]
         "keys" => values.filter(fn(value: any) -> bool { return kind_of(value) == Kind.Record }).map(fn(value: any) -> any { return keys(value) })
         _ => []
     }

@@ -105,7 +105,7 @@ fn listen(id: string, socket: channel) {
     let text = receive(socket)
     while text != none {
         if text.trim() != "" {
-            send(events, Event.Said(id, text.slice(0, 1000)))
+            send(events, Event.Said(id, text[..1000]))
         }
         text = receive(socket)
     }
@@ -113,7 +113,7 @@ fn listen(id: string, socket: channel) {
 }
 
 fn talk(socket: channel) {
-    let name = (receive(socket) ?? "").trim().slice(0, 30)
+    let name = (receive(socket) ?? "").trim()[..30]
     if name == "" {
         name = "guest"
     }
