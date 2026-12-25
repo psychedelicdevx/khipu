@@ -37,6 +37,9 @@ type Slots = Vec<usize>;
 struct Regex {
     names: Vec<Option<String>>,
     programs: Programs,
+    first: String,
+    needed: String,
+    only_text: bool,
 }
 
 impl Regex {
@@ -58,15 +61,30 @@ impl Regex {
         let programs = program::compile(&parsed).map_err(|_| {
             "wrong pattern: it is too large once its counted repeats are written out".to_string()
         })?;
+        let mut first = String::new();
+        let whole = parsed.node.first_text(&mut first);
         Ok(Regex {
+            only_text: whole && programs.forward.search as usize == first.chars().count() + 1,
+            needed: parsed.node.needed_text(),
             names: parsed.names,
             programs,
+            first,
         })
     }
 
     fn search(&self, text: &str, from: usize) -> (Option<Slots>, usize) {
+        let ahead = text[from..].find(&self.needed);
+        charge(ahead.unwrap_or(text.len() - from));
+        let Some(ahead) = ahead else {
+            return (None, text.len());
+        };
+        if self.only_text && !self.needed.is_empty() {
+            let start = from + ahead;
+            let end = start + self.needed.len();
+            return (Some(vec![start, end]), end);
+        }
         let Programs { forward, classes } = &self.programs;
-        pike::run(forward, classes, text, from, false)
+        pike::run(forward, classes, text, from, &self.first)
     }
 
     fn find(&self, text: &str, from: usize) -> Option<Slots> {

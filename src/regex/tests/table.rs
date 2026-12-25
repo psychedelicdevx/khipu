@@ -47,6 +47,50 @@ fn literals() {
 }
 
 #[test]
+fn texts_a_pattern_starts_with() {
+    let first = |pattern: &str| made(pattern).first;
+    for (pattern, expected) in [
+        ("abc", "abc"),
+        ("a(bc)d", "abcd"),
+        ("abc*", "ab"),
+        ("ab+c", "ab"),
+        ("(ab){2}c", "ab"),
+        ("(ab*){2}c", "a"),
+        ("ab?", "a"),
+        ("a|b", ""),
+        ("abc|abd", "ab"),
+        ("\\bab\\b", "ab"),
+        ("^a", "a"),
+        ("a$", "a"),
+        ("(?i)a", ""),
+        ("(?i)5a", "5"),
+        ("é.", "é"),
+        ("", ""),
+        (".a", ""),
+    ] {
+        assert_eq!(first(pattern), expected, "{pattern}");
+    }
+    for (pattern, expected) in [
+        ("[rs]k_live_[0-9]{20}", "k_live_"),
+        ("ab?cd", "cd"),
+        ("a(bc)+d", "bc"),
+        ("\\w+(@)x|y", ""),
+        ("(ab|abc)d", "d"),
+        ("a.bc\\b1", "bc1"),
+    ] {
+        assert_eq!(made(pattern).needed, expected, "{pattern}");
+    }
+    check(&[
+        ("ab+c", "abb abbc", "4:8"),
+        ("(ab)+c", "ab abababc", "3:10 7:9"),
+        ("(ab)+c", "ababab ababc", "7:12 9:11"),
+        ("\\bab", "xab bab ab", "8:10"),
+        ("[rs]k_1", "k_1 sk_1", "4:8"),
+        ("é+a", "éb ééa", "3:6"),
+    ]);
+}
+
+#[test]
 fn escapes() {
     check(&[
         (r"\.", "a.b", "1:2"),

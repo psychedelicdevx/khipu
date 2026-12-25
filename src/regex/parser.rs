@@ -94,6 +94,60 @@ impl Node {
             Node::Repeat(repeat) => repeat.min == 0 || repeat.may_be_empty,
         }
     }
+
+    pub fn first_text(&self, text: &mut String) -> bool {
+        match self {
+            Node::Empty | Node::Look(_) => true,
+            Node::Chars(set) => {
+                text.extend(set.only());
+                set.only().is_some()
+            }
+            Node::Group(_, node) => node.first_text(text),
+            Node::Concat(nodes) => nodes.iter().all(|node| node.first_text(text)),
+            Node::Repeat(repeat) if repeat.min > 0 => {
+                repeat.node.first_text(text);
+                false
+            }
+            Node::Either(nodes) => {
+                let mut shared = String::new();
+                nodes[0].first_text(&mut shared);
+                for node in &nodes[1..] {
+                    let mut other = String::new();
+                    node.first_text(&mut other);
+                    let pairs = shared.chars().zip(other.chars());
+                    let same = pairs.take_while(|(a, b)| a == b);
+                    shared = same.map(|(c, _)| c).collect();
+                }
+                text.push_str(&shared);
+                false
+            }
+            Node::Repeat(_) => false,
+        }
+    }
+
+    pub fn needed_text(&self) -> String {
+        let mut runs = vec![String::new()];
+        self.needed_runs(&mut runs);
+        runs.into_iter().max_by_key(String::len).unwrap_or_default()
+    }
+
+    fn needed_runs(&self, runs: &mut Vec<String>) {
+        match self {
+            Node::Empty | Node::Look(_) => {}
+            Node::Chars(set) => match (set.only(), runs.last_mut()) {
+                (Some(c), Some(run)) => run.push(c),
+                _ => runs.push(String::new()),
+            },
+            Node::Group(_, node) => node.needed_runs(runs),
+            Node::Concat(nodes) => nodes.iter().for_each(|node| node.needed_runs(runs)),
+            Node::Repeat(repeat) if repeat.min > 0 => {
+                runs.push(String::new());
+                repeat.node.needed_runs(runs);
+                runs.push(String::new());
+            }
+            Node::Either(_) | Node::Repeat(_) => runs.push(String::new()),
+        }
+    }
 }
 
 impl Parser {
