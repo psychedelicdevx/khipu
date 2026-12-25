@@ -1624,9 +1624,9 @@ if File.exists("no_such_file.txt") {
 
 A page in a browser has no files, no network and no tasks. The program runs with `khipu` on a computer.
 
-### K803: the computer's clock or random numbers are not usable
+### K803: the computer's clock, time zones or random numbers are not usable
 
-The clock is set to a time before 1970, or the operating system gave no random bytes. Set the clock; the program itself is not at fault.
+The clock is set to a time before 1970, the system has no files with time zones, `TZ` names none, or the operating system gave no random bytes. Set the clock, install the zones (the package is often called `tzdata`), or correct `TZ`; the program itself is not at fault.
 
 ### K804: something the program was not given
 

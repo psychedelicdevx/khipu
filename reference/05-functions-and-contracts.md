@@ -295,7 +295,7 @@ main.kp
 | `Database` | `Postgres`, `Mysql`, `Sqlite` and the methods of `Database` |
 | `Redis` | `Redis.connect` and the methods of `Redis` |
 | `Net` | `Net`, the methods of what it gives, and `Smtp` |
-| `Time` | the functions of `Time` that read the clock or wait: `now`, `clock`, `measure`, `sleep`, `after`, `every` |
+| `Time` | the functions of `Time` that read the clock, wait or look up a time zone: `now`, `clock`, `measure`, `sleep`, `after`, `every`, `local`, `in_zone`, `with_zone` |
 
 ```js
 fn load(path: string) -> list<string> uses File {

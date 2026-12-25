@@ -123,7 +123,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/process.rs`, `src/process/` | `Process`: facts about this process, and the tests of it and of `Path` |
 | `src/ending.rs` | What happens when the program ends or gets a signal: removing temporary files |
 | `src/feed.rs` | Channels that a thread of ours fills, and bytes cut into lines with a bound on how many wait |
-| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, and their tests |
+| `src/time.rs`, `src/time/` | `Time`: the calendar computed by hand, the wall clock and the steady one, time zones from the system's files with the rule at their end (`zone.rs`), writing and reading times and durations (`text.rs`), and their tests |
 | `src/timer.rs`, `src/timer/` | The one thread that fills the channels of `Time.sleep`, `Time.after` and `Time.every` when they are due, and its tests |
 | `src/stdlib.rs`, `src/prelude.kp` | The standard library: fast built-ins in Rust, the rest in Khipu |
 | `src/lists.rs`, `src/text.rs`, `src/number.rs`, `src/records.rs` | The Rust under the newer methods of lists, strings, numbers and records, and the seeded generator behind `Random`; `src/text/graphemes.txt` holds the ranges of Unicode 17 that keep a character in one piece, one letter for each class |

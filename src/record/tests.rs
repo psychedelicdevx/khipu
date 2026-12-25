@@ -108,6 +108,15 @@ const FREE: &[&str] = &[
     "decimal_parse#",
     "decimal_divide#",
     "decimal_format#",
+    "time_on#",
+    "time_move#",
+    "time_start#",
+    "time_days#",
+    "time_text#",
+    "time_http#",
+    "time_parse#",
+    "duration_text#",
+    "duration_parse#",
 ];
 
 #[test]
