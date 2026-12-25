@@ -291,7 +291,10 @@ fn a_watched_program_runs_again_and_a_mistake_keeps_the_old_server() {
                 let head = "GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
                 stream.write_all(head.as_bytes()).unwrap();
                 let _ = stream.read_to_string(&mut answer);
-                break;
+                if answer.starts_with("HTTP/1.1 ") {
+                    break;
+                }
+                answer.clear();
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }

@@ -209,6 +209,7 @@ class Checker:
                 print(f"  skip {self.skipped[-1]}")
                 continue
             with tempfile.TemporaryDirectory() as temp:
+                (Path(temp) / "examples").symlink_to(ROOT / "examples")
                 for sibling in path.parent.glob("*.kp"):
                     (Path(temp) / sibling.name).write_text(sibling.read_text().replace("8080", str(self.port)))
                 if "Http.get(" in source or "Http.post(" in source:
