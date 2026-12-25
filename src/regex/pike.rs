@@ -63,7 +63,7 @@ impl Machine<'_> {
                         self.slots[slot] = at;
                         step += 1;
                     }
-                    Step::Char(_) | Step::Match => {
+                    Step::Char(..) | Step::Match => {
                         threads.order.push(step);
                         let row = step as usize * width;
                         threads.slots[row..row + width].copy_from_slice(&self.slots);
@@ -115,12 +115,12 @@ pub fn run(
                     found = Some(slots);
                     break;
                 }
-                Step::Char(set) if class.is_some_and(|class| classes.holds(set, class)) => {
+                Step::Char(set, to) if class.is_some_and(|class| classes.holds(set, class)) => {
                     machine.slots.copy_from_slice(slots);
                     if step == program.search + 1 {
                         machine.slots[0] = end;
                     }
-                    machine.add(&mut next, step + 1, end, kinds);
+                    machine.add(&mut next, to, end, kinds);
                 }
                 _ => {}
             }

@@ -13,7 +13,7 @@ pub const EDGE: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    Char(u32),
+    Char(u32, u32),
     Look(Look),
     Save(u32),
     Split(u32, u32),
@@ -58,8 +58,7 @@ impl Program {
         let search = compiler.steps.len() as u32;
         let any = compiler.set(&Set::default().negated());
         compiler.push(Step::Split(0, search + 1));
-        compiler.push(Step::Char(any));
-        compiler.push(Step::Jump(search));
+        compiler.push(Step::Char(any, search));
         let slots = pattern.names.len() * 2;
         if compiler.steps.len() * slots > MOST_CELLS {
             return Err(TooLarge);
@@ -111,7 +110,8 @@ impl Compiler<'_> {
             Node::Empty => {}
             Node::Chars(set) => {
                 let set = self.set(set);
-                self.push(Step::Char(set));
+                let next = self.steps.len() as u32 + 1;
+                self.push(Step::Char(set, next));
             }
             Node::Look(look) => {
                 self.push(Step::Look(*look));
@@ -148,6 +148,18 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    fn once_more_after_a_character(&mut self, node: &Node, start: u32) -> Result<usize, TooLarge> {
+        let empty = self.push(Step::Jump(0));
+        let offset = self.steps.len() as u32 - start;
+        for step in &mut self.steps[start as usize..empty] {
+            if let Step::Char(_, next) = step {
+                *next += offset;
+            }
+        }
+        self.node(node)?;
+        Ok(empty)
+    }
+
     fn repeat(&mut self, repeat: &Repeat) -> Result<(), TooLarge> {
         let Repeat {
             node, min, greedy, ..
@@ -166,12 +178,19 @@ impl Compiler<'_> {
                 }
                 let start = self.steps.len() as u32;
                 self.node(node)?;
+                let empty = match repeat.may_be_empty {
+                    true => Some(self.once_more_after_a_character(node, start)?),
+                    false => None,
+                };
                 let next = self.steps.len() as u32 + 1;
                 self.push(if *greedy {
                     Step::Split(start, next)
                 } else {
                     Step::Split(next, start)
                 });
+                if let Some(empty) = empty {
+                    self.steps[empty] = Step::Jump(next);
+                }
                 if let Some(skip) = skip {
                     self.land(skip);
                 }
