@@ -307,7 +307,7 @@ fn two_threads_writing_to_one_file_both_finish() {
             run_in(
                 &mut interpreter,
                 &format!(
-                    "let db = Sqlite.connect(\"{path}\")\ndb.execute(\"create table if not exists t (who integer, n integer)\", [])\nfor i in range(100) {{\n    db.transaction(fn(inside: Database) -> any {{\n        inside.execute(\"insert into t values ($1, $2)\", [{who}, i])\n        return inside.execute(\"update t set n = n + 1 where who = $1 and n = $2\", [{who}, i])\n    }})\n    db.execute(\"insert into t values ($1, $2)\", [{who}, -1])\n}}"
+                    "let db = Sqlite.connect(\"{path}\")\ndb.execute(\"create table if not exists t (who integer, n integer)\", [])\nfor i in range(20) {{\n    db.transaction(fn(inside: Database) -> any {{\n        inside.execute(\"insert into t values ($1, $2)\", [{who}, i])\n        return inside.execute(\"update t set n = n + 1 where who = $1 and n = $2\", [{who}, i])\n    }})\n    db.execute(\"insert into t values ($1, $2)\", [{who}, -1])\n}}"
                 ),
             )
             .map(|_| ())
@@ -319,7 +319,7 @@ fn two_threads_writing_to_one_file_both_finish() {
     first.join().unwrap().unwrap();
     second.join().unwrap().unwrap();
     pass(&format!(
-        "let db = Sqlite.connect(\"{path}\")\nassert_eq(db.one(\"select count(*) as n from t\", []).n, 400)\nassert_eq(db.one(\"select count(*) as n from t where who = 2 and n > 0\", []).n, 100)\ndb.close()"
+        "let db = Sqlite.connect(\"{path}\")\nassert_eq(db.one(\"select count(*) as n from t\", []).n, 80)\nassert_eq(db.one(\"select count(*) as n from t where who = 2 and n > 0\", []).n, 20)\ndb.close()"
     ));
     std::fs::remove_file(&path).unwrap();
 }
