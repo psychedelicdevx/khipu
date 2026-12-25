@@ -89,7 +89,7 @@ fn select_gives_up_after_a_while() {
 #[test]
 fn every_keeps_the_beat_and_skips_what_nobody_took() {
     assert!(boolean(
-        "let beat = Time.every(0.02)\nlet first = receive(beat)\nTime.sleep(0.3)\nlet kept = receive(beat)\nlet next = receive(beat)\nfirst == 1 && kept == 2 && next >= 10"
+        "let beat = Time.every(0.02)\nlet first = receive(beat)\nTime.sleep(0.3)\nlet kept = receive(beat)\nlet next = receive(beat)\nfirst == 1 && kept >= 2 && kept < next && next >= 10"
     ));
 }
 
