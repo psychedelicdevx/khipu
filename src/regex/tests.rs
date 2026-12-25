@@ -274,7 +274,7 @@ fn finding_every_match_takes_steps_in_proportion_to_the_text() {
         ("(?:a.*?z)??a", "a"),
         ("\\b\\w(?:.*\\bz)?", "a "),
         ("(?m)^.(?s:.*z)?", "ab\n"),
-        ("a", "a"),
+        ("[ab]", "a"),
     ] {
         let sizes = [2_000, 4_000, 8_000, 16_000];
         let counts = sizes.map(|size| steps(pattern, &unit.repeat(size / unit.chars().count())));
