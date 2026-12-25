@@ -280,6 +280,48 @@ Ada 5 none
 {"n":1,"ok":true,"tags":["a","b"]}
 ```
 
+## Hashes, encodings and ids
+
+`Hash.sha256(data)` gives a fingerprint of a string or of bytes as hexadecimal text, and `Hash.file("sha256", path)` that of a file of any size. `Hash.hmac` needs a key as well, so it proves who made it: this is how a payment service signs what it sends you. Compare such a signature with `Auth.equal`, never with `==`.
+
+`Base64` and `Hex` write bytes as plain text and read them back, `Url` takes a web address apart and puts one together, and `Uuid` makes ids. Reading gives `none` when the text is not in the format, so a bad value from outside is an ordinary case and not a crash:
+
+```js
+print(Hash.sha256("tea").slice(0, 12), Hex.encode("tea"), Base64.encode("tea"))
+
+let link = Url.parse("https://khipu.dev/search?q=tea&q=cake")
+print(link?.host, Url.parse_query(link?.query ?? ""))
+print("https://khipu.dev/items/${Url.encode("tea & cake")}")
+print(Uuid.v7().len(), Uuid.parse("not an id"))
+```
+
+```text
+a9f74d1ec36e 746561 dGVh
+khipu.dev [["q", "tea"], ["q", "cake"]]
+https://khipu.dev/items/tea%20%26%20cake
+36 none
+```
+
+`Uuid.v4()` is random; `Uuid.v7()` starts with the time, so ids sort in the order they were made, which a database likes. The reference has the rest: [Hash](../reference/stdlib/hash.md), [Base64 and Hex](../reference/stdlib/encoding.md), [Url](../reference/stdlib/url.md) and [Uuid](../reference/stdlib/uuid.md).
+
+## Csv
+
+A table from a spreadsheet arrives as CSV. `Csv.parse_records(text, ",")` takes the first row as names and gives a record for each row below it; every field is a string until you ask for a number:
+
+```js
+let text = "name,price\ntea,2.50\n\"cake, large\",4\n"
+for item in Csv.parse_records(text, ",") {
+    print(item.name, item.price.to_number())
+}
+```
+
+```text
+tea 2.5
+cake, large 4
+```
+
+`Csv.each_record(path, ",", handle)` does the same with a file and holds only a small piece of it at a time, and `Csv.stringify_records(records, ",")` writes one. A mistake in the text is an error with its line and field. More is in the [reference](../reference/stdlib/csv.md).
+
 ## Http
 
 `Http.serve(port, handler)` runs a small web server on `localhost`. The handler is a function from a `Request` to a `Response`. A request has `method`, `path`, `query`, `headers` and `body`, and a `json()` method. `Response` has constructors for the common cases: `Response.text`, `Response.html`, `Response.from_json` and `Response.error(status, message)`:

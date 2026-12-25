@@ -2395,6 +2395,272 @@ struct Json {
     }
 }
 
+struct Base64 {
+    fn encode(data: any) -> string
+        example Base64.encode("hi?") == "aGk/"
+        example Base64.encode(bytes([255])) == "/w=="
+    {
+        return base64#(data, none)
+    }
+
+    fn encode_url(data: any) -> string
+        example Base64.encode_url("hi?") == "aGk_"
+        example Base64.encode_url(bytes([255])) == "_w"
+    {
+        return base64#(data, { url: true, padding: false })
+    }
+
+    fn encode_with(data: any, options: record) -> string
+        example Base64.encode_with(bytes([255]), { url: true, padding: true }) == "_w=="
+        example Base64.encode_with(bytes([255]), { padding: false }) == "/w"
+    {
+        return base64#(data, options)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Base64.decode("aGk/") == bytes([104, 105, 63])
+        example Base64.decode("aGk_") == none
+    {
+        return base64_decode#(text, false)
+    }
+
+    fn decode_url(text: string) -> bytes?
+        example Base64.decode_url("aGk_") == bytes([104, 105, 63])
+    {
+        return base64_decode#(text, true)
+    }
+}
+
+struct Hex {
+    fn encode(data: any) -> string
+        example Hex.encode("hi") == "6869"
+    {
+        return hex#(data)
+    }
+
+    fn decode(text: string) -> bytes?
+        example Hex.decode("6869") == bytes([104, 105])
+        example Hex.decode("686") == none
+    {
+        return hex_decode#(text)
+    }
+}
+
+struct Hash {
+    id: number,
+    owner: channel,
+
+    fn sha256(data: any) -> string
+        example Hash.sha256("abc").starts_with("ba7816bf")
+    {
+        return hash#("sha256", none, data)
+    }
+
+    fn sha512(data: any) -> string
+        example Hash.sha512("abc").starts_with("ddaf35a1")
+    {
+        return hash#("sha512", none, data)
+    }
+
+    fn unsafe_sha1(data: any) -> string
+        example Hash.unsafe_sha1("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+    {
+        return hash#("unsafe_sha1", none, data)
+    }
+
+    fn hmac(algorithm: string, key: any, data: any) -> string
+        example Hash.hmac("sha256", "key", "abc").starts_with("9c196e32")
+    {
+        return hash#(algorithm, [key], data)
+    }
+
+    fn file(algorithm: string, path: string) -> string uses File
+        example Hash.file("sha256", "src/prelude.kp").len() == 64
+    {
+        return hash_file#(algorithm, path)
+    }
+
+    fn start(algorithm: string) -> Hash
+        example Hash.start("sha256").finish() == Hash.sha256("")
+    {
+        let started = hash_start#(algorithm, none)
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn start_hmac(algorithm: string, key: any) -> Hash
+        example Hash.start_hmac("sha256", "key").finish() == Hash.hmac("sha256", "key", "")
+    {
+        let started = hash_start#(algorithm, [key])
+        return Hash { id: started[0], owner: started[1] }
+    }
+
+    fn add(self, data: any)
+        example Hash.start("sha256").add("abc") == none
+    {
+        hash_add#(self.id, data)
+    }
+
+    fn finish(self) -> string
+        example Hash.start("sha512").finish() == Hash.sha512("")
+    {
+        return hash_finish#(self.id)
+    }
+}
+
+struct Url {
+    scheme: string,
+    user: string?,
+    password: string?,
+    host: string,
+    port: number?,
+    path: string,
+    query: string?,
+    fragment: string?,
+
+    fn parse(text: string) -> Url?
+        example Url.parse("https://khipu.dev:8080/docs?q=1")?.port == 8080
+        example Url.parse("/docs") == none
+    {
+        let parts = url_parse#(text)
+        if parts == none {
+            return none
+        }
+        return Url { scheme: parts[0], user: parts[1], password: parts[2], host: parts[3], port: parts[4], path: parts[5], query: parts[6], fragment: parts[7] }
+    }
+
+    fn to_string(self) -> string
+        example fn(url: Url) -> string { return url.to_string() } != none
+    {
+        return url_build#(self.scheme, self.user, self.password, self.host, self.port, self.path, self.query, self.fragment)
+    }
+
+    fn encode(text: string) -> string
+        example Url.encode("tea & cake") == "tea%20%26%20cake"
+    {
+        return url_encode#(text)
+    }
+
+    fn decode(text: string) -> string?
+        example Url.decode("tea%20%26%20cake") == "tea & cake"
+        example Url.decode("100%") == none
+    {
+        return url_decode#(text)
+    }
+
+    fn parse_query(query: string) -> list<list<string>>
+        example Url.parse_query("tag=a&tag=b+c")[1][1] == "b c"
+    {
+        return query_parse#(query)
+    }
+
+    fn build_query(pairs: list<list<string>>) -> string
+        example Url.build_query([["tag", "a"], ["tag", "b c"]]) == "tag=a&tag=b%20c"
+    {
+        return pairs.map(fn(pair: list<string>) -> string { return url_encode#(pair[0]) + "=" + url_encode#(pair[1]) }).join("&")
+    }
+}
+
+struct Uuid {
+    fn v4() -> string
+        example Uuid.version(Uuid.v4()) == 4
+    {
+        return uuid_v4#()
+    }
+
+    fn v7() -> string uses Process
+        example Uuid.version(Uuid.v7()) == 7
+    {
+        return uuid_v7#()
+    }
+
+    fn parse(text: string) -> string?
+        example Uuid.parse("{F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6}") == "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+        example Uuid.parse("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[0]
+    }
+
+    fn is_valid(text: string) -> bool
+        example Uuid.is_valid("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == true
+        example Uuid.is_valid("f81d4fae") == false
+    {
+        return uuid_parse#(text) != none
+    }
+
+    fn version(text: string) -> number?
+        example Uuid.version("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") == 1
+        example Uuid.version("f81d4fae") == none
+    {
+        let parts = uuid_parse#(text)
+        if parts == none {
+            return none
+        }
+        return parts[1]
+    }
+}
+
+struct Csv {
+    fn parse(text: string, separator: string) -> list<list<string>>
+        example Csv.parse("a,\"b, c\"", ",")[0][1] == "b, c"
+    {
+        return csv_parse#(text, separator, false)
+    }
+
+    fn parse_records(text: string, separator: string) -> list<record>
+        example Csv.parse_records("name;price\ntea;2", ";")[0].price == "2"
+    {
+        return csv_parse#(text, separator, true)
+    }
+
+    fn each(path: string, separator: string, handle: fn(list<string>)) uses File
+        example Csv.each != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, false, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
+
+    fn each_record(path: string, separator: string, handle: fn(record)) uses File
+        example Csv.each_record != none
+    {
+        let at: any = none
+        while true {
+            let part = csv_part#(path, separator, true, at)
+            for row in part[0] {
+                handle(row)
+            }
+            at = part[1]
+            if at == none {
+                return
+            }
+        }
+    }
+
+    fn stringify(rows: list<list>, separator: string) -> string
+        example Csv.stringify([["a", "b, c"]], ",").trim() == "a,\"b, c\""
+    {
+        return csv_write#(rows, separator, false)
+    }
+
+    fn stringify_records(records: list, separator: string) -> string
+        example Csv.stringify_records([{ name: "tea", price: 2 }], ",").lines() == ["name,price", "tea,2"]
+    {
+        return csv_write#(records, separator, true)
+    }
+}
+
 struct Html {
     fn escape(text: string) -> string
         example Html.escape("<b>Tom & \"Jerry\"</b>") == "&lt;b&gt;Tom &amp; &quot;Jerry&quot;&lt;/b&gt;"

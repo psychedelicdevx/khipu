@@ -16,7 +16,7 @@ const RECORDING: u8 = 1;
 const REPLAYING: u8 = 2;
 const FORMAT: u64 = 2;
 
-pub const TAKEN: [&str; 82] = [
+pub const TAKEN: [&str; 86] = [
     "accept#",
     "append_file#",
     "args#",
@@ -24,6 +24,7 @@ pub const TAKEN: [&str; 82] = [
     "auth_token#",
     "copy_file#",
     "copy_folder#",
+    "csv_part#",
     "cwd#",
     "db_begin#",
     "db_close#",
@@ -40,6 +41,7 @@ pub const TAKEN: [&str; 82] = [
     "file_permissions#",
     "find_files#",
     "follow_file#",
+    "hash_file#",
     "hostname#",
     "input#",
     "jwt_keypair#",
@@ -93,6 +95,8 @@ pub const TAKEN: [&str; 82] = [
     "time_steady#",
     "time_wall#",
     "timer#",
+    "uuid_v4#",
+    "uuid_v7#",
     "websocket_connect#",
     "websocket_protocol#",
     "write_bytes#",

@@ -19,6 +19,11 @@ Every function the language comes with, a page for each part of the library. An 
 | [Process](process.md) | `Process` and `input` |
 | [Time](time.md) | `Time` |
 | [Json](json.md) | `Json` |
+| [Hash](hash.md) | `Hash` |
+| [Base64 and Hex](encoding.md) | `Base64`, `Hex` |
+| [Url](url.md) | `Url` |
+| [Uuid](uuid.md) | `Uuid` |
+| [Csv](csv.md) | `Csv` |
 | [Http](http.md) | `Http`, `Request`, `Response`, `Route`, `match_path`, `Html` |
 | [Net](net.md) | `Net`, `Connection`, `Listener`, `Udp` |
 | [Mail](mail.md) | `Mail`, `Smtp` |

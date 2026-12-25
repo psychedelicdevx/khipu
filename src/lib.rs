@@ -32,10 +32,12 @@ pub mod codes;
 pub mod compiler;
 pub mod cookie;
 pub mod cost;
+pub mod csv;
 pub mod db;
 mod decimal;
+pub mod digest;
 pub mod edit;
-mod encoding;
+pub mod encoding;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ending;
 pub mod error;
@@ -76,6 +78,7 @@ mod number;
 pub mod pack;
 pub mod package;
 pub mod parser;
+mod pieces;
 mod places;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod poll;

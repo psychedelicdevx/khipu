@@ -70,7 +70,7 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 |---|---|
 | `serde_json` | JSON parsing and serialising for `Http` and `Json` |
 | `rustls` | TLS for the HTTP server and client, with its default provider, `aws-lc-rs`, for the cryptography and the post-quantum key exchange |
-| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
+| `ring` | Hashing, HMAC, signatures, encryption and random bytes for `Hash`, `Uuid`, `Jwt`, `Auth`, sessions, rate limits, request ids and WebSocket masks |
 | `aws-lc-rs` | RSA encryption of the password when `Mysql` signs in without TLS, which `ring` cannot do; it comes with `rustls`, so naming it adds no crate |
 | `signal-hook` | Graceful shutdown on SIGINT/SIGTERM |
 | `cranelift-codegen` | Native code generation |
@@ -144,6 +144,10 @@ Each crate in `Cargo.toml` and why a few lines of our own would not do:
 | `src/line.rs`, `src/line/` | The line editor: keys, history, search and drawing in a terminal. `Editor::read` gives one entry, and a `Helper` says what is still open, how to colour it and what completes it |
 | `src/prompt.rs`, `src/prompt/` | The prompt in a terminal: the session, its commands, and the `Helper` for Khipu code |
 | `src/interrupt.rs` | Ctrl-C at the prompt: the flag the VM, native code and waiting look at, set by a thread that waits for the signal |
+| `src/digest.rs`, `src/digest/` | `Hash`: SHA-2, SHA-1 and HMAC with `ring`, whole, in pieces and over a file, and the ids of `Uuid`, and their tests |
+| `src/encoding.rs`, `src/encoding/` | `Base64`, `Hex`, `Url` and the reading of an id, and their tests |
+| `src/csv.rs`, `src/csv/` | `Csv`: reading rows from text or a file, writing them, and their tests |
+| `src/pieces.rs` | Reading a file a piece at a time, cut where a row or a line ends, for `Csv` and `Json.each_line` |
 | `src/package.rs` | The package manager: `khipu.json`, `khipu.lock` and git sources |
 | `src/new.rs`, `src/new/` | `khipu new` and `khipu init`, and the programs a project starts with |
 | `src/pack.rs` | What a program is made of, all it imports, as one block of bytes; and answering its imports and file reads from that block |

@@ -230,6 +230,18 @@ const CODES: &[(&str, &str, &[&str])] = &[
         ANY,
         &["invalid JSON: *", "* cannot be written as JSON"],
     ),
+    (
+        "K406",
+        ANY,
+        &[
+            "invalid CSV: *",
+            "cannot read *: invalid CSV: *",
+            "cannot read *: the row at *",
+            "cannot read *: line * is not UTF-8 text",
+            "* cannot be written as a CSV field*",
+            "Csv needs the same fields *",
+        ],
+    ),
     ("K601", ANY, &["deadlock: *"]),
     (
         "K602",
