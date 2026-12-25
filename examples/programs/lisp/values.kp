@@ -1,0 +1,72 @@
+enum Value {
+    Number(number)
+    Text(string)
+    Word(string)
+    Bool(bool)
+    List(list<Value>)
+    Built(string, fn(list<Value>) -> Value)
+    Function(list<string>, Value, Scope)
+    Fault(string)
+}
+
+struct Binding {
+    name: string
+    value: Value
+}
+
+struct Scope {
+    bindings: list<Binding>
+    outer: Scope?
+
+    fn define(self, name: string, value: Value) {
+        for binding in self.bindings {
+            if binding.name == name {
+                binding.value = value
+                return
+            }
+        }
+        self.bindings.push(Binding { name: name, value: value })
+    }
+
+    fn find(self, name: string) -> Value? {
+        let scope: Scope? = self
+        while scope != none {
+            for binding in scope?.bindings ?? [] {
+                if binding.name == name {
+                    return binding.value
+                }
+            }
+            scope = scope?.outer
+        }
+        return none
+    }
+}
+
+fn show(value: Value) -> string {
+    return match value {
+        Number(n) => "${n}"
+        Text(text) => "\"${text}\""
+        Word(name) => name
+        Bool(yes) => match yes { true => "#t", false => "#f" }
+        List(items) => "(" + items.map(show).join(" ") + ")"
+        Built(name, _) => "<${name}>"
+        Function(params, _, _) => "<function of ${params.len()}>"
+        Fault(reason) => "error: ${reason}"
+    }
+}
+
+test "values are shown as they are written" {
+    let list = Value.List([Value.Word("+"), Value.Number(1), Value.Text("a"), Value.Bool(true)])
+    assert_eq(show(list), "(+ 1 \"a\" #t)")
+}
+
+test "a name is looked up from the inside out" {
+    let outer = Scope { bindings: [] }
+    outer.define("a", Value.Number(1))
+    outer.define("b", Value.Number(2))
+    let inner = Scope { bindings: [], outer: outer }
+    inner.define("a", Value.Number(3))
+    assert_eq(inner.find("a"), Value.Number(3))
+    assert_eq(inner.find("b"), Value.Number(2))
+    assert_eq(inner.find("c"), none)
+}

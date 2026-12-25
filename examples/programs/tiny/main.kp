@@ -1,0 +1,33 @@
+import { compile } from "wasm.kp"
+
+let sample = [
+    "fn fib(n) {",
+    "    if n < 2 { return n }",
+    "    return fib(n - 1) + fib(n - 2)",
+    "}",
+    "fn gcd(a, b) {",
+    "    while b != 0 {",
+    "        let rest = a % b",
+    "        a = b",
+    "        b = rest",
+    "    }",
+    "    return a",
+    "}",
+]
+
+let args = Process.args()
+let source = sample.join("\n")
+if !args.is_empty() {
+    source = File.read(args[0])
+}
+let module = compile(source)
+if module.fault != none {
+    print(module.fault)
+    Process.exit(1)
+}
+if args.len() > 1 {
+    File.write_bytes(args[1], module.bytes)
+    print("${args[1]} has ${module.bytes.len()} bytes")
+} else {
+    print(module.text)
+}

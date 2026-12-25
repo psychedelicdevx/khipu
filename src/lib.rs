@@ -21,6 +21,7 @@
 pub mod allow;
 pub mod api;
 pub mod auth;
+mod bigint;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod build;
 pub mod checker;
@@ -30,6 +31,7 @@ pub mod compiler;
 pub mod cookie;
 pub mod cost;
 pub mod db;
+mod decimal;
 mod differ;
 pub mod edit;
 mod encoding;
@@ -47,6 +49,7 @@ pub mod kernel;
 pub mod lexer;
 pub mod library;
 pub mod limit;
+mod lists;
 pub mod log;
 pub mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,6 +61,7 @@ pub mod names;
 pub mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod new;
+mod number;
 pub mod pack;
 pub mod package;
 pub mod parser;
@@ -69,6 +73,7 @@ pub mod postgres;
 pub mod property;
 mod ranges;
 pub mod record;
+mod records;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod redis;
 pub mod session;
@@ -81,6 +86,7 @@ pub mod suite;
 pub mod task;
 #[cfg(test)]
 mod testing;
+mod text;
 pub mod time;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod timer;

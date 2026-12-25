@@ -1,0 +1,130 @@
+struct Board {
+    width: number
+    height: number
+    cells: list<bool>
+
+    fn empty(width: number, height: number) -> Board
+        requires width >= 1 && width % 1 == 0
+        requires height >= 1 && height % 1 == 0
+        requires width * height <= 100000
+        ensures result.cells.len() == width * height
+    {
+        return Board {
+            width: width,
+            height: height,
+            cells: range(width * height).map(fn(_: number) -> bool { return false }),
+        }
+    }
+
+    fn place(self, pattern: string, left: number, top: number) {
+        let y = top
+        for line in pattern.split("\n") {
+            let x = left
+            for mark in line {
+                self.cells[y * self.width + x] = mark == "#"
+                x = x + 1
+            }
+            y = y + 1
+        }
+    }
+
+    fn show(self) -> string {
+        let marks = self.cells.map(fn(alive: bool) -> string {
+            if alive {
+                return "#"
+            }
+            return "."
+        })
+        return range(self.height).map(fn(y: number) -> string {
+            return marks.slice(y * self.width, (y + 1) * self.width).join("")
+        }).join("\n")
+    }
+}
+
+test "a pattern is placed and shown" {
+    let board = Board.empty(4, 3)
+    board.place("##\n.#", 1, 1)
+    assert_eq(board.show(), "....\n.##.\n..#.")
+}
+
+fn neighbours(board: Board, x: number, y: number) -> number {
+    let width = board.width
+    let height = board.height
+    let cells = board.cells
+    let count = 0
+    for dy in range(-1, 2) {
+        let row = (y + dy + height) % height * width
+        for dx in range(-1, 2) {
+            if (dx != 0 || dy != 0) && cells[row + (x + dx + width) % width] {
+                count = count + 1
+            }
+        }
+    }
+    return count
+}
+
+fn step(board: Board) -> Board {
+    let next: list<bool> = []
+    for y in range(board.height) {
+        for x in range(board.width) {
+            let around = neighbours(board, x, y)
+            next.push(around == 3 || around == 2 && board.cells[y * board.width + x])
+        }
+    }
+    return Board { width: board.width, height: board.height, cells: next }
+}
+
+fn after(board: Board, generations: number) -> Board {
+    for _ in range(generations) {
+        board = step(board)
+    }
+    return board
+}
+
+test "a blinker turns and turns back" {
+    let board = Board.empty(5, 5)
+    board.place("###", 1, 2)
+    assert_eq(step(board).show(), ".....\n..#..\n..#..\n..#..\n.....")
+    assert_eq(after(board, 2), board)
+}
+
+test "a block stays" {
+    let board = Board.empty(4, 4)
+    board.place("##\n##", 1, 1)
+    assert_eq(step(board), board)
+}
+
+test "a glider crosses the edge and comes back to its place" {
+    let board = Board.empty(8, 8)
+    board.place(".#.\n..#\n###", 0, 0)
+    assert_eq(after(board, 32), board)
+}
+
+let patterns = {
+    glider: ".#.\n..#\n###",
+    acorn: ".#.....\n...#...\n##..###",
+    gun: "........................#\n......................#.#\n............##......##............##\n...........#...#....##............##\n##........#.....#...##\n##........#...#.##....#.#\n..........#.....#.......#\n...........#...#\n............##",
+}
+
+let escape = bytes([27]).to_string() ?? ""
+
+fn draw(board: Board) -> string {
+    return escape + "[H" + board.show().replace("#", "██").replace(".", "  ")
+}
+
+let args = Process.args()
+let name = args.first() ?? "gun"
+let generations = 1
+if args.len() > 1 {
+    generations = args[1].to_number() ?? 1
+}
+if keys(patterns).contains(name) {
+    let board = Board.empty(48, 24)
+    board.place(patterns[name], 2, 2)
+    for _ in range(generations) {
+        print(draw(board))
+        board = step(board)
+    }
+} else {
+    print("no pattern is called ${name}, there are ${keys(patterns).join(", ")}")
+}

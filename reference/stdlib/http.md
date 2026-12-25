@@ -45,6 +45,8 @@ hello Ada
 
 Any status is an answer and not an error, 404 and 500 included, so check `ok()` or `status`. Redirects are followed.
 
+A connection is kept for the next request to the same server, up to 4 seconds, whichever task makes it.
+
 | Case | Error |
 |---|---|
 | no answer from the server | `cannot reach http://localhost:1/: io: Connection refused (os error 61)`, or another reason in its place |
