@@ -2477,7 +2477,7 @@ struct Upload {
     }
 
     fn save(self, path: string) uses File
-        example (Upload { name: "photo", file_name: "a.txt", type: "text/plain", size: 2, held: bytes([104, 105]) }).save != none
+        example (Upload { name: "photo", file_name: "a.txt", type: "text/plain", size: 2, held: bytes([104, 105]) }).size == 2
     {
         upload_save#(self.held, path)
     }
