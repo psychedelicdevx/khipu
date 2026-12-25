@@ -92,12 +92,39 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "test",
-        takes: "<file.kp>...",
-        about: "run the tests, examples and contracts of files",
-        flags: &[ALLOW],
-        words: (1, ANY),
+        takes: "[--only <text>] [--slowest] [--jobs <number>] [--update] [--record <folder>] [<file.kp> or <folder>]...",
+        about: "run the tests, examples and contracts of the project or of files",
+        flags: &[
+            Flag {
+                name: "--only",
+                value: "text",
+                about: "run only the tests and functions with this in their name",
+            },
+            Flag {
+                name: "--slowest",
+                value: "",
+                about: "list the ten slowest tests at the end",
+            },
+            Flag {
+                name: "--jobs",
+                value: "number",
+                about: "how many files are tested at once",
+            },
+            Flag {
+                name: "--update",
+                value: "",
+                about: "write the snapshots that are new or differ",
+            },
+            Flag {
+                name: "--record",
+                value: "folder",
+                about: "run a failed test again until it fails, and keep a recording of it",
+            },
+            ALLOW,
+        ],
+        words: (0, ANY),
         follows: Follows::Programs,
-        more: "Functions with contracts are also called with random arguments, and what a function says\nit costs is measured.",
+        more: "Without a file it tests every file of the project, several at a time.\nFunctions with contracts are also called with random arguments, and what a function says\nit costs is measured.",
     },
     Command {
         name: "check",

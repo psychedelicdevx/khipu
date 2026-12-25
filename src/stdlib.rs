@@ -9,7 +9,8 @@ use crate::value::{
 
 pub const PRELUDE: &str = include_str!("prelude.kp");
 
-pub static NATIVES: [Native; 50] = [
+pub static NATIVES: [Native; 51] = [
+    native("snapshot#", crate::snapshot::check),
     native("upper#", upper),
     native("lower#", lower),
     native("trim#", trim),
@@ -588,7 +589,7 @@ fn lines(args: &[Value]) -> Result<Value, String> {
     Ok(strings(text(&args[0], "lines")?.lines().map(String::from)))
 }
 
-fn failed(action: &str, path: &str, error: std::io::Error) -> String {
+pub(crate) fn failed(action: &str, path: &str, error: std::io::Error) -> String {
     let reason = match error.kind() {
         std::io::ErrorKind::NotFound => "it does not exist".to_string(),
         std::io::ErrorKind::PermissionDenied => "permission denied".to_string(),

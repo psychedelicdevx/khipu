@@ -48,17 +48,33 @@ pub enum Outcome {
     TooLong(String),
 }
 
-pub fn check_contracts(program: &Block, interpreter: &mut Interpreter) -> Vec<(String, Outcome)> {
+pub fn check_contracts(
+    program: &Block,
+    interpreter: &mut Interpreter,
+    wants: &dyn Fn(&str) -> bool,
+    tried: &mut dyn FnMut(&str, Outcome),
+) {
     let world = World::of(program);
-    let unwritten: HashSet<String> = unwritten_functions(program)
-        .into_iter()
-        .map(|(_, name)| name)
-        .collect();
-    world
+    for target in world.with_contracts(program) {
+        if wants(&target.name) {
+            tried(&target.name, world.try_calls(target, interpreter));
+        }
+    }
+}
+
+#[must_use]
+pub fn checked(program: &Block) -> Vec<String> {
+    let world = World::of(program);
+    let unwritten = unwritten_functions(program);
+    let with_contracts = world.with_contracts(program);
+    let names = with_contracts.map(|target| target.name.clone());
+    let costly = world
         .targets
         .iter()
-        .filter(|target| has_contract(target.body) && !unwritten.contains(&target.name))
-        .map(|target| (target.name.clone(), world.try_calls(target, interpreter)))
+        .filter(|target| target.costs().is_some());
+    names
+        .chain(costly.map(|target| target.name.replace('#', ".")))
+        .chain(unwritten.into_iter().map(|(_, name)| name))
         .collect()
 }
 
@@ -83,6 +99,16 @@ struct World<'a> {
 }
 
 impl<'a> World<'a> {
+    fn with_contracts(&self, program: &Block) -> impl Iterator<Item = &Target<'a>> {
+        let unwritten: HashSet<String> = unwritten_functions(program)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        self.targets
+            .iter()
+            .filter(move |target| has_contract(target.body) && !unwritten.contains(&target.name))
+    }
+
     fn of(program: &'a Block) -> Self {
         let mut world = World {
             targets: Vec::new(),
@@ -1021,7 +1047,7 @@ fn visit_stmt<'a>(stmt: &'a Stmt, see: &mut dyn FnMut(Node<'a>) -> bool) {
                     visit_expr(function, see);
                 }
             }
-            Stmt::Test(_, _, body) => visit_block(body, see),
+            Stmt::Test(_, body) => visit_block(body, see),
             Stmt::Break | Stmt::Continue | Stmt::Import(..) | Stmt::Enum(_) => {}
         }
     }

@@ -15,7 +15,7 @@ statement = "let" name [ ":" type ] "=" expression
           | "break" | "continue"
           | "return" [ expression ]
           | "fn" name function | "struct" ... | "enum" ... | "import" ...
-          | "test" string block | "select" "{" ... "}"
+          | "test" string block | "before" block | "after" block | "select" "{" ... "}"
           | expression ;
 target    = name | postfix "[" expression "]" | postfix "." name ;
 ```
