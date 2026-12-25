@@ -114,6 +114,7 @@ impl Checker {
         whole: bool,
         names: &mut HashMap<String, Type>,
     ) -> Result<Space, Error> {
+        let (left, ty) = (left.plain(), ty.plain());
         let place = if whole {
             "this match is on"
         } else {
@@ -146,11 +147,11 @@ impl Checker {
                 Space::Range(Number(*from), Number(*to), *closed)
             }
             Pattern::Fields(name, fields) => {
-                let owner = self.fields_owner(strip(ty), name.as_deref(), place)?;
+                let owner = self.fields_owner(strip(ty).plain(), name.as_deref(), place)?;
                 self.fields(owner, name.as_deref(), fields, names)?
             }
             Pattern::List { first, rest, last } => {
-                let item = match strip(ty) {
+                let item = match strip(ty).plain() {
                     Type::List(item) => (**item).clone(),
                     Type::Any | Type::Param(_) => Type::Any,
                     other => {
@@ -198,7 +199,7 @@ impl Checker {
                 inner,
                 at,
             } => {
-                let ty = strip(ty);
+                let ty = strip(ty).plain();
                 self.owned(*at, ty);
                 let owner = self.variant_owner(ty, enum_name.as_deref(), variant, place)?;
                 let payload = match &owner {

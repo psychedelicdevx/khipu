@@ -159,6 +159,7 @@ pub fn natives() -> impl Iterator<Item = &'static Native> {
         .chain(&crate::stdlib::NATIVES)
         .chain(&crate::ranges::NATIVES)
         .chain(&crate::map::NATIVES)
+        .chain(&crate::arguments::NATIVES)
         .chain(&crate::http::NATIVES)
         .chain(&crate::db::NATIVES)
         .chain(&crate::log::NATIVES)
@@ -231,6 +232,7 @@ fn mentions(program: &Block, see: &mut dyn FnMut(&str)) -> bool {
                 | Expr::Binary(..)
                 | Expr::Call(..)
                 | Expr::Match(..)
+                | Expr::Named(..)
                 | Expr::Line(..) => {}
             },
             Node::Pattern(
@@ -260,7 +262,10 @@ fn types<'a>(all: impl Iterator<Item = &'a Type>, see: &mut dyn FnMut(&str)) {
                 see(&name.text);
                 types(args.iter(), see);
             }
-            Type::List(inner) | Type::Optional(inner) | Type::Set(inner) => {
+            Type::List(inner)
+            | Type::Optional(inner)
+            | Type::Set(inner)
+            | Type::Alias(_, inner) => {
                 types([&**inner].into_iter(), see);
             }
             Type::Map(key, value) => types([&**key, &**value].into_iter(), see),

@@ -321,7 +321,7 @@ impl<'a> Cases<'a> {
     where
         'a: 's,
     {
-        match ty {
+        match ty.plain() {
             Type::Optional(inner) => {
                 let mut heads = self.heads(inner, rows)?;
                 heads.insert(0, (Head::None, Vec::new()));

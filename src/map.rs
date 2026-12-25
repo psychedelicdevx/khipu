@@ -248,7 +248,7 @@ const fn native(name: &'static str, function: fn(&[Value]) -> Result<Value, Stri
     Native { name, function }
 }
 
-fn map_of(args: &[Value]) -> Result<Value, String> {
+pub fn map_of(args: &[Value]) -> Result<Value, String> {
     let mut map = Map::default();
     for [key, value] in args.as_chunks().0 {
         map.insert(key.clone(), value.clone())?;

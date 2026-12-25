@@ -278,3 +278,90 @@ for [n, ..] in rows { if let k = n { print(k, down) } }
     }
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_parameter_takes_the_arguments_that_name_it_along() {
+    let files = [
+        (
+            "lib.kp",
+            "fn connect(host: string, port: number = 1) -> number {\n    return port\n}\nstruct Box {\n    port: number\n    fn grown(self, port: number) -> number {\n        return self.port + port\n    }\n}\n",
+        ),
+        (
+            "main.kp",
+            "import { connect, Box } from \"lib.kp\"\nimport lib from \"lib.kp\"\nlet port = 3\nconnect(\"a\", port: port)\nlib.connect(\"a\", port: 2)\nBox { port: 1 }.grown(port: 2)\n",
+        ),
+    ];
+    let named = |project: &Project, line: usize| {
+        let file = &project.files[0];
+        let at = |symbol: &&crate::names::Symbol| {
+            symbol.name == "port" && file.line_of(symbol.at) == line
+        };
+        Id {
+            file: 0,
+            symbol: file.symbols.iter().position(|symbol| at(&symbol)).unwrap(),
+            member: None,
+        }
+    };
+    let mut first = project(&files);
+    first.whole = true;
+    let id = named(&first, 1);
+    let plan = rename(&mut first, &id, "door").unwrap();
+    assert!(
+        plan.changes[0]
+            .after
+            .contains("door: number = 1) -> number {\n    return door\n")
+    );
+    assert!(plan.changes[1].after.contains(
+        "connect(\"a\", door: port)\nlib.connect(\"a\", door: 2)\nBox { port: 1 }.grown(port: 2)"
+    ));
+    let mut second = project(&files);
+    second.whole = true;
+    let id = named(&second, 6);
+    let plan = rename(&mut second, &id, "by").unwrap();
+    assert!(plan.changes[0].after.contains("return self.port + by"));
+    assert!(plan.changes[1].after.contains("grown(by: 2)"));
+}
+
+#[test]
+fn both_names_of_a_loop_and_the_name_of_a_type_are_renamed() {
+    let source = "type Size = number\nfn f(xs: list<Size>) -> Size {\n    let sum: Size = 0\n    for at, x in xs {\n        sum = sum + at * x\n    }\n    return sum\n}\n";
+    for (name, line, to, expected) in [
+        (
+            "Size",
+            1,
+            "Width",
+            "type Width = number\nfn f(xs: list<Width>) -> Width {\n    let sum: Width = 0",
+        ),
+        (
+            "at",
+            4,
+            "index",
+            "for index, x in xs {\n        sum = sum + index * x",
+        ),
+        (
+            "x",
+            4,
+            "item",
+            "for at, item in xs {\n        sum = sum + at * item",
+        ),
+    ] {
+        let mut project = alone(source);
+        let file = &project.files[0];
+        let symbol = file
+            .symbols
+            .iter()
+            .position(|symbol| symbol.name == name && file.line_of(symbol.at) == line)
+            .unwrap();
+        let id = Id {
+            file: 0,
+            symbol,
+            member: None,
+        };
+        let plan = rename(&mut project, &id, to).unwrap();
+        assert!(
+            plan.changes[0].after.contains(expected),
+            "{}",
+            plan.changes[0].after
+        );
+    }
+}

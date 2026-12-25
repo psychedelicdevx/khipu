@@ -243,6 +243,7 @@ fn a_loop_that_calls_a_closure_is_refused_rather_than_emitted() {
             name: "tick".to_string(),
             params: Vec::new(),
             param_types: Vec::new(),
+            defaults: Vec::new(),
             returns: None,
             body: std::sync::Arc::clone(body),
             looping: false,

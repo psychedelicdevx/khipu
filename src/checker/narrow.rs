@@ -248,7 +248,10 @@ impl Checker {
 
     pub(super) fn know(&mut self, name: &str) {
         if let Some(at) = self.place_of(name)
-            && matches!(self.scopes[at].get(name), Some(Type::Optional(_)))
+            && matches!(
+                self.scopes[at].get(name).map(Type::plain),
+                Some(Type::Optional(_))
+            )
             && self.flow.holds(at, name)
         {
             self.flow.known.insert((at, name.to_string()));

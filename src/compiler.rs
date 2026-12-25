@@ -11,7 +11,7 @@ use crate::native::Tier;
 use crate::parser::{Arm, ArmBody, Block, Expr, Import, Op, Stmt, Type};
 use crate::property::{Node, visit_expr};
 use crate::shape::Shape;
-use crate::value::{EnumDef, FieldCache, Value};
+use crate::value::{Defaults, EnumDef, FieldCache, Value};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Check {
@@ -94,6 +94,7 @@ pub enum Code {
     CheckBool(Check),
     JumpIfNotNoneKeep(u32),
     JumpIfNoneKeep(u32),
+    Named(u32),
     Call(u32),
     CallGlobal(u32, u32),
     CallGlobalLocal(u32, u32),
@@ -124,6 +125,7 @@ pub enum Code {
     MatchFail(u32),
     IterInit,
     ForNext(u32, u32),
+    ForKey(u32, u32),
     Import(u32),
     ImportName(u32, u32),
     MoveLocal(u32, u32),
@@ -349,7 +351,7 @@ fn comparison(code: Code) -> Option<Op> {
 pub struct StructInfo {
     pub name: Rc<str>,
     pub fields: Rc<[Rc<str>]>,
-    pub optional: Rc<[Rc<str>]>,
+    pub defaults: Defaults,
     pub methods: Vec<Rc<str>>,
 }
 
@@ -1175,11 +1177,16 @@ impl Compiler<'_> {
                         .iter()
                         .map(|(field, _)| Rc::from(field.as_str()))
                         .collect(),
-                    optional: decl
-                        .fields
+                    defaults: decl
+                        .defaults
                         .iter()
-                        .filter(|(_, ty)| matches!(ty, Type::Optional(_)))
-                        .map(|(field, _)| Rc::from(field.as_str()))
+                        .cloned()
+                        .chain(
+                            decl.fields
+                                .iter()
+                                .filter(|(_, ty)| matches!(ty.plain(), Type::Optional(_)))
+                                .map(|(field, _)| (field.clone(), Expr::None)),
+                        )
                         .collect(),
                     methods: decl
                         .methods
@@ -1468,6 +1475,20 @@ impl Compiler<'_> {
         self.pieces(pieces)
     }
 
+    fn named(&mut self, args: &[Expr]) {
+        let names: Rc<[Rc<str>]> = args
+            .iter()
+            .filter_map(crate::arguments::name)
+            .map(|name| Rc::from(name.as_str()))
+            .collect();
+        if !names.is_empty() {
+            let shapes = &mut self.current().proto.shapes;
+            shapes.push(names);
+            let index = (shapes.len() - 1) as u32;
+            self.emit(Code::Named(index));
+        }
+    }
+
     fn operands<'e>(&mut self, exprs: impl IntoIterator<Item = &'e Expr>) -> Result<(), Error> {
         let mut held = 0;
         for expr in exprs {
@@ -1621,10 +1642,11 @@ impl Compiler<'_> {
                 name,
                 params,
                 param_types,
+                defaults,
                 returns,
                 body,
                 ..
-            } => self.function(name, params, param_types, returns.as_ref(), body)?,
+            } => self.function(name, params, param_types, defaults, returns.as_ref(), body)?,
             Expr::Match(scrutinee, arms) => {
                 let state = self.current();
                 let held = std::mem::take(&mut state.temps);
@@ -1657,19 +1679,40 @@ impl Compiler<'_> {
                 };
                 self.operands(std::iter::once(&**target).chain(args))?;
                 let name = self.name_constant(method);
+                self.named(args);
                 self.emit(Code::Invoke(name, args.len() as u32));
+            }
+            Expr::Call(callee, args) if matches!(&**callee, Expr::Variable(name) if name == crate::ranges::KEY) =>
+            {
+                let [Expr::Variable(items)] = &args[..] else {
+                    unreachable!("the parser gives the key of a turn its items")
+                };
+                let Var::Local(items) = self.resolve(items)? else {
+                    unreachable!("the items of a loop are never captured")
+                };
+                let state = self.current();
+                let turns = state
+                    .loops
+                    .last()
+                    .expect("a key is read in its loop")
+                    .locals
+                    - 2;
+                self.emit(Code::ForKey(items, turns as u32));
             }
             Expr::Call(callee, args) => {
                 if let Expr::Variable(name) = &**callee
                     && let Var::Global(slot) = self.resolve(name)?
                 {
                     self.operands(args)?;
+                    self.named(args);
                     self.emit(Code::CallGlobal(slot, args.len() as u32));
                     return Ok(());
                 }
                 self.operands(std::iter::once(&**callee).chain(args))?;
+                self.named(args);
                 self.emit(Code::Call(args.len() as u32));
             }
+            Expr::Named(_, value) => self.expression(value)?,
         }
         Ok(())
     }
@@ -1679,6 +1722,7 @@ impl Compiler<'_> {
         name: &str,
         params: &[String],
         param_types: &[Option<Type>],
+        defaults: &[Option<Expr>],
         returns: Option<&Type>,
         body: &Arc<Block>,
     ) -> Result<(), Error> {
@@ -1702,6 +1746,7 @@ impl Compiler<'_> {
             name: name.to_string(),
             params: params.to_vec(),
             param_types: param_types.to_vec(),
+            defaults: defaults.to_vec(),
             returns: returns.cloned(),
             looping: crate::kernel::has_loop(body),
             body: Arc::clone(body),
@@ -1824,6 +1869,7 @@ pub(crate) fn walk_expr(expr: &Expr, inside: bool, names: &mut HashSet<String>) 
         | Expr::OptionalField(inner, ..)
         | Expr::Negate(inner)
         | Expr::Not(inner)
+        | Expr::Named(_, inner)
         | Expr::Line(_, inner) => walk_expr(inner, inside, names),
         Expr::Call(callee, args) => {
             walk_expr(callee, inside, names);

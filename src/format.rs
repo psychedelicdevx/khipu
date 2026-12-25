@@ -51,7 +51,7 @@ pub fn format(source: &str) -> Result<String, Error> {
         let level = match opened_at.len().checked_sub(closing.max(1)) {
             Some(at) => opened_at[at] + usize::from(closing == 0),
             None => 0,
-        } + usize::from(clause);
+        } + usize::from(clause || tokens.first() == Some(&Token::Into));
         let mut line = Line {
             chars: &chars,
             level,
@@ -442,6 +442,14 @@ mod tests {
             format("let {name,at:{x,y}}=p\nlet[a,_]=q\nfor[a,b]in pairs{\nif let Some( n )=a{\nprint(n)\n}\n}\nlet m=match v{\n-5 ..-1|1 ..= 9=>1\n[ first,.. rest ]if first>-1=>return\n[ .. ]=>-1\nPoint{x:0|1 , y}=>y\n{}=>0\n}\n").unwrap(),
             "let { name, at: { x, y } } = p\nlet [a, _] = q\nfor [a, b] in pairs {\n    if let Some(n) = a {\n        print(n)\n    }\n}\nlet m = match v {\n    -5..-1 | 1..=9 => 1\n    [first, ..rest] if first > -1 => return\n    [..] => -1\n    Point { x: 0 | 1, y } => y\n    {} => 0\n}\n"
         );
+    }
+
+    #[test]
+    fn a_pipe_is_one_step_further_in() {
+        let source = "let n = [3, 1]\n|>sorted(up:true)|>first\n      |> with(fn(x=1,y:number=2) {\nreturn x\n})\nprint(n)\n";
+        let formatted = "let n = [3, 1]\n    |> sorted(up: true) |> first\n    |> with(fn(x = 1, y: number = 2) {\n        return x\n    })\nprint(n)\n";
+        assert_eq!(format(source).unwrap(), formatted);
+        assert_eq!(format(formatted).unwrap(), formatted);
     }
 
     #[test]

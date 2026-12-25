@@ -20,6 +20,7 @@
 
 pub mod allow;
 pub mod api;
+mod arguments;
 pub mod auth;
 mod bigint;
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,3 +1,4 @@
+mod arguments;
 mod cases;
 mod files;
 mod narrow;
@@ -10,16 +11,18 @@ use std::rc::Rc;
 
 use serde_json::json;
 
+use crate::arguments::name as name_of;
 use crate::compiler::Check;
 use crate::cost::{Amount, Costs};
 use crate::error::{Error, Stage};
 use crate::library::{Loaded, broken};
 use crate::parser::{
     ArmBody, Block, EnumDecl, Expr, Import, MAP_OF, Name, Op, Stmt, StructDecl, Type,
-    contract_text, requirements,
+    contract_text, named_type, requirements,
 };
 use crate::property::{Node, visit_block};
 use crate::value::expected;
+use arguments::Shape;
 pub use files::Files;
 use files::Outline;
 use narrow::{Flow, Known, bare};
@@ -35,6 +38,7 @@ struct Function {
 struct Method {
     has_self: bool,
     params: Vec<Type>,
+    shape: Shape,
     returns: Type,
 }
 
@@ -63,6 +67,7 @@ impl EnumInfo {
 struct StructInfo {
     params: Vec<String>,
     fields: Vec<(String, Type)>,
+    defaults: HashSet<String>,
     methods: HashMap<String, Method>,
 }
 
@@ -73,6 +78,7 @@ impl StructInfo {
             let found = Method {
                 has_self: found.has_self,
                 params: found.params.iter().map(|ty| ty.renamed(name)).collect(),
+                shape: found.shape.clone(),
                 returns: found.returns.renamed(name),
             };
             (method.clone(), found)
@@ -82,6 +88,7 @@ impl StructInfo {
             fields: fields
                 .map(|(field, ty)| (field.clone(), ty.renamed(name)))
                 .collect(),
+            defaults: self.defaults.clone(),
             methods: methods.collect(),
         }
     }
@@ -90,6 +97,7 @@ impl StructInfo {
 #[derive(Clone)]
 struct Saved {
     globals: HashMap<String, Type>,
+    shapes: Vec<HashMap<String, Shape>>,
     structs: HashMap<Name, StructInfo>,
     enums: HashMap<Name, EnumInfo>,
 }
@@ -162,6 +170,7 @@ impl Hole {
 
 pub struct Checker {
     scopes: Vec<HashMap<String, Type>>,
+    shapes: Vec<HashMap<String, Shape>>,
     functions: Vec<Function>,
     generics: Vec<Vec<String>>,
     structs: HashMap<Name, StructInfo>,
@@ -236,6 +245,7 @@ impl Checker {
         }
         Checker {
             scopes: vec![globals],
+            shapes: Vec::new(),
             functions: Vec::new(),
             generics: Vec::new(),
             structs: HashMap::new(),
@@ -273,6 +283,7 @@ impl Checker {
         self.learn(library);
         let saved = Saved {
             globals: self.scopes[0].clone(),
+            shapes: self.shapes.clone(),
             structs: self.structs.clone(),
             enums: self.enums.clone(),
         };
@@ -298,6 +309,7 @@ impl Checker {
         if result.is_err() {
             self.scopes.truncate(1);
             self.scopes[0] = saved.globals;
+            self.shapes = saved.shapes;
             self.structs = saved.structs;
             self.enums = saved.enums;
             self.functions.clear();
@@ -362,6 +374,9 @@ impl Checker {
             for (name, ty) in names {
                 let known = self.flow.known.contains(&(depth, name.clone()));
                 let ty = if known { strip(ty) } else { ty };
+                if matches!(ty, Type::Alias(own, _) if *own.text == **name) {
+                    continue;
+                }
                 let builtin = depth == 0
                     && matches!(
                         (ty, expected),
@@ -415,6 +430,7 @@ impl Checker {
         for (name, ty) in &scope {
             self.names.push((self.line, name.clone(), ty.clone()));
         }
+        self.shapes.truncate(self.scopes.len());
         self.scopes.push(scope);
     }
 
@@ -539,6 +555,15 @@ impl Checker {
     }
 
     fn variable(&self, name: &str) -> Result<Type, Error> {
+        match self.found(name)? {
+            Type::Alias(own, _) if *own.text == *name => {
+                self.fail(format!("'{name}' is a type, not a value"))
+            }
+            found => Ok(found),
+        }
+    }
+
+    fn found(&self, name: &str) -> Result<Type, Error> {
         let local = self.scopes[1..]
             .iter()
             .rev()
@@ -573,13 +598,22 @@ impl Checker {
                     return self.fail(format!("unknown type '{name}'"));
                 }
             }
+            Type::Alias(name, _)
+                if self
+                    .generics
+                    .iter()
+                    .any(|all| all.iter().any(|one| **one == *name.text)) =>
+            {
+                Type::Param(name.text.to_string())
+            }
+            Type::Alias(name, inner) => Type::Alias(name.clone(), Box::new(self.resolve(inner)?)),
             Type::List(inner) => Type::List(Box::new(self.resolve(inner)?)),
             Type::Set(inner) => self.keyed(Type::Set(Box::new(self.resolve(inner)?)))?,
             Type::Map(key, value) => self.keyed(Type::Map(
                 Box::new(self.resolve(key)?),
                 Box::new(self.resolve(value)?),
             ))?,
-            Type::Optional(inner) => Type::Optional(Box::new(self.resolve(inner)?)),
+            Type::Optional(inner) => self.resolve(inner)?.optional(),
             Type::Function(params, returns) => {
                 Type::Function(self.resolve_all(params)?, Box::new(self.resolve(returns)?))
             }
@@ -627,11 +661,9 @@ impl Checker {
             .iter()
             .rev()
             .find_map(|scope| match scope.get(name) {
-                Some(ty @ (Type::StructDef(found) | Type::EnumDef(found)))
-                    if *found.text == *name =>
-                {
-                    Some(ty.clone())
-                }
+                Some(
+                    ty @ (Type::StructDef(found) | Type::EnumDef(found) | Type::Alias(found, _)),
+                ) if *found.text == *name => Some(ty.clone()),
                 _ => None,
             })
             .or_else(|| {
@@ -733,9 +765,10 @@ impl Checker {
 
     fn known(&self, name: &str) -> Result<Type, Error> {
         let ty = self.variable(name)?;
-        Ok(match ty {
-            Type::Optional(inner) if self.is_known(name) => *inner,
-            ty => ty,
+        Ok(if self.is_known(name) {
+            strip(&ty).clone()
+        } else {
+            ty
         })
     }
 
@@ -743,6 +776,9 @@ impl Checker {
         self.flow
             .known
             .remove(&(self.scopes.len() - 1, name.to_string()));
+        if let Some(shapes) = self.shapes.get_mut(self.scopes.len() - 1) {
+            shapes.remove(name);
+        }
         self.scopes
             .last_mut()
             .expect("there is always a scope")
@@ -763,6 +799,7 @@ impl Checker {
     }
 
     fn scoped(&mut self, block: &Block) -> Result<(), Error> {
+        self.shapes.truncate(self.scopes.len());
         self.scopes.push(HashMap::new());
         let result = self.block(block);
         self.leave();
@@ -809,6 +846,10 @@ impl Checker {
         }
         for (line, stmt) in block {
             self.line = *line;
+            self.name_type(stmt)?;
+        }
+        for (line, stmt) in block {
+            self.line = *line;
             match stmt {
                 Stmt::Struct(decl) => {
                     self.with_params(&decl.type_params, |checker| checker.register_struct(decl))?;
@@ -820,6 +861,15 @@ impl Checker {
             }
         }
         Ok(())
+    }
+
+    fn name_type(&mut self, stmt: &Stmt) -> Result<bool, Error> {
+        let Some((name, ty)) = named_type(stmt) else {
+            return Ok(false);
+        };
+        let ty = Type::Alias(name.clone(), Box::new(self.resolve(ty)?));
+        self.declare(&name.text, ty);
+        Ok(true)
     }
 
     fn signatures(&mut self, library: &Block) -> Result<(), Error> {
@@ -931,11 +981,17 @@ impl Checker {
         for (field, ty) in &decl.fields {
             info.fields.push((field.clone(), self.resolve(ty)?));
         }
+        info.defaults = decl
+            .defaults
+            .iter()
+            .map(|(field, _)| field.clone())
+            .collect();
         for (method, function) in &decl.methods {
             let Expr::Function {
                 type_params,
                 params,
                 param_types,
+                defaults,
                 returns,
                 uses,
                 body,
@@ -959,6 +1015,8 @@ impl Checker {
             let has_self = params.first().is_some_and(|p| p == "self");
             self.generics.push(type_params.clone());
             let signature = self.signature(&param_types[usize::from(has_self)..], returns);
+            let own = usize::from(has_self);
+            let shape = Shape::of(&params[own..], &defaults[own..]);
             self.generics.pop();
             let Type::Function(params, returns) = signature? else {
                 continue;
@@ -968,6 +1026,7 @@ impl Checker {
                 Method {
                     has_self,
                     params,
+                    shape,
                     returns: *returns,
                 },
             );
@@ -1014,17 +1073,24 @@ impl Checker {
             let signature = self.signature(param_types, returns);
             self.generics.pop();
             self.declare(name, signature?);
+            if let Stmt::Let(_, _, function) = stmt {
+                self.describe(name, function);
+            }
         }
         Ok(())
     }
 
     fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
+        if self.name_type(stmt)? {
+            return Ok(());
+        }
         match stmt {
             Stmt::Let(name, None, function @ Expr::Function { .. }) if self.scopes.len() > 1 => {
                 self.given_back = None;
                 self.predeclare(stmt)?;
                 let actual = self.expression(function)?;
                 self.declare(name, widen(actual));
+                self.describe(name, function);
             }
             Stmt::Let(name, annotation, expr) => {
                 let apart = name.contains('#');
@@ -1065,10 +1131,13 @@ impl Checker {
                     },
                 };
                 self.declare(name, ty);
+                if annotation.is_none() {
+                    self.describe(name, expr);
+                }
             }
             Stmt::Assign(name, expr) => {
                 let expected = match self.variable(name) {
-                    Err(_) if !self.later.contains_key(name) => {
+                    Err(_) if !self.later.contains_key(name) && self.found(name).is_err() => {
                         return self.fail(format!(
                             "'{name}' is not defined, use 'let {name} = ...' first"
                         ));
@@ -1211,7 +1280,10 @@ impl Checker {
                 }
             }
             Stmt::Struct(decl) => {
-                self.with_params(&decl.type_params, |checker| checker.methods(decl))?;
+                self.with_params(&decl.type_params, |checker| {
+                    checker.field_defaults(decl)?;
+                    checker.methods(decl)
+                })?;
             }
             Stmt::Test(title, _, body) => {
                 self.function(title, &[], &[], &[], &None, None, body, None)?;
@@ -1242,6 +1314,7 @@ impl Checker {
             } = function
             {
                 let label = format!("{}.{method}", decl.name);
+                self.defaults(function)?;
                 let checked = self.function(
                     &label,
                     type_params,
@@ -1386,7 +1459,7 @@ impl Checker {
         }
 
         if let Some(expected) = &returns
-            && !matches!(expected, Type::Any | Type::None | Type::Optional(_))
+            && !matches!(expected.plain(), Type::Any | Type::None | Type::Optional(_))
             && !always_returns(body)
         {
             return self.fail(format!(
@@ -1496,7 +1569,7 @@ impl Checker {
     }
 
     fn expression(&mut self, expr: &Expr) -> Result<Type, Error> {
-        let wanted = self.wanted.take();
+        let wanted = self.wanted.take().map(plainly);
         match expr {
             Expr::Index(..) | Expr::Field(..) | Expr::OptionalField(..) => {
                 self.member(expr, wanted.as_ref())
@@ -1506,6 +1579,7 @@ impl Checker {
             Expr::Call(callee, args) => self.call(callee, args, wanted.as_ref()),
             _ => self.other(expr, wanted),
         }
+        .map(plainly)
     }
 
     #[inline(never)]
@@ -1682,6 +1756,10 @@ impl Checker {
                 self.mark_global(name);
                 self.erase(&ty)
             }
+            Expr::Named(_, value) => {
+                self.wanted = wanted;
+                self.expression(value)?
+            }
             Expr::Line(line, inner) => {
                 let outer = std::mem::replace(&mut self.line, *line);
                 self.wanted = wanted;
@@ -1698,7 +1776,9 @@ impl Checker {
                 uses,
                 costs,
                 body,
+                ..
             } => {
+                self.defaults(expr)?;
                 let label = if name.is_empty() {
                     "this function"
                 } else {
@@ -1854,6 +1934,7 @@ impl Checker {
                             &label,
                             (&found.params, &found.returns),
                             args,
+                            Some(&found.shape),
                             bound.collect(),
                             wanted,
                         )?;
@@ -1864,7 +1945,7 @@ impl Checker {
                         return Ok(returned);
                     }
                     let field = self.field(&target_type, method)?;
-                    return self.call_value(&label, field, args, wanted);
+                    return self.call_value(&label, field, args, None, wanted);
                 }
                 Type::EnumDef(owner) => {
                     let payload = self.variant(owner, method)?;
@@ -1872,6 +1953,7 @@ impl Checker {
                         &format!("{owner}.{method}"),
                         (&payload, &self.whole(&target_type)),
                         args,
+                        None,
                         self.outer(&target_type),
                         wanted,
                     );
@@ -1912,17 +1994,28 @@ impl Checker {
                         .map(|param| substitute(param, &bindings))
                         .collect();
                     let returns = substitute(&returns, &bindings);
+                    let shape = self.shape(&format!("{kind}#{method}"));
+                    let shape = shape.map(Shape::called_on_a_value);
                     return self.check_args(
                         &format!("{kind}.{method}"),
                         (&params, &returns),
                         args,
+                        shape.as_ref(),
                         Bindings::new(),
                         wanted,
                     );
                 }
                 _ => {
                     let field = self.field(&target_type, method)?;
-                    let returned = self.call_value(&label, field, args, wanted)?;
+                    let shape = match &target_type {
+                        Type::StructDef(owner) => self
+                            .structs
+                            .get(owner)
+                            .and_then(|info| info.methods.get(method))
+                            .map(|method| method.shape.clone()),
+                        _ => None,
+                    };
+                    let returned = self.call_value(&label, field, args, shape.as_ref(), wanted)?;
                     if let Type::StructDef(owner) = &target_type
                         && owner.home.is_none()
                     {
@@ -1972,7 +2065,18 @@ impl Checker {
                 };
                 let name = label(function);
                 if let Type::Function(params, returns) = self.expression(function)? {
-                    self.check_args(&name, (&params, &returns), rest, Bindings::new(), None)?;
+                    let shape = match function {
+                        Expr::Variable(function) => self.shape(function),
+                        _ => None,
+                    };
+                    self.check_args(
+                        &name,
+                        (&params, &returns),
+                        rest,
+                        shape.as_ref(),
+                        Bindings::new(),
+                        None,
+                    )?;
                 } else {
                     for arg in rest {
                         self.expression(arg)?;
@@ -1985,7 +2089,7 @@ impl Checker {
                 return Ok(Type::None);
             }
             if builtin == "assert_eq" {
-                return self.call_value(&name, callee_type, args, None);
+                return self.call_value(&name, callee_type, args, None, None);
             }
             let mut arg_types = Vec::new();
             for arg in args {
@@ -2014,7 +2118,11 @@ impl Checker {
             }
             return Ok(Type::None);
         }
-        let returned = self.call_value(&name, callee_type, args, wanted)?;
+        let shape = match callee {
+            Expr::Variable(name) => self.shape(name),
+            _ => None,
+        };
+        let returned = self.call_value(&name, callee_type, args, shape.as_ref(), wanted)?;
         if self.scopes[1..]
             .iter()
             .all(|scope| !scope.contains_key(&name))
@@ -2029,12 +2137,18 @@ impl Checker {
         name: &str,
         callee: Type,
         args: &[Expr],
+        shape: Option<&Shape>,
         wanted: Option<&Type>,
     ) -> Result<Type, Error> {
-        match callee {
-            Type::Function(params, returns) => {
-                self.check_args(name, (&params, &returns), args, Bindings::new(), wanted)
-            }
+        match plainly(callee) {
+            Type::Function(params, returns) => self.check_args(
+                name,
+                (&params, &returns),
+                args,
+                shape,
+                Bindings::new(),
+                wanted,
+            ),
             Type::Any | Type::Param(_) => {
                 for arg in args {
                     self.expression(arg)?;
@@ -2050,29 +2164,34 @@ impl Checker {
         name: &str,
         (params, returns): (&[Type], &Type),
         args: &[Expr],
+        shape: Option<&Shape>,
         bound: Bindings,
         wanted: Option<&Type>,
     ) -> Result<Type, Error> {
-        if params.len() != args.len() {
-            return self.fail(format!(
-                "{name} expects {} argument{}, got {}",
-                params.len(),
-                if params.len() == 1 { "" } else { "s" },
-                args.len()
-            ));
-        }
-        let parts: Vec<_> = params.iter().zip(args).collect();
+        let given = args.iter().take_while(|arg| name_of(arg).is_none()).count();
+        let arranged = self.arranged(name, params.len(), args, shape)?;
+        let parts: Vec<_> = arranged
+            .iter()
+            .map(|(index, arg)| (&params[*index], *arg))
+            .collect();
         self.fit(
             &parts,
             returns,
             bound,
             wanted,
             false,
-            &|index, expected, actual| {
-                format!(
-                    "argument {} of '{name}' should be {expected}, got {actual}",
-                    index + 1
-                )
+            &|at, expected, actual| {
+                let index = arranged[at].0;
+                match shape {
+                    Some(shape) if index >= given => format!(
+                        "argument '{}' of '{name}' should be {expected}, got {actual}",
+                        shape.params[index]
+                    ),
+                    _ => format!(
+                        "argument {} of '{name}' should be {expected}, got {actual}",
+                        index + 1
+                    ),
+                }
             },
         )
     }
@@ -2177,7 +2296,10 @@ impl Checker {
             },
         )?;
         for (field, ty) in &info.fields {
-            if !matches!(ty, Type::Optional(_)) && !fields.iter().any(|(given, _)| given == field) {
+            if !matches!(ty.plain(), Type::Optional(_))
+                && !info.defaults.contains(field)
+                && !fields.iter().any(|(given, _)| given == field)
+            {
                 return self.fail(format!("{name} is missing field '{field}'"));
             }
         }
@@ -2268,7 +2390,7 @@ fn imports(block: &Block) -> impl Iterator<Item = &str> {
 fn hole_at(expr: &Expr) -> Option<(usize, Option<(usize, usize)>)> {
     match expr {
         Expr::Hole(line, column) => Some((*line, *column)),
-        Expr::Line(_, inner) => hole_at(inner),
+        Expr::Line(_, inner) | Expr::Named(_, inner) => hole_at(inner),
         _ => None,
     }
 }
@@ -2291,10 +2413,10 @@ fn index_type(target: &Type) -> Type {
 }
 
 fn no_key(ty: &Type) -> Option<&Type> {
-    match ty {
+    match ty.plain() {
         Type::Set(key) | Type::Map(key, _)
             if !matches!(
-                **key,
+                key.plain(),
                 Type::Number | Type::Str | Type::Bool | Type::Enum(..) | Type::Any | Type::Param(_)
             ) =>
         {
@@ -2338,6 +2460,13 @@ fn contracts(body: &Block) -> Vec<String> {
     found
 }
 
+fn plainly(ty: Type) -> Type {
+    match ty {
+        Type::Alias(_, inner) => plainly(*inner),
+        other => other,
+    }
+}
+
 fn widen(ty: Type) -> Type {
     match ty {
         Type::None => Type::Any,
@@ -2353,18 +2482,18 @@ fn loosen(ty: Type) -> Type {
 }
 
 fn strip(ty: &Type) -> &Type {
-    match ty {
+    match ty.plain() {
         Type::Optional(inner) => inner,
-        other => other,
+        _ => ty,
     }
 }
 
 fn comparable(left: &Type, right: &Type) -> bool {
-    let loose = |ty: &Type| matches!(ty, Type::Any | Type::None | Type::Param(_));
+    let loose = |ty: &Type| matches!(ty.plain(), Type::Any | Type::None | Type::Param(_));
     if loose(left) || loose(right) {
         return true;
     }
-    match (strip(left), strip(right)) {
+    match (strip(left).plain(), strip(right).plain()) {
         (Type::Function(..), Type::Function(..)) => false,
         (Type::List(_), Type::List(_))
         | (Type::Map(..), Type::Map(..))
@@ -2390,7 +2519,10 @@ fn joined(left: Type, right: Type) -> Type {
         let pairs = left.into_iter().zip(right);
         pairs.map(|(left, right)| joined(left, right)).collect()
     };
-    match (left, right) {
+    if left == right {
+        return left;
+    }
+    match (plainly(left), plainly(right)) {
         (left, right) if left == right => left,
         (Type::Struct(name, args), Type::Struct(same, others)) if name == same => {
             Type::Struct(name, both(args, others))
@@ -2404,7 +2536,7 @@ fn joined(left: Type, right: Type) -> Type {
 
 #[must_use]
 pub fn assignable(actual: &Type, expected: &Type) -> bool {
-    match (actual, expected) {
+    match (actual.plain(), expected.plain()) {
         (Type::Any, _) | (_, Type::Any) => true,
         (Type::None, Type::Optional(_)) => true,
         (Type::Optional(actual), Type::Optional(expected)) => assignable(actual, expected),
@@ -2444,7 +2576,7 @@ pub fn assignable(actual: &Type, expected: &Type) -> bool {
 }
 
 fn unify(param: &Type, actual: &Type, bindings: &mut Bindings) -> bool {
-    match (param, actual) {
+    match (param.plain(), actual.plain()) {
         (Type::Param(name), actual) => {
             if let Some(bound) = bindings.get(name) {
                 let bound = bound.clone();

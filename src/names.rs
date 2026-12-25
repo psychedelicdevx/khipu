@@ -21,6 +21,7 @@ enum Target {
     Unknown,
     Symbol(usize),
     Member(usize),
+    Argument(usize),
     Away(Name),
 }
 
@@ -127,6 +128,10 @@ impl File {
                         .find_map(|(names, _)| names.get(&mention.name))
                         .map_or(Target::Nothing, |&symbol| Target::Symbol(symbol))
                 }
+                Role::Argument(callee) => mentions[..index]
+                    .iter()
+                    .rposition(|mention| Some(mention.at) == *callee)
+                    .map_or(Target::Unknown, Target::Argument),
                 Role::OwnMember(owner) => placed
                     .get(owner)
                     .map_or(Target::Nothing, |&symbol| Target::Member(symbol)),
@@ -213,7 +218,7 @@ impl File {
                     *symbol.name == *name.text && matches!(symbol.role, Role::Struct | Role::Enum)
                 })
                 .map_or(Target::Nothing, Target::Member),
-            Some(Type::Optional(inner)) => self.member_of(Some(inner)),
+            Some(Type::Optional(inner) | Type::Alias(_, inner)) => self.member_of(Some(inner)),
             None | Some(Type::Any | Type::Param(_)) => Target::Unknown,
             Some(_) => Target::Nothing,
         }
@@ -232,6 +237,12 @@ impl File {
         self.symbols
             .iter()
             .position(|symbol| symbol.top && symbol.name == name)
+    }
+
+    #[must_use]
+    pub fn is_parameter(&self, symbol: &Symbol) -> bool {
+        let inner = |one: &Statement| one.block != 0 && (one.start..one.end).contains(&symbol.at);
+        symbol.role == Role::Let && symbol.depth == 1 && !self.statements.iter().any(inner)
     }
 
     #[must_use]
@@ -400,6 +411,36 @@ impl Project {
             .map(|(mention, _)| (id.file, mention.at))
     }
 
+    fn parameter(&self, function: &Id, name: &str) -> Meaning {
+        let Some((file, at)) = self.definition(function) else {
+            return Meaning::Unknown;
+        };
+        let place = &self.files[file];
+        let header = place.mentions.iter().zip(&place.targets);
+        let mut header = header.skip_while(|(mention, _)| mention.at != at).skip(1);
+        if !matches!(header.next(), Some((mention, _)) if mention.role == Role::Enter(Scope::Function))
+        {
+            return Meaning::Unknown;
+        }
+        let mut inside = 0;
+        for (mention, target) in header {
+            match (&mention.role, target) {
+                (Role::Enter(_), _) => inside += 1,
+                (Role::Leave, _) if inside == 0 => break,
+                (Role::Leave, _) => inside -= 1,
+                (Role::Let, Target::Symbol(symbol)) if inside == 0 && mention.name == name => {
+                    return Meaning::Known(Id {
+                        file,
+                        symbol: *symbol,
+                        member: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Meaning::Nothing
+    }
+
     pub fn meaning(&mut self, file: usize, mention: usize) -> Meaning {
         let known = |(file, symbol), member| {
             Meaning::Known(Id {
@@ -413,6 +454,13 @@ impl Project {
             Target::Unknown => return Meaning::Unknown,
             Target::Symbol(symbol) => return known(self.follow(file, symbol), None),
             Target::Member(owner) => self.follow(file, owner),
+            Target::Argument(callee) => {
+                let name = self.files[file].mentions[mention].name.clone();
+                return match self.meaning(file, callee) {
+                    Meaning::Known(id) => self.parameter(&id, &name),
+                    other => other,
+                };
+            }
             Target::Away(name) => match self.declared_in(&name) {
                 Some(owner) => owner,
                 None => return Meaning::Unknown,

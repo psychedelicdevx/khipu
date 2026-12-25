@@ -1,4 +1,5 @@
 const PREC = {
+  pipe: -1,
   range: 0,
   coalesce: 1,
   or: 2,
@@ -31,6 +32,7 @@ module.exports = grammar({
     [$._expression, $.struct_literal],
     [$.block, $.record],
     [$.test_block, $._expression],
+    [$.type_declaration, $._expression],
     [$.select_statement, $._expression, $.struct_literal],
     [$.select_statement, $.struct_literal],
   ],
@@ -51,6 +53,7 @@ module.exports = grammar({
         $.import_statement,
         $.struct_declaration,
         $.enum_declaration,
+        $.type_declaration,
         $.test_block,
         $.select_statement,
         $.assignment,
@@ -101,7 +104,11 @@ module.exports = grammar({
     parameters: ($) => seq('(', commaSep($.parameter), ')'),
 
     parameter: ($) =>
-      seq(field('name', $.identifier), optional(seq(':', field('type', $._type)))),
+      seq(
+        field('name', $.identifier),
+        optional(seq(':', field('type', $._type))),
+        optional(seq('=', field('default', $._expression))),
+      ),
 
     return_statement: ($) => prec.right(seq('return', optional($._expression))),
 
@@ -157,7 +164,26 @@ module.exports = grammar({
         '}',
       ),
 
-    field_declaration: ($) => seq(field('name', $.identifier), ':', field('type', $._type)),
+    field_declaration: ($) =>
+      seq(
+        field('name', $.identifier),
+        ':',
+        field('type', $._type),
+        optional(seq('=', field('default', $._expression))),
+      ),
+
+    type_declaration: ($) =>
+      prec.dynamic(
+        1,
+        prec.right(
+          seq(
+            field('keyword', alias('type', $.identifier)),
+            field('name', $.identifier),
+            '=',
+            field('type', $._type),
+          ),
+        ),
+      ),
 
     enum_declaration: ($) =>
       seq(
@@ -215,6 +241,7 @@ module.exports = grammar({
     _expression: ($) =>
       choice(
         $.identifier,
+        alias('type', $.identifier),
         $.number,
         $.string,
         $.true,
@@ -231,6 +258,7 @@ module.exports = grammar({
         $.unary_expression,
         $.binary_expression,
         $.range_expression,
+        $.pipe_expression,
         $.call_expression,
         $.index_expression,
         $.field_expression,
@@ -272,6 +300,12 @@ module.exports = grammar({
         ),
       ),
 
+    pipe_expression: ($) =>
+      prec.left(
+        PREC.pipe,
+        seq(field('value', $._expression), '|>', field('function', $._expression)),
+      ),
+
     range_expression: ($) =>
       prec.right(
         PREC.range,
@@ -295,7 +329,10 @@ module.exports = grammar({
     call_expression: ($) =>
       prec(PREC.call, seq(field('function', $._expression), field('arguments', $.arguments))),
 
-    arguments: ($) => seq('(', commaSep($._expression), ')'),
+    arguments: ($) => seq('(', commaSep(choice($._expression, $.named_argument)), ')'),
+
+    named_argument: ($) =>
+      seq(field('name', $.identifier), ':', field('value', $._expression)),
 
     index_expression: ($) =>
       prec(PREC.call, seq(field('value', $._expression), '[', field('index', choice($._expression, $.slice)), ']')),

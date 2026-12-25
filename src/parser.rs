@@ -1,6 +1,9 @@
 mod apart;
+mod arguments;
 mod patterns;
+mod pipe;
 mod ranges;
+mod types;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -10,6 +13,7 @@ use crate::compiler::Check;
 use crate::cost::{Amount, Costs};
 use crate::error::Error;
 use crate::lexer::{StringPart, Token, scan};
+pub use types::named_type;
 
 pub type Block = Vec<(usize, Stmt)>;
 
@@ -52,6 +56,7 @@ pub enum Type {
     StructDef(Name),
     Enum(Name, Vec<Type>),
     EnumDef(Name),
+    Alias(Name, Box<Type>),
     Channel,
     Map(Box<Type>, Box<Type>),
     Set(Box<Type>),
@@ -59,10 +64,18 @@ pub enum Type {
 
 impl Type {
     #[must_use]
-    pub fn optional(self) -> Type {
+    pub fn plain(&self) -> &Type {
         match self {
+            Type::Alias(_, inner) => inner.plain(),
+            other => other,
+        }
+    }
+
+    #[must_use]
+    pub fn optional(self) -> Type {
+        match self.plain() {
             Type::None | Type::Any | Type::Optional(_) => self,
-            other => Type::Optional(Box::new(other)),
+            _ => Type::Optional(Box::new(self)),
         }
     }
 
@@ -85,6 +98,7 @@ impl Type {
             Type::Named(name, args) => Type::Named(name.clone(), all(args)),
             Type::Struct(name, args) => Type::Struct(name.clone(), all(args)),
             Type::Enum(name, args) => Type::Enum(name.clone(), all(args)),
+            Type::Alias(name, inner) => Type::Alias(name.clone(), Box::new(inner.mapped(change))),
             other => other.clone(),
         }
     }
@@ -95,6 +109,13 @@ impl Type {
             let (found, args) = match ty {
                 Type::Struct(found, args) | Type::Enum(found, args) => (found, &args[..]),
                 Type::StructDef(found) | Type::EnumDef(found) => (found, &[][..]),
+                Type::Alias(found, inner) => {
+                    let inner = inner.renamed(name);
+                    return Some(match name(found) {
+                        Some(found) => Type::Alias(found, Box::new(inner)),
+                        None => inner,
+                    });
+                }
                 _ => return None,
             };
             let Some(found) = name(found) else {
@@ -112,12 +133,14 @@ impl Type {
 
     #[must_use]
     pub fn filled(&self, params: &[String], args: &[Type]) -> Type {
-        self.mapped(&|ty| match ty {
-            Type::Param(name) | Type::Named(name, _) => {
-                let at = params.iter().position(|param| param == name)?;
-                Some(args.get(at).cloned().unwrap_or(Type::Any))
-            }
-            _ => None,
+        self.mapped(&|ty| {
+            let name = match ty {
+                Type::Param(name) | Type::Named(name, _) => name.as_str(),
+                Type::Alias(name, _) => &*name.text,
+                _ => return None,
+            };
+            let at = params.iter().position(|param| param == name)?;
+            Some(args.get(at).cloned().unwrap_or(Type::Any))
         })
     }
 }
@@ -155,7 +178,9 @@ impl std::fmt::Display for Type {
             }
             Type::Optional(inner) => write!(f, "{inner}?"),
             Type::Param(name) => write!(f, "{name}"),
-            Type::StructDef(name) | Type::EnumDef(name) => write!(f, "{name}"),
+            Type::StructDef(name) | Type::EnumDef(name) | Type::Alias(name, _) => {
+                write!(f, "{name}")
+            }
             Type::Named(name, args) => applied(f, name, args),
             Type::Struct(name, args) | Type::Enum(name, args) => applied(f, &name.text, args),
         }
@@ -173,6 +198,7 @@ pub struct StructDecl {
     pub name: String,
     pub type_params: Vec<String>,
     pub fields: Vec<(String, Type)>,
+    pub defaults: Vec<(String, Expr)>,
     pub methods: Vec<(String, Expr)>,
 }
 
@@ -277,6 +303,7 @@ pub enum Expr {
         type_params: Vec<String>,
         params: Vec<String>,
         param_types: Vec<Option<Type>>,
+        defaults: Vec<Option<Expr>>,
         returns: Option<Type>,
         uses: Option<Vec<String>>,
         costs: Option<Box<Costs>>,
@@ -286,6 +313,7 @@ pub enum Expr {
     StructLit(String, Vec<(String, Expr)>),
     Match(Box<Expr>, Vec<Arm>),
     Line(usize, Box<Expr>),
+    Named(String, Box<Expr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -336,6 +364,7 @@ pub enum Role {
     Update,
     OwnMember(usize),
     Member(Option<usize>),
+    Argument(Option<usize>),
     Return,
     Jump,
 }
@@ -375,6 +404,7 @@ pub struct Parser {
     before: Vec<Stmt>,
     nesting: usize,
     height: usize,
+    types: types::Types,
 }
 
 pub const MAX_NESTING: usize = 200;
@@ -406,10 +436,12 @@ impl Parser {
             before: Vec::new(),
             nesting: 0,
             height: 0,
+            types: types::Types::default(),
         }
     }
 
     pub fn parse_program(&mut self) -> Result<Block, Error> {
+        self.read_types();
         self.statements(None)
             .map_err(|error| error.found_by(crate::error::Stage::Syntax))
     }
@@ -572,6 +604,7 @@ impl Parser {
                 }
                 Ok(Stmt::Let(name, annotation, value))
             }
+            Some(Token::Ident(_)) if self.names_a_type(self.pos) => self.type_statement(),
             Some(Token::Fn) if matches!(self.peek_next(), Some(Token::Ident(_))) => {
                 self.pos += 1;
                 let name = self.identifier()?;
@@ -941,7 +974,7 @@ impl Parser {
     }
 
     fn expression(&mut self) -> Result<Expr, Error> {
-        self.nested(Self::range)
+        self.nested(Self::pipe)
     }
 
     fn nested(&mut self, read: fn(&mut Self) -> Result<Expr, Error>) -> Result<Expr, Error> {
@@ -1096,7 +1129,7 @@ impl Parser {
             match self.peek() {
                 Some(Token::LeftParen) => {
                     self.pos += 1;
-                    let args = self.items(Token::RightParen)?;
+                    let args = self.arguments(&expr)?;
                     expr = Expr::Call(Box::new(expr), args);
                 }
                 Some(Token::LeftBracket) => {
@@ -1135,7 +1168,11 @@ impl Parser {
             .map_or(self.line, |(_, line)| *line)
     }
 
-    fn items(&mut self, closing: Token) -> Result<Vec<Expr>, Error> {
+    fn items(
+        &mut self,
+        closing: Token,
+        item: impl Fn(&mut Self, &[Expr], usize) -> Result<Expr, Error>,
+    ) -> Result<Vec<Expr>, Error> {
         let mut items = Vec::new();
         let opened = self.opened();
         loop {
@@ -1144,7 +1181,7 @@ impl Parser {
                 self.pos += 1;
                 return Ok(items);
             }
-            items.push(self.element(opened)?);
+            items.push(item(self, &items, opened)?);
             self.skip_newlines();
             match self.advance() {
                 Some(Token::Comma) => {}
@@ -1215,6 +1252,7 @@ impl Parser {
         self.expect(Token::LeftParen)?;
         let mut params = Vec::new();
         let mut param_types = Vec::new();
+        let mut defaults = Vec::new();
         if self.peek() != Some(&Token::RightParen) {
             loop {
                 let param = self.identifier()?;
@@ -1229,6 +1267,7 @@ impl Parser {
                 } else {
                     None
                 });
+                defaults.push(self.default_value(&params, &defaults)?);
                 if self.peek() != Some(&Token::Comma) {
                     break;
                 }
@@ -1236,6 +1275,7 @@ impl Parser {
             }
         }
         self.expect(Token::RightParen)?;
+        let mut start = Self::computed_defaults(&params, &mut defaults)?;
         let returns = if self.peek() == Some(&Token::Arrow) {
             self.pos += 1;
             Some(self.parse_type()?)
@@ -1397,17 +1437,19 @@ impl Parser {
                 body.push((end, lined(returning(None, &ensures, false, end), end)));
             }
         }
-        checks.append(&mut body);
+        start.append(&mut checks);
+        start.append(&mut body);
 
         Ok(Expr::Function {
             name,
             type_params,
             params,
             param_types,
+            defaults,
             returns,
             uses,
             costs,
-            body: Arc::new(checks),
+            body: Arc::new(start),
         })
     }
 
@@ -1498,6 +1540,7 @@ impl Parser {
         let type_params = self.type_params()?;
         self.expect(Token::LeftBrace)?;
         let mut fields: Vec<(String, Type)> = Vec::new();
+        let mut defaults = Vec::new();
         let mut methods: Vec<(String, Expr)> = Vec::new();
         loop {
             self.skip_newlines();
@@ -1536,7 +1579,11 @@ impl Parser {
                         return Err(self.error(format!("field '{field}' is listed twice")));
                     }
                     self.expect(Token::Colon)?;
-                    fields.push((field, self.parse_type()?));
+                    let ty = self.parse_type()?;
+                    if let Some(default) = self.field_default(&field)? {
+                        defaults.push((field.clone(), default));
+                    }
+                    fields.push((field, ty));
                 }
                 Some(token) => {
                     let token = token.clone();
@@ -1553,6 +1600,7 @@ impl Parser {
             name,
             type_params,
             fields,
+            defaults,
             methods,
         })))
     }
@@ -1691,7 +1739,7 @@ impl Parser {
                 }
                 let mut args = self.type_args()?;
                 match (built_in, args.len()) {
-                    (None, _) => Type::Named(name, args),
+                    (None, _) => self.type_of_name(name, args),
                     (Some(ty), 0) => ty,
                     (Some(Type::List(_)), 1) => Type::List(Box::new(args.remove(0))),
                     (Some(Type::Set(_)), 1) => Type::Set(Box::new(args.remove(0))),
@@ -2057,6 +2105,7 @@ pub fn hole_reached() -> Expr {
 #[must_use]
 pub fn requirements(body: &Block) -> Vec<String> {
     body.iter()
+        .skip_while(|(_, stmt)| matches!(stmt, Stmt::If(_, _, None)))
         .map_while(|(_, stmt)| match stmt {
             Stmt::If(_, _, Some(fail)) => match fail.as_slice() {
                 [(_, Stmt::Expr(fail))] => contract_text(fail),
@@ -2248,6 +2297,7 @@ fn expr_with_ensures(expr: Expr, ensures: &[Ensures]) -> Expr {
         Expr::Call(callee, args) => Expr::Call(inner(callee), all(args)),
         Expr::StructLit(name, entries) => Expr::StructLit(name, fields(entries)),
         Expr::Line(line, value) => Expr::Line(line, inner(value)),
+        Expr::Named(name, value) => Expr::Named(name, inner(value)),
         other => other,
     }
 }
@@ -2280,6 +2330,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             type_params,
             params,
             param_types,
+            defaults,
             returns,
             uses,
             costs,
@@ -2289,6 +2340,7 @@ fn named(expr: Expr, new_name: &str) -> Expr {
             type_params,
             params,
             param_types,
+            defaults,
             returns,
             uses,
             costs,

@@ -110,7 +110,7 @@ let size = match n {
 
 ### K105: a statement where it cannot stand
 
-`return` belongs in a function, `break` and `continue` in a loop, and `test` and `example` at the top level.
+`return` belongs in a function, `break` and `continue` in a loop, and `test`, `example` and `type` at the top level.
 
 ```js
 let n = 3
@@ -189,9 +189,9 @@ let a = 1
 a = a + 1
 ```
 
-### K108: a struct name that starts with a small letter
+### K108: a struct or type name that starts with a small letter
 
-A capital letter is how `Point { x: 1 }` is told apart from a block.
+A capital letter is how `Point { x: 1 }` is told apart from a block. Names given with `type` follow the same rule.
 
 ```js
 struct point {
@@ -247,6 +247,32 @@ spawn(fn() {
 })
 select {
     job = receive(jobs) => print(job)
+}
+```
+
+### K111: a default or a named argument in the wrong place
+
+Parameters with a default come last, and so do arguments with a name. A default can use only the parameters before its own, and the default of a struct's field is a plain value.
+
+```js
+fn connect(port: number = 5432, host: string) {
+    print(host, port)
+}
+```
+
+```error
+error[K111]: 'host' needs a default, because 'port' before it has one
+ --> main.kp:1
+  |
+1 | fn connect(port: number = 5432, host: string) {
+  |                                 ^^^^
+```
+
+Right:
+
+```js
+fn connect(host: string, port: number = 5432) {
+    print(host, port)
 }
 ```
 
@@ -629,6 +655,34 @@ fn load(path: string) -> string uses File {
 }
 ```
 
+### K214: an argument whose name does not fit
+
+An argument by name has the name of a parameter that has no value yet, and every parameter without a default gets one. Built-in functions such as `print` have no names for their parameters.
+
+```js
+fn connect(host: string, port: number = 5432) {
+    print(host, port)
+}
+connect("db", prot: 1)
+```
+
+```error
+error[K214]: connect has no parameter 'prot'
+ --> main.kp:4
+  |
+4 | connect("db", prot: 1)
+  |               ^^^^
+```
+
+Right:
+
+```js
+fn connect(host: string, port: number = 5432) {
+    print(host, port)
+}
+connect("db", port: 1)
+```
+
 ## Types
 
 ### K301: a value of another type than its name says
@@ -714,7 +768,7 @@ fn sign(n: number) -> string {
 
 ### K304: the wrong number of arguments
 
-A call gives a value for every parameter; Khipu has no default values.
+A call gives a value for every parameter without a default.
 
 ```js
 fn area(width: number, height: number) -> number {

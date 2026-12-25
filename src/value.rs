@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::compiler::Proto;
 use crate::gc::{self, Tracked};
 use crate::map::{Map, Set};
-use crate::parser::Op;
+use crate::parser::{Expr, Op};
 use crate::places;
 use crate::task::{self, Channel};
 
@@ -323,10 +323,12 @@ impl Native {
     }
 }
 
+pub type Defaults = Arc<[(String, Expr)]>;
+
 pub struct StructDef {
     pub name: Rc<str>,
     pub fields: Rc<[Rc<str>]>,
-    pub optional: Rc<[Rc<str>]>,
+    pub defaults: Defaults,
     pub methods: Vec<(Rc<str>, Value)>,
 }
 

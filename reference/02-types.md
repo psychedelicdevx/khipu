@@ -574,6 +574,42 @@ error[K305]: cannot use '+' on number? and number
   |                ^
 ```
 
+## Names for types
+
+```ebnf
+typename = "type" Name "=" type ;
+```
+
+`type` gives a type a name. The name means the same type, so a value of one fits the other; errors, `khipu holes` and editors show the name.
+
+```js
+type Handler = fn(string) -> string
+type Routes = list<Handler>
+
+fn first(routes: Routes) -> Handler? {
+    if routes.len() == 0 {
+        return none
+    }
+    return routes[0]
+}
+let missing: Handler = fn(path) { return "nothing at " + path }
+let handler = first([]) ?? missing
+print(handler("/"))
+```
+
+```output
+nothing at /
+```
+
+It stands at the top level of a file, before or after the lines that use it, starts with a capital letter and has no type parameters. Other files import it like a struct: `import { Handler } from "routes.kp"`. The name is not a value:
+
+| Case | Error |
+|---|---|
+| `print(Handler)` | `'Handler' is a type, not a value` |
+| `type A = list<A>` | `the type 'A' is made of itself` |
+| `type handler = number` | `type names start with a capital letter, so 'handler' cannot be one` |
+| `type A = number` inside a block | `a type name can only be written at the top level of a file` |
+
 ## Results
 
 A function with a declared result type must return a value that fits it on every `return`; a bare `return` returns `none`. If the result is anything but `any`, `none` or optional, the function must also end in a `return`. The checker decides this from the shape of the body alone: the body ends in `return`, or in `if true { ... }` without `else` whose block ends in a `return`, or in an `if` with an `else` whose branches both end in a `return`, or in a `match` statement whose arms are all blocks that end in a `return`, or in a `while true` loop with no `break` of its own.

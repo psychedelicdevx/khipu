@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::{Checker, EnumInfo, StructInfo, declared};
 use crate::error::Error;
 use crate::names::plain;
-use crate::parser::{Block, Import, Name, Parser, Stmt, Type};
+use crate::parser::{Block, Import, Name, Parser, Stmt, Type, named_type};
 
 #[derive(Default)]
 pub struct Outline {
@@ -142,7 +142,8 @@ impl Files {
         let types: HashMap<String, bool> = whole
             .iter()
             .flat_map(|(_, stmt)| {
-                let own = matches!(stmt, Stmt::Struct(_) | Stmt::Enum(_));
+                let own =
+                    matches!(stmt, Stmt::Struct(_) | Stmt::Enum(_)) || named_type(stmt).is_some();
                 let import = matches!(stmt, Stmt::Import(_, Import::Names(_)));
                 declared(stmt)
                     .into_iter()
@@ -155,7 +156,7 @@ impl Files {
                 matches!(
                     stmt,
                     Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Import(_, Import::Names(_))
-                )
+                ) || named_type(stmt).is_some()
             })
             .cloned()
             .collect();

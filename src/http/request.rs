@@ -333,7 +333,7 @@ mod tests {
         let def = Rc::new(StructDef {
             name: Rc::from("Request"),
             fields: names.iter().map(|name| Rc::from(*name)).collect(),
-            optional: Rc::from([]),
+            defaults: std::sync::Arc::from([]),
             methods: Vec::new(),
         });
         let request = build_request(

@@ -57,6 +57,21 @@ print(Account { owner: "x", balance: 1 } == Account { owner: "x", balance: 1 })
 true
 ```
 
+A field can have a default, which a literal may leave out:
+
+```js
+struct Server {
+    host: string
+    port: number = 8080
+}
+
+print(Server { host: "localhost" })
+```
+
+```text
+Server { host: "localhost", port: 8080 }
+```
+
 ## Static methods
 
 A method without `self` belongs to the struct itself and is called on its name. It is the usual way to write a constructor:

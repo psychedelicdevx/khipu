@@ -253,7 +253,7 @@ What a program in another language takes for granted and Khipu still lacks.
 - [x] Bit operations on whole numbers
 - [x] Patterns that look inside: nested variants, structs, records and lists, several patterns in one arm, a condition on an arm, ranges, and `let` that takes a value apart
 - [ ] Errors a program can catch and go on from, with their code, message and line, also around tasks and requests, and code that runs on the way out
-- [ ] Parameters with a default, arguments by name, `|>`, and names for types
+- [x] Parameters with a default, arguments by name, `|>`, and names for types
 - [x] `for index, value in list`, ranges with a step and an end that counts, and loops over text and the fields of a record
 - [x] Structs and enums with type parameters
 - [ ] Interfaces: what a type must be able to do, checked before the program runs
