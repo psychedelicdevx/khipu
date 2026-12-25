@@ -120,7 +120,7 @@ mod native {
     struct Owner(u64);
 
     impl Endpoint for Owner {
-        fn send(&self, _: &Value) -> Result<(), String> {
+        fn send(&self, _: &Value) -> Result<bool, String> {
             Err("a hash cannot be sent values".to_string())
         }
         fn close(&self, _: u16, _: &str) {}

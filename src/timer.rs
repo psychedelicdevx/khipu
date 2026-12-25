@@ -128,7 +128,7 @@ fn timers() -> &'static Timers {
 struct Clockwork;
 
 impl Endpoint for Clockwork {
-    fn send(&self, _: &Value) -> Result<(), String> {
+    fn send(&self, _: &Value) -> Result<bool, String> {
         Err("a timer cannot be sent values".to_string())
     }
 

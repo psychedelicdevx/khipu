@@ -1596,6 +1596,262 @@ fn a_path_matches_a_pattern_piece_by_piece_and_is_charged_for_its_length() {
 }
 
 #[test]
+fn a_large_upload_goes_through_a_temporary_file_and_not_through_memory() {
+    use std::io::{Read, Write};
+    let port = free_port();
+    let dir = std::env::temp_dir().join(format!("khipu-large-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let saved = dir.join("saved");
+    start_server(
+        port,
+        &format!(
+            "fn handle(request: Request) -> Response {{\n    if request.path == \"/size\" {{\n        return Response.text(\"${{request.bytes.len()}} ${{request.body.len()}}\")\n    }}\n    let form = request.form()\n    let file = form.files[0]\n    file.save(\"{}\")\n    return Response.text(\"${{form.get(\"a\")}} ${{file.size}} ${{file.held.len()}} ${{file.bytes().len()}} ${{form.get(\"b\")}}\")\n}}",
+            saved.display()
+        ),
+    );
+    let content: Vec<u8> = (0..3_000_000u32)
+        .map(|n| (n.wrapping_mul(n) >> 7) as u8)
+        .collect();
+    let mut body = b"--cut\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--cut\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f\"\r\n\r\n".to_vec();
+    body.extend_from_slice(&content);
+    body.extend_from_slice(
+        b"\r\n--cut\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\n2\r\n--cut--\r\n",
+    );
+    let head = |path: &str, more: &str| {
+        format!(
+            "POST {path} HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=cut\r\nContent-Length: {}\r\n{more}\r\n",
+            body.len()
+        )
+    };
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut both = head("/", "").into_bytes();
+    both.extend_from_slice(&body);
+    both.extend_from_slice(head("/size", "Expect: 100-continue\r\n").as_bytes());
+    stream.write_all(&both).unwrap();
+    let answer = read_available(&mut stream);
+    assert!(answer.contains("\r\n\r\n1 3000000 3 3000000 2"), "{answer}");
+    let mut all = answer;
+    while !all.ends_with("HTTP/1.1 100 Continue\r\n\r\n") {
+        all += &read_available(&mut stream);
+    }
+    assert!(std::fs::read(&saved).unwrap() == content);
+    stream.write_all(&body).unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(
+        answer.contains(&format!("\r\n\r\n{} ", body.len())),
+        "{answer}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_form_that_cannot_be_read_is_the_mistake_of_the_client() {
+    let port = free_port();
+    start_server(
+        port,
+        "fn handle(request: Request) -> Response {\n    return Response.text(\"${request.form().fields.len()}\")\n}",
+    );
+    let answer = raw_get(port, "/");
+    assert!(
+        answer.starts_with("HTTP/1.1 415 Unsupported Media Type\r\n"),
+        "{answer}"
+    );
+    assert!(
+        answer.ends_with("the request does not hold a form, its content type is ''"),
+        "{answer}"
+    );
+}
+
+const EVENTS: &str = "fn ticks(client: channel) {
+    send(client, \"first\")
+    send(client, { id: \"2\", event: \"tick\", data: { n: [1, 2] }, retry: 1.5 })
+    close(client)
+}
+
+fn forever(client: channel, left: channel) {
+    let n = 0
+    while !client.is_closed() {
+        send(client, \"${n}\")
+        n = n + 1
+        let quiet = channel()
+        spawn(fn() { close(quiet) })
+        receive(quiet)
+    }
+    send(left, send(client, \"nobody hears this\"))
+}
+
+let left = channel()
+
+fn handle(request: Request) -> Response {
+    let client = channel()
+    if request.path == \"/left\" {
+        return Response.text(\"heard: ${receive(left)}\")
+    }
+    if request.path == \"/forever\" {
+        spawn(forever, client, left)
+        return Response.events(client)
+    }
+    if request.path == \"/queued\" {
+        ticks(client)
+        return Response.events(client)
+    }
+    if request.path == \"/wrong\" {
+        send(client, 7)
+        return Response.events(client)
+    }
+    if request.path == \"/quiet\" {
+        return Response.events(client)
+    }
+    spawn(ticks, client)
+    return Response.events(client)
+}
+";
+
+#[test]
+fn events_are_sent_as_they_happen_and_read_back_by_the_client() {
+    let port = free_port();
+    start_server(port, EVENTS);
+    for path in ["/", "/queued"] {
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        std::io::Write::write_all(
+            &mut client,
+            format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+        let mut raw = String::new();
+        std::io::Read::read_to_string(&mut client, &mut raw).unwrap();
+        assert!(
+            raw.starts_with("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"),
+            "{raw}"
+        );
+        assert!(raw.contains("connection: close\r\n\r\n"), "{raw}");
+        assert!(!raw.contains("content-length"), "{raw}");
+        assert!(
+            raw.ends_with(
+                "\r\n\r\ndata: first\n\nid: 2\nevent: tick\ndata: {\"n\":[1,2]}\nretry: 1500\n\n"
+            ),
+            "{raw}"
+        );
+        assert_eq!(
+            string(&format!(
+                "let events = Http.events(\"http://localhost:{port}{path}\")\n\"${{receive(events)}} ${{receive(events)}} ${{receive(events)}} ${{events.is_closed()}}\""
+            )),
+            "{data: \"first\", event: \"message\", id: none, retry: none} {data: \"{\"n\":[1,2]}\", event: \"tick\", id: \"2\", retry: 1.5} none true"
+                .replace("{\"n\"", "{\\\"n\\\"")
+        );
+    }
+    let raw = raw_get(port, "/wrong");
+    assert!(raw.contains("internal server error"), "{raw}");
+}
+
+#[test]
+fn a_client_that_leaves_ends_its_events_and_harms_nobody() {
+    let port = free_port();
+    start_server(port, EVENTS);
+    let count = number(&format!(
+        "let events = Http.events(\"http://localhost:{port}/forever\")\nlet first = receive(events)\nlet second = receive(events)\nclose(events)\nfirst.data.to_number() + second.data.to_number()"
+    ));
+    assert_eq!(count, 1.0);
+    assert!(raw_get(port, "/left").ends_with("heard: false"));
+    let mut quiet = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    std::io::Write::write_all(&mut quiet, b"GET /quiet HTTP/1.1\r\n\r\n").unwrap();
+    assert!(read_available(&mut quiet).contains("text/event-stream"));
+}
+
+#[test]
+fn an_answer_that_is_not_events_is_an_error_that_shows_it() {
+    let port = free_port();
+    start_server(
+        port,
+        "fn handle(request: Request) -> Response {\n    return Response.error(401, \"no key\")\n}",
+    );
+    assert_eq!(
+        error(&format!("Http.events(\"http://localhost:{port}/\")")).message,
+        format!(
+            "http://localhost:{port}/ did not answer with events: status 401, type 'text/plain; charset=utf-8': no key"
+        )
+    );
+}
+
+#[test]
+fn a_folder_is_served_in_one_call_with_large_files_in_pieces() {
+    let port = free_port();
+    let dir = std::env::temp_dir().join(format!("khipu-folder-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let content: Vec<u8> = (0..3_000_000u32)
+        .map(|n| (n.wrapping_mul(n) >> 7) as u8)
+        .collect();
+    std::fs::write(dir.join("large.bin"), &content).unwrap();
+    std::fs::write(dir.join("index.html"), "home").unwrap();
+    let folder = dir.display().to_string();
+    let source = format!(
+        "fn hello(request: Request, params: list<list<string>>) -> Response {{\n    return Response.text(\"hello\")\n}}\nHttp.serve({port}, Http.router([Route {{ method: \"GET\", pattern: \"/hello\", handler: hello }}], Http.files(\"{folder}\")))"
+    );
+    std::thread::spawn(move || {
+        let _ = run(&source);
+    });
+    ready(port);
+    assert!(raw_get(port, "/hello").ends_with("hello"));
+    assert!(raw_get(port, "/").ends_with("home"));
+    let (head, body) = http_exchange(
+        port,
+        b"GET /large.bin HTTP/1.1\r\nConnection: close\r\n\r\n",
+    );
+    assert!(head.contains("content-length: 3000000\r\n"), "{head}");
+    assert!(body == content);
+    let (head, body) = http_exchange(
+        port,
+        b"GET /large.bin HTTP/1.1\r\nRange: bytes=1000000-2500000\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        head.starts_with("HTTP/1.1 206 Partial Content\r\n"),
+        "{head}"
+    );
+    assert!(body == content[1_000_000..=2_500_000]);
+    let (head, body) = http_exchange(
+        port,
+        b"HEAD /large.bin HTTP/1.1\r\nConnection: close\r\n\r\n",
+    );
+    assert!(head.contains("content-length: 3000000\r\n"), "{head}");
+    assert!(body.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_task_that_sends_to_a_socket_whose_client_left_does_not_stop_the_server() {
+    let port = free_port();
+    start_server(
+        port,
+        "let news = channel()
+fn chat(socket: channel) {
+    let outbox = channel()
+    spawn(fn() {
+        let heard = true
+        while heard {
+            heard = send(socket, receive(outbox))
+        }
+        send(news, \"the client left\")
+    })
+    receive(socket)
+    receive(socket)
+    send(outbox, \"one\")
+}
+fn handle(request: Request) -> Response {
+    if request.path == \"/news\" {
+        return Response.text(receive(news))
+    }
+    return Response.websocket(chat)
+}",
+    );
+    number(&format!(
+        "let socket = Http.websocket(\"ws://localhost:{port}/\")\nsend(socket, \"hello\")\nclose(socket)\n1"
+    ));
+    assert!(raw_get(port, "/news").ends_with("the client left"));
+}
+
+#[test]
 fn the_client_asks_again_on_the_connection_it_has() {
     use std::io::{BufRead, Write};
 

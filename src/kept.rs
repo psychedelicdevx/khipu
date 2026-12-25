@@ -93,7 +93,7 @@ pub fn forget_all() {
 
 impl Kept {
     fn read(&mut self, path: &str) -> io::Result<Rc<Vec<u8>>> {
-        let (now, read) = (SystemTime::now(), Instant::now());
+        let (now, read) = (clock_of_files(), Instant::now());
         let mut file = File::open(path)?;
         let about = file.metadata()?;
         if about.len() > LARGEST as u64 {
@@ -141,6 +141,25 @@ fn whole(mut file: File, size: usize) -> io::Result<Vec<u8>> {
     contents.truncate(filled);
     file.take(u64::MAX).read_to_end(&mut contents)?;
     Ok(contents)
+}
+
+#[cfg(target_os = "linux")]
+fn clock_of_files() -> SystemTime {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a timespec of this function, which the call only writes to.
+    let failed = unsafe { libc::clock_gettime(libc::CLOCK_REALTIME_COARSE, &mut now) };
+    match (failed, now.tv_sec.try_into(), now.tv_nsec.try_into()) {
+        (0, Ok(seconds), Ok(nanos)) => SystemTime::UNIX_EPOCH + Duration::new(seconds, nanos),
+        _ => SystemTime::UNIX_EPOCH,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn clock_of_files() -> SystemTime {
+    SystemTime::now()
 }
 
 fn cost(path: &str, entry: &Entry) -> usize {

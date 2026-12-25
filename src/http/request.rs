@@ -1,8 +1,11 @@
+use std::borrow::Cow;
 use std::io::Read;
 use std::net::TcpStream;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
+use super::body::Spool;
 use super::server::{Limits, READ_TIMEOUT, REQUEST_TIMEOUT};
 use crate::encoding::percent_decode;
 use crate::value::{Instance, StructDef, Value};
@@ -21,6 +24,7 @@ pub(super) struct Head {
 pub(super) struct Raw {
     pub(super) buf: Vec<u8>,
     pub(super) head: Head,
+    pub(super) spool: Option<Arc<Spool>>,
 }
 
 impl Raw {
@@ -36,6 +40,20 @@ impl Raw {
             .collect()
     }
 
+    pub(super) fn body(&self) -> Cow<'_, [u8]> {
+        match &self.spool {
+            Some(spool) => Cow::Owned(spool.whole()),
+            None => Cow::Borrowed(&self.buf[self.head.body.clone()]),
+        }
+    }
+
+    pub(super) fn whole(&self) -> Cow<'_, [u8]> {
+        match &self.spool {
+            Some(spool) => Cow::Owned([&self.buf[..], &spool.whole()].concat()),
+            None => Cow::Borrowed(&self.buf),
+        }
+    }
+
     pub(super) fn owned(&self) -> Incoming {
         (
             self.text(&self.head.method).to_string(),
@@ -44,7 +62,7 @@ impl Raw {
                 .into_iter()
                 .map(|(name, value)| (name.to_ascii_lowercase(), value.to_string()))
                 .collect(),
-            self.buf[self.head.body.clone()].to_vec(),
+            self.body().into_owned(),
         )
     }
 }
@@ -65,6 +83,7 @@ pub(super) fn split_target(target: &str) -> (&str, &str) {
 
 pub(super) enum Parsed {
     Incomplete,
+    Begun(Head, bool),
     Bad,
     Request(Head, bool, usize),
 }
@@ -143,20 +162,17 @@ pub(super) fn parse_request(buf: &[u8], limits: &Limits) -> Parsed {
     }
     let body_start = head_len + term_len;
     let total = body_start + length;
-    if buf.len() < total {
-        return Parsed::Incomplete;
-    }
     let keep_alive = !close && (alive || version != "HTTP/1.0");
-    Parsed::Request(
-        Head {
-            method: span(head, method),
-            target: span(head, target),
-            headers: found,
-            body: body_start..total,
-        },
-        keep_alive,
-        total,
-    )
+    let head = Head {
+        method: span(head, method),
+        target: span(head, target),
+        headers: found,
+        body: body_start..total,
+    };
+    if buf.len() < total {
+        return Parsed::Begun(head, keep_alive);
+    }
+    Parsed::Request(head, keep_alive, total)
 }
 pub(super) fn read_request(mut stream: &TcpStream) -> Option<Incoming> {
     stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
@@ -172,13 +188,14 @@ pub(super) fn read_request(mut stream: &TcpStream) -> Option<Incoming> {
                     Raw {
                         buf: received,
                         head,
+                        spool: None,
                     }
                     .owned(),
                 );
             }
             Parsed::Bad => return None,
-            Parsed::Incomplete if Instant::now() > deadline => return None,
-            Parsed::Incomplete => {}
+            Parsed::Incomplete | Parsed::Begun(..) if Instant::now() > deadline => return None,
+            Parsed::Incomplete | Parsed::Begun(..) => {}
         }
         let read = stream.read(&mut buf).ok()?;
         if read == 0 {
@@ -231,8 +248,9 @@ pub(super) fn request_field(raw: &Raw, name: &str) -> Value {
                 })
                 .collect(),
         ),
-        "body" => Value::str(&String::from_utf8_lossy(&raw.buf[raw.head.body.clone()])),
-        "bytes" => Value::Bytes(Rc::new(raw.buf[raw.head.body.clone()].to_vec())),
+        "body" => Value::str(&String::from_utf8_lossy(&raw.body())),
+        "bytes" => Value::Bytes(Rc::new(raw.body().into_owned())),
+        "spool" => raw.spool.as_ref().map_or(Value::None, |spool| spool.id()),
         _ => Value::None,
     }
 }
@@ -327,6 +345,7 @@ mod tests {
         let raw = Raw {
             buf: take_request(&mut buf, used),
             head,
+            spool: None,
         };
         assert_eq!(buf, b"GET / HTTP/1.1\r\n");
         assert_eq!(raw.headers(), [("X-Mixed", "Yes"), ("Content-Length", "3")]);
@@ -449,6 +468,7 @@ mod tests {
         let raw = Raw {
             buf: plain.to_vec(),
             head,
+            spool: None,
         };
         assert_eq!(raw.headers(), [("X-Name", "value")]);
         for bad in [

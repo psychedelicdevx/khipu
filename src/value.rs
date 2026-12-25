@@ -411,6 +411,11 @@ impl Instance {
         self.fields.borrow().get(at).cloned()
     }
 
+    pub fn beyond(&self, name: &str) -> Value {
+        let lazy = self.lazy.as_ref();
+        lazy.map_or(Value::None, |lazy| (lazy.make)(name))
+    }
+
     pub fn look(&self, at: usize) -> Option<std::cell::Ref<'_, Value>> {
         self.fill(at);
         std::cell::Ref::filter_map(self.fields.borrow(), |fields| fields.get(at)).ok()

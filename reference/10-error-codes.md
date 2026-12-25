@@ -2068,6 +2068,30 @@ Right:
 Metrics.counter("page_views", {})
 ```
 
+### K920: a request that is not what the handler asked for
+
+The client sent something else than the handler reads. In a handler this is not a fault of the program: the client gets the message with a status from 400 to 499, and nothing goes to the log.
+
+```js
+let request = Request { method: "POST", path: "/", query: "", query_params: {}, headers: { "content-type": "application/json" }, body: "{}", bytes: bytes([]) }
+print(request.form().get("name"))
+```
+
+```error
+error[K920]: the request does not hold a form, its content type is 'application/json'
+ --> main.kp:2
+  |
+2 | print(request.form().get("name"))
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Right:
+
+```js
+let request = Request { method: "POST", path: "/", query: "", query_params: {}, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=Ada", bytes: bytes([]) }
+print(request.form().get("name"))
+```
+
 ## Khipu itself
 
 ### K000: a mistake in Khipu

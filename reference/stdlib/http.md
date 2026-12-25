@@ -57,6 +57,56 @@ A connection is kept for the next request to the same server, up to 4 seconds, w
 | a header name or value that HTTP does not allow | `cannot reach http://localhost:8080/: http: invalid HTTP header name` |
 | a value that JSON cannot hold | the errors of [`Json.stringify`](json.md#stringify) |
 
+## events, events_with
+
+```text
+fn Http.events(url: string) -> channel uses Http
+fn Http.events_with(method: string, url: string, body: string, headers: record) -> channel uses Http
+```
+
+Read an answer that comes as server-sent events, the way many services send news or a long answer bit by bit, and what [`Response.events`](#responseevents) sends. They wait for the answer to begin and give a channel. `receive` waits for the next event and gives `none` when the server is done, and [`close`](channels.md#close) hangs up.
+
+An event is a record: `data` is its text, `event` its name, `"message"` when the server gave none, `id` its id or `none`, and `retry` the seconds the server asks a client to wait before it connects again, or `none`. A stream that breaks is not opened again by itself; the last `id` in a header `last-event-id` tells most servers where to go on.
+
+```js
+fn count(client: channel) {
+    for n in range(3) {
+        send(client, { id: "${n}", data: { count: n } })
+    }
+    close(client)
+}
+
+fn handle(request: Request) -> Response {
+    let client = channel()
+    spawn(count, client)
+    return Response.events(client)
+}
+
+Http.serve(8080, handle)
+```
+
+```js
+let events = Http.events("http://localhost:8080/")
+let event = receive(events)
+while event != none {
+    print(event.id, event.data)
+    event = receive(events)
+}
+```
+
+```output
+0 {"count":0}
+1 {"count":1}
+2 {"count":2}
+```
+
+| Case | Error |
+|---|---|
+| no server there | `cannot reach http://localhost:1/: ` and the reason |
+| an answer with another status than 200 or another type | `http://localhost:8080/ did not answer with events: status 401, type 'text/plain': ` and the first 300 characters of the answer |
+| the connection breaks | the `receive` that is waiting stops with `lost the connection to http://localhost:8080/: ` and the reason |
+| `send` to the channel | `the events of a server can only be received` |
+
 ## websocket, websocket_with
 
 ```text
@@ -64,7 +114,7 @@ fn Http.websocket(url: string) -> channel uses Http
 fn Http.websocket_with(url: string, options: record) -> channel uses Http
 ```
 
-Connect to a `ws://` or `wss://` address and give a channel: `send` sends a message, `receive` waits for the next and gives `none` when the other side has gone, and [`close`](channels.md#close) hangs up. The options, all of which may be left out:
+Connect to a `ws://` or `wss://` address and give a channel: `send` sends a message, `receive` waits for the next and gives `none` when the other side has gone, `send` gives `false` then, and [`close`](channels.md#close) hangs up. The options, all of which may be left out:
 
 | Option | Means | Without it |
 |---|---|---|
@@ -186,6 +236,34 @@ if File.exists("cert.pem") {
 |---|---|
 | a file that cannot be read | `cannot read certificate cert.pem: I/O error: No such file or directory (os error 2)`, or `cannot read key key.pem: ...` |
 | a key that does not belong to the certificate | `cannot build TLS config: ` and the reason |
+
+## files
+
+```text
+fn Http.files(folder: string) -> fn(Request) -> Response uses File
+```
+
+A handler that serves a folder. It fits as the last argument of [`router`](#router), so that everything without a route is looked for there, or as the whole handler.
+
+```js
+fn hello(request: Request, params: list<list<string>>) -> Response {
+    return Response.text("hello")
+}
+
+let routes = [Route { method: "GET", pattern: "/hello", handler: hello }]
+Http.serve(8080, Http.router(routes, Http.files("public")))
+```
+
+- `/style.css` is `public/style.css`, and a folder with a `/` at the end is the `index.html` in it. Without the `/` the browser is sent there with a 301. A folder without `index.html` is a 404; its content is never listed.
+- Nothing outside the folder is served: a path with `..` in it is a 404, and so is a link that leads out. Files and folders whose name begins with a dot are a 404 as well, except `.well-known`.
+- The type comes from the end of the name, with `application/octet-stream` for one that is not known.
+- `etag` and `last-modified` go with every file, so a browser that has it already gets a 304 without a body. `cache-control` is `no-cache`: keep it, but ask each time.
+- A request for a part of a file (`range`) gets that part with a 206. This is how a browser jumps inside a video.
+- When the client takes it, `style.css.br` or `style.css.gz` beside `style.css` is sent in its place. Without them a text of 1 KB to 1 MB is compressed with gzip and kept in memory, at most 16 MB of them.
+- A file over 1 MB is read in pieces while it is sent.
+- `GET` and `HEAD` are answered, anything else is a 405.
+
+A folder that is not there is the error `cannot read public: it does not exist`, which in a handler is a 500.
 
 ## router
 
@@ -326,6 +404,93 @@ print(total(Request { method: "POST", path: "/", query: "", query_params: {}, he
 5
 ```
 
+## Request.form, Request.form_with
+
+```text
+fn Request.form(self) -> Form
+fn Request.form_with(self, options: record) -> Form
+```
+
+What a page sent with a `<form>`: fields as `application/x-www-form-urlencoded`, or fields and files as `multipart/form-data`.
+
+```js
+fn sign(request: Request) -> Response {
+    let form = request.form()
+    let saved = 0
+    for file in form.files {
+        saved = saved + 1
+        file.save("photo-${saved}.png")
+    }
+    return Response.text("thank you ${form.get("name") ?? "stranger"}, ${saved} files")
+}
+
+Http.serve(8080, sign)
+```
+
+The options keep a form small, and all of them may be left out. `max_body` of [`serve_with`](#serve-serve_with) holds for the whole request.
+
+| Option | Means | Without it |
+|---|---|---|
+| `max_parts` | the most fields and files | 1000 |
+| `max_field` | the most bytes in one field | 1048576 |
+| `max_file` | the most bytes in one file | no limit but `max_body` |
+
+A body over 1 MB goes to a temporary file instead of memory while it arrives, and `save` copies out of it, so a large upload needs little memory. Reading `request.body`, `request.bytes` or `file.bytes()` brings it into memory. `max_body` is 10 MB unless `serve_with` says more. A client that asks first with `Expect: 100-continue` is told to go on.
+
+A request that is not such a form is the client's mistake: when the handler does not go on, the client gets the message below with the status beside it, and nothing goes to the log.
+
+| Case | Error | Status |
+|---|---|---|
+| another content type | `the request does not hold a form, its content type is 'application/json'` | 415 |
+| no boundary in the content type | `the form does not say what separates its parts` | 400 |
+| a body cut short or badly written | `the form is broken: the last part does not end`, or another reason in its place | 400 |
+| more parts than allowed | `the form has more than 1000 parts` | 413 |
+| a field or file that is too large | `the file 'photo' of the form is larger than 2000 bytes` | 413 |
+
+## Form
+
+```text
+struct Form {
+    fields: list<list<string>>,
+    files: list<Upload>,
+}
+fn Form.get(self, name: string) -> string?
+fn Form.all(self, name: string) -> list<string>
+fn Form.file(self, name: string) -> Upload?
+```
+
+`fields` holds a `[name, value]` pair for each field, in the order they came. `get` gives the value of a field, the last one when it came several times, and `none` when it did not come; `all` gives every value, as for a group of checkboxes; `file` gives the first file with that name.
+
+```js
+let request = Request { method: "POST", path: "/", query: "", query_params: {}, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=Ada+L.&tag=a&tag=b", bytes: bytes([]) }
+let form = request.form()
+print(form.get("name"), form.all("tag"), form.get("age"))
+```
+
+```output
+Ada L. ["a", "b"] none
+```
+
+## Upload
+
+```text
+struct Upload {
+    name: string,
+    file_name: string,
+    type: string,
+    size: number,
+    held: any,
+}
+fn Upload.bytes(self) -> bytes
+fn Upload.save(self, path: string) uses File
+```
+
+A file in a form. `name` is the name of the field, `file_name` what the client calls the file, without folders, `type` the content type the client gave it, `application/octet-stream` without one, and `size` its bytes. `bytes` reads it and `save` writes it to a path. A browser sends a file with the name `""` and no bytes for a file field left empty.
+
+The name and the type are what the client says, so look at the bytes before you trust them, and keep files under names of your own: two clients may send the same.
+
+`save` stops with the errors of [`File.write_bytes`](file.md#write_bytes).
+
 ## Request.is_websocket, Request.protocol
 
 ```text
@@ -442,7 +607,7 @@ The path is used as it is. Never build it from what a client sent without checki
 ## Response.stream
 
 ```text
-fn Response.stream(producer: any) -> any
+fn Response.stream(producer: any) -> Response
 ```
 
 A 200 whose body is sent piece by piece while it is made. The producer is a function that gets another function, and calls that one with each piece: a string, or `bytes` as they are. Anything else is sent as `print` would write it, and an empty piece is skipped.
@@ -467,13 +632,42 @@ print(Http.get("http://localhost:8080/").body.lines())
 ["line 0", "line 1", "line 2"]
 ```
 
-The status and headers are gone before the first piece, so they cannot be changed, and an error in the producer cannot become a 500: the connection is closed with the body cut short.
+The type is `text/plain; charset=utf-8` unless `headers` says something else. The status and headers are gone before the first piece, so they cannot be changed, and an error in the producer cannot become a 500: the connection is closed with the body cut short.
+
+## Response.events
+
+```text
+fn Response.events(events: channel) -> Response
+```
+
+Answer with server-sent events: what is sent to the channel goes to the client at once, as long as the channel is open. A page reads them with `new EventSource("/news")`, a Khipu program with [`Http.events`](#events-events_with), where there is an example. The handler gives the channel to a task and returns, so an open stream holds no handler and the server can have thousands.
+
+Send a string, or a record with any of these fields:
+
+| Field | Means |
+|---|---|
+| `data` | the content: a string as it is, anything else as JSON |
+| `event` | a name for this kind of event, on one line |
+| `id` | an id, which a browser sends back as `last-event-id` when it connects again |
+| `retry` | the seconds a browser should wait before it connects again |
+
+`close` ends the stream. When the client leaves, the channel closes: [`is_closed`](channels.md#is_closed) is then `true` and a `receive` on it gives `none`, so a task can stop its work, and `send` gives `false`. That is no error and ends nothing but this stream. A client that says nothing for 15 seconds is sent a comment that it does not see, which keeps proxies from cutting the connection and shows whether the client is still there.
+
+| Case | Error |
+|---|---|
+| something else than a string or a record | `an event should be a string or a record, got number` |
+| a field that is not in the table | `an event has no field 'name', the fields are data, event, id and retry` |
+| a name or id with a line break, or not a string | `'id' of an event should be a string on one line, got 7` |
+| a `retry` that is negative or no number | `'retry' of an event should be a number of seconds from 0 up, got -1` |
+| the same channel in two responses | `a channel can only carry the events of one response` |
+
+These stop the task that sends. For an event sent before the handler returned, the client gets a 500.
 
 ## Response.websocket, Response.websocket_with
 
 ```text
-fn Response.websocket(handler: any) -> any
-fn Response.websocket_with(handler: any, options: record) -> any
+fn Response.websocket(handler: any) -> Response
+fn Response.websocket_with(handler: any, options: record) -> Response
 ```
 
 Accept a websocket and run the handler as a task, with a channel for the socket. The socket closes when the handler returns, with code 1000, or 1011 if it stopped with an error. The one option is `protocol`, the subprotocol to answer with, or `none`; it has to be one the client offered. There are examples under [`websocket`](#websocket-websocket_with) and [`Request.protocol`](#requestis_websocket-requestprotocol).
@@ -482,6 +676,8 @@ Accept a websocket and run the handler as a task, with a channel for the socket.
 |---|---|
 | the request does not ask for a websocket | the client gets a 426 that says `this address only speaks websockets` |
 | a protocol the client did not offer | the client gets a 500, and the log has `the client did not offer the websocket protocol 'chat.v3'` |
+
+A client may leave at any time. `receive` then gives `none` and `send` gives `false`, also in another task that sends to the same socket, so nothing stops but this conversation. Only a `send` after the program itself called `close` is an error.
 
 ## Response.ok, Response.json
 

@@ -17,18 +17,18 @@ use crate::value::{
 
 pub struct Channel {
     state: Mutex<ChannelState>,
-    port: Option<Arc<dyn Endpoint>>,
+    port: OnceLock<Arc<dyn Endpoint>>,
 }
 
 impl Channel {
     #[must_use]
     pub fn outside(&self) -> bool {
-        self.port.is_some()
+        self.port.get().is_some()
     }
 
     #[must_use]
     pub fn port<T: Endpoint>(&self) -> Option<&T> {
-        let port: &dyn std::any::Any = &**self.port.as_ref()?;
+        let port: &dyn std::any::Any = &**self.port.get()?;
         port.downcast_ref()
     }
 
@@ -45,12 +45,12 @@ impl Channel {
     }
 
     fn timed(&self) -> bool {
-        self.port.as_ref().is_some_and(|port| port.timed())
+        self.port.get().is_some_and(|port| port.timed())
     }
 }
 
 pub trait Endpoint: std::any::Any + Send + Sync {
-    fn send(&self, value: &Value) -> Result<(), String>;
+    fn send(&self, value: &Value) -> Result<bool, String>;
     fn close(&self, code: u16, reason: &str);
     fn protocol(&self) -> Option<String>;
     fn held(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
@@ -63,11 +63,11 @@ pub trait Endpoint: std::any::Any + Send + Sync {
 
 #[must_use]
 pub fn held(channel: &Channel) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
-    channel.port.as_ref()?.held()
+    channel.port.get()?.held()
 }
 
 pub fn protocol(channel: &Channel) -> Option<String> {
-    channel.port.as_ref()?.protocol()
+    channel.port.get()?.protocol()
 }
 
 pub fn fail(channel: &Channel, message: String) {
@@ -78,7 +78,7 @@ pub fn fail(channel: &Channel, message: String) {
 pub fn endpoint(make: impl FnOnce(Weak<Channel>) -> Arc<dyn Endpoint>) -> Arc<Channel> {
     Arc::new_cyclic(|channel| Channel {
         state: Mutex::default(),
-        port: Some(make(channel.clone())),
+        port: OnceLock::from(make(channel.clone())),
     })
 }
 
@@ -1132,7 +1132,7 @@ pub fn wait_for(channels: &[Arc<Channel>]) -> Result<(usize, Value), String> {
         let value = graph.map(|graph| unpack(&graph).remove(0));
         crate::record::received(tape, channels, index, value)
     };
-    let counted = channels.iter().all(|channel| channel.port.is_none());
+    let counted = channels.iter().all(|channel| !channel.outside());
     let program = program();
     if let Some((worker, task)) = CURRENT.get() {
         let tape = crate::record::hold();
@@ -1196,15 +1196,15 @@ pub fn channel(args: &[Value]) -> Result<Value, String> {
     }
     Ok(Value::Channel(Arc::new(Channel {
         state: Mutex::default(),
-        port: None,
+        port: OnceLock::new(),
     })))
 }
 
 pub fn send(args: &[Value]) -> Result<Value, String> {
     if let [Value::Channel(channel), value] = args
-        && let Some(port) = &channel.port
+        && let Some(port) = channel.port.get()
     {
-        return port.send(value).map(|()| Value::None);
+        return port.send(value).map(Value::Bool);
     }
     let [Value::Channel(channel), value] = args else {
         return match args {
@@ -1212,9 +1212,44 @@ pub fn send(args: &[Value]) -> Result<Value, String> {
             _ => Err(format!("send expects 2 arguments, got {}", args.len())),
         };
     };
-    push(channel, pack(std::slice::from_ref(value)))
-        .map_err(|()| "cannot send on a closed channel".to_string())?;
-    Ok(Value::None)
+    let packed = pack(std::slice::from_ref(value));
+    {
+        let mut state = lock(&channel.state);
+        if let Some(port) = channel.port.get() {
+            drop(state);
+            return port.send(value).map(Value::Bool);
+        }
+        if state.closed {
+            return Err("cannot send on a closed channel".to_string());
+        }
+        state.queue.push_back(packed);
+    }
+    rouse(channel);
+    Ok(Value::Bool(true))
+}
+
+pub fn closed(args: &[Value]) -> Result<Value, String> {
+    match &args[0] {
+        Value::Channel(channel) => Ok(Value::Bool(lock(&channel.state).closed)),
+        other => Err(format!(
+            "is_closed needs a channel, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn attach(channel: &Channel, port: Arc<dyn Endpoint>) -> Result<(Vec<Value>, bool), String> {
+    let mut state = lock(&channel.state);
+    channel
+        .port
+        .set(port)
+        .map_err(|_| "a channel can only carry the events of one response".to_string())?;
+    let sent: Vec<Graph> = state.queue.drain(..).collect();
+    let closed = state.closed;
+    drop(state);
+    let sent = sent.iter().map(|graph| unpack(graph).remove(0)).collect();
+    Ok((sent, closed))
 }
 
 fn next_waiter(channel: &Channel) -> Option<Waiter> {
@@ -1235,12 +1270,16 @@ fn push(channel: &Channel, packed: Graph) -> Result<(), ()> {
         }
         state.queue.push_back(packed);
     }
+    rouse(channel);
+    Ok(())
+}
+
+fn rouse(channel: &Channel) {
     while let Some(waiter) = next_waiter(channel) {
         if waiter.woken() {
             break;
         }
     }
-    Ok(())
 }
 
 pub fn select(args: &[Value]) -> Result<Value, String> {
@@ -1296,7 +1335,7 @@ pub fn close(args: &[Value]) -> Result<Value, String> {
             );
         }
     };
-    let Some(port) = channel.port.as_ref().filter(|port| !port.timed()) else {
+    let Some(port) = channel.port.get().filter(|port| !port.timed()) else {
         if args.len() > 1 {
             return Err("close on a channel takes no code or reason".to_string());
         }

@@ -217,7 +217,7 @@ impl Checker {
             ),
             (
                 "send".to_string(),
-                Type::Function(vec![Type::Channel, Type::Any], Box::new(Type::None)),
+                Type::Function(vec![Type::Channel, Type::Any], Box::new(Type::Bool)),
             ),
             (
                 "receive".to_string(),
