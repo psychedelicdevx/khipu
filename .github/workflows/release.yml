@@ -47,7 +47,7 @@ jobs:
       - name: add the install script once
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: cp install.sh files/
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: files-${{ matrix.target }}
           path: files/
@@ -61,7 +61,7 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: files-*
           merge-multiple: true
